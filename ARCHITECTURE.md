@@ -26,6 +26,142 @@ polyglot/
 
 ---
 
+## On-Disk Project Layout (`tree(1)`)
+
+A Polyglot localization project stores its Fluent source files under `project.fluent_dir` (supporting both directory-per-locale `locales/<locale>/**/*.ftl` and single-file-per-locale `locales/<locale>.ftl`) and writes compiled target outputs to each target's configured `output` path:
+
+```text
+my-app/
+├── polyglot.toml                        # Shared CLI & GUI project configuration
+├── locales/                             # Source of truth (project.fluent_dir = "locales")
+│   ├── en/                              # Directory-per-locale layout (supports nested .ftl)
+│   │   ├── main.ftl
+│   │   └── errors.ftl
+│   ├── es/
+│   │   ├── main.ftl
+│   │   └── errors.ftl
+│   └── fr.ftl                           # Optional single-file-per-locale layout
+└── build/                               # Compiled outputs (per [[targets]] configuration)
+    ├── fluent/                          # format = "fluent"
+    │   ├── en.ftl
+    │   ├── es.ftl
+    │   └── fr.ftl
+    ├── rust/                            # format = "rust_keys" (single-file or directory)
+    │   └── rust_keys.rs
+    ├── apple/                           # format = "apple_xcstrings"
+    │   └── Localizable.xcstrings
+    ├── apple-legacy/                    # format = "apple_strings"
+    │   ├── en.lproj/
+    │   │   ├── Localizable.strings
+    │   │   └── Localizable.stringsdict  # Emitted when plural messages exist
+    │   └── es.lproj/
+    │       ├── Localizable.strings
+    │       └── Localizable.stringsdict
+    ├── android/                         # format = "android_xml"
+    │   └── res/
+    │       ├── values/                  # project.source_locale (e.g. "en")
+    │       │   └── strings.xml
+    │       ├── values-es/               # Language-only locale
+    │       │   └── strings.xml
+    │       ├── values-pt-rBR/           # Language + region locale (e.g. "pt-BR")
+    │       │   └── strings.xml
+    │       └── values-b+zh+Hans+CN/     # BCP-47 script + region locale (e.g. "zh-Hans-CN")
+    │           └── strings.xml
+    ├── export/                          # format = "csv" / "tsv"
+    │   ├── strings.csv
+    │   └── strings.tsv
+    ├── icu1/                            # format = "icu_v1"
+    │   ├── en.json
+    │   └── es.json
+    ├── icu2/                            # format = "icu_v2"
+    │   ├── en.json
+    │   └── es.json
+    └── po/                              # format = "gettext_po"
+        ├── en.po
+        └── es.po
+```
+
+---
+
+## Configuration Format (`polyglot.toml`)
+
+Both `polyglot-cli` (`--config <path>`) and `polyglot-gui` load the same `polyglot.toml` manifest. Paths inside `polyglot.toml` are resolved relative to the directory containing `polyglot.toml`.
+
+### Example `polyglot.toml`
+
+```toml
+version = 1
+
+[project]
+name = "MyApp"
+source_locale = "en"
+locales = ["en", "es", "pt-BR"]
+fluent_dir = "locales"
+include = ["**/*.ftl"]
+strict = false
+
+[[targets]]
+id = "apple"
+format = "apple_xcstrings"
+output = "build/apple/Localizable.xcstrings"
+include_comments = true
+
+[[targets]]
+id = "android"
+format = "android_xml"
+output = "build/android/res"
+plural_style = "icu"          # "icu" (API 24+ MessageFormat) | "plurals_xml"
+include_comments = true
+
+[[targets]]
+id = "csv"
+format = "csv"
+output = "build/export/strings.csv"
+
+[[targets]]
+id = "icu_v2"
+format = "icu_v2"
+output = "build/icu2"
+
+[[targets]]
+id = "gettext"
+format = "gettext_po"
+output = "build/po"
+
+[[targets]]
+id = "rust"
+format = "rust_keys"
+output = "build/rust/rust_keys.rs"
+```
+
+### Schema Reference
+
+#### Top-Level
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `version` | `u32` | `1` | Configuration schema version (must be `1`). |
+
+#### `[project]`
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `name` | `string` | *(required)* | Human-readable project name displayed in CLI/GUI. |
+| `source_locale` | `string` | *(required)* | Primary BCP-47 locale (e.g. `"en"`). Used as Apple `sourceLanguage`, Android `values/`, and gettext `msgid`. |
+| `locales` | `string[]` | `[source_locale]` | Ordered list of BCP-47 locales to discover and compile. `source_locale` is prepended automatically if omitted. |
+| `fluent_dir` | `path` | `"locales"` | Root directory containing `.ftl` source files (`<locale>/*.ftl` or `<locale>.ftl`). |
+| `include` | `string[]` | `["**/*.ftl"]` | Glob patterns matched relative to each locale directory. |
+| `strict` | `bool` | `false` | When `true`, compiler warnings cause `build` and `check` to fail with a non-zero exit code. |
+
+#### `[[targets]]`
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | `string` | *(required)* | Unique target identifier (used with `--target <id>` and GUI target tabs). |
+| `format` | `enum` | *(required)* | Target format: `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings`, `android_xml`, `csv`, `tsv`, `icu_v1`, `icu_v2`, or `gettext_po`. |
+| `output` | `path` | *(required)* | Output path. For single-file formats (`apple_xcstrings`, `csv`, `tsv`, `rust_keys`), a path with a file extension writes directly to that file; otherwise it is treated as an output directory. |
+| `plural_style` | `enum` | `"icu"` | `android_xml` only: `"icu"` embeds ICU `MessageFormat` in `<string>`; `"plurals_xml"` emits `<plurals><item>` tags. |
+| `include_comments` | `bool` | `true` | Emit Fluent `#` comments into target comments/metadata where supported (or warn if unsupported). |
+
+---
+
 ## Compiler Pipeline
 
 ```mermaid
