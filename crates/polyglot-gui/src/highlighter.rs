@@ -57,6 +57,22 @@ impl PolyglotLanguage {
         }
     }
 
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Fluent => "Fluent",
+            Self::IcuMf2 => "ICU MF2",
+            Self::Toml => "TOML",
+            Self::Json => "JSON",
+            Self::Xml => "XML",
+            Self::AppleStrings => "Apple Strings",
+            Self::GettextPo => "Gettext PO",
+            Self::Csv => "CSV",
+            Self::Tsv => "TSV",
+            Self::Rust => "Rust",
+            Self::PlainText => "Plain Text",
+        }
+    }
+
     pub fn from_source_path(path: &Path) -> Self {
         match path.extension().and_then(|e| e.to_str()) {
             Some("ftl") => Self::Fluent,

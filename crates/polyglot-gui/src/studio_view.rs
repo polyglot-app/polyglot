@@ -1,20 +1,19 @@
 use crate::app_menu::{
     BuildProject, CloseProjectTab, MinimizeWindow, NewSampleProject, NextProjectTab, OpenProject,
-    OpenSettings, PrevProjectTab, ToggleDiagnosticsPanel, ToggleOutputPanel, ZoomWindow,
-    set_app_menus,
+    OpenSettings, PrevProjectTab, ToggleDiagnosticsPanel, ZoomWindow, set_app_menus,
 };
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::settings::{GuiSettings, ThemePreference};
 use crate::themes::ThemePalette;
 use crate::workspace_model::{
-    CompileStatus, TreeDescriptor, TreeNodeKind, WorkspaceModel, compile_and_write_async,
-    create_sample_project_with_format,
+    ActiveDocument, CompileStatus, TreeDescriptor, TreeNodeKind, WorkspaceModel,
+    compile_and_write_async, create_sample_project_with_format,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
@@ -49,7 +48,6 @@ pub struct PolyglotStudio {
     node_meta: HashMap<String, TreeNodeKind>,
     source_editor: Entity<EditorState>,
     output_editor: Entity<EditorState>,
-    show_output: bool,
     show_diagnostics: bool,
     tokio_rt: Arc<tokio::runtime::Runtime>,
     compile_task: Option<Task<()>>,
@@ -113,7 +111,6 @@ impl PolyglotStudio {
             node_meta: HashMap::new(),
             source_editor,
             output_editor,
-            show_output: true,
             show_diagnostics: true,
             tokio_rt,
             compile_task: None,
@@ -184,7 +181,10 @@ impl PolyglotStudio {
                 );
                 editor.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
             });
-            self.sync_output_preview(window, cx);
+            self.output_editor.update(cx, |editor, cx| {
+                editor.set_value("// Compiled output will appear here.", window, cx);
+                editor.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+            });
             self._watcher = None;
             self.watch_task = None;
         }
@@ -197,16 +197,21 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let active_file = self
+        let active_doc = self
             .model
             .projects
             .get(proj_ix)
-            .and_then(|p| p.active_file.clone());
-        if let Some(file) = active_file {
-            self.load_file_into_editor(&file, window, cx);
+            .and_then(|p| p.active_doc.clone());
+        match active_doc {
+            Some(ActiveDocument::Source { path, .. }) => {
+                self.load_file_into_editor(&path, window, cx);
+            }
+            Some(ActiveDocument::Output { target_ix, file_ix }) => {
+                self.load_output_into_editor(target_ix, file_ix, window, cx);
+            }
+            None => {}
         }
         self.refresh_tree(cx);
-        self.sync_output_preview(window, cx);
         self.rebuild_watchers(window, cx);
         cx.notify();
     }
@@ -215,7 +220,7 @@ impl PolyglotStudio {
         let descriptors = self.model.build_tree_descriptors();
         self.node_meta = self.model.node_lookup.clone();
         let items: Vec<TreeItem> = descriptors.iter().map(descriptor_to_tree_item).collect();
-        let selected_id = self.find_tree_id_for_active_file();
+        let selected_id = self.find_tree_id_for_active_doc();
 
         self.tree_state.update(cx, |tree, cx| {
             tree.set_items(items, cx);
@@ -226,20 +231,39 @@ impl PolyglotStudio {
         });
     }
 
-    fn find_tree_id_for_active_file(&self) -> Option<String> {
+    fn find_tree_id_for_active_doc(&self) -> Option<String> {
         let active_proj_ix = self.model.active_project_ix?;
-        let active_file = self.model.active_file()?;
-        self.node_meta.iter().find_map(|(id, kind)| match kind {
-            TreeNodeKind::SourceFile {
-                project_ix, path, ..
+        match self.model.active_doc()? {
+            ActiveDocument::Source { path: active_file, .. } => {
+                self.node_meta.iter().find_map(|(id, kind)| match kind {
+                    TreeNodeKind::SourceFile {
+                        project_ix, path, ..
+                    }
+                    | TreeNodeKind::ConfigFile { project_ix, path }
+                        if *project_ix == active_proj_ix && path == active_file =>
+                    {
+                        Some(id.clone())
+                    }
+                    _ => None,
+                })
             }
-            | TreeNodeKind::ConfigFile { project_ix, path }
-                if *project_ix == active_proj_ix && path == active_file =>
-            {
-                Some(id.clone())
-            }
-            _ => None,
-        })
+            ActiveDocument::Output {
+                target_ix: active_target_ix,
+                file_ix: active_file_ix,
+            } => self.node_meta.iter().find_map(|(id, kind)| match kind {
+                TreeNodeKind::OutputFile {
+                    project_ix,
+                    target_ix,
+                    file_ix,
+                } if *project_ix == active_proj_ix
+                    && target_ix == active_target_ix
+                    && file_ix == active_file_ix =>
+                {
+                    Some(id.clone())
+                }
+                _ => None,
+            }),
+        }
     }
 
     fn load_file_into_editor(
@@ -251,8 +275,8 @@ impl PolyglotStudio {
         let content = std::fs::read_to_string(path)
             .unwrap_or_else(|err| format!("// Unable to read {}: {err}", path.display()));
         if let Some(proj) = self.model.active_project_mut() {
-            proj.active_file = Some(path.to_path_buf());
-            proj.active_file_locale = proj.locale_for_file(path);
+            let locale = proj.locale_for_file(path);
+            proj.set_active_source(path.to_path_buf(), locale);
         }
         let lang = PolyglotLanguage::from_source_path(path);
         self.source_editor.update(cx, |editor, cx| {
@@ -260,6 +284,39 @@ impl PolyglotStudio {
             editor.set_value(content, window, cx);
         });
         cx.notify();
+    }
+
+    fn load_output_into_editor(
+        &mut self,
+        target_ix: usize,
+        file_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(proj) = self.model.active_project_mut() {
+            proj.set_active_output(target_ix, file_ix);
+        }
+        self.sync_active_output_editor(window, cx);
+        cx.notify();
+    }
+
+    fn sync_active_output_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, lang) = if let Some((target, file)) = self.model.active_output_file() {
+            (
+                file.content.clone(),
+                PolyglotLanguage::from_target_file(target.format, &file.relative_path),
+            )
+        } else {
+            (
+                "// Compiled output will appear here.".to_string(),
+                PolyglotLanguage::PlainText,
+            )
+        };
+
+        self.output_editor.update(cx, |editor, cx| {
+            editor.set_highlighter(lang.as_str(), cx);
+            editor.set_value(text, window, cx);
+        });
     }
 
     fn on_source_editor_event(
@@ -343,8 +400,11 @@ impl PolyglotStudio {
                 match result {
                     Ok((cfg, report)) => {
                         studio.model.apply_compile_result(project_ix, cfg, report);
-                        if studio.model.active_project_ix == Some(project_ix) {
-                            studio.sync_output_preview(window, cx);
+                        studio.refresh_tree(cx);
+                        if studio.model.active_project_ix == Some(project_ix)
+                            && studio.model.is_viewing_output()
+                        {
+                            studio.sync_active_output_editor(window, cx);
                         }
                     }
                     Err(err) => {
@@ -357,29 +417,6 @@ impl PolyglotStudio {
                 cx.notify();
             });
         }));
-    }
-
-    fn sync_output_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.model.selected_output_text();
-        let lang = self
-            .model
-            .selected_target_result()
-            .and_then(|t| {
-                let out_ix = self
-                    .model
-                    .active_project()
-                    .map(|p| p.selected_output_file_ix)
-                    .unwrap_or(0);
-                t.files
-                    .get(out_ix)
-                    .map(|f| PolyglotLanguage::from_target_file(t.format, &f.relative_path))
-            })
-            .unwrap_or(PolyglotLanguage::PlainText);
-
-        self.output_editor.update(cx, |editor, cx| {
-            editor.set_highlighter(lang.as_str(), cx);
-            editor.set_value(text, window, cx);
-        });
     }
 
     fn rebuild_watchers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -395,7 +432,9 @@ impl PolyglotStudio {
                 && !event.kind.is_access()
             {
                 for p in event.paths {
-                    if p.extension().is_some_and(|e| e == "ftl" || e == "toml") {
+                    if p.extension()
+                        .is_some_and(|e| e == "mf2" || e == "ftl" || e == "toml")
+                    {
                         let _ = tx.send(p);
                     }
                 }
@@ -446,7 +485,10 @@ impl PolyglotStudio {
                             .get(proj_ix)
                             .and_then(|p| p.active_file.as_ref())
                             == Some(&changed_path);
-                        if is_active_file && studio.model.active_project_ix == Some(proj_ix) {
+                        if is_active_file
+                            && studio.model.active_project_ix == Some(proj_ix)
+                            && !studio.model.is_viewing_output()
+                        {
                             studio.load_file_into_editor(&changed_path, window, cx);
                         }
                         let _ = studio.model.reload_project(proj_ix);
@@ -846,7 +888,6 @@ impl PolyglotStudio {
             TreeNodeKind::ConfigFile { project_ix, path } => {
                 if self.model.active_project_ix != Some(project_ix) {
                     self.model.select_project(project_ix);
-                    self.sync_output_preview(window, cx);
                 }
                 self.load_file_into_editor(&path, window, cx);
             }
@@ -857,14 +898,25 @@ impl PolyglotStudio {
             } => {
                 if self.model.active_project_ix != Some(project_ix) {
                     self.model.select_project(project_ix);
-                    self.sync_output_preview(window, cx);
                 }
                 if let Some(proj) = self.model.active_project_mut() {
-                    proj.active_file_locale = Some(locale);
+                    proj.set_active_source(path.clone(), Some(locale));
                 }
                 self.load_file_into_editor(&path, window, cx);
             }
-            TreeNodeKind::LocaleFolder { project_ix, .. } => {
+            TreeNodeKind::OutputFile {
+                project_ix,
+                target_ix,
+                file_ix,
+            } => {
+                if self.model.active_project_ix != Some(project_ix) {
+                    self.model.select_project(project_ix);
+                }
+                self.load_output_into_editor(target_ix, file_ix, window, cx);
+            }
+            TreeNodeKind::LocaleFolder { project_ix, .. }
+            | TreeNodeKind::OutputRoot { project_ix }
+            | TreeNodeKind::OutputGroup { project_ix, .. } => {
                 if self.model.active_project_ix != Some(project_ix) {
                     self.switch_project_tab(project_ix, window, cx);
                 }
@@ -873,15 +925,9 @@ impl PolyglotStudio {
         cx.notify();
     }
 
-    fn set_output_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.show_output = visible;
-        set_app_menus(self.show_output, self.show_diagnostics, cx);
-        cx.notify();
-    }
-
     fn set_diagnostics_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_diagnostics = visible;
-        set_app_menus(self.show_output, self.show_diagnostics, cx);
+        set_app_menus(self.show_diagnostics, cx);
         cx.notify();
     }
 
@@ -1080,14 +1126,21 @@ impl PolyglotStudio {
                         let icon = match node_meta.get(&item_id) {
                             Some(TreeNodeKind::ProjectRoot { .. }) => IconName::Languages,
                             Some(TreeNodeKind::ConfigFile { .. }) => IconName::FileCog,
-                            Some(TreeNodeKind::LocaleFolder { .. }) => {
+                            Some(
+                                TreeNodeKind::LocaleFolder { .. }
+                                | TreeNodeKind::OutputRoot { .. }
+                                | TreeNodeKind::OutputGroup { .. },
+                            ) => {
                                 if entry.is_expanded() {
                                     IconName::FolderOpen
                                 } else {
                                     IconName::Folder
                                 }
                             }
-                            Some(TreeNodeKind::SourceFile { .. }) | None => IconName::FileCode,
+                            Some(
+                                TreeNodeKind::SourceFile { .. } | TreeNodeKind::OutputFile { .. },
+                            )
+                            | None => IconName::FileCode,
                         };
                         let indent = px((entry.depth() as f32) * 14.0 + 6.0);
                         let view_handle = view.clone();
@@ -1125,42 +1178,61 @@ impl PolyglotStudio {
     }
 
     fn render_center_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let header_path = self
-            .model
-            .active_file()
-            .map(|p| {
-                self.model
+        let is_output = self.model.is_viewing_output();
+
+        let (status_path, status_locale, status_language, output_format_label) =
+            if let Some((target, file)) = self.model.active_output_file() {
+                let path = self
+                    .model
                     .active_project()
-                    .and_then(|proj| p.strip_prefix(&proj.root_dir).ok())
-                    .unwrap_or(p)
+                    .map(|p| p.output_display_path(target, file))
+                    .unwrap_or_else(|| file.relative_path.display().to_string());
+                let lang = PolyglotLanguage::from_target_file(target.format, &file.relative_path);
+                (
+                    path,
+                    None,
+                    Some(lang.display_name()),
+                    Some(target.format.display_name().to_string()),
+                )
+            } else if let Some(path) = self.model.active_file() {
+                let rel = self
+                    .model
+                    .active_project()
+                    .and_then(|proj| path.strip_prefix(&proj.root_dir).ok())
+                    .unwrap_or(path)
                     .display()
-                    .to_string()
-            })
-            .unwrap_or_else(|| "No file selected".to_string());
+                    .to_string();
+                let lang = PolyglotLanguage::from_source_path(path);
+                let locale = self.model.active_file_locale().map(str::to_owned);
+                let output_summary = self
+                    .model
+                    .active_project()
+                    .and_then(|p| p.report.as_ref())
+                    .map(|r| {
+                        let target_count = r.targets.len();
+                        let file_count: usize = r.targets.iter().map(|t| t.files.len()).sum();
+                        format!("{target_count} targets · {file_count} outputs")
+                    });
+                (rel, locale, Some(lang.display_name()), output_summary)
+            } else {
+                ("No file selected".to_string(), None, None, None)
+            };
 
         v_flex()
             .size_full()
             .bg(cx.theme().background)
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .items_center()
-                    .justify_between()
+            .child(if is_output {
+                div()
+                    .flex_1()
+                    .min_h_0()
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(Icon::new(IconName::FileCode).size_4())
-                            .child(div().text_xs().font_semibold().child(header_path))
-                            .when_some(self.model.active_file_locale().map(str::to_owned), |row, loc| {
-                                row.child(Tag::secondary().small().child(loc))
-                            }),
-                    ),
-            )
-            .child(if self.model.active_file().is_some() {
+                        Editor::new(&self.output_editor)
+                            .readonly(true)
+                            .bordered(false)
+                            .size_full(),
+                    )
+                    .into_any_element()
+            } else if self.model.active_file().is_some() {
                 div()
                     .flex_1()
                     .min_h_0()
@@ -1210,150 +1282,6 @@ impl PolyglotStudio {
                     )
                     .into_any_element()
             })
-    }
-
-    fn render_right_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        v_resizable("polyglot-right-split")
-            .child(
-                resizable_panel()
-                    .visible(self.show_output)
-                    .child(self.render_output_preview(cx)),
-            )
-            .child(
-                resizable_panel()
-                    .visible(self.show_diagnostics)
-                    .size(px(210.))
-                    .size_range(px(110.)..px(480.))
-                    .child(self.render_diagnostics_panel(cx)),
-            )
-    }
-
-    fn render_output_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let targets = self
-            .model
-            .active_project()
-            .and_then(|p| p.report.as_ref())
-            .map(|r| r.targets.as_slice())
-            .unwrap_or(&[]);
-
-        let output_files = self
-            .model
-            .selected_target_result()
-            .map(|t| t.files.as_slice())
-            .unwrap_or(&[]);
-
-        let selected_target_ix = self
-            .model
-            .active_project()
-            .map(|p| p.selected_target_ix)
-            .unwrap_or(0);
-        let selected_output_file_ix = self
-            .model
-            .active_project()
-            .map(|p| p.selected_output_file_ix)
-            .unwrap_or(0);
-
-        let selected_output_file_path = output_files
-            .get(selected_output_file_ix)
-            .or_else(|| output_files.first())
-            .map(|f| f.relative_path.display().to_string());
-
-        v_flex()
-            .relative()
-            .size_full()
-            .bg(cx.theme().background)
-            .when(!targets.is_empty() || output_files.len() > 1, |root| {
-                root.child(
-                    v_flex()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .when(!targets.is_empty(), |col| {
-                            col.child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div().flex_1().min_w_0().child(
-                                            TabBar::new("target-tabs")
-                                                .small()
-                                                .selected_index(selected_target_ix)
-                                                .children(
-                                                    targets
-                                                        .iter()
-                                                        .map(|t| Tab::new().label(t.target_id.clone())),
-                                                )
-                                                .on_click(cx.listener(|this, ix, window, cx| {
-                                                    if let Some(proj) =
-                                                        this.model.active_project_mut()
-                                                    {
-                                                        proj.selected_target_ix = *ix;
-                                                        proj.selected_output_file_ix = 0;
-                                                    }
-                                                    this.sync_output_preview(window, cx);
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .px_1()
-                                            .child(self.panel_close_button(
-                                                "close-output-btn",
-                                                |this, cx| this.set_output_visible(false, cx),
-                                                cx,
-                                            )),
-                                    ),
-                            )
-                        })
-                        .when(output_files.len() > 1, |col| {
-                            col.child(
-                                div()
-                                    .border_t_1()
-                                    .border_color(cx.theme().border)
-                                    .child(
-                                        TabBar::new("output-file-tabs")
-                                            .xsmall()
-                                            .selected_index(selected_output_file_ix)
-                                            .children(output_files.iter().map(|f| {
-                                                Tab::new()
-                                                    .label(f.relative_path.display().to_string())
-                                            }))
-                                            .on_click(cx.listener(|this, ix, window, cx| {
-                                                if let Some(proj) = this.model.active_project_mut()
-                                                {
-                                                    proj.selected_output_file_ix = *ix;
-                                                }
-                                                this.sync_output_preview(window, cx);
-                                                cx.notify();
-                                            })),
-                                    ),
-                            )
-                        }),
-                )
-            })
-            .child(
-                div().flex_1().min_h_0().child(
-                    Editor::new(&self.output_editor)
-                        .readonly(true)
-                        .bordered(false)
-                        .size_full(),
-                ),
-            )
-            .when(targets.is_empty(), |root| {
-                root.child(
-                    div()
-                        .absolute()
-                        .top_1()
-                        .right_1p5()
-                        .child(self.panel_close_button(
-                            "close-output-empty-btn",
-                            |this, cx| this.set_output_visible(false, cx),
-                            cx,
-                        )),
-                )
-            })
             .child(
                 h_flex()
                     .px_3()
@@ -1366,18 +1294,37 @@ impl PolyglotStudio {
                     .justify_between()
                     .gap_2()
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
                             .child(
-                                selected_output_file_path
-                                    .unwrap_or_else(|| "No compiled output".to_string()),
-                            ),
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(status_path),
+                            )
+                            .when_some(status_locale, |row, loc| {
+                                row.child(Tag::secondary().small().child(loc))
+                            })
+                            .when_some(status_language, |row, lang| {
+                                row.child(Tag::secondary().small().outline().child(lang))
+                            }),
                     )
-                    .when_some(self.model.selected_target_result(), |row, t| {
-                        row.child(Tag::secondary().small().child(t.format.display_name()))
-                    }),
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_1p5()
+                            .when(is_output, |row| {
+                                row.child(Tag::warning().small().outline().child("Read-only"))
+                            })
+                            .when_some(output_format_label, |row, label| {
+                                row.child(Tag::secondary().small().child(label))
+                            }),
+                    ),
             )
     }
 
@@ -1538,9 +1485,6 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.on_open_settings_click(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleOutputPanel, _, cx| {
-                this.set_output_visible(!this.show_output, cx);
-            }))
             .on_action(cx.listener(|this, _: &ToggleDiagnosticsPanel, _, cx| {
                 this.set_diagnostics_visible(!this.show_diagnostics, cx);
             }))
@@ -1582,10 +1526,10 @@ impl Render for PolyglotStudio {
                         .child(resizable_panel().child(self.render_center_editor(cx)))
                         .child(
                             resizable_panel()
-                                .visible(self.show_output || self.show_diagnostics)
-                                .size(px(440.))
-                                .size_range(px(280.)..px(720.))
-                                .child(self.render_right_panel(cx)),
+                                .visible(self.show_diagnostics)
+                                .size(px(360.))
+                                .size_range(px(240.)..px(680.))
+                                .child(self.render_diagnostics_panel(cx)),
                         ),
                 ),
             )

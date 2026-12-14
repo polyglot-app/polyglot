@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use polyglot_core::{
-    BuildReport, CompilerDiagnostic, PolyglotConfig, SourceFormat, TargetCompileResult,
-    compile_project_async, discover_source_files, resolve_config_path, scaffold_sample_project,
-    write_build_outputs_async,
+    BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, SourceFormat,
+    TargetCompileResult, TargetFormat, compile_project_async, discover_source_files,
+    resolve_config_path, scaffold_sample_project, write_build_outputs_async,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -64,6 +64,48 @@ pub enum TreeNodeKind {
         locale: String,
         path: PathBuf,
     },
+    OutputRoot {
+        project_ix: usize,
+    },
+    OutputGroup {
+        project_ix: usize,
+        group: String,
+    },
+    OutputFile {
+        project_ix: usize,
+        target_ix: usize,
+        file_ix: usize,
+    },
+}
+
+/// Active document currently displayed in the main editor pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActiveDocument {
+    /// Editable source file (`.mf2`, `.ftl`) or `polyglot.toml`.
+    Source {
+        path: PathBuf,
+        locale: Option<String>,
+    },
+    /// Read-only compiled output asset from the latest build report.
+    Output {
+        target_ix: usize,
+        file_ix: usize,
+    },
+}
+
+/// Groups target output formats under concise headings in the left Output tree.
+pub fn output_group_name(format: TargetFormat) -> &'static str {
+    match format {
+        TargetFormat::AppleXcstrings | TargetFormat::AppleStrings => "Apple",
+        TargetFormat::AndroidXml => "Android",
+        TargetFormat::FlutterArb => "Flutter",
+        TargetFormat::Fluent => "Fluent",
+        TargetFormat::RustKeys => "Rust",
+        TargetFormat::IcuV1 | TargetFormat::IcuV2 => "ICU",
+        TargetFormat::Csv => "CSV",
+        TargetFormat::Tsv => "TSV",
+        TargetFormat::GettextPo => "Gettext",
+    }
 }
 
 /// Loaded localization project and its per-tab UI state.
@@ -74,6 +116,7 @@ pub struct LoadedProject {
     pub config: PolyglotConfig,
     pub files_by_locale: Vec<(String, Vec<PathBuf>)>,
     pub report: Option<BuildReport>,
+    pub active_doc: Option<ActiveDocument>,
     pub active_file: Option<PathBuf>,
     pub active_file_locale: Option<String>,
     pub selected_target_ix: usize,
@@ -99,6 +142,7 @@ impl LoadedProject {
             config,
             files_by_locale,
             report: None,
+            active_doc: None,
             active_file: None,
             active_file_locale: None,
             selected_target_ix: 0,
@@ -107,9 +151,52 @@ impl LoadedProject {
             last_compile_error: None,
         };
         let default_file = project.default_open_file();
-        project.active_file_locale = project.locale_for_file(&default_file);
-        project.active_file = Some(default_file);
+        let locale = project.locale_for_file(&default_file);
+        project.active_file_locale = locale.clone();
+        project.active_file = Some(default_file.clone());
+        project.active_doc = Some(ActiveDocument::Source {
+            path: default_file,
+            locale,
+        });
         Ok(project)
+    }
+
+    pub fn set_active_source(&mut self, path: PathBuf, locale: Option<String>) {
+        self.active_file = Some(path.clone());
+        self.active_file_locale = locale.clone();
+        self.active_doc = Some(ActiveDocument::Source { path, locale });
+    }
+
+    pub fn set_active_output(&mut self, target_ix: usize, file_ix: usize) {
+        self.selected_target_ix = target_ix;
+        self.selected_output_file_ix = file_ix;
+        self.active_doc = Some(ActiveDocument::Output { target_ix, file_ix });
+    }
+
+    pub fn output_display_path(&self, target: &TargetCompileResult, file: &CompiledFile) -> String {
+        if let Some(cfg_target) = self
+            .config
+            .targets
+            .iter()
+            .find(|t| t.id == target.target_id)
+        {
+            let single_file_format = matches!(
+                cfg_target.format,
+                TargetFormat::AppleXcstrings
+                    | TargetFormat::Csv
+                    | TargetFormat::Tsv
+                    | TargetFormat::RustKeys
+            );
+            if single_file_format && cfg_target.output.extension().is_some() {
+                return cfg_target.output.display().to_string();
+            }
+            return cfg_target
+                .output
+                .join(&file.relative_path)
+                .display()
+                .to_string();
+        }
+        file.relative_path.display().to_string()
     }
 
     /// Returns the first `.ftl` file in `source_locale`, or `polyglot.toml` as fallback.
@@ -176,6 +263,7 @@ impl WorkspaceModel {
                 .unwrap_or_else(|_| p.config_path.clone())
                 == canonical_cfg
         }) {
+            let prev_doc = self.projects[existing_ix].active_doc.clone();
             let prev_file = self.projects[existing_ix].active_file.clone();
             let prev_target = self.projects[existing_ix].selected_target_ix;
             let prev_out = self.projects[existing_ix].selected_output_file_ix;
@@ -183,12 +271,15 @@ impl WorkspaceModel {
             if let Some(pf) = prev_file
                 && pf.exists()
             {
-                self.projects[existing_ix].active_file_locale =
-                    self.projects[existing_ix].locale_for_file(&pf);
-                self.projects[existing_ix].active_file = Some(pf);
+                let loc = self.projects[existing_ix].locale_for_file(&pf);
+                self.projects[existing_ix].set_active_source(pf, loc);
             }
-            self.projects[existing_ix].selected_target_ix = prev_target;
-            self.projects[existing_ix].selected_output_file_ix = prev_out;
+            if let Some(ActiveDocument::Output { target_ix, file_ix }) = prev_doc {
+                self.projects[existing_ix].set_active_output(target_ix, file_ix);
+            } else {
+                self.projects[existing_ix].selected_target_ix = prev_target;
+                self.projects[existing_ix].selected_output_file_ix = prev_out;
+            }
             existing_ix
         } else {
             self.projects.push(project);
@@ -236,12 +327,36 @@ impl WorkspaceModel {
             .and_then(|ix| self.projects.get_mut(ix))
     }
 
+    pub fn active_doc(&self) -> Option<&ActiveDocument> {
+        self.active_project()?.active_doc.as_ref()
+    }
+
+    pub fn is_viewing_output(&self) -> bool {
+        matches!(self.active_doc(), Some(ActiveDocument::Output { .. }))
+    }
+
     pub fn active_file(&self) -> Option<&PathBuf> {
-        self.active_project()?.active_file.as_ref()
+        match self.active_doc()? {
+            ActiveDocument::Source { path, .. } => Some(path),
+            ActiveDocument::Output { .. } => None,
+        }
     }
 
     pub fn active_file_locale(&self) -> Option<&str> {
-        self.active_project()?.active_file_locale.as_deref()
+        match self.active_doc()? {
+            ActiveDocument::Source { locale, .. } => locale.as_deref(),
+            ActiveDocument::Output { .. } => None,
+        }
+    }
+
+    pub fn active_output_file(&self) -> Option<(&TargetCompileResult, &CompiledFile)> {
+        let proj = self.active_project()?;
+        let Some(ActiveDocument::Output { target_ix, file_ix }) = proj.active_doc else {
+            return None;
+        };
+        let target = proj.report.as_ref()?.targets.get(target_ix)?;
+        let file = target.files.get(file_ix)?;
+        Some((target, file))
     }
 
     pub fn status(&self) -> CompileStatus {
@@ -305,27 +420,28 @@ impl WorkspaceModel {
             if proj.selected_output_file_ix >= file_count {
                 proj.selected_output_file_ix = 0;
             }
+            if let Some(ActiveDocument::Output { target_ix, file_ix }) = proj.active_doc {
+                let still_valid = report
+                    .targets
+                    .get(target_ix)
+                    .and_then(|t| t.files.get(file_ix))
+                    .is_some();
+                if !still_valid {
+                    if let Some(t) = report.targets.get(proj.selected_target_ix)
+                        && !t.files.is_empty()
+                    {
+                        proj.set_active_output(
+                            proj.selected_target_ix,
+                            proj.selected_output_file_ix,
+                        );
+                    } else {
+                        let fallback = proj.default_open_file();
+                        let locale = proj.locale_for_file(&fallback);
+                        proj.set_active_source(fallback, locale);
+                    }
+                }
+            }
             proj.report = Some(report);
-        }
-    }
-
-    pub fn selected_target_result(&self) -> Option<&TargetCompileResult> {
-        let proj = self.active_project()?;
-        let report = proj.report.as_ref()?;
-        report.targets.get(proj.selected_target_ix)
-    }
-
-    pub fn selected_output_text(&self) -> String {
-        let Some(proj) = self.active_project() else {
-            return String::from("// No project open.");
-        };
-        let Some(target) = self.selected_target_result() else {
-            return String::from("// No compiled output yet.");
-        };
-        if let Some(file) = target.files.get(proj.selected_output_file_ix) {
-            file.content.clone()
-        } else {
-            String::from("// Target produced no output files.")
         }
     }
 
@@ -411,6 +527,106 @@ impl WorkspaceModel {
                     expanded: is_active_proj,
                     children: file_nodes,
                 });
+            }
+
+            if let Some(report) = &proj.report {
+                let mut grouped: Vec<(&'static str, Vec<(usize, &TargetCompileResult)>)> =
+                    Vec::new();
+                for (target_ix, target) in report.targets.iter().enumerate() {
+                    if target.files.is_empty() {
+                        continue;
+                    }
+                    let group = output_group_name(target.format);
+                    if let Some((_, entries)) = grouped.iter_mut().find(|(g, _)| *g == group) {
+                        entries.push((target_ix, target));
+                    } else {
+                        grouped.push((group, vec![(target_ix, target)]));
+                    }
+                }
+
+                if !grouped.is_empty() {
+                    let out_root_id = format!("out-root:{project_ix}");
+                    self.node_lookup.insert(
+                        out_root_id.clone(),
+                        TreeNodeKind::OutputRoot { project_ix },
+                    );
+
+                    let active_out_target = match proj.active_doc {
+                        Some(ActiveDocument::Output { target_ix, .. }) if is_active_proj => {
+                            Some(target_ix)
+                        }
+                        _ => None,
+                    };
+
+                    let mut group_nodes = Vec::with_capacity(grouped.len());
+                    for (group_name, group_targets) in grouped {
+                        let group_id = format!("out-group:{project_ix}:{group_name}");
+                        self.node_lookup.insert(
+                            group_id.clone(),
+                            TreeNodeKind::OutputGroup {
+                                project_ix,
+                                group: group_name.to_string(),
+                            },
+                        );
+
+                        // Detect colliding relative paths across targets in the same group (e.g. ICU v1 & v2).
+                        let mut path_counts: HashMap<String, usize> = HashMap::new();
+                        for (_, target) in &group_targets {
+                            for f in &target.files {
+                                *path_counts
+                                    .entry(f.relative_path.display().to_string())
+                                    .or_default() += 1;
+                            }
+                        }
+                        let disambiguate =
+                            group_targets.len() > 1 && path_counts.values().any(|&c| c > 1);
+
+                        let mut out_file_nodes = Vec::new();
+                        let mut group_has_active = false;
+                        for (target_ix, target) in group_targets {
+                            if active_out_target == Some(target_ix) {
+                                group_has_active = true;
+                            }
+                            for (file_ix, file) in target.files.iter().enumerate() {
+                                let out_file_id = format!("out:{project_ix}:{target_ix}:{file_ix}");
+                                let rel_str = file.relative_path.display().to_string();
+                                let label = if disambiguate {
+                                    format!("{}/{rel_str}", target.target_id)
+                                } else {
+                                    rel_str
+                                };
+                                self.node_lookup.insert(
+                                    out_file_id.clone(),
+                                    TreeNodeKind::OutputFile {
+                                        project_ix,
+                                        target_ix,
+                                        file_ix,
+                                    },
+                                );
+                                out_file_nodes.push(TreeDescriptor {
+                                    id: out_file_id,
+                                    label,
+                                    expanded: false,
+                                    children: Vec::new(),
+                                });
+                            }
+                        }
+
+                        group_nodes.push(TreeDescriptor {
+                            id: group_id,
+                            label: group_name.to_string(),
+                            expanded: group_has_active,
+                            children: out_file_nodes,
+                        });
+                    }
+
+                    children.push(TreeDescriptor {
+                        id: out_root_id,
+                        label: "Output".to_string(),
+                        expanded: is_active_proj,
+                        children: group_nodes,
+                    });
+                }
             }
 
             roots.push(TreeDescriptor {
@@ -514,7 +730,48 @@ mod tests {
         assert!(tmp1.0.join("build/fluent/en.ftl").exists());
         model.apply_compile_result(0, cfg, report);
         assert!(matches!(model.status(), CompileStatus::Warnings(_)));
-        assert!(model.selected_output_text().contains("sourceLanguage"));
+
+        // Verify Output heading and grouped target assets in the left tree
+        let tree = model.build_tree_descriptors();
+        let proj_node = &tree[0];
+        let output_root = proj_node
+            .children
+            .iter()
+            .find(|c| c.label == "Output")
+            .expect("Output section missing from project tree");
+        let group_labels: Vec<&str> = output_root
+            .children
+            .iter()
+            .map(|g| g.label.as_str())
+            .collect();
+        assert!(group_labels.contains(&"Apple"));
+        assert!(group_labels.contains(&"Android"));
+        assert!(group_labels.contains(&"Flutter"));
+        assert!(group_labels.contains(&"Fluent"));
+
+        // Open an Apple output asset and verify read-only output document state
+        let apple_group = output_root
+            .children
+            .iter()
+            .find(|g| g.label == "Apple")
+            .unwrap();
+        let first_apple_id = &apple_group.children[0].id;
+        match model.node_lookup.get(first_apple_id) {
+            Some(TreeNodeKind::OutputFile {
+                project_ix: 0,
+                target_ix,
+                file_ix,
+            }) => {
+                let (t_ix, f_ix) = (*target_ix, *file_ix);
+                model.active_project_mut().unwrap().set_active_output(t_ix, f_ix);
+                assert!(model.is_viewing_output());
+                assert!(model.active_file().is_none());
+                let (target, file) = model.active_output_file().unwrap();
+                assert_eq!(output_group_name(target.format), "Apple");
+                assert!(file.content.contains("sourceLanguage"));
+            }
+            other => panic!("expected OutputFile node, got {other:?}"),
+        }
 
         // Close project 0 and verify active project updates cleanly to remaining project
         model.close_project(0);
