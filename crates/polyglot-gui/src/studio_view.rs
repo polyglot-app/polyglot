@@ -1,0 +1,921 @@
+use crate::workspace_model::{
+    CompileStatus, TreeDescriptor, TreeNodeKind, WorkspaceModel, compile_and_write_async,
+    create_sample_project_at,
+};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::list::ListItem;
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::tree::{TreeItem, TreeState, tree};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex,
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, px,
+};
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use polyglot_core::Severity;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+use tracing::{error, info, warn};
+
+const COMPILE_DEBOUNCE_MS: u64 = 250;
+
+/// Main Polyglot localization studio window view.
+pub struct PolyglotStudio {
+    model: WorkspaceModel,
+    tree_state: Entity<TreeState>,
+    node_meta: HashMap<String, TreeNodeKind>,
+    source_editor: Entity<EditorState>,
+    output_editor: Entity<EditorState>,
+    tokio_rt: Arc<tokio::runtime::Runtime>,
+    compile_task: Option<Task<()>>,
+    watch_task: Option<Task<()>>,
+    _watcher: Option<RecommendedWatcher>,
+    last_self_save: Option<(PathBuf, Instant)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl PolyglotStudio {
+    pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let tokio_rt = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("failed to initialize Tokio runtime"),
+        );
+
+        let tree_state = cx.new(|cx| TreeState::new(cx));
+        let source_editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .default_value("// Open a project folder containing polyglot.toml to begin.")
+        });
+        let output_editor = cx.new(|cx| {
+            EditorState::new(window, cx).default_value("// Compiled output will appear here.")
+        });
+
+        let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
+
+        let mut studio = Self {
+            model: WorkspaceModel::new(),
+            tree_state,
+            node_meta: HashMap::new(),
+            source_editor,
+            output_editor,
+            tokio_rt,
+            compile_task: None,
+            watch_task: None,
+            _watcher: None,
+            last_self_save: None,
+            _subscriptions: vec![sub],
+        };
+
+        if let Some(path) = initial_path
+            && let Err(err) = studio.open_project_path(&path, window, cx)
+        {
+            warn!(error = %err, path = %path.display(), "failed to open startup project");
+        }
+
+        studio
+    }
+
+    fn open_project_path(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let proj_ix = self.model.open_project(path)?;
+        let default_file = self.model.projects[proj_ix].default_open_file();
+        self.model.active_file = Some(default_file.clone());
+        self.model.active_file_locale = self.model.locale_for_file(proj_ix, Some(&default_file));
+
+        self.refresh_tree(cx);
+        self.load_file_into_editor(&default_file, window, cx);
+        self.start_project_watcher(window, cx);
+        self.schedule_compile(Duration::from_millis(10), window, cx);
+        Ok(())
+    }
+
+    fn refresh_tree(&mut self, cx: &mut Context<Self>) {
+        let descriptors = self.model.build_tree_descriptors();
+        self.node_meta = self.model.node_lookup.clone();
+        let items: Vec<TreeItem> = descriptors.iter().map(descriptor_to_tree_item).collect();
+        let selected_id = self.find_tree_id_for_active_file();
+
+        self.tree_state.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+            if let Some(id) = selected_id {
+                let target = TreeItem::new(id, "");
+                tree.set_selected_item(Some(&target), cx);
+            }
+        });
+    }
+
+    fn find_tree_id_for_active_file(&self) -> Option<String> {
+        let active = self.model.active_file.as_ref()?;
+        self.node_meta.iter().find_map(|(id, kind)| match kind {
+            TreeNodeKind::FtlFile { path, .. } | TreeNodeKind::ConfigFile { path, .. }
+                if path == active =>
+            {
+                Some(id.clone())
+            }
+            _ => None,
+        })
+    }
+
+    fn load_file_into_editor(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content = std::fs::read_to_string(path).unwrap_or_else(|err| {
+            format!("// Unable to read {}: {err}", path.display())
+        });
+        self.model.active_file = Some(path.to_path_buf());
+        if let Some(proj_ix) = self.model.active_project_ix {
+            self.model.active_file_locale = self.model.locale_for_file(proj_ix, Some(path));
+        }
+        self.source_editor.update(cx, |editor, cx| {
+            editor.set_value(content, window, cx);
+        });
+        cx.notify();
+    }
+
+    fn on_source_editor_event(
+        &mut self,
+        state: &Entity<EditorState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        let Some(active_file) = self.model.active_file.clone() else {
+            return;
+        };
+
+        let text = state.read(cx).value().to_string();
+        self.last_self_save = Some((active_file.clone(), Instant::now()));
+        if let Err(err) = self.model.save_file(&active_file, &text) {
+            error!(error = %err, file = %active_file.display(), "auto-save failed");
+            self.model.last_compile_error = Some(err.to_string());
+            self.model.status = CompileStatus::Errors(1);
+            cx.notify();
+            return;
+        }
+
+        if active_file.file_name().is_some_and(|n| n == "polyglot.toml") {
+            let _ = self.model.reload_active_project();
+            self.refresh_tree(cx);
+        }
+
+        self.model.status = CompileStatus::Dirty;
+        cx.notify();
+        self.schedule_compile(Duration::from_millis(COMPILE_DEBOUNCE_MS), window, cx);
+    }
+
+    fn schedule_compile(
+        &mut self,
+        debounce: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project_ix) = self.model.active_project_ix else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(project_ix) else {
+            return;
+        };
+        let config_path = proj.config_path.clone();
+        let rt = self.tokio_rt.clone();
+
+        self.compile_task = Some(cx.spawn_in(window, async move |this, cx| {
+            if !debounce.is_zero() {
+                cx.background_executor().timer(debounce).await;
+            }
+
+            let _ = this.update(cx, |studio, cx| {
+                studio.model.status = CompileStatus::Compiling;
+                cx.notify();
+            });
+
+            let result = cx
+                .background_spawn(async move {
+                    rt.block_on(compile_and_write_async(config_path, true))
+                })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                match result {
+                    Ok((cfg, report)) => {
+                        studio.model.apply_compile_result(project_ix, cfg, report);
+                        studio.sync_output_preview(window, cx);
+                    }
+                    Err(err) => {
+                        studio.model.last_compile_error = Some(err.to_string());
+                        studio.model.status = CompileStatus::Errors(1);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn sync_output_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.model.selected_output_text();
+        self.output_editor.update(cx, |editor, cx| {
+            editor.set_value(text, window, cx);
+        });
+    }
+
+    fn start_project_watcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(proj) = self.model.active_project() else {
+            return;
+        };
+        let watch_root = proj.root_dir.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel::<PathBuf>();
+
+        let watcher_res = notify::recommended_watcher(move |res: notify::Result<Event>| {
+            if let Ok(event) = res
+                && !event.kind.is_access()
+            {
+                for p in event.paths {
+                    if p.extension().is_some_and(|e| e == "ftl" || e == "toml") {
+                        let _ = tx.send(p);
+                    }
+                }
+            }
+        });
+
+        match watcher_res {
+            Ok(mut watcher) => {
+                let fluent_dir = proj.root_dir.join(&proj.config.project.fluent_dir);
+                if fluent_dir.exists() {
+                    let _ = watcher.watch(&fluent_dir, RecursiveMode::Recursive);
+                }
+                let _ = watcher.watch(&proj.config_path, RecursiveMode::NonRecursive);
+                let _ = watch_root;
+                self._watcher = Some(watcher);
+            }
+            Err(err) => {
+                warn!(error = %err, "failed to initialize filesystem watcher");
+                self._watcher = None;
+                return;
+            }
+        }
+
+        self.watch_task = Some(cx.spawn_in(window, async move |this, cx| {
+            while let Some(changed_path) = rx.recv().await {
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                while rx.try_recv().is_ok() {}
+
+                let _ = this.update_in(cx, |studio, window, cx| {
+                    if let Some((saved_path, saved_at)) = &studio.last_self_save
+                        && saved_path == &changed_path
+                        && saved_at.elapsed() < Duration::from_millis(600)
+                    {
+                        return;
+                    }
+                    if studio.model.active_file.as_ref() == Some(&changed_path) {
+                        studio.load_file_into_editor(&changed_path, window, cx);
+                    }
+                    let _ = studio.model.reload_active_project();
+                    studio.refresh_tree(cx);
+                    studio.schedule_compile(Duration::from_millis(20), window, cx);
+                });
+            }
+        }));
+    }
+
+    fn on_open_project_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Polyglot Project Folder".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |studio, window, cx| {
+                    if !dir.join("polyglot.toml").exists()
+                        && let Err(err) = create_sample_project_at(&dir)
+                    {
+                        error!(error = %err, "failed to initialize project");
+                        return;
+                    }
+                    if let Err(err) = studio.open_project_path(&dir, window, cx) {
+                        studio.model.last_compile_error = Some(err.to_string());
+                        studio.model.status = CompileStatus::Errors(1);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn on_new_sample_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sample_dir = std::env::temp_dir().join("polyglot-sample-project");
+        if let Err(err) = create_sample_project_at(&sample_dir) {
+            self.model.last_compile_error = Some(err.to_string());
+            self.model.status = CompileStatus::Errors(1);
+            cx.notify();
+            return;
+        }
+        info!(dir = %sample_dir.display(), "opened sample Polyglot project");
+        if let Err(err) = self.open_project_path(&sample_dir, window, cx) {
+            self.model.last_compile_error = Some(err.to_string());
+            self.model.status = CompileStatus::Errors(1);
+            cx.notify();
+        }
+    }
+
+    fn on_tree_item_activated(
+        &mut self,
+        node_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kind) = self.node_meta.get(node_id).cloned() else {
+            return;
+        };
+        match kind {
+            TreeNodeKind::ProjectRoot { project_ix } => {
+                self.model.active_project_ix = Some(project_ix);
+                self.schedule_compile(Duration::from_millis(10), window, cx);
+            }
+            TreeNodeKind::ConfigFile { project_ix, path } => {
+                self.model.active_project_ix = Some(project_ix);
+                self.load_file_into_editor(&path, window, cx);
+            }
+            TreeNodeKind::FtlFile {
+                project_ix,
+                locale,
+                path,
+            } => {
+                self.model.active_project_ix = Some(project_ix);
+                self.model.active_file_locale = Some(locale);
+                self.load_file_into_editor(&path, window, cx);
+            }
+            TreeNodeKind::LocaleFolder { project_ix, .. } => {
+                self.model.active_project_ix = Some(project_ix);
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (status_icon, status_tag) = self.build_status_badge(cx);
+
+        TitleBar::new().child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .pr_3()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(Icon::new(IconName::Languages).size_4())
+                        .child(div().font_semibold().text_sm().child("Polyglot"))
+                        .when_some(self.model.active_project(), |row, proj| {
+                            row.child(
+                                Tag::secondary()
+                                    .small()
+                                    .child(format!(
+                                        "{} ({})",
+                                        proj.config.project.name,
+                                        proj.config.project.source_locale
+                                    )),
+                            )
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("open-project-btn")
+                                .small()
+                                .ghost()
+                                .icon(IconName::FolderOpen)
+                                .label("Open Project")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.on_open_project_click(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("sample-project-btn")
+                                .small()
+                                .ghost()
+                                .icon(IconName::FilePlus)
+                                .label("Sample")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.on_new_sample_click(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("build-now-btn")
+                                .small()
+                                .primary()
+                                .icon(IconName::Hammer)
+                                .label("Build")
+                                .disabled(self.model.active_project().is_none())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.schedule_compile(Duration::ZERO, window, cx);
+                                })),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1()
+                                .pl_2()
+                                .child(status_icon)
+                                .child(status_tag),
+                        ),
+                ),
+        )
+    }
+
+    fn build_status_badge(&self, cx: &App) -> (Icon, Tag) {
+        let label = self.model.status.label();
+        match self.model.status {
+            CompileStatus::NoProject => (
+                Icon::new(IconName::Circle).size_4().text_color(cx.theme().muted_foreground),
+                Tag::secondary().small().child(label),
+            ),
+            CompileStatus::UpToDate => (
+                Icon::new(IconName::CircleCheck).size_4().text_color(cx.theme().success),
+                Tag::success().small().outline().child(label),
+            ),
+            CompileStatus::Dirty => (
+                Icon::new(IconName::CircleDot).size_4().text_color(cx.theme().info),
+                Tag::info().small().outline().child(label),
+            ),
+            CompileStatus::Compiling => (
+                Icon::new(IconName::LoaderCircle).size_4().text_color(cx.theme().primary),
+                Tag::primary().small().outline().child(label),
+            ),
+            CompileStatus::Warnings(_) => (
+                Icon::new(IconName::TriangleAlert).size_4().text_color(cx.theme().warning),
+                Tag::warning().small().outline().child(label),
+            ),
+            CompileStatus::Errors(_) => (
+                Icon::new(IconName::CircleX).size_4().text_color(cx.theme().danger),
+                Tag::danger().small().outline().child(label),
+            ),
+        }
+    }
+
+    fn render_left_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().clone();
+        let node_meta = self.node_meta.clone();
+
+        v_flex()
+            .size_full()
+            .bg(cx.theme().sidebar)
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("PROJECTS & LOCALES"),
+                    ),
+            )
+            .child(
+                if self.model.projects.is_empty() {
+                    v_flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .p_4()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("No project loaded"),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_1()
+                        .p_1()
+                        .child(tree(&self.tree_state, move |ix, entry, selected, _, cx| {
+                            let item_id = entry.item().id.to_string();
+                            let icon = match node_meta.get(&item_id) {
+                                Some(TreeNodeKind::ProjectRoot { .. }) => IconName::Languages,
+                                Some(TreeNodeKind::ConfigFile { .. }) => IconName::FileCog,
+                                Some(TreeNodeKind::LocaleFolder { .. }) => {
+                                    if entry.is_expanded() {
+                                        IconName::FolderOpen
+                                    } else {
+                                        IconName::Folder
+                                    }
+                                }
+                                Some(TreeNodeKind::FtlFile { .. }) | None => IconName::FileCode,
+                            };
+                            let indent = px((entry.depth() as f32) * 14.0 + 6.0);
+                            let view_handle = view.clone();
+                            let clicked_id = item_id.clone();
+
+                            ListItem::new(ix)
+                                .h(px(26.))
+                                .pl(indent)
+                                .pr_2()
+                                .selected(selected)
+                                .on_click(move |_, window, cx| {
+                                    view_handle.update(cx, |studio, cx| {
+                                        studio.on_tree_item_activated(&clicked_id, window, cx);
+                                    });
+                                })
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            Icon::new(icon)
+                                                .size_3p5()
+                                                .text_color(cx.theme().muted_foreground),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .truncate()
+                                                .child(entry.item().label.clone()),
+                                        ),
+                                )
+                        }))
+                        .into_any_element()
+                },
+            )
+    }
+
+    fn render_center_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let header_path = self
+            .model
+            .active_file
+            .as_ref()
+            .map(|p| {
+                self.model
+                    .active_project()
+                    .and_then(|proj| p.strip_prefix(&proj.root_dir).ok())
+                    .unwrap_or(p)
+                    .display()
+                    .to_string()
+            })
+            .unwrap_or_else(|| "No file selected".to_string());
+
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(Icon::new(IconName::FileCode).size_4())
+                            .child(div().text_xs().font_semibold().child(header_path))
+                            .when_some(self.model.active_file_locale.clone(), |row, loc| {
+                                row.child(Tag::secondary().small().child(loc))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Auto-save & debounced build enabled"),
+                    ),
+            )
+            .child(
+                if self.model.active_file.is_some() {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .p_2()
+                        .child(
+                            Editor::new(&self.source_editor)
+                                .bordered(false)
+                                .size_full(),
+                        )
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .child("Open a Polyglot project or create a sample workspace"),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("empty-open-btn")
+                                        .primary()
+                                        .icon(IconName::FolderOpen)
+                                        .label("Open Project Folder")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.on_open_project_click(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("empty-sample-btn")
+                                        .secondary()
+                                        .icon(IconName::FilePlus)
+                                        .label("Load Sample Project")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.on_new_sample_click(window, cx);
+                                        })),
+                                ),
+                        )
+                        .into_any_element()
+                },
+            )
+    }
+
+    fn render_right_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_resizable("polyglot-right-split")
+            .child(resizable_panel().child(self.render_output_preview(cx)))
+            .child(
+                resizable_panel()
+                    .size(px(210.))
+                    .size_range(px(110.)..px(480.))
+                    .child(self.render_diagnostics_panel(cx)),
+            )
+    }
+
+    fn render_output_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let targets = self
+            .model
+            .active_project()
+            .and_then(|p| p.report.as_ref())
+            .map(|r| r.targets.as_slice())
+            .unwrap_or(&[]);
+
+        let output_files = self
+            .model
+            .selected_target_result()
+            .map(|t| t.files.as_slice())
+            .unwrap_or(&[]);
+
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .child(
+                v_flex()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .px_2()
+                    .py_1()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("COMPILED OUTPUT"),
+                            )
+                            .when_some(self.model.selected_target_result(), |row, t| {
+                                row.child(Tag::secondary().small().child(t.format.display_name()))
+                            }),
+                    )
+                    .when(!targets.is_empty(), |col| {
+                        col.child(
+                            TabBar::new("target-tabs")
+                                .segmented()
+                                .small()
+                                .selected_index(self.model.selected_target_ix)
+                                .children(
+                                    targets
+                                        .iter()
+                                        .map(|t| Tab::new().label(t.target_id.clone())),
+                                )
+                                .on_click(cx.listener(|this, ix, window, cx| {
+                                    this.model.selected_target_ix = *ix;
+                                    this.model.selected_output_file_ix = 0;
+                                    this.sync_output_preview(window, cx);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(output_files.len() > 1, |col| {
+                        col.child(
+                            TabBar::new("output-file-tabs")
+                                .underline()
+                                .xsmall()
+                                .selected_index(self.model.selected_output_file_ix)
+                                .children(output_files.iter().map(|f| {
+                                    Tab::new().label(f.relative_path.display().to_string())
+                                }))
+                                .on_click(cx.listener(|this, ix, window, cx| {
+                                    this.model.selected_output_file_ix = *ix;
+                                    this.sync_output_preview(window, cx);
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .child(
+                div().flex_1().min_h_0().p_2().child(
+                    Editor::new(&self.output_editor)
+                        .readonly(true)
+                        .bordered(false)
+                        .size_full(),
+                ),
+            )
+    }
+
+    fn render_diagnostics_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let diagnostics = self.model.active_diagnostics();
+        let err_count = diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .count();
+        let warn_count = diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Warning)
+            .count();
+
+        v_flex()
+            .size_full()
+            .bg(cx.theme().sidebar)
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("DIAGNOSTICS & WARNINGS"),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .child(Tag::danger().small().outline().child(format!("{err_count} errors")))
+                            .child(
+                                Tag::warning()
+                                    .small()
+                                    .outline()
+                                    .child(format!("{warn_count} warnings")),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("diagnostics-scroll")
+                    .flex_1()
+                    .overflow_y_scrollbar()
+                    .p_2()
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .when_some(self.model.last_compile_error.clone(), |col, msg| {
+                                col.child(
+                                    h_flex()
+                                        .gap_2()
+                                        .p_1p5()
+                                        .rounded(cx.theme().radius)
+                                        .bg(cx.theme().danger.opacity(0.12))
+                                        .child(
+                                            Icon::new(IconName::CircleX)
+                                                .size_3p5()
+                                                .text_color(cx.theme().danger),
+                                        )
+                                        .child(div().text_xs().child(msg)),
+                                )
+                            })
+                            .when(
+                                diagnostics.is_empty() && self.model.last_compile_error.is_none(),
+                                |col| {
+                                    col.child(
+                                        div()
+                                            .p_2()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("No warnings or errors."),
+                                    )
+                                },
+                            )
+                            .children(diagnostics.into_iter().enumerate().map(|(ix, diag)| {
+                                let is_err = diag.severity == Severity::Error;
+                                let icon = if is_err {
+                                    IconName::CircleX
+                                } else {
+                                    IconName::TriangleAlert
+                                };
+                                let icon_color = if is_err {
+                                    cx.theme().danger
+                                } else {
+                                    cx.theme().warning
+                                };
+                                let file_to_open = diag.file.clone();
+                                let diag_text = SharedString::from(diag.to_string());
+
+                                h_flex()
+                                    .id(("diag-row", ix))
+                                    .items_start()
+                                    .gap_2()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded(cx.theme().radius)
+                                    .hover(|s| s.bg(cx.theme().accent))
+                                    .when_some(file_to_open, |row, file| {
+                                        row.cursor_pointer().on_click(cx.listener(
+                                            move |studio, _, window, cx| {
+                                                if file.exists() {
+                                                    studio.load_file_into_editor(&file, window, cx);
+                                                    studio.refresh_tree(cx);
+                                                }
+                                            },
+                                        ))
+                                    })
+                                    .child(Icon::new(icon).size_3p5().text_color(icon_color))
+                                    .child(div().text_xs().flex_1().child(diag_text))
+                            })),
+                    ),
+            )
+    }
+}
+
+impl Render for PolyglotStudio {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.render_toolbar(cx))
+            .child(
+                div().flex_1().min_h_0().child(
+                    h_resizable("polyglot-main-split")
+                        .child(
+                            resizable_panel()
+                                .size(px(250.))
+                                .size_range(px(170.)..px(420.))
+                                .child(self.render_left_sidebar(cx)),
+                        )
+                        .child(resizable_panel().child(self.render_center_editor(cx)))
+                        .child(
+                            resizable_panel()
+                                .size(px(440.))
+                                .size_range(px(280.)..px(720.))
+                                .child(self.render_right_panel(cx)),
+                        ),
+                ),
+            )
+    }
+}
+
+fn descriptor_to_tree_item(desc: &TreeDescriptor) -> TreeItem {
+    TreeItem::new(desc.id.clone(), desc.label.clone())
+        .expanded(desc.expanded)
+        .children(desc.children.iter().map(descriptor_to_tree_item))
+}
