@@ -2,8 +2,8 @@ use crate::config::TargetConfig;
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
-    default_match_variant, resolve_locale_entries, warn_missing_locale_messages,
-    warn_multi_selector, warn_standalone_terms,
+    default_match_variant, generated_preamble, resolve_locale_entries,
+    warn_missing_locale_messages, warn_multi_selector, warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{
@@ -49,6 +49,7 @@ fn emit_icu_common(
         let locale_str = locale.to_string();
         let entries = resolve_locale_entries(resource, target, ".", &mut diagnostics);
         let mut map: IndexMap<String, String> = IndexMap::new();
+        map.insert("$comment".to_string(), generated_preamble());
 
         for entry in entries {
             if target.include_comments && entry.comment.is_some() {

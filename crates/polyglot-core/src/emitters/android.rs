@@ -3,7 +3,7 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, android_values_dir,
     classify_select, collect_ordered_vars, default_variant, find_primary_select,
-    render_flat_pattern, resolve_locale_entries, sanitize_identifier_key,
+    generated_preamble, render_flat_pattern, resolve_locale_entries, sanitize_identifier_key,
     warn_missing_locale_messages, warn_standalone_terms,
 };
 use crate::emitters::icu::format_icu_v1_pattern;
@@ -33,6 +33,10 @@ pub fn emit_android_xml(
 
         let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 4);
         write_xml_declaration(&mut writer)?;
+        let preamble_comment = format!(" {} ", generated_preamble());
+        writer
+            .write_event(Event::Comment(BytesText::from_escaped(&preamble_comment)))
+            .map_err(|e| PolyglotError::Xml(e.to_string()))?;
         writer
             .write_event(Event::Start(BytesStart::new("resources")))
             .map_err(|e| PolyglotError::Xml(e.to_string()))?;

@@ -3,8 +3,8 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, apple_lproj_dir,
     classify_select, collect_ordered_vars, default_variant, find_primary_select,
-    render_flat_pattern, resolve_locale_entries, warn_missing_locale_messages,
-    warn_standalone_terms,
+    generated_preamble, render_flat_pattern, resolve_locale_entries,
+    warn_missing_locale_messages, warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{Pattern, PatternElement, ProjectCatalog};
@@ -15,6 +15,8 @@ use std::path::PathBuf;
 
 #[derive(Serialize)]
 struct XcstringsCatalog {
+    #[serde(rename = "$comment")]
+    comment: String,
     #[serde(rename = "sourceLanguage")]
     source_language: String,
     strings: IndexMap<String, XcstringsEntry>,
@@ -109,6 +111,7 @@ pub fn emit_apple_xcstrings(
     }
 
     let doc = XcstringsCatalog {
+        comment: generated_preamble(),
         source_language: catalog.source_locale.to_string(),
         strings,
         version: "1.0".to_string(),
@@ -142,7 +145,7 @@ pub fn emit_apple_strings(
         let lproj = apple_lproj_dir(locale);
         let entries = resolve_locale_entries(resource, target, ".", &mut diagnostics);
 
-        let mut strings_buf = String::new();
+        let mut strings_buf = format!("/* {} */\n\n", generated_preamble());
         let mut dict_root = plist::Dictionary::new();
 
         for entry in entries {
@@ -223,7 +226,13 @@ pub fn emit_apple_strings(
         if !dict_root.is_empty() {
             let mut xml_bytes = Vec::new();
             plist::to_writer_xml(&mut xml_bytes, &plist::Value::Dictionary(dict_root))?;
-            let xml_str = String::from_utf8_lossy(&xml_bytes).into_owned();
+            let raw_xml = String::from_utf8_lossy(&xml_bytes).into_owned();
+            let comment = format!("<!-- {} -->\n", generated_preamble());
+            let xml_str = if let Some(idx) = raw_xml.find("<plist") {
+                format!("{}{comment}{}", &raw_xml[..idx], &raw_xml[idx..])
+            } else {
+                format!("{comment}{raw_xml}")
+            };
             files.push(CompiledFile {
                 relative_path: PathBuf::from(&lproj).join("Localizable.stringsdict"),
                 content: xml_str,

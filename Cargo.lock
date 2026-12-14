@@ -5525,6 +5525,7 @@ dependencies = [
  "globset",
  "indexmap",
  "insta",
+ "jiff 1.1.1",
  "mf2-model",
  "mf2-syntax",
  "plist",

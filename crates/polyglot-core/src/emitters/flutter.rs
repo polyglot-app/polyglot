@@ -2,7 +2,7 @@ use crate::config::{TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
-    default_match_variant, resolve_locale_entries, sanitize_identifier_key,
+    default_match_variant, generated_preamble, resolve_locale_entries, sanitize_identifier_key,
     warn_missing_locale_messages, warn_multi_selector, warn_standalone_terms,
 };
 use crate::emitters::icu::escape_icu_v1_literal;
@@ -88,6 +88,10 @@ pub fn emit_flutter_arb(
         let entries = resolve_locale_entries(resource, target, "_", &mut diagnostics);
 
         let mut doc: IndexMap<String, ArbEntry> = IndexMap::new();
+        doc.insert(
+            "@@x-generated".to_string(),
+            ArbEntry::Text(generated_preamble()),
+        );
         doc.insert("@@locale".to_string(), ArbEntry::Text(arb_locale.clone()));
 
         for entry in entries {

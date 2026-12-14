@@ -1,8 +1,9 @@
 use crate::config::{TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
-    CompiledFile, FlattenedEntry, TargetCompileResult, find_primary_select, render_flat_pattern,
-    resolve_locale_entries, warn_missing_locale_messages, warn_standalone_terms,
+    CompiledFile, FlattenedEntry, TargetCompileResult, find_primary_select, generated_preamble,
+    render_flat_pattern, resolve_locale_entries, warn_missing_locale_messages,
+    warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{Pattern, PatternElement, ProjectCatalog};
@@ -105,7 +106,8 @@ pub fn emit_tabular(
     let bytes = wtr
         .into_inner()
         .map_err(|e| PolyglotError::Xml(format!("CSV flush error: {e}")))?;
-    let content = String::from_utf8_lossy(&bytes).into_owned();
+    let body = String::from_utf8_lossy(&bytes);
+    let content = format!("# {}\n{body}", generated_preamble());
     let filename = if target.format == TargetFormat::Tsv {
         "strings.tsv"
     } else {

@@ -2,8 +2,8 @@ use crate::config::{TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
-    default_variant, find_primary_select, render_flat_pattern, resolve_locale_entries,
-    warn_missing_locale_messages, warn_standalone_terms,
+    default_variant, find_primary_select, generated_preamble, render_flat_pattern,
+    resolve_locale_entries, warn_missing_locale_messages, warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{Pattern, PatternElement, ProjectCatalog};
@@ -72,7 +72,8 @@ pub fn emit_gettext_po(
             path: PathBuf::from(format!("{locale_str}.po")),
             source: e.into_error(),
         })?;
-        let content = String::from_utf8_lossy(&bytes).into_owned();
+        let body = String::from_utf8_lossy(&bytes);
+        let content = format!("# {}\n{body}", generated_preamble());
 
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("{locale_str}.po")),
