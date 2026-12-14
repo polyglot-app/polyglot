@@ -54,7 +54,7 @@ jobs:
           VERSION="${RELEASE_TAG#v}"
           VERSION="${VERSION:-0.1.0}"
           export VERSION
-          ./packaging/macos/package-macos.sh
+          ./scripts/packaging/macos/package-macos.sh
 
       - uses: actions/upload-artifact@v4
         with:
@@ -77,7 +77,7 @@ jobs:
         run: |
           $ver = "$env:RELEASE_TAG".TrimStart('v')
           if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.1.0" }
-          .\packaging\windows\package-windows.ps1 -Version $ver
+          .\scripts\packaging\windows\package-windows.ps1 -Version $ver
 
       - uses: actions/upload-artifact@v4
         with:
@@ -113,7 +113,7 @@ jobs:
           VERSION="${RELEASE_TAG#v}"
           VERSION="${VERSION:-0.1.0}"
           export VERSION
-          ./packaging/linux/package-linux.sh
+          ./scripts/packaging/linux/package-linux.sh
 
       - uses: actions/upload-artifact@v4
         with:

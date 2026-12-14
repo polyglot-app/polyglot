@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 VERSION="${VERSION:-0.1.0}"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist/macos}"
 APP_NAME="Polyglot.app"
@@ -9,7 +9,8 @@ APP_DIR="$OUT_DIR/$APP_NAME"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
-ICON_PNG="${ICON_PNG:-$ROOT_DIR/icons/polyglot-icon.png}"
+MACOS_ICONS_DIR="$ROOT_DIR/icons/macos"
+MACOS_ICNS="$MACOS_ICONS_DIR/Polyglot.icns"
 TARGET_ARCH="aarch64-apple-darwin"
 ARCH_LABEL="$TARGET_ARCH"
 
@@ -28,24 +29,18 @@ cp -f "$GUI_BIN" "$MACOS_DIR/Polyglot"
 cp -f "$CLI_BIN" "$MACOS_DIR/polyglot"
 chmod +x "$MACOS_DIR/Polyglot" "$MACOS_DIR/polyglot"
 
-sed "s/@VERSION@/$VERSION/g" "$ROOT_DIR/packaging/macos/Info.plist.template" > "$CONTENTS_DIR/Info.plist"
+sed "s/@VERSION@/$VERSION/g" "$ROOT_DIR/scripts/packaging/macos/Info.plist.template" > "$CONTENTS_DIR/Info.plist"
 plutil -lint "$CONTENTS_DIR/Info.plist"
 
-if [[ -f "$ICON_PNG" ]]; then
-    echo "==> Generating Polyglot.icns from $ICON_PNG"
-    ICONSET_DIR="$OUT_DIR/Polyglot.iconset"
-    rm -rf "$ICONSET_DIR"
-    mkdir -p "$ICONSET_DIR"
-    for size in 16 32 128 256 512; do
-        sips -z "$size" "$size" "$ICON_PNG" --out "$ICONSET_DIR/icon_${size}x${size}.png" >/dev/null
-        size2x=$((size * 2))
-        sips -z "$size2x" "$size2x" "$ICON_PNG" --out "$ICONSET_DIR/icon_${size}x${size}@2x.png" >/dev/null
-    done
-    iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/Polyglot.icns"
-    rm -rf "$ICONSET_DIR"
-else
-    echo "note: $ICON_PNG not found yet; packaging without custom icon"
+if [[ ! -f "$MACOS_ICNS" || ! -d "$MACOS_ICONS_DIR/AppIcon.xcassets/AppIcon.appiconset" ]] || \
+   [[ -f "$ROOT_DIR/icons/logo.png" && "$ROOT_DIR/icons/logo.png" -nt "$MACOS_ICNS" ]] || \
+   [[ -f "$ROOT_DIR/icons/icon.png" && "$ROOT_DIR/icons/icon.png" -nt "$MACOS_ICNS" ]]; then
+    echo "==> Generating macOS icon set in icons/macos"
+    "$ROOT_DIR/scripts/macos/generate-icons.sh"
 fi
+
+echo "==> Installing Polyglot.icns into $APP_NAME"
+cp -f "$MACOS_ICNS" "$RESOURCES_DIR/Polyglot.icns"
 
 IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
 echo "==> Signing $APP_NAME (identity: $IDENTITY)"

@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$RootDir = Resolve-Path (Join-Path $PSScriptRoot "..\..")
+$RootDir = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 Set-Location $RootDir
 
 Write-Host "==> Building Windows release executables (.exe)"

@@ -53,7 +53,11 @@ run-gui *args:
     if [[ "$(uname -s)" == "Darwin" ]]; then
         cargo build --locked -p polyglot-gui
         bundle="target/debug/Polyglot.app/Contents"
-        mkdir -p "$bundle/MacOS"
+        mkdir -p "$bundle/MacOS" "$bundle/Resources"
+        if [[ ! -f "icons/macos/Polyglot.icns" ]]; then
+            ./scripts/macos/generate-icons.sh
+        fi
+        cp -f "icons/macos/Polyglot.icns" "$bundle/Resources/Polyglot.icns"
         cat > "$bundle/Info.plist" << 'PLIST'
     <?xml version="1.0" encoding="UTF-8"?>
     <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -64,6 +68,8 @@ run-gui *args:
         <key>CFBundleDisplayName</key>
         <string>Polyglot</string>
         <key>CFBundleExecutable</key>
+        <string>Polyglot</string>
+        <key>CFBundleIconFile</key>
         <string>Polyglot</string>
         <key>CFBundleIdentifier</key>
         <string>app.polyglot</string>
@@ -89,13 +95,17 @@ run-gui *args:
 # Run full verification suite (check, test, clippy)
 verify: check test clippy
 
+# Generate macOS icon assets in icons/macos from icons/logo.png (or icons/icon.png)
+icons-macos:
+    ./scripts/macos/generate-icons.sh
+
 # Build release macOS Polyglot.app bundle & .dmg (sign/notarize if Apple env vars are set)
 package-macos:
-    ./packaging/macos/package-macos.sh
+    ./scripts/packaging/macos/package-macos.sh
 
 # Build release Linux executables plus .rpm / .pkg.tar.zst installers
 package-linux:
-    ./packaging/linux/package-linux.sh
+    ./scripts/packaging/linux/package-linux.sh
 
 # Remove Cargo build artifacts
 clean:

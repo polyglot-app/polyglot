@@ -18,9 +18,8 @@ out-dir = "dist/packager"
 before-packaging-command = "cargo build --locked --release -p polyglot-gui -p polyglot-cli"
 
 icons = [
-  "icons/polyglot-icon.png",
-  "icons/polyglot-icon.icns",
-  "icons/polyglot-icon.ico",
+  "icons/logo.png",
+  "icons/macos/Polyglot.icns",
 ]
 
 binaries = [
@@ -35,7 +34,7 @@ minimum-system-version = "11.0"
 
 [deb]
 section = "devel"
-desktop-template = "packaging/linux/polyglot.desktop"
+desktop-template = "scripts/packaging/linux/polyglot.desktop"
 
 [pacman]
 # Produces Arch Linux .pkg.tar.zst + PKGBUILD

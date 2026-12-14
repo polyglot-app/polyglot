@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 VERSION="${VERSION:-0.1.0}"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist/linux}"
 ARCH="$(uname -m)"
@@ -44,7 +44,7 @@ if ! compgen -G "$OUT_DIR/*.pkg.tar.zst" >/dev/null && command -v zstd >/dev/nul
     mkdir -p "$STAGE/usr/bin" "$STAGE/usr/share/applications" "$STAGE/usr/share/icons/hicolor/512x512/apps"
     cp -f "$OUT_DIR/bin/polyglot-gui" "$STAGE/usr/bin/polyglot-gui"
     cp -f "$OUT_DIR/bin/polyglot" "$STAGE/usr/bin/polyglot"
-    cp -f "$ROOT_DIR/packaging/linux/polyglot.desktop" "$STAGE/usr/share/applications/polyglot.desktop"
+    cp -f "$ROOT_DIR/scripts/packaging/linux/polyglot.desktop" "$STAGE/usr/share/applications/polyglot.desktop"
     if [[ -f "$ROOT_DIR/icons/polyglot-icon.png" ]]; then
         cp -f "$ROOT_DIR/icons/polyglot-icon.png" "$STAGE/usr/share/icons/hicolor/512x512/apps/polyglot.png"
     fi
