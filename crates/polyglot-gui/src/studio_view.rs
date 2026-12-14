@@ -19,7 +19,7 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar,
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar,
     WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -755,40 +755,10 @@ impl PolyglotStudio {
                     h_flex()
                         .flex_none()
                         .items_center()
-                        .gap_1p5()
-                        .child(
-                            Button::new("open-project-btn")
-                                .xsmall()
-                                .text_xs()
-                                .ghost()
-                                .icon(IconName::FolderOpen)
-                                .label("Open Project")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.on_open_project_click(window, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("build-now-btn")
-                                .xsmall()
-                                .text_xs()
-                                .primary()
-                                .icon(IconName::Hammer)
-                                .label("Build")
-                                .disabled(self.model.active_project().is_none())
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    if let Some(proj_ix) = this.model.active_project_ix {
-                                        this.schedule_compile(proj_ix, Duration::ZERO, window, cx);
-                                    }
-                                })),
-                        )
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_1()
-                                .pl_2()
-                                .child(status_icon)
-                                .child(status_tag),
-                        ),
+                        .gap_1()
+                        .pl_2()
+                        .child(status_icon)
+                        .child(status_tag),
                 ),
         )
     }
@@ -879,22 +849,6 @@ impl PolyglotStudio {
         v_flex()
             .size_full()
             .bg(cx.theme().sidebar)
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("PROJECTS & LOCALES"),
-                    ),
-            )
             .child(if self.model.projects.is_empty() {
                 v_flex()
                     .flex_1()
@@ -1086,71 +1040,65 @@ impl PolyglotStudio {
             .map(|p| p.selected_output_file_ix)
             .unwrap_or(0);
 
+        let selected_output_file_path = output_files
+            .get(selected_output_file_ix)
+            .or_else(|| output_files.first())
+            .map(|f| f.relative_path.display().to_string());
+
         v_flex()
             .size_full()
             .bg(cx.theme().background)
-            .child(
-                v_flex()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .px_2()
-                    .py_1()
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("COMPILED OUTPUT"),
+            .when(!targets.is_empty() || output_files.len() > 1, |root| {
+                root.child(
+                    v_flex()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .when(!targets.is_empty(), |col| {
+                            col.child(
+                                TabBar::new("target-tabs")
+                                    .small()
+                                    .selected_index(selected_target_ix)
+                                    .children(
+                                        targets
+                                            .iter()
+                                            .map(|t| Tab::new().label(t.target_id.clone())),
+                                    )
+                                    .on_click(cx.listener(|this, ix, window, cx| {
+                                        if let Some(proj) = this.model.active_project_mut() {
+                                            proj.selected_target_ix = *ix;
+                                            proj.selected_output_file_ix = 0;
+                                        }
+                                        this.sync_output_preview(window, cx);
+                                        cx.notify();
+                                    })),
                             )
-                            .when_some(self.model.selected_target_result(), |row, t| {
-                                row.child(Tag::secondary().small().child(t.format.display_name()))
-                            }),
-                    )
-                    .when(!targets.is_empty(), |col| {
-                        col.child(
-                            TabBar::new("target-tabs")
-                                .segmented()
-                                .small()
-                                .selected_index(selected_target_ix)
-                                .children(
-                                    targets
-                                        .iter()
-                                        .map(|t| Tab::new().label(t.target_id.clone())),
-                                )
-                                .on_click(cx.listener(|this, ix, window, cx| {
-                                    if let Some(proj) = this.model.active_project_mut() {
-                                        proj.selected_target_ix = *ix;
-                                        proj.selected_output_file_ix = 0;
-                                    }
-                                    this.sync_output_preview(window, cx);
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .when(output_files.len() > 1, |col| {
-                        col.child(
-                            TabBar::new("output-file-tabs")
-                                .underline()
-                                .xsmall()
-                                .selected_index(selected_output_file_ix)
-                                .children(output_files.iter().map(|f| {
-                                    Tab::new().label(f.relative_path.display().to_string())
-                                }))
-                                .on_click(cx.listener(|this, ix, window, cx| {
-                                    if let Some(proj) = this.model.active_project_mut() {
-                                        proj.selected_output_file_ix = *ix;
-                                    }
-                                    this.sync_output_preview(window, cx);
-                                    cx.notify();
-                                })),
-                        )
-                    }),
-            )
+                        })
+                        .when(output_files.len() > 1, |col| {
+                            col.child(
+                                div()
+                                    .border_t_1()
+                                    .border_color(cx.theme().border)
+                                    .child(
+                                        TabBar::new("output-file-tabs")
+                                            .xsmall()
+                                            .selected_index(selected_output_file_ix)
+                                            .children(output_files.iter().map(|f| {
+                                                Tab::new()
+                                                    .label(f.relative_path.display().to_string())
+                                            }))
+                                            .on_click(cx.listener(|this, ix, window, cx| {
+                                                if let Some(proj) = this.model.active_project_mut()
+                                                {
+                                                    proj.selected_output_file_ix = *ix;
+                                                }
+                                                this.sync_output_preview(window, cx);
+                                                cx.notify();
+                                            })),
+                                    ),
+                            )
+                        }),
+                )
+            })
             .child(
                 div().flex_1().min_h_0().child(
                     Editor::new(&self.output_editor)
@@ -1158,6 +1106,31 @@ impl PolyglotStudio {
                         .bordered(false)
                         .size_full(),
                 ),
+            )
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_1()
+                    .min_h(px(26.))
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().tab_bar)
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(
+                                selected_output_file_path
+                                    .unwrap_or_else(|| "No compiled output".to_string()),
+                            ),
+                    )
+                    .when_some(self.model.selected_target_result(), |row, t| {
+                        row.child(Tag::secondary().small().child(t.format.display_name()))
+                    }),
             )
     }
 
