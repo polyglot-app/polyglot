@@ -1,3 +1,4 @@
+mod app_menu;
 mod highlighter;
 mod settings;
 mod studio_view;
@@ -28,6 +29,7 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            app_menu::init_app_menu(cx);
             let saved_settings = settings::GuiSettings::load();
             saved_settings.theme.apply(saved_settings.palette, None, cx);
 

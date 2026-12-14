@@ -1,3 +1,7 @@
+use crate::app_menu::{
+    BuildProject, CloseProjectTab, MinimizeWindow, NewSampleProject, NextProjectTab, OpenProject,
+    OpenSettings, PrevProjectTab, ZoomWindow,
+};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::settings::{GuiSettings, ThemePreference};
 use crate::themes::ThemePalette;
@@ -20,9 +24,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, px, rgb,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::Severity;
@@ -37,6 +41,7 @@ const COMPILE_DEBOUNCE_MS: u64 = 250;
 
 /// Main Polyglot localization studio window view supporting multiple open project tabs.
 pub struct PolyglotStudio {
+    focus_handle: FocusHandle,
     model: WorkspaceModel,
     settings: GuiSettings,
     tree_state: Entity<TreeState>,
@@ -94,7 +99,11 @@ impl PolyglotStudio {
             });
         });
 
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
+
         let mut studio = Self {
+            focus_handle,
             model: WorkspaceModel::new(),
             settings,
             tree_state,
@@ -731,24 +740,20 @@ impl PolyglotStudio {
                 .w_full()
                 .items_center()
                 .justify_between()
+                .gap_2()
                 .pr_3()
                 .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(Icon::new(IconName::Languages).size_4())
-                        .child(div().font_semibold().text_sm().child("Polyglot"))
-                        .when_some(self.model.active_project(), |row, proj| {
-                            row.child(
-                                Tag::secondary().small().child(format!(
-                                    "{} ({})",
-                                    proj.config.project.name, proj.config.project.source_locale
-                                )),
-                            )
-                        }),
+                    div().flex_1().min_w_0().overflow_hidden().child(
+                        if self.model.projects.is_empty() {
+                            div().into_any_element()
+                        } else {
+                            self.render_project_tabs(cx).into_any_element()
+                        },
+                    ),
                 )
                 .child(
                     h_flex()
+                        .flex_none()
                         .items_center()
                         .gap_1p5()
                         .child(
@@ -814,53 +819,48 @@ impl PolyglotStudio {
         let active_ix = self.model.active_project_ix.unwrap_or(0);
         let view = cx.entity().clone();
 
-        h_flex()
-            .w_full()
-            .bg(cx.theme().tab_bar)
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                TabBar::new("open-projects-tab-bar")
-                    .folder()
-                    .small()
-                    .selected_index(active_ix)
-                    .children(self.model.projects.iter().enumerate().map(|(ix, proj)| {
-                        let status_icon = status_icon_for(proj.status, cx);
-                        let close_view = view.clone();
-                        Tab::new()
-                            .prefix(status_icon)
-                            .label(format!(
-                                "{} ({})",
-                                proj.config.project.name, proj.config.project.source_locale
-                            ))
-                            .suffix(
-                                Button::new(("close-proj-tab", ix))
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::X)
-                                    .on_click(move |_, window, cx| {
-                                        cx.stop_propagation();
-                                        close_view.update(cx, |studio, cx| {
-                                            studio.close_project_tab(ix, window, cx);
-                                        });
-                                    }),
-                            )
-                    }))
-                    .on_click(cx.listener(|this, ix, window, cx| {
-                        this.switch_project_tab(*ix, window, cx);
-                    }))
-                    .suffix(
-                        h_flex().items_center().px_1().child(
-                            Button::new("add-project-tab-btn")
+        h_flex().w_full().items_end().child(
+            TabBar::new("open-projects-tab-bar")
+                .folder()
+                .small()
+                .selected_index(active_ix)
+                .children(self.model.projects.iter().enumerate().map(|(ix, proj)| {
+                    let status_icon = status_icon_for(proj.status, cx);
+                    let close_view = view.clone();
+                    Tab::new()
+                        .prefix(status_icon)
+                        .label(format!(
+                            "{} ({})",
+                            proj.config.project.name, proj.config.project.source_locale
+                        ))
+                        .suffix(
+                            Button::new(("close-proj-tab", ix))
                                 .xsmall()
                                 .ghost()
-                                .icon(IconName::Plus)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.on_open_project_click(window, cx);
-                                })),
-                        ),
+                                .icon(IconName::X)
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    close_view.update(cx, |studio, cx| {
+                                        studio.close_project_tab(ix, window, cx);
+                                    });
+                                }),
+                        )
+                }))
+                .on_click(cx.listener(|this, ix, window, cx| {
+                    this.switch_project_tab(*ix, window, cx);
+                }))
+                .suffix(
+                    h_flex().items_center().px_1().child(
+                        Button::new("add-project-tab-btn")
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::Plus)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.on_open_project_click(window, cx);
+                            })),
                     ),
-            )
+                ),
+        )
     }
 
     fn build_status_badge(&self, cx: &App) -> (Icon, Tag) {
@@ -1018,19 +1018,12 @@ impl PolyglotStudio {
                             .when_some(self.model.active_file_locale().map(str::to_owned), |row, loc| {
                                 row.child(Tag::secondary().small().child(loc))
                             }),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("Auto-save & debounced build enabled"),
                     ),
             )
             .child(if self.model.active_file().is_some() {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .p_2()
                     .child(
                         Editor::new(&self.source_editor)
                             .bordered(false)
@@ -1181,7 +1174,7 @@ impl PolyglotStudio {
                     }),
             )
             .child(
-                div().flex_1().min_h_0().p_2().child(
+                div().flex_1().min_h_0().child(
                     Editor::new(&self.output_editor)
                         .readonly(true)
                         .bordered(false)
@@ -1311,16 +1304,62 @@ impl PolyglotStudio {
     }
 }
 
+impl Focusable for PolyglotStudio {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for PolyglotStudio {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
+            .id("polyglot-studio-root")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &OpenProject, window, cx| {
+                this.on_open_project_click(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewSampleProject, window, cx| {
+                this.on_new_sample_click(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseProjectTab, window, cx| {
+                if let Some(ix) = this.model.active_project_ix {
+                    this.close_project_tab(ix, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &BuildProject, window, cx| {
+                if let Some(ix) = this.model.active_project_ix {
+                    this.schedule_compile(ix, Duration::ZERO, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.on_open_settings_click(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextProjectTab, window, cx| {
+                let len = this.model.projects.len();
+                if len > 1
+                    && let Some(cur) = this.model.active_project_ix
+                {
+                    this.switch_project_tab((cur + 1) % len, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PrevProjectTab, window, cx| {
+                let len = this.model.projects.len();
+                if len > 1
+                    && let Some(cur) = this.model.active_project_ix
+                {
+                    this.switch_project_tab((cur + len - 1) % len, window, cx);
+                }
+            }))
+            .on_action(|_: &MinimizeWindow, window, _| {
+                window.minimize_window();
+            })
+            .on_action(|_: &ZoomWindow, window, _| {
+                window.zoom_window();
+            })
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.render_toolbar(cx))
-            .when(!self.model.projects.is_empty(), |col| {
-                col.child(self.render_project_tabs(cx))
-            })
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("polyglot-main-split")
