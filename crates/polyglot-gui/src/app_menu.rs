@@ -9,6 +9,8 @@ gpui_kit::actions!(
         CloseProjectTab,
         BuildProject,
         OpenSettings,
+        ToggleOutputPanel,
+        ToggleDiagnosticsPanel,
         NextProjectTab,
         PrevProjectTab,
         MinimizeWindow,
@@ -28,6 +30,8 @@ pub fn init_app_menu(cx: &mut App) {
         KeyBinding::new("cmd-n", NewSampleProject, None),
         KeyBinding::new("cmd-w", CloseProjectTab, None),
         KeyBinding::new("cmd-b", BuildProject, None),
+        KeyBinding::new("cmd-shift-o", ToggleOutputPanel, None),
+        KeyBinding::new("cmd-shift-d", ToggleDiagnosticsPanel, None),
         KeyBinding::new("cmd-shift-]", NextProjectTab, None),
         KeyBinding::new("cmd-shift-[", PrevProjectTab, None),
         KeyBinding::new("cmd-m", MinimizeWindow, None),
@@ -41,6 +45,11 @@ pub fn init_app_menu(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Quit, cx| cx.quit());
 
+    set_app_menus(true, true, cx);
+}
+
+/// Builds and installs the native application menu bar, keeping View checkmarks in sync.
+pub fn set_app_menus(show_output: bool, show_diagnostics: bool, cx: &mut App) {
     cx.set_menus(vec![
         Menu::new("Polyglot").items([
             MenuItem::action("Settings…", OpenSettings),
@@ -67,6 +76,11 @@ pub fn init_app_menu(cx: &mut App) {
             MenuItem::os_action("Copy", Copy, OsAction::Copy),
             MenuItem::os_action("Paste", Paste, OsAction::Paste),
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Compiled Output", ToggleOutputPanel).checked(show_output),
+            MenuItem::action("Diagnostics & Warnings", ToggleDiagnosticsPanel)
+                .checked(show_diagnostics),
         ]),
         Menu::new("Project").items([
             MenuItem::action("Build All Targets", BuildProject),
