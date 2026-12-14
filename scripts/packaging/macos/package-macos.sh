@@ -26,8 +26,7 @@ echo "==> Assembling $APP_NAME"
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp -f "$GUI_BIN" "$MACOS_DIR/Polyglot"
-cp -f "$CLI_BIN" "$MACOS_DIR/polyglot"
-chmod +x "$MACOS_DIR/Polyglot" "$MACOS_DIR/polyglot"
+chmod +x "$MACOS_DIR/Polyglot"
 
 sed "s/@VERSION@/$VERSION/g" "$ROOT_DIR/scripts/packaging/macos/Info.plist.template" > "$CONTENTS_DIR/Info.plist"
 plutil -lint "$CONTENTS_DIR/Info.plist"
@@ -47,7 +46,6 @@ echo "==> Signing $APP_NAME (identity: $IDENTITY)"
 if [[ "$IDENTITY" == "-" ]]; then
     codesign --force --deep --sign - "$APP_DIR"
 else
-    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$MACOS_DIR/polyglot"
     codesign --force --options runtime --timestamp --sign "$IDENTITY" "$MACOS_DIR/Polyglot"
     codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$APP_DIR"
 fi
@@ -55,12 +53,24 @@ codesign --verify --deep --strict "$APP_DIR"
 
 ZIP_PATH="$OUT_DIR/Polyglot-$VERSION-$ARCH_LABEL.app.zip"
 CLI_TAR_PATH="$OUT_DIR/polyglot-cli-$VERSION-$ARCH_LABEL.tar.gz"
+CLI_STAGE="$OUT_DIR/cli-staging"
 DMG_PATH="$OUT_DIR/Polyglot-$VERSION-$ARCH_LABEL.dmg"
 DMG_STAGE="$OUT_DIR/dmg-staging"
 
+rm -rf "$CLI_STAGE"
+mkdir -p "$CLI_STAGE"
+cp -f "$CLI_BIN" "$CLI_STAGE/polyglot"
+chmod +x "$CLI_STAGE/polyglot"
+if [[ "$IDENTITY" == "-" ]]; then
+    codesign --force --sign - "$CLI_STAGE/polyglot"
+else
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$CLI_STAGE/polyglot"
+fi
+
 rm -f "$ZIP_PATH" "$CLI_TAR_PATH" "$DMG_PATH"
 ditto -c -k --keepParent "$APP_DIR" "$ZIP_PATH"
-tar -C "$MACOS_DIR" -czf "$CLI_TAR_PATH" polyglot
+tar -C "$CLI_STAGE" -czf "$CLI_TAR_PATH" polyglot
+rm -rf "$CLI_STAGE"
 
 notarize_artifact() {
     local artifact="$1"
