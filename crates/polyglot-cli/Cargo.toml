@@ -3,6 +3,7 @@ name = "polyglot-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "CLI localization compiler for ICU MessageFormat v2 and Project Fluent"
 
 [[bin]]
 name = "polyglot"
@@ -22,3 +23,8 @@ assert_cmd.workspace = true
 insta.workspace = true
 predicates.workspace = true
 tempfile.workspace = true
+
+[package.metadata.generate-rpm]
+assets = [
+  { source = "target/release/polyglot", dest = "/usr/bin/polyglot", mode = "0755" },
+]

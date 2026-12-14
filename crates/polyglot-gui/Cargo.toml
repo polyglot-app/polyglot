@@ -3,6 +3,7 @@ name = "polyglot-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Desktop localization studio for ICU MessageFormat v2 and Project Fluent"
 
 [dependencies]
 anyhow.workspace = true
@@ -13,3 +14,10 @@ serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[package.metadata.generate-rpm]
+assets = [
+  { source = "target/release/polyglot-gui", dest = "/usr/bin/polyglot-gui", mode = "0755" },
+  { source = "scripts/packaging/linux/polyglot.desktop", dest = "/usr/share/applications/polyglot.desktop", mode = "0644" },
+  { source = "icons/logo.png", dest = "/usr/share/icons/hicolor/512x512/apps/polyglot.png", mode = "0644" },
+]
