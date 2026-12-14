@@ -59,11 +59,13 @@ fn cli_init_inspect_check_and_build_workflow() {
         .args(["build", "--config", dir.to_str().unwrap()])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Built 5 target(s)"));
+        .stdout(predicate::str::contains("Built 6 target(s)"));
 
     assert!(dir.join("build/apple/Localizable.xcstrings").exists());
     assert!(dir.join("build/android/res/values/strings.xml").exists());
     assert!(dir.join("build/android/res/values-es/strings.xml").exists());
+    assert!(dir.join("build/arb/app_en.arb").exists());
+    assert!(dir.join("build/arb/app_es.arb").exists());
     assert!(dir.join("build/export/strings.csv").exists());
     assert!(dir.join("build/icu2/en.json").exists());
     assert!(dir.join("build/po/en.po").exists());

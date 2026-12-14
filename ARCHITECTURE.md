@@ -67,6 +67,9 @@ my-app/
     │       │   └── strings.xml
     │       └── values-b+zh+Hans+CN/     # BCP-47 script + region locale (e.g. "zh-Hans-CN")
     │           └── strings.xml
+    ├── arb/                             # format = "flutter_arb"
+    │   ├── app_en.arb
+    │   └── app_es.arb
     ├── export/                          # format = "csv" / "tsv"
     │   ├── strings.csv
     │   └── strings.tsv
@@ -155,7 +158,7 @@ output = "build/rust/rust_keys.rs"
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `id` | `string` | *(required)* | Unique target identifier (used with `--target <id>` and GUI target tabs). |
-| `format` | `enum` | *(required)* | Target format: `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings`, `android_xml`, `csv`, `tsv`, `icu_v1`, `icu_v2`, or `gettext_po`. |
+| `format` | `enum` | *(required)* | Target format: `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings`, `android_xml`, `flutter_arb`, `csv`, `tsv`, `icu_v1`, `icu_v2`, or `gettext_po`. |
 | `output` | `path` | *(required)* | Output path. For single-file formats (`apple_xcstrings`, `csv`, `tsv`, `rust_keys`), a path with a file extension writes directly to that file; otherwise it is treated as an output directory. |
 | `plural_style` | `enum` | `"icu"` | `android_xml` only: `"icu"` embeds ICU `MessageFormat` in `<string>`; `"plurals_xml"` emits `<plurals><item>` tags. |
 | `include_comments` | `bool` | `true` | Emit Fluent `#` comments into target comments/metadata where supported (or warn if unsupported). |

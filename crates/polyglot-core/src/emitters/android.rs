@@ -3,8 +3,8 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, android_values_dir,
     classify_select, collect_ordered_vars, default_variant, find_primary_select,
-    render_flat_pattern, resolve_locale_entries, warn_missing_locale_messages,
-    warn_standalone_terms,
+    render_flat_pattern, resolve_locale_entries, sanitize_identifier_key,
+    warn_missing_locale_messages, warn_standalone_terms,
 };
 use crate::emitters::icu::format_icu_v1_pattern;
 use crate::error::PolyglotError;
@@ -47,7 +47,7 @@ pub fn emit_android_xml(
                     .map_err(|e| PolyglotError::Xml(e.to_string()))?;
             }
 
-            let xml_name = sanitize_android_resource_name(&entry.key);
+            let xml_name = sanitize_identifier_key(&entry.key);
             match target.plural_style {
                 AndroidPluralStyle::Icu => {
                     let icu_text = format_icu_v1_pattern(
@@ -276,18 +276,6 @@ fn write_string_element(
     writer
         .write_event(Event::End(BytesEnd::new("string")))
         .map_err(|e| PolyglotError::Xml(e.to_string()))
-}
-
-fn sanitize_android_resource_name(key: &str) -> String {
-    key.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
 }
 
 fn escape_android_text(input: &str) -> String {

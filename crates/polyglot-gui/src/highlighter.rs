@@ -58,7 +58,7 @@ impl PolyglotLanguage {
         match path.extension().and_then(|e| e.to_str()) {
             Some("ftl") => Self::Fluent,
             Some("toml") => Self::Toml,
-            Some("json") | Some("xcstrings") => Self::Json,
+            Some("json") | Some("xcstrings") | Some("arb") => Self::Json,
             Some("xml") | Some("stringsdict") => Self::Xml,
             Some("strings") => Self::AppleStrings,
             Some("po") => Self::GettextPo,
@@ -73,7 +73,10 @@ impl PolyglotLanguage {
         match format {
             TargetFormat::Fluent => Self::Fluent,
             TargetFormat::RustKeys => Self::Rust,
-            TargetFormat::AppleXcstrings | TargetFormat::IcuV1 | TargetFormat::IcuV2 => Self::Json,
+            TargetFormat::AppleXcstrings
+            | TargetFormat::FlutterArb
+            | TargetFormat::IcuV1
+            | TargetFormat::IcuV2 => Self::Json,
             TargetFormat::AppleStrings => {
                 if relative_path
                     .extension()

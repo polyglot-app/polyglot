@@ -451,7 +451,7 @@ fn format_icu_v1_function(
     }
 }
 
-fn escape_icu_v1_literal(text: &str) -> String {
+pub(crate) fn escape_icu_v1_literal(text: &str) -> String {
     text.replace('\'', "''")
         .replace('{', "'{'")
         .replace('}', "'}'")

@@ -2,6 +2,7 @@ pub mod android;
 pub mod apple;
 pub mod common;
 pub mod fluent;
+pub mod flutter;
 pub mod gettext;
 pub mod icu;
 pub mod tabular;
@@ -22,6 +23,7 @@ pub fn compile_target(
         TargetFormat::AppleXcstrings => apple::emit_apple_xcstrings(catalog, target),
         TargetFormat::AppleStrings => apple::emit_apple_strings(catalog, target),
         TargetFormat::AndroidXml => android::emit_android_xml(catalog, target),
+        TargetFormat::FlutterArb => flutter::emit_flutter_arb(catalog, target),
         TargetFormat::Csv => tabular::emit_tabular(catalog, target, b','),
         TargetFormat::Tsv => tabular::emit_tabular(catalog, target, b'\t'),
         TargetFormat::IcuV1 => icu::emit_icu_v1(catalog, target),

@@ -347,3 +347,77 @@ fn report_android_icu_snapshot(
     let rep = compile_catalog(&cfg2, catalog, None).unwrap();
     rep.targets[0].files[0].content.clone()
 }
+
+#[test]
+fn emits_flutter_arb_with_placeholders_plurals_and_descriptions() {
+    let (cfg, catalog) =
+        sample_catalog_and_config(vec![target("flutter", TargetFormat::FlutterArb)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let arb_res = &report.targets[0];
+
+    let en_file = arb_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("app_en.arb"))
+        .unwrap();
+    let es_file = arb_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("app_es.arb"))
+        .unwrap();
+
+    let en_json: serde_json::Value = serde_json::from_str(&en_file.content).unwrap();
+    assert_eq!(en_json["@@locale"], "en");
+    assert_eq!(en_json["greeting"], "Welcome to Polyglot, {user}!");
+    assert_eq!(
+        en_json["@greeting"]["description"],
+        "Greeting with term and attribute"
+    );
+    assert_eq!(
+        en_json["@greeting"]["placeholders"]["user"]["type"],
+        "String"
+    );
+    assert_eq!(en_json["greeting_tooltip"], "Open Polyglot settings");
+    assert_eq!(
+        en_json["inbox_count"],
+        "{count, plural, =0{No messages} one{{count} message} other{{count} messages}}"
+    );
+    assert_eq!(
+        en_json["@inbox_count"]["placeholders"]["count"]["type"],
+        "num"
+    );
+    assert_eq!(
+        en_json["@inbox_count"]["placeholders"]["count"]["format"],
+        "decimalPattern"
+    );
+    assert_eq!(
+        en_json["liked"],
+        "{gender, select, female{She liked your photo.} male{He liked your photo.} other{They liked your photo.}}"
+    );
+    assert_eq!(
+        en_json["@liked"]["placeholders"]["gender"]["type"],
+        "String"
+    );
+    assert_eq!(
+        en_json["special_chars"],
+        "It''s \"@quoted\" on {date}."
+    );
+    assert_eq!(
+        en_json["@special_chars"]["placeholders"]["date"]["type"],
+        "DateTime"
+    );
+    assert_eq!(
+        en_json["@special_chars"]["placeholders"]["date"]["format"],
+        "yMd"
+    );
+    assert!(
+        arb_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::LossyFunctionCall)
+    );
+
+    let es_json: serde_json::Value = serde_json::from_str(&es_file.content).unwrap();
+    assert_eq!(es_json["@@locale"], "es");
+    assert_eq!(es_json["greeting"], "¡Bienvenido a Polyglot, {user}!");
+}

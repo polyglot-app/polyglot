@@ -342,6 +342,19 @@ pub fn android_values_dir(locale: &LanguageIdentifier, source_locale: &LanguageI
     }
 }
 
+/// Normalizes an arbitrary Fluent key into an ASCII alphanumeric/underscore identifier.
+pub fn sanitize_identifier_key(key: &str) -> String {
+    key.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 /// Maps a `LanguageIdentifier` to Apple `.lproj` directory name (`en.lproj`, `pt-BR.lproj`).
 pub fn apple_lproj_dir(locale: &LanguageIdentifier) -> String {
     format!("{locale}.lproj")
