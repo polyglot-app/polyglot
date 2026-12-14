@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## Status
+
+**Not Yet Shipped (Pre-Release)**: Polyglot has not shipped yet. Until this `Status` section is updated, configuration schemas (`polyglot.toml`), source/output layouts, and internal IR types may be changed in-place without backwards-compatibility shims or migrations.
+
 ## Strict Dependency Policy (User Review Required)
 
 All workspace dependencies have been reviewed, initialized, and locked in `Cargo.toml` and `Cargo.lock`.

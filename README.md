@@ -1,33 +1,43 @@
-# Polyglot Localization
+# Polyglot
 
-We are building a Rust localization tool inspired by [langcodec](https://github.com/oops-rs/langcodec) that will feature both a CLI and GUI built with GPUI-KIT.
+Polyglot is a cross-platform localization compiler and desktop studio written in Rust, inspired by [langcodec](https://github.com/oops-rs/langcodec). It compiles **ICU MessageFormat v2** (`.mf2`, default) or **Project Fluent** (`.ftl`) source catalogs configured via `polyglot.toml` into native localization formats, emitting explicit compiler diagnostics whenever a source feature cannot be represented losslessly by a target.
 
-The source of truth for localizations will be fluent files and we will use [fluent-syntax](https://docs.rs/fluent-syntax/latest/fluent_syntax/) to parse those files and convert to other supported formats.
+## Desktop App
 
-If we need async, use tokio. For CLI argument parsing using clap.
+Built with Longbridge [gpui-kit](https://github.com/longbridge/gpui-component) for **macOS**, **Windows**, and **Linux**, the Polyglot desktop app provides a live localization workspace:
 
-* Fluent is the source of truth and can be used in Rust localizations
-* Generate localizations for MacOS and iOS from the fluent
-* Generate localizations for Android using the latest modern format
-* Generate CSV, TSV and ICU MessageFormat v1 and v2
-* Generate gettext .po files
+- **Multi-project tabs**: Keep multiple localization projects open side by side in the window toolbar, open existing project folders, or spin up starter MF2 / Fluent sample projects.
+- **Live three-pane studio**: Browse project files and locales on the left, edit `.mf2` or `.ftl` sources in a syntax-highlighted editor with automatic debounced saving and live recompilation, and inspect syntax-highlighted compiled output on the right.
+- **Diagnostics & native menus**: Review per-target compiler warnings and errors in a toggleable diagnostics panel, toggle output/diagnostics panes via the native `View` menu, and customize appearance (`System` / `Light` / `Dark`) across 10 built-in color palettes (including Tokyo Night).
 
-## Document and langcodec
+## Supported Output Targets
 
-Create an ARCHITECTURE.md file that describes the architecture, plan for implementation and presents a table of the features available in Fluent that may not exist in the other formats.
+- **Rust**: Typed message key modules + normalized catalog
+- **Fluent**: `.ftl` files (can be generated from `.mf2` sources)
+- **Apple (macOS / iOS)**: String Catalogs (`.xcstrings`) and legacy `.strings` / `.stringsdict`
+- **Android**: `strings.xml` (ICU / plurals XML modes)
+- **Flutter**: ARB (`.arb`) with placeholder metadata and descriptions
+- **ICU**: MessageFormat v1 and v2 JSON
+- **Tabular & GNU gettext**: `.csv`, `.tsv`, and `.po`
 
-When the compiler converts print warnings when we encounter fluent features not supported by the target type.
+## CLI
 
-## Parser and Conversion
+```bash
+polyglot init          # Scaffold polyglot.toml and starter localization files
+polyglot check         # Validate sources and target compatibility without writing files
+polyglot build         # Compile configured output targets
+polyglot inspect       # Inspect locales, source files, and configured targets
+polyglot watch         # Watch sources and rebuild automatically on changes
+```
 
-The first stage should build the parser and conversion libraries and CLI, we should write extensive tests to verify the output.
+## Development
 
-## GPUI KIT GUI
+All Cargo tasks run via [`just`](https://github.com/casey/just) with `--locked` dependencies (see [`AGENTS.md`](AGENTS.md) for workspace rules):
 
-Use the Longbridge GPUI kit components to create a desktop app for Linux, Windows and MacOS that let's us edit the fluent files and build all the target conversions. Different projects will need different conversions so we should support a configuration format read by the CLI and GUI, let's write it in TOML.
+```bash
+just verify            # Run check, tests, and clippy
+just run-gui           # Launch the desktop app
+just run-cli -- --help # Run the CLI
+```
 
-The GUI will be tested on MacOS, initially we will do testing and then we will implement automated GUI testing in a follow up.
-
-We should show a tree view of projects on the left hand side listing localizations, the central area can be the editor for fluent source files and the right hand side can show output. Source files should be saved automatically on edit and compilation will happen automatiically on edit after a short debounce.
-
-A toolbar icon can indicate state, eg: dirty or up to date.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the compiler pipeline, on-disk layouts, `polyglot.toml` schema, and target compatibility matrix.

@@ -10,7 +10,8 @@ Polyglot is a cross-platform localization compiler, CLI, and desktop studio insp
 polyglot/
 ├── Cargo.toml                 # Workspace & locked dependency manifest
 ├── AGENTS.md                  # Dependency lock & verification policy
-├── ARCHITECTURE.md            # Architecture, implementation plan & feature matrix
+├── docs/
+│   └── ARCHITECTURE.md        # Architecture, implementation plan & feature matrix
 └── crates/
     ├── polyglot-core/         # Pure library: config, parser, IR, warnings, emitters
     ├── polyglot-cli/          # clap + tokio CLI (`polyglot`)
