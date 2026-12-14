@@ -77,16 +77,16 @@ pub fn set_app_menus(show_output: bool, show_diagnostics: bool, cx: &mut App) {
             MenuItem::os_action("Paste", Paste, OsAction::Paste),
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
         ]),
-        Menu::new("View").items([
-            MenuItem::action("Compiled Output", ToggleOutputPanel).checked(show_output),
-            MenuItem::action("Diagnostics & Warnings", ToggleDiagnosticsPanel)
-                .checked(show_diagnostics),
-        ]),
         Menu::new("Project").items([
             MenuItem::action("Build All Targets", BuildProject),
             MenuItem::separator(),
             MenuItem::action("Next Project Tab", NextProjectTab),
             MenuItem::action("Previous Project Tab", PrevProjectTab),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Compiled Output", ToggleOutputPanel).checked(show_output),
+            MenuItem::action("Diagnostics & Warnings", ToggleDiagnosticsPanel)
+                .checked(show_diagnostics),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", MinimizeWindow),

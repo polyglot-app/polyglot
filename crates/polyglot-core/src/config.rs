@@ -14,19 +14,67 @@ pub struct PolyglotConfig {
     pub targets: Vec<TargetConfig>,
 }
 
-/// Project-level localization metadata and Fluent discovery settings.
+/// Source localization format parsed by Polyglot.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceFormat {
+    #[default]
+    IcuV2,
+    Fluent,
+}
+
+impl SourceFormat {
+    /// Human-readable display label for CLI/GUI output.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::IcuV2 => "ICU MessageFormat v2 (.mf2)",
+            Self::Fluent => "Fluent (.ftl)",
+        }
+    }
+
+    /// File extensions discovered for this source format.
+    pub fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::IcuV2 => &["mf2"],
+            Self::Fluent => &["ftl"],
+        }
+    }
+
+    /// Default include globs when `project.include` is omitted in `polyglot.toml`.
+    pub fn default_include(self) -> Vec<String> {
+        match self {
+            Self::IcuV2 => vec!["**/*.mf2".to_string()],
+            Self::Fluent => vec!["**/*.ftl".to_string()],
+        }
+    }
+}
+
+/// Project-level localization metadata and source discovery settings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectConfig {
     pub name: String,
+    #[serde(default)]
+    pub source_format: SourceFormat,
     pub source_locale: String,
     #[serde(default)]
     pub locales: Vec<String>,
-    #[serde(default = "default_fluent_dir")]
-    pub fluent_dir: PathBuf,
-    #[serde(default = "default_include")]
+    #[serde(default = "default_source_dir")]
+    pub source_dir: PathBuf,
+    #[serde(default)]
     pub include: Vec<String>,
     #[serde(default)]
     pub strict: bool,
+}
+
+impl ProjectConfig {
+    /// Returns explicit `include` globs or defaults derived from [`Self::source_format`].
+    pub fn effective_include(&self) -> Vec<String> {
+        if self.include.is_empty() {
+            self.source_format.default_include()
+        } else {
+            self.include.clone()
+        }
+    }
 }
 
 /// Output target definition in `polyglot.toml`.
@@ -80,6 +128,11 @@ impl TargetFormat {
     pub fn is_native_fluent(self) -> bool {
         matches!(self, Self::Fluent)
     }
+
+    /// Whether the target preserves ICU MessageFormat v2 constructs (multi-selectors, markup) natively.
+    pub fn is_native_mf2(self) -> bool {
+        matches!(self, Self::IcuV2)
+    }
 }
 
 /// Plural formatting strategy for Android `strings.xml`.
@@ -97,12 +150,8 @@ fn default_version() -> u32 {
     1
 }
 
-fn default_fluent_dir() -> PathBuf {
+fn default_source_dir() -> PathBuf {
     PathBuf::from("locales")
-}
-
-fn default_include() -> Vec<String> {
-    vec!["**/*.ftl".to_string()]
 }
 
 fn default_true() -> bool {
@@ -145,16 +194,25 @@ impl PolyglotConfig {
         Ok(toml::to_string_pretty(self)?)
     }
 
-    /// Creates a starter configuration used by `polyglot init`.
+    /// Creates a starter configuration using the default source format (ICU MessageFormat v2).
     pub fn default_sample(project_name: impl Into<String>) -> Self {
+        Self::default_sample_with_format(project_name, SourceFormat::default())
+    }
+
+    /// Creates a starter configuration for the given [`SourceFormat`].
+    pub fn default_sample_with_format(
+        project_name: impl Into<String>,
+        source_format: SourceFormat,
+    ) -> Self {
         Self {
             version: 1,
             project: ProjectConfig {
                 name: project_name.into(),
+                source_format,
                 source_locale: "en".to_string(),
                 locales: vec!["en".to_string(), "es".to_string()],
-                fluent_dir: PathBuf::from("locales"),
-                include: default_include(),
+                source_dir: PathBuf::from("locales"),
+                include: source_format.default_include(),
                 strict: false,
             },
             targets: vec![

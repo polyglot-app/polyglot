@@ -1,4 +1,4 @@
-use polyglot_core::config::{AndroidPluralStyle, PolyglotConfig, TargetConfig, TargetFormat};
+use polyglot_core::config::{AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat};
 use polyglot_core::diagnostics::WarningCode;
 use polyglot_core::{build_catalog_from_sources, compile_catalog};
 use pretty_assertions::assert_eq;
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn sample_catalog_and_config(targets: Vec<TargetConfig>) -> (PolyglotConfig, polyglot_core::ProjectCatalog) {
-    let mut cfg = PolyglotConfig::default_sample("PolyglotFixture");
+    let mut cfg = PolyglotConfig::default_sample_with_format("PolyglotFixture", SourceFormat::Fluent);
     cfg.project.locales = vec!["en".to_string(), "es".to_string()];
     cfg.targets = targets;
 
@@ -420,4 +420,103 @@ fn emits_flutter_arb_with_placeholders_plurals_and_descriptions() {
     let es_json: serde_json::Value = serde_json::from_str(&es_file.content).unwrap();
     assert_eq!(es_json["@@locale"], "es");
     assert_eq!(es_json["greeting"], "¡Bienvenido a Polyglot, {user}!");
+}
+
+#[test]
+fn cross_compiles_mf2_source_to_targets_and_emits_compatibility_warnings() {
+    let mut cfg = PolyglotConfig::default_sample("Mf2CrossCompile");
+    cfg.project.locales = vec!["en".to_string(), "es".to_string()];
+    cfg.targets = vec![
+        target("flutter", TargetFormat::FlutterArb),
+        target("icu2", TargetFormat::IcuV2),
+        target("fluent", TargetFormat::Fluent),
+        target("csv", TargetFormat::Csv),
+    ];
+
+    let en_mf2 = "\
+# Welcome message
+welcome = Welcome, {$user}!
+
+# Highlighted offer
+offer = Save {#bold}20%{/bold} today!
+
+# Multi-selector notification
+notify =
+    .input {$count :number}
+    .input {$gender :string}
+    .match $count $gender
+    one female {{{$count} msg from her}}
+    *   *      {{{$count} msgs}}
+";
+    let es_mf2 = "\
+welcome = ¡Bienvenido, {$user}!
+offer = ¡Ahorra {#bold}20%{/bold} hoy!
+notify =
+    .input {$count :number}
+    .input {$gender :string}
+    .match $count $gender
+    one female {{{$count} mensaje de ella}}
+    *   *      {{{$count} mensajes}}
+";
+
+    let mut raw = BTreeMap::new();
+    raw.insert(
+        "en".to_string(),
+        vec![(PathBuf::from("locales/en/main.mf2"), en_mf2.to_string())],
+    );
+    raw.insert(
+        "es".to_string(),
+        vec![(PathBuf::from("locales/es/main.mf2"), es_mf2.to_string())],
+    );
+
+    let catalog = build_catalog_from_sources(&cfg, &raw).unwrap();
+    assert_eq!(catalog.diagnostics, Vec::new());
+
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let arb_res = &report.targets[0];
+    let icu2_res = &report.targets[1];
+    let ftl_res = &report.targets[2];
+
+    // Flutter ARB flattens multi-selector + strips markup cleanly with explicit warnings
+    assert!(
+        arb_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedMarkup)
+    );
+    assert!(
+        arb_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedMultiSelector)
+    );
+
+    let en_arb: serde_json::Value = serde_json::from_str(&arb_res.files[0].content).unwrap();
+    assert_eq!(en_arb["welcome"], "Welcome, {user}!");
+    assert_eq!(en_arb["@welcome"]["description"], "Welcome message");
+    assert_eq!(en_arb["offer"], "Save 20% today!");
+    assert_eq!(en_arb["notify"], "{count} msgs");
+
+    // ICU MF2 target preserves multi-selector .match and inline markup natively without warnings
+    let en_icu2: serde_json::Value = serde_json::from_str(&icu2_res.files[0].content).unwrap();
+    assert_eq!(en_icu2["offer"], "Save {#bold}20%{/bold} today!");
+    assert!(
+        en_icu2["notify"]
+            .as_str()
+            .unwrap()
+            .contains(".match $count $gender")
+    );
+    assert!(!icu2_res
+        .diagnostics
+        .iter()
+        .any(|d| d.code == WarningCode::UnsupportedMarkup));
+
+    // Fluent target warns on MF2 markup & multi-selector
+    assert!(
+        ftl_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedMultiSelector)
+    );
+    assert!(ftl_res.files[0].content.contains("welcome = Welcome, { $user }!"));
 }

@@ -1,6 +1,6 @@
 # Polyglot Localization Architecture
 
-Polyglot is a cross-platform localization compiler, CLI, and desktop studio inspired by [`langcodec`](https://github.com/oops-rs/langcodec). **Project Fluent (`.ftl`)** is the single source of truth for all translations; Polyglot parses `.ftl` files via `fluent-syntax`, lowers them into a strongly-typed Intermediate Representation (IR), analyzes feature compatibility per target format, emits explicit compiler warnings whenever a Fluent feature cannot be represented losslessly, and compiles outputs for Rust, Apple (macOS/iOS), Android, CSV/TSV, ICU MessageFormat v1/v2, and GNU gettext (`.po`).
+Polyglot is a cross-platform localization compiler, CLI, and desktop studio inspired by [`langcodec`](https://github.com/oops-rs/langcodec). Projects can use **ICU MessageFormat v2 (`.mf2`, default)** parsed via `mf2-syntax` / `mf2-model` or **Project Fluent (`.ftl`)** parsed via `fluent-syntax`. Both frontends lower into a shared strongly-typed Intermediate Representation (IR), analyze feature compatibility per target format, emit explicit compiler warnings whenever a source feature cannot be represented losslessly, and compile outputs for Fluent (`.ftl`), Rust, Apple (macOS/iOS), Android, Flutter ARB, CSV/TSV, ICU MessageFormat v1/v2, and GNU gettext (`.po`).
 
 ---
 
@@ -28,19 +28,19 @@ polyglot/
 
 ## On-Disk Project Layout (`tree(1)`)
 
-A Polyglot localization project stores its Fluent source files under `project.fluent_dir` (supporting both directory-per-locale `locales/<locale>/**/*.ftl` and single-file-per-locale `locales/<locale>.ftl`) and writes compiled target outputs to each target's configured `output` path:
+A Polyglot localization project stores its source files under `project.source_dir` (supporting both directory-per-locale `locales/<locale>/**/*.{mf2,ftl}` and single-file-per-locale `locales/<locale>.{mf2,ftl}` according to `project.source_format`) and writes compiled target outputs to each target's configured `output` path:
 
 ```text
 my-app/
 ├── polyglot.toml                        # Shared CLI & GUI project configuration
-├── locales/                             # Source of truth (project.fluent_dir = "locales")
-│   ├── en/                              # Directory-per-locale layout (supports nested .ftl)
-│   │   ├── main.ftl
-│   │   └── errors.ftl
+├── locales/                             # Source of truth (project.source_dir = "locales")
+│   ├── en/                              # Directory-per-locale layout (supports nested .mf2 or .ftl)
+│   │   ├── main.mf2
+│   │   └── errors.mf2
 │   ├── es/
-│   │   ├── main.ftl
-│   │   └── errors.ftl
-│   └── fr.ftl                           # Optional single-file-per-locale layout
+│   │   ├── main.mf2
+│   │   └── errors.mf2
+│   └── fr.mf2                           # Optional single-file-per-locale layout
 └── build/                               # Compiled outputs (per [[targets]] configuration)
     ├── fluent/                          # format = "fluent"
     │   ├── en.ftl
@@ -97,10 +97,11 @@ version = 1
 
 [project]
 name = "MyApp"
+source_format = "icu_v2"     # "icu_v2" (default) | "fluent"
 source_locale = "en"
 locales = ["en", "es", "pt-BR"]
-fluent_dir = "locales"
-include = ["**/*.ftl"]
+source_dir = "locales"
+include = ["**/*.mf2"]
 strict = false
 
 [[targets]]
@@ -148,10 +149,11 @@ output = "build/rust/rust_keys.rs"
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `name` | `string` | *(required)* | Human-readable project name displayed in CLI/GUI. |
+| `source_format` | `enum` | `"icu_v2"` | Source format: `"icu_v2"` (Fluent-style `.mf2` files, default) or `"fluent"` (`.ftl` files). |
 | `source_locale` | `string` | *(required)* | Primary BCP-47 locale (e.g. `"en"`). Used as Apple `sourceLanguage`, Android `values/`, and gettext `msgid`. |
 | `locales` | `string[]` | `[source_locale]` | Ordered list of BCP-47 locales to discover and compile. `source_locale` is prepended automatically if omitted. |
-| `fluent_dir` | `path` | `"locales"` | Root directory containing `.ftl` source files (`<locale>/*.ftl` or `<locale>.ftl`). |
-| `include` | `string[]` | `["**/*.ftl"]` | Glob patterns matched relative to each locale directory. |
+| `source_dir` | `path` | `"locales"` | Root directory containing `.mf2` or `.ftl` source files (`<locale>/*` or `<locale>.<ext>`). |
+| `include` | `string[]` | `["**/*.mf2"]` / `["**/*.ftl"]` | Glob patterns matched relative to each locale directory (defaults from `source_format` if omitted). |
 | `strict` | `bool` | `false` | When `true`, compiler warnings cause `build` and `check` to fail with a non-zero exit code. |
 
 #### `[[targets]]`
@@ -169,7 +171,7 @@ output = "build/rust/rust_keys.rs"
 
 ```mermaid
 flowchart LR
-    FTL["Fluent (.ftl) Sources"] --> Parser["fluent-syntax Parser & Error Recovery"]
+    SRC["Source (.mf2 / .ftl) Files"] --> Parser["SourceParser (IcuMf2 / Fluent) & Error Recovery"]
     TOML["polyglot.toml"] --> Config["Config & Locale Discovery"]
     Parser --> IR["Polyglot IR (Catalog / MessageEntry / TermEntry)"]
     Config --> IR

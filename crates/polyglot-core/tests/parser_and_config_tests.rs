@@ -1,4 +1,4 @@
-use polyglot_core::config::{AndroidPluralStyle, PolyglotConfig, TargetConfig, TargetFormat};
+use polyglot_core::config::{AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat};
 use polyglot_core::diagnostics::{Severity, WarningCode};
 use polyglot_core::{build_catalog_from_sources, compile_catalog};
 use pretty_assertions::assert_eq;
@@ -22,6 +22,9 @@ output = "build/android/res"
 plural_style = "plurals_xml"
 "#;
     let cfg = PolyglotConfig::from_toml_str(toml_str, &PathBuf::from("polyglot.toml")).unwrap();
+    assert_eq!(cfg.project.source_format, SourceFormat::IcuV2);
+    assert_eq!(cfg.project.source_dir, PathBuf::from("locales"));
+    assert_eq!(cfg.project.effective_include(), vec!["**/*.mf2"]);
     assert_eq!(cfg.project.locales, vec!["en", "es"]);
     assert_eq!(cfg.targets[0].plural_style, AndroidPluralStyle::PluralsXml);
     assert!(cfg.targets[0].include_comments);
@@ -58,7 +61,7 @@ output = "b.tsv"
 
 #[test]
 fn parser_recovers_from_syntax_errors_with_line_and_column() {
-    let mut cfg = PolyglotConfig::default_sample("SyntaxTest");
+    let mut cfg = PolyglotConfig::default_sample_with_format("SyntaxTest", SourceFormat::Fluent);
     cfg.project.locales = vec!["en".to_string()];
     cfg.targets.clear();
 
@@ -87,7 +90,7 @@ fn parser_recovers_from_syntax_errors_with_line_and_column() {
 
 #[test]
 fn resolver_detects_cycles_and_strips_bidi_isolation_with_warnings() {
-    let mut cfg = PolyglotConfig::default_sample("CycleAndBidi");
+    let mut cfg = PolyglotConfig::default_sample_with_format("CycleAndBidi", SourceFormat::Fluent);
     cfg.project.locales = vec!["en".to_string()];
     cfg.targets = vec![TargetConfig {
         id: "icu1".to_string(),
@@ -126,7 +129,7 @@ fn resolver_detects_cycles_and_strips_bidi_isolation_with_warnings() {
 
 #[test]
 fn bundle_validation_warns_on_duplicate_ids_across_files() {
-    let mut cfg = PolyglotConfig::default_sample("DupIds");
+    let mut cfg = PolyglotConfig::default_sample_with_format("DupIds", SourceFormat::Fluent);
     cfg.project.locales = vec!["en".to_string()];
     cfg.targets.clear();
 
@@ -147,4 +150,57 @@ fn bundle_validation_warns_on_duplicate_ids_across_files() {
             .any(|d| d.code == WarningCode::BundleValidation),
         "expected BundleValidation warning for duplicate key across files"
     );
+}
+
+#[test]
+fn mf2_parser_lowers_declarations_matchers_comments_and_recovers_errors() {
+    let mut cfg = PolyglotConfig::default_sample("Mf2Test");
+    cfg.project.locales = vec!["en".to_string()];
+    cfg.targets.clear();
+
+    let mf2_src = "\
+### Resource header
+
+# Welcome greeting
+welcome = Welcome, {$user}!
+
+welcome.subtitle = Hierarchical key
+
+items =
+    .input {$count :number}
+    .match $count
+    0   {{No items}}
+    one {{{$count :number} item}}
+    *   {{{$count :number} items}}
+
+broken = Unclosed {$name
+
+after-error = Still recovered!
+";
+
+    let mut raw = BTreeMap::new();
+    raw.insert(
+        "en".to_string(),
+        vec![(PathBuf::from("locales/en/main.mf2"), mf2_src.to_string())],
+    );
+
+    let catalog = build_catalog_from_sources(&cfg, &raw).unwrap();
+    let en = catalog.locales.get(&catalog.source_locale).unwrap();
+    assert_eq!(en.source_format, SourceFormat::IcuV2);
+    assert_eq!(en.resource_comments, vec!["Resource header".to_string()]);
+    assert_eq!(
+        en.messages.get("welcome").unwrap().comment.as_deref(),
+        Some("Welcome greeting")
+    );
+    assert!(en.messages.contains_key("welcome.subtitle"));
+    assert!(en.messages.contains_key("items"));
+    assert!(en.messages.contains_key("after-error"));
+
+    let syntax_err = catalog
+        .diagnostics
+        .iter()
+        .find(|d| d.code == WarningCode::SyntaxError && d.message_id.as_deref() == Some("broken"))
+        .expect("expected MF2 syntax error on broken message");
+    assert_eq!(syntax_err.severity, Severity::Error);
+    assert_eq!(syntax_err.line, Some(15));
 }

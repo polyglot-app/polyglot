@@ -12,6 +12,7 @@ use std::rc::Rc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolyglotLanguage {
     Fluent,
+    IcuMf2,
     Toml,
     Json,
     Xml,
@@ -27,6 +28,7 @@ impl PolyglotLanguage {
     pub fn from_name(name: &str) -> Self {
         match name {
             "fluent" | "ftl" => Self::Fluent,
+            "mf2" | "icu_mf2" => Self::IcuMf2,
             "toml" => Self::Toml,
             "json" | "xcstrings" | "icu_v1" | "icu_v2" => Self::Json,
             "xml" | "stringsdict" => Self::Xml,
@@ -42,6 +44,7 @@ impl PolyglotLanguage {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Fluent => "fluent",
+            Self::IcuMf2 => "mf2",
             Self::Toml => "toml",
             Self::Json => "json",
             Self::Xml => "xml",
@@ -57,6 +60,7 @@ impl PolyglotLanguage {
     pub fn from_source_path(path: &Path) -> Self {
         match path.extension().and_then(|e| e.to_str()) {
             Some("ftl") => Self::Fluent,
+            Some("mf2") => Self::IcuMf2,
             Some("toml") => Self::Toml,
             Some("json") | Some("xcstrings") | Some("arb") => Self::Json,
             Some("xml") | Some("stringsdict") => Self::Xml,
@@ -182,6 +186,7 @@ impl InputHighlighter for PolyglotHighlighter {
 fn tokenize(lang: PolyglotLanguage, text: &str) -> Vec<(Range<usize>, &'static str)> {
     let raw = match lang {
         PolyglotLanguage::Fluent => tokenize_fluent(text),
+        PolyglotLanguage::IcuMf2 => tokenize_mf2(text),
         PolyglotLanguage::Toml => tokenize_toml(text),
         PolyglotLanguage::Json => tokenize_json(text),
         PolyglotLanguage::Xml => tokenize_xml(text),
@@ -326,6 +331,193 @@ fn tokenize_fluent(text: &str) -> Vec<(Range<usize>, &'static str)> {
         tokenize_fluent_inline(line, line_start, leading, &mut spans);
     }
     spans
+}
+
+fn tokenize_mf2(text: &str) -> Vec<(Range<usize>, &'static str)> {
+    let mut spans = Vec::new();
+    for (line_start, line) in lines_with_offsets(text) {
+        let trimmed = line.trim_start();
+        let leading = line.len() - trimmed.len();
+        let abs_trimmed = line_start + leading;
+
+        if trimmed.starts_with('#') {
+            let cap = if trimmed.starts_with("###") {
+                "comment.doc"
+            } else {
+                "comment"
+            };
+            spans.push((abs_trimmed..(line_start + line.len()), cap));
+            continue;
+        }
+
+        // Top-level message definition: `key = ...`
+        if leading == 0
+            && let Some(eq_idx) = trimmed.find('=')
+        {
+            let key_part = trimmed[..eq_idx].trim_end();
+            if !key_part.is_empty() && is_mf2_resource_ident(key_part) {
+                spans.push((abs_trimmed..(abs_trimmed + key_part.len()), "property"));
+                spans.push((
+                    (abs_trimmed + eq_idx)..(abs_trimmed + eq_idx + 1),
+                    "keyword",
+                ));
+                tokenize_mf2_inline(line, line_start, leading + eq_idx + 1, &mut spans);
+                continue;
+            }
+        }
+
+        // MF2 declarations and matcher keywords: `.input`, `.local`, `.match`
+        if let Some(kw) = [".input", ".local", ".match"]
+            .into_iter()
+            .find(|k| trimmed.starts_with(k) && trimmed[k.len()..].starts_with([' ', '\t', '{']))
+        {
+            spans.push((abs_trimmed..(abs_trimmed + kw.len()), "keyword"));
+            tokenize_mf2_inline(line, line_start, leading + kw.len(), &mut spans);
+            continue;
+        }
+
+        // Matcher row variant keys before `{{`
+        if let Some(double_brace) = trimmed.find("{{") {
+            let key_section = &trimmed[..double_brace];
+            tokenize_mf2_variant_keys(key_section, abs_trimmed, &mut spans);
+            spans.push((
+                (abs_trimmed + double_brace)..(abs_trimmed + double_brace + 2),
+                "keyword",
+            ));
+            let body_start = leading + double_brace + 2;
+            tokenize_mf2_inline(line, line_start, body_start, &mut spans);
+            continue;
+        }
+
+        tokenize_mf2_inline(line, line_start, leading, &mut spans);
+    }
+    spans
+}
+
+fn tokenize_mf2_variant_keys(
+    keys_slice: &str,
+    abs_start: usize,
+    spans: &mut Vec<(Range<usize>, &'static str)>,
+) {
+    let bytes = keys_slice.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            i = advance_char(keys_slice, i);
+        }
+        let tok = &keys_slice[start..i];
+        let cap = if tok == "*" { "keyword" } else { "tag" };
+        spans.push(((abs_start + start)..(abs_start + i), cap));
+    }
+}
+
+fn tokenize_mf2_inline(
+    line: &str,
+    line_start: usize,
+    from: usize,
+    spans: &mut Vec<(Range<usize>, &'static str)>,
+) {
+    let bytes = line.as_bytes();
+    let mut i = from;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let next = advance_char(line, i + 1);
+            spans.push(((line_start + i)..(line_start + next), "string.escape"));
+            i = next;
+            continue;
+        }
+        if bytes[i] == b'}' && i + 1 < bytes.len() && bytes[i + 1] == b'}' {
+            spans.push(((line_start + i)..(line_start + i + 2), "keyword"));
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'{'
+            && i + 1 < bytes.len()
+            && bytes[i + 1] != b'{'
+            && let Some(close_rel) = find_matching_brace(&line[i..])
+        {
+            let block_end = i + close_rel + 1;
+            spans.push(((line_start + i)..(line_start + i + 1), "keyword"));
+            tokenize_mf2_expr(&line[i + 1..i + close_rel], line_start + i + 1, spans);
+            spans.push((
+                (line_start + i + close_rel)..(line_start + block_end),
+                "keyword",
+            ));
+            i = block_end;
+            continue;
+        }
+        i = advance_char(line, i);
+    }
+}
+
+fn tokenize_mf2_expr(expr: &str, abs_start: usize, spans: &mut Vec<(Range<usize>, &'static str)>) {
+    let bytes = expr.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'|' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'|' {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i = advance_char(expr, i + 1);
+                } else {
+                    i = advance_char(expr, i);
+                }
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+            spans.push(((abs_start + start)..(abs_start + i), "string"));
+            continue;
+        }
+        if bytes[i] == b'$' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_')) {
+                i += 1;
+            }
+            spans.push(((abs_start + start)..(abs_start + i), "variable"));
+            continue;
+        }
+        if bytes[i] == b':' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':')) {
+                i += 1;
+            }
+            spans.push(((abs_start + start)..(abs_start + i), "function"));
+            continue;
+        }
+        if bytes[i] == b'#' || (i == 0 && bytes[i] == b'/') {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':')) {
+                i += 1;
+            }
+            spans.push(((abs_start + start)..(abs_start + i), "tag"));
+            continue;
+        }
+        if bytes[i] == b'=' {
+            spans.push(((abs_start + i)..(abs_start + i + 1), "operator"));
+            i += 1;
+            continue;
+        }
+        i = advance_char(expr, i);
+    }
+}
+
+fn is_mf2_resource_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 fn tokenize_fluent_inline(
@@ -966,6 +1158,9 @@ mod tests {
     fn highlights_fluent_and_all_output_formats_contiguously_including_multibyte_utf8() {
         let ftl = "### Header 日本語\n-brand = Polyglot\n# Note ¡Hola!\ngreeting = ¡Bienvenido, { $user }! 🎉\n    .tip = { NUMBER($n) }\nitems = { $n ->\n    [one] One\n   *[other] Many\n}\n";
         assert_contiguous_styles(PolyglotLanguage::Fluent, ftl);
+
+        let mf2 = "### Header 日本語\n# Note ¡Hola!\nwelcome = ¡Bienvenido, {$user}! 🎉\nitems =\n    .input {$n :number}\n    .match $n\n    one {{{$n} día}}\n    *   {{{#bold}{$n} días{/bold}}}\n";
+        assert_contiguous_styles(PolyglotLanguage::IcuMf2, mf2);
 
         let toml = "version = 1\n[project]\nname = \"App 🚀\"\nstrict = false\n";
         assert_contiguous_styles(PolyglotLanguage::Toml, toml);

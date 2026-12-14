@@ -1,8 +1,10 @@
+use crate::config::SourceFormat;
 use crate::diagnostics::{CompilerDiagnostic, Severity, WarningCode};
 use crate::ir::{
     InlineExpr, LocaleResource, MessageEntry, Pattern, PatternElement, SelectVariant, SpanInfo,
     TermEntry, VariantKey,
 };
+use crate::parser::{ParsedSourceFile, SourceParser, byte_offset_to_line_col};
 use fluent_bundle::{FluentBundle, FluentResource};
 use fluent_syntax::ast;
 use fluent_syntax::parser;
@@ -10,17 +12,33 @@ use indexmap::IndexMap;
 use std::path::Path;
 use unic_langid::LanguageIdentifier;
 
-/// Parsed result for a single `.ftl` file.
-#[derive(Debug, Clone)]
-pub struct ParsedFtl {
-    pub messages: IndexMap<String, MessageEntry>,
-    pub terms: IndexMap<String, TermEntry>,
-    pub resource_comments: Vec<String>,
-    pub diagnostics: Vec<CompilerDiagnostic>,
+/// Frontend parser for Project Fluent (`.ftl`) source files.
+pub struct FluentSourceParser;
+
+impl SourceParser for FluentSourceParser {
+    fn format(&self) -> SourceFormat {
+        SourceFormat::Fluent
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        &["ftl"]
+    }
+
+    fn parse_file(&self, source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
+        parse_ftl(source, file, locale)
+    }
+
+    fn validate_locale(
+        &self,
+        locale: &LanguageIdentifier,
+        resource: &LocaleResource,
+    ) -> Vec<CompilerDiagnostic> {
+        validate_locale_bundle(locale, resource)
+    }
 }
 
 /// Parses an `.ftl` file using `fluent_syntax::parser::parse` and lowers into Polyglot IR.
-pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedFtl {
+pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
     let mut diagnostics = Vec::new();
     let resource = match parser::parse(source) {
         Ok(res) => res,
@@ -117,7 +135,7 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedFtl {
         }
     }
 
-    ParsedFtl {
+    ParsedSourceFile {
         messages,
         terms,
         resource_comments,
@@ -267,18 +285,6 @@ fn lower_named_args(named: Vec<ast::NamedArgument<&str>>) -> IndexMap<String, In
         map.insert(arg.name.name.to_string(), lower_inline_expression(arg.value));
     }
     map
-}
-
-fn byte_offset_to_line_col(source: &str, offset: usize) -> (usize, usize) {
-    let clamped = offset.min(source.len());
-    let prefix = &source[..clamped];
-    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
-    let col = prefix
-        .rsplit('\n')
-        .next()
-        .map(|s| s.chars().count() + 1)
-        .unwrap_or(1);
-    (line, col)
 }
 
 fn find_entry_line_col(source: &str, prefix_key: &str) -> (usize, usize) {

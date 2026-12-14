@@ -17,8 +17,8 @@ fn cli_init_inspect_check_and_build_workflow() {
         .stdout(predicate::str::contains("Initialized Polyglot project"));
 
     assert!(dir.join("polyglot.toml").exists());
-    assert!(dir.join("locales/en/main.ftl").exists());
-    assert!(dir.join("locales/es/main.ftl").exists());
+    assert!(dir.join("locales/en/main.mf2").exists());
+    assert!(dir.join("locales/es/main.mf2").exists());
 
     // 2. Second init without --force fails
     Command::cargo_bin("polyglot")
@@ -34,6 +34,7 @@ fn cli_init_inspect_check_and_build_workflow() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Project: SampleApp"))
+        .stdout(predicate::str::contains("ICU MessageFormat v2"))
         .stdout(predicate::str::contains("apple_xcstrings").or(predicate::str::contains("Apple String Catalog")));
 
     // 4. polyglot check (dry run; does not create build/)
@@ -42,10 +43,10 @@ fn cli_init_inspect_check_and_build_workflow() {
         .args(["check", "--config", dir.to_str().unwrap()])
         .assert()
         .success()
-        .stderr(predicate::str::contains("warning[W001]"));
+        .stderr(predicate::str::contains("warning[W007]"));
     assert!(!dir.join("build").exists());
 
-    // 5. polyglot build --strict fails due to term warnings
+    // 5. polyglot build --strict fails due to target compatibility warnings
     Command::cargo_bin("polyglot")
         .unwrap()
         .args(["build", "--config", dir.to_str().unwrap(), "--strict"])
@@ -53,7 +54,7 @@ fn cli_init_inspect_check_and_build_workflow() {
         .failure()
         .stderr(predicate::str::contains("strict mode"));
 
-    // 6. polyglot build writes all target outputs
+    // 6. polyglot build writes all 6 targets
     Command::cargo_bin("polyglot")
         .unwrap()
         .args(["build", "--config", dir.to_str().unwrap()])
@@ -72,13 +73,41 @@ fn cli_init_inspect_check_and_build_workflow() {
 }
 
 #[test]
+fn cli_init_fluent_and_strict_term_warning() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["init", dir.to_str().unwrap(), "--source-format", "fluent"])
+        .assert()
+        .success();
+
+    assert!(dir.join("locales/en/main.ftl").exists());
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["check", "--config", dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning[W001]"));
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["build", "--config", dir.to_str().unwrap(), "--strict"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("strict mode"));
+}
+
+#[test]
 fn cli_build_fails_on_fluent_syntax_error() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path();
 
     Command::cargo_bin("polyglot")
         .unwrap()
-        .args(["init", dir.to_str().unwrap()])
+        .args(["init", dir.to_str().unwrap(), "--source-format", "fluent"])
         .assert()
         .success();
 

@@ -2,10 +2,13 @@ use crate::config::TargetConfig;
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
-    resolve_locale_entries, warn_missing_locale_messages, warn_standalone_terms,
+    default_match_variant, resolve_locale_entries, warn_missing_locale_messages,
+    warn_multi_selector, warn_standalone_terms,
 };
 use crate::error::PolyglotError;
-use crate::ir::{InlineExpr, Pattern, PatternElement, ProjectCatalog, VariantKey};
+use crate::ir::{
+    InlineExpr, MarkupKind, MatchVariant, Pattern, PatternElement, ProjectCatalog, VariantKey,
+};
 use indexmap::IndexMap;
 use std::path::PathBuf;
 
@@ -158,6 +161,19 @@ pub fn format_icu_v1_pattern(
                 }
                 out.push('}');
             }
+            PatternElement::MultiSelect { variants, .. } => {
+                warn_multi_selector(target, locale, entry, diagnostics);
+                if let Some(def) = default_match_variant(variants) {
+                    out.push_str(&format_icu_v1_pattern(
+                        &def.pattern,
+                        entry,
+                        locale,
+                        target,
+                        diagnostics,
+                    ));
+                }
+            }
+            PatternElement::Markup { .. } => {}
             PatternElement::MessageRef { id, .. } | PatternElement::TermRef { id, .. } => {
                 out.push_str(&format!("{{{id}}}"));
             }
@@ -174,11 +190,25 @@ pub fn format_icu_v2_pattern(
     target: &TargetConfig,
     diagnostics: &mut Vec<CompilerDiagnostic>,
 ) -> String {
-    // Check if top-level is a single Select (canonical MF2 matcher form)
-    if pattern.elements.len() == 1
-        && let Some(PatternElement::Select { selector, variants }) = pattern.elements.first()
-    {
-        return format_icu_v2_matcher(selector, variants, entry, locale, target, diagnostics);
+    // Check if top-level is a single Select or MultiSelect (canonical MF2 matcher form)
+    if pattern.elements.len() == 1 {
+        if let Some(PatternElement::Select { selector, variants }) = pattern.elements.first() {
+            return format_icu_v2_matcher(selector, variants, entry, locale, target, diagnostics);
+        }
+        if let Some(PatternElement::MultiSelect {
+            selectors,
+            variants,
+        }) = pattern.elements.first()
+        {
+            return format_icu_v2_multi_matcher(
+                selectors,
+                variants,
+                entry,
+                locale,
+                target,
+                diagnostics,
+            );
+        }
     }
 
     // Check if there is a Select embedded with prefix/suffix text: promote to MF2 matcher
@@ -265,6 +295,52 @@ fn format_icu_v2_matcher(
     lines.join("\n")
 }
 
+fn format_icu_v2_multi_matcher(
+    selectors: &[InlineExpr],
+    variants: &[MatchVariant],
+    entry: &FlattenedEntry,
+    locale: &str,
+    target: &TargetConfig,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) -> String {
+    let mut lines = Vec::new();
+    let mut match_vars = Vec::with_capacity(selectors.len());
+
+    for sel in selectors {
+        let var = sel.primary_var_name().unwrap_or("value");
+        if let InlineExpr::FunctionCall { name, .. } = sel {
+            let fn_lower = name.to_ascii_lowercase();
+            lines.push(format!(".input {{${var} :{fn_lower}}}"));
+        } else {
+            lines.push(format!(".input {{${var} :string}}"));
+        }
+        match_vars.push(format!("${var}"));
+    }
+    lines.push(format!(".match {}", match_vars.join(" ")));
+
+    for v in variants {
+        let key_str: Vec<String> = if v.is_default {
+            vec!["*".to_string(); selectors.len()]
+        } else {
+            v.keys
+                .iter()
+                .map(|k| match k {
+                    VariantKey::Identifier(s) if s == "other" => "*".to_string(),
+                    other => other.as_str().to_string(),
+                })
+                .collect()
+        };
+        let body = if v.pattern.has_select() {
+            format_icu_v2_flat_body(&v.pattern, entry, locale, target, diagnostics)
+        } else {
+            format_icu_v2_quoted_body(&v.pattern, entry, locale, target, diagnostics)
+        };
+        lines.push(format!("{} {{{{{body}}}}}", key_str.join(" ")));
+    }
+
+    lines.join("\n")
+}
+
 fn format_icu_v2_flat_body(
     pattern: &Pattern,
     entry: &FlattenedEntry,
@@ -277,6 +353,17 @@ fn format_icu_v2_flat_body(
         match el {
             PatternElement::Select { variants, .. } => {
                 if let Some(def) = crate::emitters::common::default_variant(variants) {
+                    out.push_str(&format_icu_v2_flat_body(
+                        &def.pattern,
+                        entry,
+                        locale,
+                        target,
+                        diagnostics,
+                    ));
+                }
+            }
+            PatternElement::MultiSelect { variants, .. } => {
+                if let Some(def) = default_match_variant(variants) {
                     out.push_str(&format_icu_v2_flat_body(
                         &def.pattern,
                         entry,
@@ -376,7 +463,27 @@ fn format_icu_v2_quoted_body(
             PatternElement::MessageRef { id, .. } | PatternElement::TermRef { id, .. } => {
                 out.push_str(&format!("{{${id}}}"));
             }
-            PatternElement::Select { .. } => {}
+            PatternElement::Markup {
+                name,
+                kind,
+                options,
+            } => {
+                let mut opts = String::new();
+                for (k, v) in options {
+                    match v {
+                        InlineExpr::StringLiteral(s) => opts.push_str(&format!(" {k}={s}")),
+                        InlineExpr::NumberLiteral(n) => opts.push_str(&format!(" {k}={n}")),
+                        InlineExpr::Variable(var) => opts.push_str(&format!(" {k}=${var}")),
+                        _ => {}
+                    }
+                }
+                match kind {
+                    MarkupKind::Open => out.push_str(&format!("{{#{name}{opts}}}")),
+                    MarkupKind::Standalone => out.push_str(&format!("{{#{name}{opts} /}}")),
+                    MarkupKind::Close => out.push_str(&format!("{{/{name}{opts}}}")),
+                }
+            }
+            PatternElement::Select { .. } | PatternElement::MultiSelect { .. } => {}
         }
     }
     out

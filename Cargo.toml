@@ -17,6 +17,8 @@ polyglot-core = { path = "crates/polyglot-core" }
 # Fluent & locale handling
 fluent-syntax = "0.12.0"
 fluent-bundle = "0.16.0"
+mf2-model = "3.0.0"
+mf2-syntax = "3.0.0"
 unic-langid = { version = "0.9.6", features = ["serde"] }
 
 # Serialization & target formats

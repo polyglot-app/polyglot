@@ -1,3 +1,4 @@
+use crate::config::SourceFormat;
 use crate::diagnostics::CompilerDiagnostic;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -15,15 +16,17 @@ pub struct SpanInfo {
 /// Complete parsed localization project across all discovered locales.
 #[derive(Debug, Clone)]
 pub struct ProjectCatalog {
+    pub source_format: SourceFormat,
     pub source_locale: LanguageIdentifier,
     pub locales: IndexMap<LanguageIdentifier, LocaleResource>,
     pub diagnostics: Vec<CompilerDiagnostic>,
 }
 
-/// All Fluent entries aggregated for a single locale.
+/// All source entries aggregated for a single locale.
 #[derive(Debug, Clone)]
 pub struct LocaleResource {
     pub locale: LanguageIdentifier,
+    pub source_format: SourceFormat,
     pub files: Vec<PathBuf>,
     pub raw_sources: Vec<(PathBuf, String)>,
     pub messages: IndexMap<String, MessageEntry>,
@@ -32,9 +35,10 @@ pub struct LocaleResource {
 }
 
 impl LocaleResource {
-    pub fn new(locale: LanguageIdentifier) -> Self {
+    pub fn new(locale: LanguageIdentifier, source_format: SourceFormat) -> Self {
         Self {
             locale,
+            source_format,
             files: Vec::new(),
             raw_sources: Vec::new(),
             messages: IndexMap::new(),
@@ -79,11 +83,14 @@ impl Pattern {
         })
     }
 
-    /// Returns true if any element inside the pattern contains a `Select` expression.
+    /// Returns true if any element inside the pattern contains a `Select` or `MultiSelect` expression.
     pub fn has_select(&self) -> bool {
-        self.elements
-            .iter()
-            .any(|el| matches!(el, PatternElement::Select { .. }))
+        self.elements.iter().any(|el| {
+            matches!(
+                el,
+                PatternElement::Select { .. } | PatternElement::MultiSelect { .. }
+            )
+        })
     }
 
     /// Returns true if the pattern contains explicit Unicode BiDi isolate characters.
@@ -91,6 +98,9 @@ impl Pattern {
         self.elements.iter().any(|el| match el {
             PatternElement::Text(t) => t.chars().any(is_bidi_isolate_char),
             PatternElement::Select { variants, .. } => {
+                variants.iter().any(|v| v.pattern.has_explicit_bidi_chars())
+            }
+            PatternElement::MultiSelect { variants, .. } => {
                 variants.iter().any(|v| v.pattern.has_explicit_bidi_chars())
             }
             _ => false,
@@ -133,6 +143,42 @@ pub enum PatternElement {
         selector: InlineExpr,
         variants: Vec<SelectVariant>,
     },
+    MultiSelect {
+        selectors: Vec<InlineExpr>,
+        variants: Vec<MatchVariant>,
+    },
+    Markup {
+        name: String,
+        kind: MarkupKind,
+        options: IndexMap<String, InlineExpr>,
+    },
+}
+
+/// Markup delimiter kind for MF2 `{#tag}`, `{#tag/}`, `{/tag}`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum MarkupKind {
+    Open,
+    Standalone,
+    Close,
+}
+
+/// Variant branch of a [`PatternElement::MultiSelect`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchVariant {
+    pub keys: Vec<VariantKey>,
+    pub is_default: bool,
+    pub pattern: Pattern,
+}
+
+/// Normalizes built-in function names between Fluent (`NUMBER`, `DATETIME`)
+/// and MF2 (`number`, `integer`, `datetime`, `date`, `time`).
+pub fn canonical_function_name(raw: &str) -> String {
+    let trimmed = raw.strip_prefix(':').unwrap_or(raw);
+    match trimmed {
+        "number" | "integer" | "NUMBER" => "NUMBER".to_string(),
+        "datetime" | "date" | "time" | "DATETIME" => "DATETIME".to_string(),
+        other => other.to_string(),
+    }
 }
 
 /// Inline expression allowed as a selector or function/term argument.

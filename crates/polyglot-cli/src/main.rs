@@ -1,20 +1,36 @@
-use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use anyhow::{Result, bail};
+use clap::{Parser, Subcommand, ValueEnum};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    BuildReport, PolyglotConfig, Severity, compile_project_async, discover_ftl_files, load_catalog_async,
-    resolve_config_path, write_build_outputs_async,
+    BuildReport, PolyglotConfig, Severity, SourceFormat, compile_project_async,
+    discover_source_files, load_catalog_async, resolve_config_path, scaffold_sample_project,
+    write_build_outputs_async,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tracing_subscriber::EnvFilter;
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliSourceFormat {
+    IcuV2,
+    Fluent,
+}
+
+impl From<CliSourceFormat> for SourceFormat {
+    fn from(value: CliSourceFormat) -> Self {
+        match value {
+            CliSourceFormat::IcuV2 => SourceFormat::IcuV2,
+            CliSourceFormat::Fluent => SourceFormat::Fluent,
+        }
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "polyglot",
     version,
-    about = "Fluent-first localization compiler for Rust, Apple, Android, ICU, CSV/TSV, and gettext"
+    about = "Localization compiler for ICU MessageFormat v2 & Fluent targeting Rust, Apple, Android, Flutter, ICU, CSV/TSV, and gettext"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -23,7 +39,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Scaffold a new polyglot.toml and sample Fluent (.ftl) files
+    /// Scaffold a new polyglot.toml and starter localization files
     Init {
         /// Directory to initialize (defaults to current directory)
         #[arg(default_value = ".")]
@@ -31,11 +47,14 @@ enum Commands {
         /// Project name
         #[arg(long)]
         name: Option<String>,
+        /// Source catalog format (`icu-v2` by default, or `fluent`)
+        #[arg(long, value_enum, default_value_t = CliSourceFormat::IcuV2)]
+        source_format: CliSourceFormat,
         /// Overwrite existing polyglot.toml if present
         #[arg(long)]
         force: bool,
     },
-    /// Compile Fluent sources into configured target formats
+    /// Compile source files into configured target formats
     Build {
         /// Path to polyglot.toml or project directory
         #[arg(short, long, default_value = "polyglot.toml")]
@@ -50,7 +69,7 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Validate Fluent files and target compatibility without writing outputs
+    /// Validate source files and target compatibility without writing outputs
     Check {
         /// Path to polyglot.toml or project directory
         #[arg(short, long, default_value = "polyglot.toml")]
@@ -62,13 +81,13 @@ enum Commands {
         #[arg(long)]
         strict: bool,
     },
-    /// Inspect configured locales, Fluent files, and targets
+    /// Inspect configured locales, source files, and targets
     Inspect {
         /// Path to polyglot.toml or project directory
         #[arg(short, long, default_value = "polyglot.toml")]
         config: PathBuf,
     },
-    /// Watch Fluent files and polyglot.toml and rebuild automatically on changes
+    /// Watch source files and polyglot.toml and rebuild automatically on changes
     Watch {
         /// Path to polyglot.toml or project directory
         #[arg(short, long, default_value = "polyglot.toml")]
@@ -91,7 +110,12 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
     match cli.command {
-        Commands::Init { path, name, force } => cmd_init(&path, name, force).await,
+        Commands::Init {
+            path,
+            name,
+            source_format,
+            force,
+        } => cmd_init(&path, name, source_format.into(), force).await,
         Commands::Build {
             config,
             target,
@@ -112,11 +136,12 @@ async fn main() -> Result<()> {
     }
 }
 
-async fn cmd_init(dir: &Path, name: Option<String>, force: bool) -> Result<()> {
-    tokio::fs::create_dir_all(dir)
-        .await
-        .with_context(|| format!("failed to create directory {}", dir.display()))?;
-
+async fn cmd_init(
+    dir: &Path,
+    name: Option<String>,
+    source_format: SourceFormat,
+    force: bool,
+) -> Result<()> {
     let config_path = dir.join("polyglot.toml");
     if config_path.exists() && !force {
         bail!(
@@ -125,64 +150,16 @@ async fn cmd_init(dir: &Path, name: Option<String>, force: bool) -> Result<()> {
         );
     }
 
-    let project_name = name.unwrap_or_else(|| {
-        dir.canonicalize()
-            .ok()
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "MyApp".to_string())
-    });
-
-    let cfg = PolyglotConfig::default_sample(project_name);
-    let toml_text = cfg.to_toml_string()?;
-    tokio::fs::write(&config_path, toml_text)
-        .await
-        .with_context(|| format!("failed to write {}", config_path.display()))?;
-
-    let en_dir = dir.join("locales/en");
-    let es_dir = dir.join("locales/es");
-    tokio::fs::create_dir_all(&en_dir).await?;
-    tokio::fs::create_dir_all(&es_dir).await?;
-
-    let en_ftl = "\
-### Main application strings
-
--brand-name = Polyglot
-
-# Greeting shown on the home screen
-greeting = Welcome to { -brand-name }, { $user }!
-
-items-count = { $count ->
-    [one] You have { NUMBER($count) } item.
-   *[other] You have { NUMBER($count) } items.
-}
-";
-    let es_ftl = "\
-### Cadenas principales de la aplicacion
-
--brand-name = Polyglot
-
-greeting = ¡Bienvenido a { -brand-name }, { $user }!
-
-items-count = { $count ->
-    [one] Tienes { NUMBER($count) } elemento.
-   *[other] Tienes { NUMBER($count) } elementos.
-}
-";
-
-    let en_path = en_dir.join("main.ftl");
-    let es_path = es_dir.join("main.ftl");
-    if !en_path.exists() || force {
-        tokio::fs::write(&en_path, en_ftl).await?;
-    }
-    if !es_path.exists() || force {
-        tokio::fs::write(&es_path, es_ftl).await?;
-    }
-
-    println!("Initialized Polyglot project at {}", dir.display());
-    println!("  - {}", config_path.display());
-    println!("  - {}", en_path.display());
-    println!("  - {}", es_path.display());
+    let created_cfg = scaffold_sample_project(dir, name.as_deref(), source_format, force)?;
+    let ext = source_format.extensions()[0];
+    println!(
+        "Initialized Polyglot project ({}) at {}",
+        source_format.display_name(),
+        dir.display()
+    );
+    println!("  - {}", created_cfg.display());
+    println!("  - {}", dir.join(format!("locales/en/main.{ext}")).display());
+    println!("  - {}", dir.join(format!("locales/es/main.{ext}")).display());
     Ok(())
 }
 
@@ -232,10 +209,15 @@ async fn cmd_build(
 async fn cmd_inspect(config_input: &Path) -> Result<()> {
     let (project_root, config_path) = resolve_config_path(config_input);
     let config = PolyglotConfig::load_async(&config_path).await?;
-    let files = discover_ftl_files(&project_root, &config)?;
+    let files = discover_source_files(&project_root, &config)?;
     let catalog = load_catalog_async(&project_root, &config).await?;
 
-    println!("Project: {} (source: {})", config.project.name, config.project.source_locale);
+    println!(
+        "Project: {} (format: {}, source: {})",
+        config.project.name,
+        config.project.source_format.display_name(),
+        config.project.source_locale
+    );
     println!("Config:  {}", config_path.display());
     println!("Locales:");
     for (loc, paths) in &files {
@@ -265,7 +247,7 @@ async fn cmd_inspect(config_input: &Path) -> Result<()> {
 async fn cmd_watch(config_input: &Path, target_filter: Option<&str>, strict_flag: bool) -> Result<()> {
     let (project_root, config_path) = resolve_config_path(config_input);
     let config = PolyglotConfig::load_async(&config_path).await?;
-    let watch_dir = project_root.join(&config.project.fluent_dir);
+    let watch_dir = project_root.join(&config.project.source_dir);
 
     println!(
         "Watching {} and {} (Ctrl+C to stop)...",

@@ -8,7 +8,7 @@ use crate::settings::{GuiSettings, ThemePreference};
 use crate::themes::ThemePalette;
 use crate::workspace_model::{
     CompileStatus, TreeDescriptor, TreeNodeKind, WorkspaceModel, compile_and_write_async,
-    create_sample_project_at,
+    create_sample_project_with_format,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -30,7 +30,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
-use polyglot_core::Severity;
+use polyglot_core::{Severity, SourceFormat};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -230,7 +230,7 @@ impl PolyglotStudio {
         let active_proj_ix = self.model.active_project_ix?;
         let active_file = self.model.active_file()?;
         self.node_meta.iter().find_map(|(id, kind)| match kind {
-            TreeNodeKind::FtlFile {
+            TreeNodeKind::SourceFile {
                 project_ix, path, ..
             }
             | TreeNodeKind::ConfigFile { project_ix, path }
@@ -405,9 +405,9 @@ impl PolyglotStudio {
         match watcher_res {
             Ok(mut watcher) => {
                 for proj in &self.model.projects {
-                    let fluent_dir = proj.root_dir.join(&proj.config.project.fluent_dir);
-                    if fluent_dir.exists() {
-                        let _ = watcher.watch(&fluent_dir, RecursiveMode::Recursive);
+                    let source_dir = proj.root_dir.join(&proj.config.project.source_dir);
+                    if source_dir.exists() {
+                        let _ = watcher.watch(&source_dir, RecursiveMode::Recursive);
                     }
                     let _ = watcher.watch(&proj.config_path, RecursiveMode::NonRecursive);
                 }
@@ -463,24 +463,31 @@ impl PolyglotStudio {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Select Polyglot Project Folder".into()),
+            prompt: Some("Select Folder".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(dir) = paths.into_iter().next()
             {
                 let _ = this.update_in(cx, |studio, window, cx| {
-                    if !dir.join("polyglot.toml").exists()
-                        && let Err(err) = create_sample_project_at(&dir)
-                    {
-                        error!(error = %err, "failed to initialize project");
-                        return;
-                    }
-                    if let Err(err) = studio.open_project_path(&dir, window, cx)
-                        && let Some(proj) = studio.model.active_project_mut()
-                    {
-                        proj.last_compile_error = Some(err.to_string());
-                        proj.status = CompileStatus::Errors(1);
+                    if let Err(err) = studio.open_project_path(&dir, window, cx) {
+                        warn!(error = %err, dir = %dir.display(), "failed to open project folder");
+                        let detail = if !dir.join("polyglot.toml").exists() {
+                            format!(
+                                "No polyglot.toml found in '{}'. Select an existing Polyglot project folder or run `polyglot init` first.",
+                                dir.display()
+                            )
+                        } else {
+                            err.to_string()
+                        };
+                        window.open_dialog(cx, move |dialog, _, cx| {
+                            dialog.title("Unable to Open Project").w(px(460.)).child(
+                                div()
+                                    .text_sm()
+                                    .text_color(cx.theme().foreground)
+                                    .child(detail.clone()),
+                            )
+                        });
                     }
                     cx.notify();
                 });
@@ -490,14 +497,143 @@ impl PolyglotStudio {
     }
 
     fn on_new_sample_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sample_index = self.model.projects.len() + 1;
-        let dir_name = if sample_index == 1 {
-            "polyglot-sample-project".to_string()
+        let studio = cx.entity().clone();
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_mf2 = studio.clone();
+            let studio_ftl = studio.clone();
+
+            dialog
+                .title("New Sample Project")
+                .w(px(460.))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .py_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Choose the source catalog format for the sample workspace:"),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_2()
+                                .child(
+                                    v_flex()
+                                        .p_3()
+                                        .gap_1p5()
+                                        .border_1()
+                                        .border_color(cx.theme().primary)
+                                        .rounded(cx.theme().radius)
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_semibold()
+                                                        .child("ICU MessageFormat v2 (.mf2)"),
+                                                )
+                                                .child(Tag::primary().small().child("Default")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("Unicode MF2 messages in human-editable .mf2 files (.input, .match, # comments)."),
+                                        )
+                                        .child(
+                                            h_flex().pt_1().child(
+                                                Button::new("sample-mf2-btn")
+                                                    .small()
+                                                    .primary()
+                                                    .icon(IconName::FilePlus)
+                                                    .label("Create MF2 Sample")
+                                                    .on_click(move |_, window, cx| {
+                                                        window.close_dialog(cx);
+                                                        studio_mf2.update(cx, |s, cx| {
+                                                            s.open_sample_with_format(
+                                                                SourceFormat::IcuV2,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        });
+                                                    }),
+                                            ),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .p_3()
+                                        .gap_1p5()
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .rounded(cx.theme().radius)
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .child("Project Fluent (.ftl)"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("Fluent messages, -terms, attributes, and selectors."),
+                                        )
+                                        .child(
+                                            h_flex().pt_1().child(
+                                                Button::new("sample-fluent-btn")
+                                                    .small()
+                                                    .secondary()
+                                                    .icon(IconName::FilePlus)
+                                                    .label("Create Fluent Sample")
+                                                    .on_click(move |_, window, cx| {
+                                                        window.close_dialog(cx);
+                                                        studio_ftl.update(cx, |s, cx| {
+                                                            s.open_sample_with_format(
+                                                                SourceFormat::Fluent,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        });
+                                                    }),
+                                            ),
+                                        ),
+                                ),
+                        ),
+                )
+        });
+    }
+
+    fn open_sample_with_format(
+        &mut self,
+        source_format: SourceFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let slug = match source_format {
+            SourceFormat::IcuV2 => "mf2",
+            SourceFormat::Fluent => "fluent",
+        };
+        let same_format_count = self
+            .model
+            .projects
+            .iter()
+            .filter(|p| p.config.project.source_format == source_format)
+            .count();
+        let dir_name = if same_format_count == 0 {
+            format!("polyglot-sample-{slug}")
         } else {
-            format!("polyglot-sample-project-{sample_index}")
+            format!("polyglot-sample-{slug}-{}", same_format_count + 1)
         };
         let sample_dir = std::env::temp_dir().join(dir_name);
-        if let Err(err) = create_sample_project_at(&sample_dir) {
+        let already_open = self.model.projects.iter().any(|p| p.root_dir == sample_dir);
+        if !already_open && sample_dir.exists() {
+            let _ = std::fs::remove_dir_all(&sample_dir);
+        }
+        if let Err(err) = create_sample_project_with_format(&sample_dir, source_format) {
             if let Some(proj) = self.model.active_project_mut() {
                 proj.last_compile_error = Some(err.to_string());
                 proj.status = CompileStatus::Errors(1);
@@ -505,7 +641,7 @@ impl PolyglotStudio {
             cx.notify();
             return;
         }
-        info!(dir = %sample_dir.display(), "opened sample Polyglot project");
+        info!(dir = %sample_dir.display(), ?source_format, "opened sample Polyglot project");
         if let Err(err) = self.open_project_path(&sample_dir, window, cx)
             && let Some(proj) = self.model.active_project_mut()
         {
@@ -714,7 +850,7 @@ impl PolyglotStudio {
                 }
                 self.load_file_into_editor(&path, window, cx);
             }
-            TreeNodeKind::FtlFile {
+            TreeNodeKind::SourceFile {
                 project_ix,
                 locale,
                 path,
@@ -951,7 +1087,7 @@ impl PolyglotStudio {
                                     IconName::Folder
                                 }
                             }
-                            Some(TreeNodeKind::FtlFile { .. }) | None => IconName::FileCode,
+                            Some(TreeNodeKind::SourceFile { .. }) | None => IconName::FileCode,
                         };
                         let indent = px((entry.depth() as f32) * 14.0 + 6.0);
                         let view_handle = view.clone();

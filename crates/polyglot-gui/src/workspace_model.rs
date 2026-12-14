@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use polyglot_core::{
-    BuildReport, CompilerDiagnostic, PolyglotConfig, TargetCompileResult, compile_project_async,
-    discover_ftl_files, resolve_config_path, write_build_outputs_async,
+    BuildReport, CompilerDiagnostic, PolyglotConfig, SourceFormat, TargetCompileResult,
+    compile_project_async, discover_source_files, resolve_config_path, scaffold_sample_project,
+    write_build_outputs_async,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -58,7 +59,7 @@ pub enum TreeNodeKind {
         project_ix: usize,
         locale: String,
     },
-    FtlFile {
+    SourceFile {
         project_ix: usize,
         locale: String,
         path: PathBuf,
@@ -82,12 +83,12 @@ pub struct LoadedProject {
 }
 
 impl LoadedProject {
-    /// Loads configuration and discovers `.ftl` files for a directory or `polyglot.toml`.
+    /// Loads configuration and discovers source files for a directory or `polyglot.toml`.
     pub fn load(input_path: &Path) -> Result<Self> {
         let (root_dir, config_path) = resolve_config_path(input_path);
         let config = PolyglotConfig::load(&config_path)
             .with_context(|| format!("failed to load {}", config_path.display()))?;
-        let files_by_locale: Vec<(String, Vec<PathBuf>)> = discover_ftl_files(&root_dir, &config)?
+        let files_by_locale: Vec<(String, Vec<PathBuf>)> = discover_source_files(&root_dir, &config)?
             .into_iter()
             .map(|(loc, files)| (loc.to_string(), files))
             .collect();
@@ -283,7 +284,7 @@ impl WorkspaceModel {
     ) {
         if let Some(proj) = self.projects.get_mut(project_ix) {
             proj.config = config;
-            if let Ok(files) = discover_ftl_files(&proj.root_dir, &proj.config) {
+            if let Ok(files) = discover_source_files(&proj.root_dir, &proj.config) {
                 proj.files_by_locale = files
                     .into_iter()
                     .map(|(loc, f)| (loc.to_string(), f))
@@ -384,7 +385,7 @@ impl WorkspaceModel {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or(rel);
-                    let f_kind = TreeNodeKind::FtlFile {
+                    let f_kind = TreeNodeKind::SourceFile {
                         project_ix,
                         locale: loc_str.clone(),
                         path: file_path.clone(),
@@ -436,57 +437,12 @@ pub async fn compile_and_write_async(
     Ok((config, report))
 }
 
-/// Scaffolds a starter Polyglot project inside `dir` if `polyglot.toml` does not exist yet.
-pub fn create_sample_project_at(dir: &Path) -> Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
-    let config_path = dir.join("polyglot.toml");
-    if !config_path.exists() {
-        let name = dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "SampleApp".to_string());
-        let cfg = PolyglotConfig::default_sample(name);
-        std::fs::write(&config_path, cfg.to_toml_string()?)?;
-    }
-
-    let en_dir = dir.join("locales/en");
-    let es_dir = dir.join("locales/es");
-    std::fs::create_dir_all(&en_dir)?;
-    std::fs::create_dir_all(&es_dir)?;
-
-    let en_ftl = en_dir.join("main.ftl");
-    if !en_ftl.exists() {
-        std::fs::write(
-            &en_ftl,
-            "### Sample Localization\n\n\
-             -brand = Polyglot\n\n\
-             # Welcome message\n\
-             welcome = Welcome to { -brand }, { $user }!\n\
-             \x20   .subtitle = Edit any .ftl file to see live compilation.\n\n\
-             items = { $count ->\n\
-             \x20   [one] { NUMBER($count) } item\n\
-             \x20  *[other] { NUMBER($count) } items\n\
-             }\n",
-        )?;
-    }
-
-    let es_ftl = es_dir.join("main.ftl");
-    if !es_ftl.exists() {
-        std::fs::write(
-            &es_ftl,
-            "### Localizacion de ejemplo\n\n\
-             -brand = Polyglot\n\n\
-             welcome = ¡Bienvenido a { -brand }, { $user }!\n\
-             \x20   .subtitle = Edita cualquier archivo .ftl para ver la compilación en vivo.\n\n\
-             items = { $count ->\n\
-             \x20   [one] { NUMBER($count) } elemento\n\
-             \x20  *[other] { NUMBER($count) } elementos\n\
-             }\n",
-        )?;
-    }
-
-    Ok(config_path)
+/// Scaffolds a starter Polyglot project inside `dir` for `source_format`.
+pub fn create_sample_project_with_format(
+    dir: &Path,
+    source_format: SourceFormat,
+) -> Result<PathBuf> {
+    Ok(scaffold_sample_project(dir, None, source_format, false)?)
 }
 
 #[cfg(test)]
@@ -519,8 +475,8 @@ mod tests {
     fn creates_loads_edits_and_compiles_multiple_projects() {
         let tmp1 = TempTestDir::new("proj1");
         let tmp2 = TempTestDir::new("proj2");
-        let cfg1 = create_sample_project_at(&tmp1.0).unwrap();
-        let cfg2 = create_sample_project_at(&tmp2.0).unwrap();
+        let cfg1 = create_sample_project_with_format(&tmp1.0, SourceFormat::IcuV2).unwrap();
+        let cfg2 = create_sample_project_with_format(&tmp2.0, SourceFormat::Fluent).unwrap();
 
         let mut model = WorkspaceModel::new();
         let ix1 = model.open_project(&cfg1).unwrap();
@@ -530,17 +486,25 @@ mod tests {
         assert_eq!(model.active_project_ix, Some(1));
         assert_eq!(model.projects.len(), 2);
 
-        // Switch back to project 1 and compile it
+        // Switch back to project 1 (MF2 default) and compile it
         model.select_project(0);
         assert_eq!(model.active_project_ix, Some(0));
 
         let active_file = model.active_file().unwrap().clone();
         assert!(active_file.starts_with(&tmp1.0));
+        assert_eq!(active_file.extension().and_then(|e| e.to_str()), Some("mf2"));
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (cfg, report) = rt
             .block_on(compile_and_write_async(cfg1.clone(), true))
             .unwrap();
+        assert!(
+            report
+                .targets
+                .iter()
+                .any(|t| t.format == polyglot_core::TargetFormat::FlutterArb)
+        );
+        assert!(tmp1.0.join("build/arb/app_en.arb").exists());
         model.apply_compile_result(0, cfg, report);
         assert!(matches!(model.status(), CompileStatus::Warnings(_)));
         assert!(model.selected_output_text().contains("sourceLanguage"));

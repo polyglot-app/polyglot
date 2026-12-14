@@ -1,7 +1,8 @@
 use crate::config::{TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::ir::{
-    InlineExpr, LocaleResource, Pattern, PatternElement, ProjectCatalog, SelectVariant, SpanInfo,
+    InlineExpr, LocaleResource, MatchVariant, Pattern, PatternElement, ProjectCatalog,
+    SelectVariant, SpanInfo,
 };
 use crate::resolver::{ResolveContext, resolve_pattern_for_target};
 use serde::Serialize;
@@ -236,6 +237,36 @@ pub fn default_variant(variants: &[SelectVariant]) -> Option<&SelectVariant> {
         .or_else(|| variants.last())
 }
 
+/// Returns the default variant (marked `*`) or falls back to the last variant.
+pub fn default_match_variant(variants: &[MatchVariant]) -> Option<&MatchVariant> {
+    variants
+        .iter()
+        .find(|v| v.is_default)
+        .or_else(|| variants.last())
+}
+
+/// Emits an explicit warning when a multi-selector `.match` cannot be represented natively.
+pub fn warn_multi_selector(
+    target: &TargetConfig,
+    locale: &str,
+    entry: &FlattenedEntry,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) {
+    diagnostics.push(
+        CompilerDiagnostic::warning(
+            WarningCode::UnsupportedMultiSelector,
+            format!(
+                "multi-selector '.match' expression in '{}' is not supported natively by {}; using fallback variant",
+                entry.key,
+                target.format.display_name()
+            ),
+        )
+        .with_target(&target.id, target.format)
+        .with_locale(locale)
+        .with_message_id(&entry.key)
+        .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
+    );
+}
 /// Collects variable names in first-seen order for positional placeholder formatting.
 pub fn collect_ordered_vars(pattern: &Pattern) -> Vec<String> {
     let mut vars = Vec::new();
@@ -271,6 +302,22 @@ fn collect_vars_inner(pattern: &Pattern, vars: &mut Vec<String>, seen: &mut Hash
                     collect_vars_inner(&v.pattern, vars, seen);
                 }
             }
+            PatternElement::MultiSelect {
+                selectors,
+                variants,
+            } => {
+                for sel in selectors {
+                    if let Some(name) = sel.primary_var_name()
+                        && seen.insert(name.to_string())
+                    {
+                        vars.push(name.to_string());
+                    }
+                }
+                for v in variants {
+                    collect_vars_inner(&v.pattern, vars, seen);
+                }
+            }
+            PatternElement::Markup { .. } => {}
             _ => {}
         }
     }
@@ -320,6 +367,20 @@ where
                     ));
                 }
             }
+            PatternElement::MultiSelect { variants, .. } => {
+                warn_multi_selector(target, locale, entry, diagnostics);
+                if let Some(def) = default_match_variant(variants) {
+                    out.push_str(&render_flat_pattern(
+                        &def.pattern,
+                        target,
+                        locale,
+                        entry,
+                        diagnostics,
+                        format_inline,
+                    ));
+                }
+            }
+            PatternElement::Markup { .. } => {}
             other => out.push_str(&format_inline(other, diagnostics)),
         }
     }

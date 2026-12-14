@@ -2,8 +2,8 @@ use crate::config::{TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
-    resolve_locale_entries, sanitize_identifier_key, warn_missing_locale_messages,
-    warn_standalone_terms,
+    default_match_variant, resolve_locale_entries, sanitize_identifier_key,
+    warn_missing_locale_messages, warn_multi_selector, warn_standalone_terms,
 };
 use crate::emitters::icu::escape_icu_v1_literal;
 use crate::error::PolyglotError;
@@ -281,6 +281,20 @@ fn format_arb_pattern(
                 }
                 out.push('}');
             }
+            PatternElement::MultiSelect { variants, .. } => {
+                warn_multi_selector(target, locale, entry, diagnostics);
+                if let Some(def) = default_match_variant(variants) {
+                    out.push_str(&format_arb_pattern(
+                        &def.pattern,
+                        entry,
+                        locale,
+                        target,
+                        var_kinds,
+                        diagnostics,
+                    ));
+                }
+            }
+            PatternElement::Markup { .. } => {}
             PatternElement::MessageRef { id, attribute } => {
                 let name = match attribute {
                     Some(attr) => format!("{id}_{attr}"),

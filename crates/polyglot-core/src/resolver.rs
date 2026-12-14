@@ -1,8 +1,8 @@
 use crate::config::TargetFormat;
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::ir::{
-    LocaleResource, Pattern, PatternElement, SelectVariant, SpanInfo, is_bidi_isolate_char,
-    strip_bidi_isolate_chars,
+    LocaleResource, MatchVariant, Pattern, PatternElement, SelectVariant, SpanInfo,
+    is_bidi_isolate_char, strip_bidi_isolate_chars,
 };
 use std::collections::HashSet;
 
@@ -45,6 +45,7 @@ fn resolve_pattern_inner(
 ) -> Pattern {
     let mut out = Vec::with_capacity(pattern.elements.len());
     let mut warned_bidi = false;
+    let mut warned_markup = false;
 
     for el in &pattern.elements {
         match el {
@@ -161,6 +162,43 @@ fn resolve_pattern_inner(
                     selector: selector.clone(),
                     variants: resolved_variants,
                 });
+            }
+            PatternElement::MultiSelect {
+                selectors,
+                variants,
+            } => {
+                let resolved_variants = variants
+                    .iter()
+                    .map(|v| MatchVariant {
+                        keys: v.keys.clone(),
+                        is_default: v.is_default,
+                        pattern: resolve_pattern_inner(&v.pattern, ctx, visited),
+                    })
+                    .collect();
+                out.push(PatternElement::MultiSelect {
+                    selectors: selectors.clone(),
+                    variants: resolved_variants,
+                });
+            }
+            PatternElement::Markup { name, kind, options } => {
+                if !ctx.target_format.is_native_mf2() {
+                    if !warned_markup {
+                        ctx.warn(
+                            WarningCode::UnsupportedMarkup,
+                            format!(
+                                "inline MF2 markup '{{#{name}}}' is not supported by {}; stripping markup tags",
+                                ctx.target_format.display_name()
+                            ),
+                        );
+                        warned_markup = true;
+                    }
+                } else {
+                    out.push(PatternElement::Markup {
+                        name: name.clone(),
+                        kind: *kind,
+                        options: options.clone(),
+                    });
+                }
             }
             other => out.push(other.clone()),
         }

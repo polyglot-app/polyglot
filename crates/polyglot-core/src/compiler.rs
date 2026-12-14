@@ -1,10 +1,12 @@
-use crate::config::{PolyglotConfig, TargetConfig, TargetFormat, parse_langid, resolve_config_path};
+use crate::config::{
+    PolyglotConfig, SourceFormat, TargetConfig, TargetFormat, parse_langid, resolve_config_path,
+};
 use crate::diagnostics::{CompilerDiagnostic, Severity};
 use crate::emitters::common::{CompiledFile, TargetCompileResult};
 use crate::emitters::compile_target;
 use crate::error::PolyglotError;
 use crate::ir::{LocaleResource, ProjectCatalog};
-use crate::parser::{parse_ftl, validate_locale_bundle};
+use crate::parser::parser_for;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -52,13 +54,15 @@ impl BuildReport {
     }
 }
 
-/// Discovers `.ftl` source files grouped by `LanguageIdentifier`.
-pub fn discover_ftl_files(
+/// Discovers localization source files grouped by `LanguageIdentifier` based on `source_format`.
+pub fn discover_source_files(
     project_root: &Path,
     config: &PolyglotConfig,
 ) -> Result<IndexMap<LanguageIdentifier, Vec<PathBuf>>, PolyglotError> {
-    let fluent_root = project_root.join(&config.project.fluent_dir);
-    let glob_set = build_glob_set(&config.project.include)?;
+    let source_root = project_root.join(&config.project.source_dir);
+    let includes = config.project.effective_include();
+    let glob_set = build_glob_set(&includes)?;
+    let exts = parser_for(config.project.source_format).extensions();
 
     let configured_locales = config.parsed_locales()?;
     let mut by_locale: IndexMap<LanguageIdentifier, Vec<PathBuf>> = IndexMap::new();
@@ -66,21 +70,23 @@ pub fn discover_ftl_files(
         by_locale.insert(loc.clone(), Vec::new());
     }
 
-    if !fluent_root.exists() {
+    if !source_root.exists() {
         return Ok(by_locale);
     }
 
-    // 1. Check `<fluent_dir>/<locale>.ftl` files
+    // 1. Check `<source_dir>/<locale>.<ext>` files
     for loc in &configured_locales {
-        let single_file = fluent_root.join(format!("{loc}.ftl"));
-        if single_file.is_file() {
-            by_locale.entry(loc.clone()).or_default().push(single_file);
+        for ext in exts {
+            let single_file = source_root.join(format!("{loc}.{ext}"));
+            if single_file.is_file() {
+                by_locale.entry(loc.clone()).or_default().push(single_file);
+            }
         }
     }
 
-    // 2. Check `<fluent_dir>/<locale>/**/*.ftl` directories
+    // 2. Check `<source_dir>/<locale>/**/*` directories
     for loc in &configured_locales {
-        let loc_dir = fluent_root.join(loc.to_string());
+        let loc_dir = source_root.join(loc.to_string());
         if !loc_dir.is_dir() {
             continue;
         }
@@ -91,7 +97,11 @@ pub fn discover_ftl_files(
             }
             let path = entry.path();
             let rel = path.strip_prefix(&loc_dir).unwrap_or(path);
-            if glob_set.is_match(rel) || path.extension().is_some_and(|e| e == "ftl") {
+            let matches_ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| exts.contains(&e));
+            if glob_set.is_match(rel) || matches_ext {
                 found.push(path.to_path_buf());
             }
         }
@@ -99,7 +109,7 @@ pub fn discover_ftl_files(
         by_locale.entry(loc.clone()).or_default().extend(found);
     }
 
-    // Also sort & deduplicate per locale
+    // Sort & deduplicate per locale
     for files in by_locale.values_mut() {
         files.sort();
         files.dedup();
@@ -108,12 +118,12 @@ pub fn discover_ftl_files(
     Ok(by_locale)
 }
 
-/// Loads and parses all Fluent files in a project synchronously.
+/// Loads and parses all configured source files in a project synchronously.
 pub fn load_catalog(
     project_root: &Path,
     config: &PolyglotConfig,
 ) -> Result<ProjectCatalog, PolyglotError> {
-    let files_by_locale = discover_ftl_files(project_root, config)?;
+    let files_by_locale = discover_source_files(project_root, config)?;
     let mut raw_by_locale: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
 
     for (loc, paths) in &files_by_locale {
@@ -131,12 +141,12 @@ pub fn load_catalog(
     build_catalog_from_sources(config, &raw_by_locale)
 }
 
-/// Loads and parses all Fluent files in a project asynchronously using Tokio.
+/// Loads and parses all configured source files in a project asynchronously using Tokio.
 pub async fn load_catalog_async(
     project_root: &Path,
     config: &PolyglotConfig,
 ) -> Result<ProjectCatalog, PolyglotError> {
-    let files_by_locale = discover_ftl_files(project_root, config)?;
+    let files_by_locale = discover_source_files(project_root, config)?;
     let mut raw_by_locale: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
 
     for (loc, paths) in &files_by_locale {
@@ -156,11 +166,13 @@ pub async fn load_catalog_async(
     build_catalog_from_sources(config, &raw_by_locale)
 }
 
-/// Parses in-memory `.ftl` sources into a [`ProjectCatalog`].
+/// Parses in-memory source files into a [`ProjectCatalog`] using the configured [`crate::config::SourceFormat`].
 pub fn build_catalog_from_sources(
     config: &PolyglotConfig,
     raw_by_locale: &BTreeMap<String, Vec<(PathBuf, String)>>,
 ) -> Result<ProjectCatalog, PolyglotError> {
+    let source_format = config.project.source_format;
+    let parser = parser_for(source_format);
     let source_locale = config.parsed_source_locale()?;
     let configured_locales = config.parsed_locales()?;
     let mut locales = IndexMap::new();
@@ -168,15 +180,15 @@ pub fn build_catalog_from_sources(
 
     for loc in configured_locales {
         let loc_str = loc.to_string();
-        let mut resource = LocaleResource::new(loc.clone());
+        let mut resource = LocaleResource::new(loc.clone(), source_format);
 
         if let Some(files) = raw_by_locale.get(&loc_str) {
             for (path, content) in files {
-                debug!(locale = %loc_str, file = %path.display(), "parsing Fluent source");
+                debug!(locale = %loc_str, format = ?source_format, file = %path.display(), "parsing source");
                 resource.files.push(path.clone());
                 resource.raw_sources.push((path.clone(), content.clone()));
 
-                let parsed = parse_ftl(content, path, &loc_str);
+                let parsed = parser.parse_file(content, path, &loc_str);
                 diagnostics.extend(parsed.diagnostics);
                 resource.resource_comments.extend(parsed.resource_comments);
                 for (id, term) in parsed.terms {
@@ -188,7 +200,7 @@ pub fn build_catalog_from_sources(
             }
         }
 
-        diagnostics.extend(validate_locale_bundle(&loc, &resource));
+        diagnostics.extend(parser.validate_locale(&loc, &resource));
         locales.insert(loc, resource);
     }
 
@@ -198,11 +210,11 @@ pub fn build_catalog_from_sources(
         if locales.contains_key(&loc) {
             continue;
         }
-        let mut resource = LocaleResource::new(loc.clone());
+        let mut resource = LocaleResource::new(loc.clone(), source_format);
         for (path, content) in files {
             resource.files.push(path.clone());
             resource.raw_sources.push((path.clone(), content.clone()));
-            let parsed = parse_ftl(content, path, loc_str);
+            let parsed = parser.parse_file(content, path, loc_str);
             diagnostics.extend(parsed.diagnostics);
             resource.resource_comments.extend(parsed.resource_comments);
             for (id, term) in parsed.terms {
@@ -212,11 +224,12 @@ pub fn build_catalog_from_sources(
                 resource.messages.insert(id, msg);
             }
         }
-        diagnostics.extend(validate_locale_bundle(&loc, &resource));
+        diagnostics.extend(parser.validate_locale(&loc, &resource));
         locales.insert(loc, resource);
     }
 
     Ok(ProjectCatalog {
+        source_format,
         source_locale,
         locales,
         diagnostics,
@@ -360,6 +373,114 @@ pub fn resolve_output_file_path(
     } else {
         base.join(&file.relative_path)
     }
+}
+
+/// Scaffolds a starter Polyglot project (`polyglot.toml` and starter locale files)
+/// for the requested [`SourceFormat`].
+pub fn scaffold_sample_project(
+    dir: &Path,
+    project_name: Option<&str>,
+    source_format: SourceFormat,
+    overwrite: bool,
+) -> Result<PathBuf, PolyglotError> {
+    std::fs::create_dir_all(dir).map_err(|source| PolyglotError::Io {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+
+    let config_path = dir.join("polyglot.toml");
+    if !config_path.exists() || overwrite {
+        let name = project_name
+            .map(str::to_owned)
+            .or_else(|| {
+                dir.canonicalize()
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                dir.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "MyApp".to_string());
+        let cfg = PolyglotConfig::default_sample_with_format(name, source_format);
+        std::fs::write(&config_path, cfg.to_toml_string()?).map_err(|source| PolyglotError::Io {
+            path: config_path.clone(),
+            source,
+        })?;
+    }
+
+    let en_dir = dir.join("locales/en");
+    let es_dir = dir.join("locales/es");
+    std::fs::create_dir_all(&en_dir).map_err(|source| PolyglotError::Io {
+        path: en_dir.clone(),
+        source,
+    })?;
+    std::fs::create_dir_all(&es_dir).map_err(|source| PolyglotError::Io {
+        path: es_dir.clone(),
+        source,
+    })?;
+
+    let (ext, en_body, es_body) = match source_format {
+        SourceFormat::IcuV2 => (
+            "mf2",
+            "### Sample Localization (ICU MessageFormat v2)\n\n\
+             # Welcome message\n\
+             welcome = Welcome to Polyglot, {$user}!\n\n\
+             welcome.subtitle = Edit any .mf2 file to see live compilation.\n\n\
+             items =\n\
+             \x20   .input {$count :number}\n\
+             \x20   .match $count\n\
+             \x20   one {{{$count :number} item}}\n\
+             \x20   *   {{{$count :number} items}}\n",
+            "### Localización de ejemplo (ICU MessageFormat v2)\n\n\
+             welcome = ¡Bienvenido a Polyglot, {$user}!\n\n\
+             welcome.subtitle = Edita cualquier archivo .mf2 para ver la compilación en vivo.\n\n\
+             items =\n\
+             \x20   .input {$count :number}\n\
+             \x20   .match $count\n\
+             \x20   one {{{$count :number} elemento}}\n\
+             \x20   *   {{{$count :number} elementos}}\n",
+        ),
+        SourceFormat::Fluent => (
+            "ftl",
+            "### Sample Localization\n\n\
+             -brand = Polyglot\n\n\
+             # Welcome message\n\
+             welcome = Welcome to { -brand }, { $user }!\n\
+             \x20   .subtitle = Edit any .ftl file to see live compilation.\n\n\
+             items = { $count ->\n\
+             \x20   [one] { NUMBER($count) } item\n\
+             \x20  *[other] { NUMBER($count) } items\n\
+             }\n",
+            "### Localización de ejemplo\n\n\
+             -brand = Polyglot\n\n\
+             welcome = ¡Bienvenido a { -brand }, { $user }!\n\
+             \x20   .subtitle = Edita cualquier archivo .ftl para ver la compilación en vivo.\n\n\
+             items = { $count ->\n\
+             \x20   [one] { NUMBER($count) } elemento\n\
+             \x20  *[other] { NUMBER($count) } elementos\n\
+             }\n",
+        ),
+    };
+
+    let en_file = en_dir.join(format!("main.{ext}"));
+    let es_file = es_dir.join(format!("main.{ext}"));
+    if !en_file.exists() || overwrite {
+        std::fs::write(&en_file, en_body).map_err(|source| PolyglotError::Io {
+            path: en_file,
+            source,
+        })?;
+    }
+    if !es_file.exists() || overwrite {
+        std::fs::write(&es_file, es_body).map_err(|source| PolyglotError::Io {
+            path: es_file,
+            source,
+        })?;
+    }
+
+    Ok(config_path)
 }
 
 fn build_glob_set(patterns: &[String]) -> Result<GlobSet, PolyglotError> {

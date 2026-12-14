@@ -1,6 +1,6 @@
-use crate::config::{TargetConfig, TargetFormat};
+use crate::config::{SourceFormat, TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
-use crate::emitters::common::{CompiledFile, TargetCompileResult};
+use crate::emitters::common::{CompiledFile, TargetCompileResult, default_match_variant};
 use crate::ir::{
     InlineExpr, LocaleResource, Pattern, PatternElement, ProjectCatalog, VariantKey,
 };
@@ -10,10 +10,15 @@ use std::path::PathBuf;
 /// Emits normalized `.ftl` files per locale.
 pub fn emit_fluent(catalog: &ProjectCatalog, target: &TargetConfig) -> TargetCompileResult {
     let mut files = Vec::new();
-    let diagnostics = Vec::new();
+    let mut diagnostics = Vec::new();
 
     for (locale, resource) in &catalog.locales {
-        let content = serialize_locale_ftl(resource, target.include_comments);
+        let content = serialize_locale_ftl(
+            resource,
+            target,
+            catalog.source_format != SourceFormat::Fluent,
+            &mut diagnostics,
+        );
         let rel = PathBuf::from(format!("{locale}.ftl"));
         files.push(CompiledFile {
             relative_path: rel,
@@ -116,7 +121,14 @@ fn to_rust_const_ident(raw: &str) -> String {
     ident
 }
 
-fn serialize_locale_ftl(resource: &LocaleResource, include_comments: bool) -> String {
+fn serialize_locale_ftl(
+    resource: &LocaleResource,
+    target: &TargetConfig,
+    warn_mf2_lossy: bool,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) -> String {
+    let include_comments = target.include_comments;
+    let locale_str = resource.locale.to_string();
     let mut out = String::new();
     if include_comments {
         for rc in &resource.resource_comments {
@@ -133,10 +145,17 @@ fn serialize_locale_ftl(resource: &LocaleResource, include_comments: bool) -> St
                 out.push_str(&format!("# {line}\n"));
             }
         }
-        out.push_str(&format!("-{} = {}", term.id, serialize_pattern(&term.value)));
+        out.push_str(&format!(
+            "-{} = {}",
+            term.id,
+            serialize_pattern(&term.value, target, &locale_str, &term.id, warn_mf2_lossy, diagnostics)
+        ));
         out.push('\n');
         for (attr, pat) in &term.attributes {
-            out.push_str(&format!("    .{attr} = {}\n", serialize_pattern(pat)));
+            out.push_str(&format!(
+                "    .{attr} = {}\n",
+                serialize_pattern(pat, target, &locale_str, &term.id, warn_mf2_lossy, diagnostics)
+            ));
         }
         out.push('\n');
     }
@@ -148,12 +167,19 @@ fn serialize_locale_ftl(resource: &LocaleResource, include_comments: bool) -> St
             }
         }
         if let Some(val) = &msg.value {
-            out.push_str(&format!("{} = {}\n", msg.id, serialize_pattern(val)));
+            out.push_str(&format!(
+                "{} = {}\n",
+                msg.id,
+                serialize_pattern(val, target, &locale_str, &msg.id, warn_mf2_lossy, diagnostics)
+            ));
         } else {
             out.push_str(&format!("{} =\n", msg.id));
         }
         for (attr, pat) in &msg.attributes {
-            out.push_str(&format!("    .{attr} = {}\n", serialize_pattern(pat)));
+            out.push_str(&format!(
+                "    .{attr} = {}\n",
+                serialize_pattern(pat, target, &locale_str, &msg.id, warn_mf2_lossy, diagnostics)
+            ));
         }
         out.push('\n');
     }
@@ -161,7 +187,14 @@ fn serialize_locale_ftl(resource: &LocaleResource, include_comments: bool) -> St
     out
 }
 
-fn serialize_pattern(pattern: &Pattern) -> String {
+fn serialize_pattern(
+    pattern: &Pattern,
+    target: &TargetConfig,
+    locale: &str,
+    msg_id: &str,
+    warn_mf2_lossy: bool,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) -> String {
     let mut out = String::new();
     for el in &pattern.elements {
         match el {
@@ -213,10 +246,50 @@ fn serialize_pattern(pattern: &Pattern) -> String {
                     };
                     out.push_str(&format!(
                         "   {star}[{key}] {}\n",
-                        serialize_pattern(&v.pattern)
+                        serialize_pattern(&v.pattern, target, locale, msg_id, warn_mf2_lossy, diagnostics)
                     ));
                 }
                 out.push('}');
+            }
+            PatternElement::MultiSelect { variants, .. } => {
+                if warn_mf2_lossy {
+                    diagnostics.push(
+                        CompilerDiagnostic::warning(
+                            WarningCode::UnsupportedMultiSelector,
+                            format!(
+                                "multi-selector '.match' in '{msg_id}' cannot be represented as a flat Fluent selector; emitting fallback variant"
+                            ),
+                        )
+                        .with_target(&target.id, TargetFormat::Fluent)
+                        .with_locale(locale)
+                        .with_message_id(msg_id),
+                    );
+                }
+                if let Some(def) = default_match_variant(variants) {
+                    out.push_str(&serialize_pattern(
+                        &def.pattern,
+                        target,
+                        locale,
+                        msg_id,
+                        warn_mf2_lossy,
+                        diagnostics,
+                    ));
+                }
+            }
+            PatternElement::Markup { name, .. } => {
+                if warn_mf2_lossy {
+                    diagnostics.push(
+                        CompilerDiagnostic::warning(
+                            WarningCode::UnsupportedMarkup,
+                            format!(
+                                "inline MF2 markup '{{#{name}}}' in '{msg_id}' is omitted in Fluent output"
+                            ),
+                        )
+                        .with_target(&target.id, TargetFormat::Fluent)
+                        .with_locale(locale)
+                        .with_message_id(msg_id),
+                    );
+                }
             }
         }
     }

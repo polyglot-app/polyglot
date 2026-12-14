@@ -46,6 +46,12 @@ pub enum WarningCode {
     MissingLocaleMessage,
     /// Multiple Fluent keys normalized to the same Rust constant identifier.
     DuplicateRustIdentifier,
+    /// Multi-selector MF2 `.match` expression cannot be represented natively in target format.
+    UnsupportedMultiSelector,
+    /// Inline MF2 markup (`{#tag}...{/tag}`) is omitted or flattened cleanly in target format.
+    UnsupportedMarkup,
+    /// Invalid or incomplete MF2 data model declaration (e.g. missing `*` fallback or duplicate declaration).
+    InvalidDeclaration,
 }
 
 impl WarningCode {
@@ -68,6 +74,9 @@ impl WarningCode {
             Self::UnsupportedComment => "W012",
             Self::MissingLocaleMessage => "W013",
             Self::DuplicateRustIdentifier => "W014",
+            Self::UnsupportedMultiSelector => "W015",
+            Self::UnsupportedMarkup => "W016",
+            Self::InvalidDeclaration => "W017",
         }
     }
 }
