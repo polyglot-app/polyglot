@@ -1,3 +1,4 @@
+use crate::i18n::{keys, t};
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, SharedString, Window};
 use serde::{Deserialize, Serialize};
@@ -58,19 +59,20 @@ impl ThemePalette {
             .unwrap_or_default()
     }
 
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::TokyoNight => "Tokyo Night",
-            Self::Catppuccin => "Catppuccin",
-            Self::One => "One Dark / Light",
-            Self::GitHub => "GitHub",
-            Self::Solarized => "Solarized",
-            Self::Gruvbox => "Gruvbox",
-            Self::RosePine => "Rosé Pine",
-            Self::Nord => "Nord",
-            Self::Ayu => "Ayu Mirage / Light",
-            Self::Everforest => "Everforest",
-        }
+    pub fn display_name(self) -> String {
+        let key = match self {
+            Self::TokyoNight => keys::PALETTE_TOKYO_NIGHT,
+            Self::Catppuccin => keys::PALETTE_CATPPUCCIN,
+            Self::One => keys::PALETTE_ONE,
+            Self::GitHub => keys::PALETTE_GITHUB,
+            Self::Solarized => keys::PALETTE_SOLARIZED,
+            Self::Gruvbox => keys::PALETTE_GRUVBOX,
+            Self::RosePine => keys::PALETTE_ROSE_PINE,
+            Self::Nord => keys::PALETTE_NORD,
+            Self::Ayu => keys::PALETTE_AYU,
+            Self::Everforest => keys::PALETTE_EVERFOREST,
+        };
+        t(key)
     }
 
     pub fn dark_theme_name(self) -> &'static str {

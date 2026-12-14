@@ -4,6 +4,7 @@ use crate::app_menu::{
     set_app_menus,
 };
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
+use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
 use crate::settings::{GuiSettings, ThemePreference};
 use crate::themes::ThemePalette;
 use crate::workspace_model::{
@@ -41,13 +42,13 @@ use tracing::{error, info, warn};
 
 const COMPILE_DEBOUNCE_MS: u64 = 250;
 
-const AI_PROVIDERS: &[&str] = &[
-    "Codex",
-    "Claude",
-    "Antigravity",
-    "OpenRouter",
-    "Gemini",
-    "Ollama (Local)",
+const AI_PROVIDER_KEYS: &[&str] = &[
+    keys::AI_PROVIDER_CODEX,
+    keys::AI_PROVIDER_CLAUDE,
+    keys::AI_PROVIDER_ANTIGRAVITY,
+    keys::AI_PROVIDER_OPENROUTER,
+    keys::AI_PROVIDER_GEMINI,
+    keys::AI_PROVIDER_OLLAMA,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +68,7 @@ fn initial_chat_messages(provider: &SharedString) -> Vec<ChatMessage> {
     vec![ChatMessage {
         role: ChatRole::Assistant,
         provider: Some(provider.clone()),
-        content: "Select a provider below and ask to translate missing keys, add a new locale, or review ICU MF2 / Fluent plurals and placeholders.".to_string(),
+        content: t(keys::AI_CHAT_WELCOME),
     }]
 }
 
@@ -113,29 +114,31 @@ impl PolyglotStudio {
         let tree_state = cx.new(|cx| TreeState::new(cx));
         let source_editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
-                .default_value("// Open a project folder containing polyglot.toml to begin.");
+                .default_value(t(keys::EDITOR_PLACEHOLDER_OPEN));
             state.set_highlighter_factory(polyglot_highlighter_factory(), cx);
             state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
             state
         });
         let output_editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
-                .default_value("// Compiled output will appear here.");
+                .default_value(t(keys::EDITOR_PLACEHOLDER_OUTPUT));
             state.set_highlighter_factory(polyglot_highlighter_factory(), cx);
             state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
             state
         });
         let chat_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Ask to translate keys, add a locale, or fix plurals…")
+                .placeholder(t(keys::AI_CHAT_INPUT_PLACEHOLDER))
                 .auto_grow(2, 5)
         });
-        let provider_items: Vec<SharedString> =
-            AI_PROVIDERS.iter().map(|&p| SharedString::from(p)).collect();
+        let provider_items: Vec<SharedString> = AI_PROVIDER_KEYS
+            .iter()
+            .map(|&k| SharedString::from(t(k)))
+            .collect();
         let selected_provider = provider_items
             .first()
             .cloned()
-            .unwrap_or_else(|| SharedString::from("Codex"));
+            .unwrap_or_else(|| SharedString::from(t(keys::AI_PROVIDER_CODEX)));
         let provider_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(provider_items),
@@ -240,15 +243,11 @@ impl PolyglotStudio {
         } else {
             self.refresh_tree(cx);
             self.source_editor.update(cx, |editor, cx| {
-                editor.set_value(
-                    "// Open a project folder containing polyglot.toml to begin.",
-                    window,
-                    cx,
-                );
+                editor.set_value(t(keys::EDITOR_PLACEHOLDER_OPEN), window, cx);
                 editor.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
             });
             self.output_editor.update(cx, |editor, cx| {
-                editor.set_value("// Compiled output will appear here.", window, cx);
+                editor.set_value(t(keys::EDITOR_PLACEHOLDER_OUTPUT), window, cx);
                 editor.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
             });
             self._watcher = None;
@@ -338,8 +337,15 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let content = std::fs::read_to_string(path)
-            .unwrap_or_else(|err| format!("// Unable to read {}: {err}", path.display()));
+        let content = std::fs::read_to_string(path).unwrap_or_else(|err| {
+            tf(
+                keys::EDITOR_READ_ERROR,
+                &[
+                    ("path", path.display().to_string().into()),
+                    ("error", err.to_string().into()),
+                ],
+            )
+        });
         if let Some(proj) = self.model.active_project_mut() {
             let locale = proj.locale_for_file(path);
             proj.set_active_source(path.to_path_buf(), locale);
@@ -374,7 +380,7 @@ impl PolyglotStudio {
             )
         } else {
             (
-                "// Compiled output will appear here.".to_string(),
+                t(keys::EDITOR_PLACEHOLDER_OUTPUT),
                 PolyglotLanguage::PlainText,
             )
         };
@@ -571,7 +577,7 @@ impl PolyglotStudio {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Select Folder".into()),
+            prompt: Some(t(keys::DIALOG_SELECT_FOLDER).into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
@@ -581,20 +587,23 @@ impl PolyglotStudio {
                     if let Err(err) = studio.open_project_path(&dir, window, cx) {
                         warn!(error = %err, dir = %dir.display(), "failed to open project folder");
                         let detail = if !dir.join("polyglot.toml").exists() {
-                            format!(
-                                "No polyglot.toml found in '{}'. Select an existing Polyglot project folder or run `polyglot init` first.",
-                                dir.display()
+                            tf(
+                                keys::DIALOG_OPEN_ERROR_MISSING_CONFIG,
+                                &[("dir", dir.display().to_string().into())],
                             )
                         } else {
                             err.to_string()
                         };
                         window.open_dialog(cx, move |dialog, _, cx| {
-                            dialog.title("Unable to Open Project").w(px(460.)).child(
-                                div()
-                                    .text_sm()
-                                    .text_color(cx.theme().foreground)
-                                    .child(detail.clone()),
-                            )
+                            dialog
+                                .title(t(keys::DIALOG_OPEN_ERROR_TITLE))
+                                .w(px(460.))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(cx.theme().foreground)
+                                        .child(detail.clone()),
+                                )
                         });
                     }
                     cx.notify();
@@ -611,7 +620,7 @@ impl PolyglotStudio {
             let studio_ftl = studio.clone();
 
             dialog
-                .title("New Sample Project")
+                .title(t(keys::DIALOG_SAMPLE_TITLE))
                 .w(px(460.))
                 .child(
                     v_flex()
@@ -621,7 +630,7 @@ impl PolyglotStudio {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Choose the source catalog format for the sample workspace:"),
+                                .child(t(keys::DIALOG_SAMPLE_SUBTITLE)),
                         )
                         .child(
                             v_flex()
@@ -641,15 +650,19 @@ impl PolyglotStudio {
                                                     div()
                                                         .text_sm()
                                                         .font_semibold()
-                                                        .child("ICU MessageFormat v2 (.mf2)"),
+                                                        .child(t(keys::DIALOG_SAMPLE_MF2_TITLE)),
                                                 )
-                                                .child(Tag::primary().small().child("Default")),
+                                                .child(
+                                                    Tag::primary()
+                                                        .small()
+                                                        .child(t(keys::DIALOG_SAMPLE_DEFAULT_BADGE)),
+                                                ),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child("Unicode MF2 messages in human-editable .mf2 files (.input, .match, # comments)."),
+                                                .child(t(keys::DIALOG_SAMPLE_MF2_DESC)),
                                         )
                                         .child(
                                             h_flex().pt_1().child(
@@ -657,7 +670,7 @@ impl PolyglotStudio {
                                                     .small()
                                                     .primary()
                                                     .icon(IconName::FilePlus)
-                                                    .label("Create MF2 Sample")
+                                                    .label(t(keys::DIALOG_SAMPLE_MF2_BTN))
                                                     .on_click(move |_, window, cx| {
                                                         window.close_dialog(cx);
                                                         studio_mf2.update(cx, |s, cx| {
@@ -682,13 +695,13 @@ impl PolyglotStudio {
                                             div()
                                                 .text_sm()
                                                 .font_semibold()
-                                                .child("Project Fluent (.ftl)"),
+                                                .child(t(keys::DIALOG_SAMPLE_FLUENT_TITLE)),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child("Fluent messages, -terms, attributes, and selectors."),
+                                                .child(t(keys::DIALOG_SAMPLE_FLUENT_DESC)),
                                         )
                                         .child(
                                             h_flex().pt_1().child(
@@ -696,7 +709,7 @@ impl PolyglotStudio {
                                                     .small()
                                                     .secondary()
                                                     .icon(IconName::FilePlus)
-                                                    .label("Create Fluent Sample")
+                                                    .label(t(keys::DIALOG_SAMPLE_FLUENT_BTN))
                                                     .on_click(move |_, window, cx| {
                                                         window.close_dialog(cx);
                                                         studio_ftl.update(cx, |s, cx| {
@@ -767,7 +780,7 @@ impl PolyglotStudio {
             let studio_for_mode = studio.clone();
 
             dialog
-                .title("Settings")
+                .title(t(keys::DIALOG_SETTINGS_TITLE))
                 .w(px(520.))
                 .child(
                     v_flex()
@@ -784,7 +797,7 @@ impl PolyglotStudio {
                                             div()
                                                 .text_sm()
                                                 .font_semibold()
-                                                .child("Appearance Mode"),
+                                                .child(t(keys::SETTINGS_APPEARANCE_HEADING)),
                                         )
                                         .child(
                                             Tag::secondary().small().child(current_pref.label()),
@@ -833,7 +846,7 @@ impl PolyglotStudio {
                                             div()
                                                 .text_sm()
                                                 .font_semibold()
-                                                .child("Color Palette (Dark & Light)"),
+                                                .child(t(keys::SETTINGS_PALETTE_HEADING)),
                                         )
                                         .child(
                                             Tag::secondary()
@@ -913,10 +926,12 @@ impl PolyglotStudio {
                                                                                     div()
                                                                                         .text_xs()
                                                                                         .text_color(cx.theme().muted_foreground)
-                                                                                        .child(format!(
-                                                                                            "{} / {}",
-                                                                                            palette.dark_theme_name(),
-                                                                                            palette.light_theme_name()
+                                                                                        .child(tf(
+                                                                                            keys::SETTINGS_PALETTE_VARIANTS,
+                                                                                            &[
+                                                                                                ("dark", palette.dark_theme_name().into()),
+                                                                                                ("light", palette.light_theme_name().into()),
+                                                                                            ],
                                                                                         )),
                                                                                 ),
                                                                         ),
@@ -1060,25 +1075,36 @@ impl PolyglotStudio {
                 .iter()
                 .map(|(l, _)| l.as_str())
                 .collect();
-            format!(
-                "Context: {} ({}, locales: {}).",
-                file_hint,
-                proj.config.project.source_format.display_name(),
-                if locales.is_empty() {
-                    "none".to_string()
-                } else {
-                    locales.join(", ")
-                }
+            let locales_text = if locales.is_empty() {
+                t(keys::AI_CHAT_CONTEXT_NO_LOCALES)
+            } else {
+                locales.join(", ")
+            };
+            tf(
+                keys::AI_CHAT_CONTEXT_PROJECT,
+                &[
+                    ("file", file_hint.into()),
+                    (
+                        "format",
+                        source_format_label(proj.config.project.source_format).into(),
+                    ),
+                    ("locales", locales_text.into()),
+                ],
             )
         } else {
-            "No project is open yet — open or load a sample project to attach locale files as context.".to_string()
+            t(keys::AI_CHAT_CONTEXT_NO_PROJECT)
         };
 
         self.chat_messages.push(ChatMessage {
             role: ChatRole::Assistant,
             provider: Some(provider.clone()),
-            content: format!(
-                "[{provider} mock] Ready to assist with: \"{prompt}\"\n\n{context_hint}\n\nProvider integration is mocked here; once wired to {provider}, translation drafts will preserve variables, plural selectors, and target compatibility."
+            content: tf(
+                keys::AI_CHAT_MOCK_REPLY,
+                &[
+                    ("provider", provider.as_ref().into()),
+                    ("prompt", prompt.into()),
+                    ("context", context_hint.into()),
+                ],
             ),
         });
         cx.notify();
@@ -1204,9 +1230,15 @@ impl PolyglotStudio {
                                     .text_xs()
                                     .whitespace_nowrap()
                                     .when(is_active, |d| d.font_medium())
-                                    .child(format!(
-                                        "{} ({})",
-                                        proj.config.project.name, proj.config.project.source_locale
+                                    .child(tf(
+                                        keys::TAB_PROJECT_LABEL,
+                                        &[
+                                            ("name", proj.config.project.name.as_str().into()),
+                                            (
+                                                "locale",
+                                                proj.config.project.source_locale.as_str().into(),
+                                            ),
+                                        ],
                                     )),
                             )
                             .child(
@@ -1272,7 +1304,7 @@ impl PolyglotStudio {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("No project loaded"),
+                            .child(t(keys::TREE_NO_PROJECT)),
                     )
                     .into_any_element()
             } else {
@@ -1350,7 +1382,7 @@ impl PolyglotStudio {
                     path,
                     None,
                     Some(lang.display_name()),
-                    Some(target.format.display_name().to_string()),
+                    Some(target_format_label(target.format)),
                 )
             } else if let Some(path) = self.model.active_file() {
                 let rel = self
@@ -1369,11 +1401,17 @@ impl PolyglotStudio {
                     .map(|r| {
                         let target_count = r.targets.len();
                         let file_count: usize = r.targets.iter().map(|t| t.files.len()).sum();
-                        format!("{target_count} targets · {file_count} outputs")
+                        tf(
+                            keys::STATUS_OUTPUT_SUMMARY,
+                            &[
+                                ("targets", target_count.into()),
+                                ("files", file_count.into()),
+                            ],
+                        )
                     });
                 (rel, locale, Some(lang.display_name()), output_summary)
             } else {
-                ("No file selected".to_string(), None, None, None)
+                (t(keys::EDITOR_NO_FILE), None, None, None)
             };
 
         v_flex()
@@ -1410,7 +1448,7 @@ impl PolyglotStudio {
                         div()
                             .text_sm()
                             .font_semibold()
-                            .child("Open a Polyglot project or create a sample workspace"),
+                            .child(t(keys::EDITOR_EMPTY_HEADING)),
                     )
                     .child(
                         h_flex()
@@ -1421,7 +1459,7 @@ impl PolyglotStudio {
                                     .text_xs()
                                     .primary()
                                     .icon(IconName::FolderOpen)
-                                    .label("Open Project Folder")
+                                    .label(t(keys::EDITOR_EMPTY_OPEN_BTN))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.on_open_project_click(window, cx);
                                     })),
@@ -1432,7 +1470,7 @@ impl PolyglotStudio {
                                     .text_xs()
                                     .secondary()
                                     .icon(IconName::FilePlus)
-                                    .label("Load Sample Project")
+                                    .label(t(keys::EDITOR_EMPTY_SAMPLE_BTN))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.on_new_sample_click(window, cx);
                                     })),
@@ -1477,7 +1515,12 @@ impl PolyglotStudio {
                             .items_center()
                             .gap_1p5()
                             .when(is_output, |row| {
-                                row.child(Tag::warning().small().outline().child("Read-only"))
+                                row.child(
+                                    Tag::warning()
+                                        .small()
+                                        .outline()
+                                        .child(t(keys::STATUS_READ_ONLY)),
+                                )
                             })
                             .when_some(output_format_label, |row, label| {
                                 row.child(Tag::secondary().small().child(label))
@@ -1514,23 +1557,23 @@ impl PolyglotStudio {
                             .text_xs()
                             .font_semibold()
                             .text_color(cx.theme().muted_foreground)
-                            .child("DIAGNOSTICS & WARNINGS"),
+                            .child(t(keys::DIAGNOSTICS_HEADING)),
                     )
                     .child(
                         h_flex()
                             .items_center()
                             .gap_1p5()
                             .child(
-                                Tag::danger()
-                                    .small()
-                                    .outline()
-                                    .child(format!("{err_count} errors")),
+                                Tag::danger().small().outline().child(tf(
+                                    keys::DIAGNOSTICS_ERROR_COUNT,
+                                    &[("count", err_count.into())],
+                                )),
                             )
                             .child(
-                                Tag::warning()
-                                    .small()
-                                    .outline()
-                                    .child(format!("{warn_count} warnings")),
+                                Tag::warning().small().outline().child(tf(
+                                    keys::DIAGNOSTICS_WARNING_COUNT,
+                                    &[("count", warn_count.into())],
+                                )),
                             )
                             .child(self.panel_close_button(
                                 "close-diagnostics-btn",
@@ -1569,7 +1612,7 @@ impl PolyglotStudio {
                                         .p_2()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("No warnings or errors."),
+                                        .child(t(keys::DIAGNOSTICS_EMPTY)),
                                 )
                             })
                             .children(diagnostics.into_iter().enumerate().map(|(ix, diag)| {
@@ -1627,9 +1670,9 @@ impl PolyglotStudio {
     fn render_ai_chat_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_empty_conversation = self.chat_messages.len() <= 1;
         let quick_prompts = [
-            "Translate missing keys to Spanish",
-            "Review plural & placeholder syntax",
-            "Add a French (fr) locale draft",
+            t(keys::AI_CHAT_QUICK_PROMPT_1),
+            t(keys::AI_CHAT_QUICK_PROMPT_2),
+            t(keys::AI_CHAT_QUICK_PROMPT_3),
         ];
 
         v_flex()
@@ -1657,9 +1700,14 @@ impl PolyglotStudio {
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("AI TRANSLATION"),
+                                    .child(t(keys::AI_CHAT_HEADING)),
                             )
-                            .child(Tag::secondary().small().outline().child("Mock")),
+                            .child(
+                                Tag::secondary()
+                                    .small()
+                                    .outline()
+                                    .child(t(keys::AI_CHAT_MOCK_BADGE)),
+                            ),
                     )
                     .child(
                         h_flex()
@@ -1670,7 +1718,7 @@ impl PolyglotStudio {
                                     Button::new("clear-ai-chat-btn")
                                         .xsmall()
                                         .ghost()
-                                        .label("Clear")
+                                        .label(t(keys::AI_CHAT_CLEAR_BTN))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.clear_chat(cx);
                                         })),
@@ -1706,7 +1754,7 @@ impl PolyglotStudio {
                                     cx.theme().border
                                 };
                                 let author = if is_user {
-                                    SharedString::from("You")
+                                    SharedString::from(t(keys::AI_CHAT_AUTHOR_YOU))
                                 } else {
                                     msg.provider
                                         .clone()
@@ -1760,11 +1808,11 @@ impl PolyglotStudio {
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child("Quick prompts"),
+                                                .child(t(keys::AI_CHAT_QUICK_PROMPTS_LABEL)),
                                         )
                                         .children(quick_prompts.into_iter().enumerate().map(
                                             |(ix, prompt)| {
-                                                let prompt_owned = prompt.to_string();
+                                                let prompt_owned = prompt.clone();
                                                 Button::new(("chat-quick-prompt", ix))
                                                     .xsmall()
                                                     .outline()
@@ -1801,7 +1849,7 @@ impl PolyglotStudio {
                                 div().flex_1().min_w_0().child(
                                     Select::new(&self.provider_select)
                                         .xsmall()
-                                        .placeholder("Provider")
+                                        .placeholder(t(keys::AI_CHAT_PROVIDER_PLACEHOLDER))
                                         .w_full(),
                                 ),
                             )
@@ -1810,7 +1858,7 @@ impl PolyglotStudio {
                                     .xsmall()
                                     .primary()
                                     .icon(IconName::ArrowUp)
-                                    .label("Send")
+                                    .label(t(keys::AI_CHAT_SEND_BTN))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_chat_input(window, cx);
                                     })),

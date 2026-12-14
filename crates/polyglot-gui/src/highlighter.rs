@@ -1,3 +1,4 @@
+use crate::i18n::{keys, t};
 use gpui_kit::component::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter,
     InputHighlighterFactory, Rope,
@@ -57,20 +58,21 @@ impl PolyglotLanguage {
         }
     }
 
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::Fluent => "Fluent",
-            Self::IcuMf2 => "ICU MF2",
-            Self::Toml => "TOML",
-            Self::Json => "JSON",
-            Self::Xml => "XML",
-            Self::AppleStrings => "Apple Strings",
-            Self::GettextPo => "Gettext PO",
-            Self::Csv => "CSV",
-            Self::Tsv => "TSV",
-            Self::Rust => "Rust",
-            Self::PlainText => "Plain Text",
-        }
+    pub fn display_name(self) -> String {
+        let key = match self {
+            Self::Fluent => keys::LANG_FLUENT,
+            Self::IcuMf2 => keys::LANG_ICU_MF2,
+            Self::Toml => keys::LANG_TOML,
+            Self::Json => keys::LANG_JSON,
+            Self::Xml => keys::LANG_XML,
+            Self::AppleStrings => keys::LANG_APPLE_STRINGS,
+            Self::GettextPo => keys::LANG_GETTEXT_PO,
+            Self::Csv => keys::LANG_CSV,
+            Self::Tsv => keys::LANG_TSV,
+            Self::Rust => keys::LANG_RUST,
+            Self::PlainText => keys::LANG_PLAIN_TEXT,
+        };
+        t(key)
     }
 
     pub fn from_source_path(path: &Path) -> Self {

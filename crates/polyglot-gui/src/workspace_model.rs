@@ -1,3 +1,4 @@
+use crate::i18n::{keys, t, tf};
 use anyhow::{Context, Result};
 use polyglot_core::{
     BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, SourceFormat,
@@ -23,12 +24,12 @@ pub enum CompileStatus {
 impl CompileStatus {
     pub fn label(self) -> String {
         match self {
-            Self::NoProject => "No project".to_string(),
-            Self::UpToDate => "Up to date".to_string(),
-            Self::Dirty => "Dirty (pending compile)".to_string(),
-            Self::Compiling => "Compiling...".to_string(),
-            Self::Warnings(n) => format!("{n} warning(s)"),
-            Self::Errors(n) => format!("{n} error(s)"),
+            Self::NoProject => t(keys::STATUS_NO_PROJECT),
+            Self::UpToDate => t(keys::STATUS_UP_TO_DATE),
+            Self::Dirty => t(keys::STATUS_DIRTY),
+            Self::Compiling => t(keys::STATUS_COMPILING),
+            Self::Warnings(n) => tf(keys::STATUS_WARNINGS, &[("count", n.into())]),
+            Self::Errors(n) => tf(keys::STATUS_ERRORS, &[("count", n.into())]),
         }
     }
 
@@ -94,18 +95,19 @@ pub enum ActiveDocument {
 }
 
 /// Groups target output formats under concise headings in the left Output tree.
-pub fn output_group_name(format: TargetFormat) -> &'static str {
-    match format {
-        TargetFormat::AppleXcstrings | TargetFormat::AppleStrings => "Apple",
-        TargetFormat::AndroidXml => "Android",
-        TargetFormat::FlutterArb => "Flutter",
-        TargetFormat::Fluent => "Fluent",
-        TargetFormat::RustKeys => "Rust",
-        TargetFormat::IcuV1 | TargetFormat::IcuV2 => "ICU",
-        TargetFormat::Csv => "CSV",
-        TargetFormat::Tsv => "TSV",
-        TargetFormat::GettextPo => "Gettext",
-    }
+pub fn output_group_name(format: TargetFormat) -> String {
+    let key = match format {
+        TargetFormat::AppleXcstrings | TargetFormat::AppleStrings => keys::OUTPUT_GROUP_APPLE,
+        TargetFormat::AndroidXml => keys::OUTPUT_GROUP_ANDROID,
+        TargetFormat::FlutterArb => keys::OUTPUT_GROUP_FLUTTER,
+        TargetFormat::Fluent => keys::OUTPUT_GROUP_FLUENT,
+        TargetFormat::RustKeys => keys::OUTPUT_GROUP_RUST,
+        TargetFormat::IcuV1 | TargetFormat::IcuV2 => keys::OUTPUT_GROUP_ICU,
+        TargetFormat::Csv => keys::OUTPUT_GROUP_CSV,
+        TargetFormat::Tsv => keys::OUTPUT_GROUP_TSV,
+        TargetFormat::GettextPo => keys::OUTPUT_GROUP_GETTEXT,
+    };
+    t(key)
 }
 
 /// Loaded localization project and its per-tab UI state.
@@ -517,7 +519,7 @@ impl WorkspaceModel {
 
                 let is_source = *loc_str == proj.config.project.source_locale;
                 let loc_label = if is_source {
-                    format!("{loc_str} (source)")
+                    tf(keys::TREE_LOCALE_SOURCE, &[("locale", loc_str.into())])
                 } else {
                     loc_str
                 };
@@ -530,8 +532,7 @@ impl WorkspaceModel {
             }
 
             if let Some(report) = &proj.report {
-                let mut grouped: Vec<(&'static str, Vec<(usize, &TargetCompileResult)>)> =
-                    Vec::new();
+                let mut grouped: Vec<(String, Vec<(usize, &TargetCompileResult)>)> = Vec::new();
                 for (target_ix, target) in report.targets.iter().enumerate() {
                     if target.files.is_empty() {
                         continue;
@@ -565,7 +566,7 @@ impl WorkspaceModel {
                             group_id.clone(),
                             TreeNodeKind::OutputGroup {
                                 project_ix,
-                                group: group_name.to_string(),
+                                group: group_name.clone(),
                             },
                         );
 
@@ -614,7 +615,7 @@ impl WorkspaceModel {
 
                         group_nodes.push(TreeDescriptor {
                             id: group_id,
-                            label: group_name.to_string(),
+                            label: group_name,
                             expanded: group_has_active,
                             children: out_file_nodes,
                         });
@@ -622,7 +623,7 @@ impl WorkspaceModel {
 
                     children.push(TreeDescriptor {
                         id: out_root_id,
-                        label: "Output".to_string(),
+                        label: t(keys::TREE_OUTPUT_HEADING),
                         expanded: is_active_proj,
                         children: group_nodes,
                     });

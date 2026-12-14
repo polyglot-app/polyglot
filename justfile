@@ -92,6 +92,10 @@ run-gui *args:
         cargo run --locked -p polyglot-gui -- {{args}}
     fi
 
+# Compile polyglot-gui's own .mf2 catalog into generated Fluent (.ftl) and Rust keys
+build-gui-i18n:
+    cargo run --locked -p polyglot-cli -- build --config crates/polyglot-gui/polyglot.toml
+
 # Run full verification suite (check, test, clippy)
 verify: check test clippy
 

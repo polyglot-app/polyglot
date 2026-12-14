@@ -1,5 +1,6 @@
 mod app_menu;
 mod highlighter;
+mod i18n;
 mod settings;
 mod studio_view;
 mod themes;

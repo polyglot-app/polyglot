@@ -1,3 +1,4 @@
+use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
 
@@ -51,46 +52,47 @@ pub fn init_app_menu(cx: &mut App) {
 /// Builds and installs the native application menu bar, keeping View checkmarks in sync.
 pub fn set_app_menus(show_diagnostics: bool, show_ai_chat: bool, cx: &mut App) {
     cx.set_menus(vec![
-        Menu::new("Polyglot").items([
-            MenuItem::action("Settings…", OpenSettings),
+        Menu::new(t(keys::MENU_APP_NAME)).items([
+            MenuItem::action(t(keys::MENU_SETTINGS), OpenSettings),
             MenuItem::separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::os_submenu(t(keys::MENU_SERVICES), SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action("Hide Polyglot", HideApp),
-            MenuItem::action("Hide Others", HideOthers),
-            MenuItem::action("Show All", ShowAll),
+            MenuItem::action(t(keys::MENU_HIDE_APP), HideApp),
+            MenuItem::action(t(keys::MENU_HIDE_OTHERS), HideOthers),
+            MenuItem::action(t(keys::MENU_SHOW_ALL), ShowAll),
             MenuItem::separator(),
-            MenuItem::action("Quit Polyglot", Quit),
+            MenuItem::action(t(keys::MENU_QUIT), Quit),
         ]),
-        Menu::new("File").items([
-            MenuItem::action("New Sample Project", NewSampleProject),
-            MenuItem::action("Open Project…", OpenProject),
+        Menu::new(t(keys::MENU_FILE)).items([
+            MenuItem::action(t(keys::MENU_NEW_SAMPLE_PROJECT), NewSampleProject),
+            MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
             MenuItem::separator(),
-            MenuItem::action("Close Project Tab", CloseProjectTab),
+            MenuItem::action(t(keys::MENU_CLOSE_PROJECT_TAB), CloseProjectTab),
         ]),
-        Menu::new("Edit").items([
-            MenuItem::os_action("Undo", Undo, OsAction::Undo),
-            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+        Menu::new(t(keys::MENU_EDIT)).items([
+            MenuItem::os_action(t(keys::MENU_UNDO), Undo, OsAction::Undo),
+            MenuItem::os_action(t(keys::MENU_REDO), Redo, OsAction::Redo),
             MenuItem::separator(),
-            MenuItem::os_action("Cut", Cut, OsAction::Cut),
-            MenuItem::os_action("Copy", Copy, OsAction::Copy),
-            MenuItem::os_action("Paste", Paste, OsAction::Paste),
-            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            MenuItem::os_action(t(keys::MENU_CUT), Cut, OsAction::Cut),
+            MenuItem::os_action(t(keys::MENU_COPY), Copy, OsAction::Copy),
+            MenuItem::os_action(t(keys::MENU_PASTE), Paste, OsAction::Paste),
+            MenuItem::os_action(t(keys::MENU_SELECT_ALL), SelectAll, OsAction::SelectAll),
         ]),
-        Menu::new("Project").items([
-            MenuItem::action("Build All Targets", BuildProject),
+        Menu::new(t(keys::MENU_PROJECT)).items([
+            MenuItem::action(t(keys::MENU_BUILD_ALL_TARGETS), BuildProject),
             MenuItem::separator(),
-            MenuItem::action("Next Project Tab", NextProjectTab),
-            MenuItem::action("Previous Project Tab", PrevProjectTab),
+            MenuItem::action(t(keys::MENU_NEXT_PROJECT_TAB), NextProjectTab),
+            MenuItem::action(t(keys::MENU_PREV_PROJECT_TAB), PrevProjectTab),
         ]),
-        Menu::new("View").items([
-            MenuItem::action("Diagnostics & Warnings", ToggleDiagnosticsPanel)
+        Menu::new(t(keys::MENU_VIEW)).items([
+            MenuItem::action(t(keys::MENU_VIEW_DIAGNOSTICS), ToggleDiagnosticsPanel)
                 .checked(show_diagnostics),
-            MenuItem::action("AI Assistant", ToggleAiChatPanel).checked(show_ai_chat),
+            MenuItem::action(t(keys::MENU_VIEW_AI_ASSISTANT), ToggleAiChatPanel)
+                .checked(show_ai_chat),
         ]),
-        Menu::new("Window").items([
-            MenuItem::action("Minimize", MinimizeWindow),
-            MenuItem::action("Zoom", ZoomWindow),
+        Menu::new(t(keys::MENU_WINDOW)).items([
+            MenuItem::action(t(keys::MENU_MINIMIZE), MinimizeWindow),
+            MenuItem::action(t(keys::MENU_ZOOM), ZoomWindow),
         ]),
     ]);
 }

@@ -8,6 +8,7 @@ pub mod error;
 pub mod ir;
 pub mod parser;
 pub mod resolver;
+pub mod runtime;
 
 pub use compiler::{
     BuildReport, build_catalog_from_sources, compile_catalog, compile_project,
@@ -26,3 +27,4 @@ pub use ir::{
     LocaleResource, MarkupKind, MatchVariant, MessageEntry, Pattern, PatternElement,
     ProjectCatalog, TermEntry,
 };
+pub use runtime::{FluentLocalizer, MessageArg};

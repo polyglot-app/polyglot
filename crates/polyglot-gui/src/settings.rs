@@ -1,3 +1,4 @@
+use crate::i18n::{keys, t};
 use crate::themes::{ThemePalette, apply_palette_and_mode};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::{App, Window};
@@ -17,20 +18,22 @@ pub enum ThemePreference {
 impl ThemePreference {
     pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::System => "System",
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-        }
+    pub fn label(self) -> String {
+        let key = match self {
+            Self::System => keys::THEME_SYSTEM_LABEL,
+            Self::Light => keys::THEME_LIGHT_LABEL,
+            Self::Dark => keys::THEME_DARK_LABEL,
+        };
+        t(key)
     }
 
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::System => "Follow macOS / OS appearance automatically.",
-            Self::Light => "Always use the light color theme.",
-            Self::Dark => "Always use the dark color theme.",
-        }
+    pub fn description(self) -> String {
+        let key = match self {
+            Self::System => keys::THEME_SYSTEM_DESC,
+            Self::Light => keys::THEME_LIGHT_DESC,
+            Self::Dark => keys::THEME_DARK_DESC,
+        };
+        t(key)
     }
 
     pub fn index(self) -> usize {
