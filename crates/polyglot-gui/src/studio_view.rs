@@ -1,6 +1,7 @@
 use crate::app_menu::{
     BuildProject, CloseProjectTab, MinimizeWindow, NewSampleProject, NextProjectTab, OpenProject,
-    OpenSettings, PrevProjectTab, ToggleDiagnosticsPanel, ZoomWindow, set_app_menus,
+    OpenSettings, PrevProjectTab, ToggleAiChatPanel, ToggleDiagnosticsPanel, ZoomWindow,
+    set_app_menus,
 };
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::settings::{GuiSettings, ThemePreference};
@@ -11,16 +12,17 @@ use crate::workspace_model::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar,
-    WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Icon, IndexPath, Sizable as _, StyledExt as _, TitleBar, WindowExt as _,
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -39,6 +41,36 @@ use tracing::{error, info, warn};
 
 const COMPILE_DEBOUNCE_MS: u64 = 250;
 
+const AI_PROVIDERS: &[&str] = &[
+    "Codex",
+    "Claude",
+    "Antigravity",
+    "OpenRouter",
+    "Gemini",
+    "Ollama (Local)",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChatRole {
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Clone)]
+struct ChatMessage {
+    role: ChatRole,
+    provider: Option<SharedString>,
+    content: String,
+}
+
+fn initial_chat_messages(provider: &SharedString) -> Vec<ChatMessage> {
+    vec![ChatMessage {
+        role: ChatRole::Assistant,
+        provider: Some(provider.clone()),
+        content: "Select a provider below and ask to translate missing keys, add a new locale, or review ICU MF2 / Fluent plurals and placeholders.".to_string(),
+    }]
+}
+
 /// Main Polyglot localization studio window view supporting multiple open project tabs.
 pub struct PolyglotStudio {
     focus_handle: FocusHandle,
@@ -49,6 +81,11 @@ pub struct PolyglotStudio {
     source_editor: Entity<EditorState>,
     output_editor: Entity<EditorState>,
     show_diagnostics: bool,
+    show_ai_chat: bool,
+    chat_messages: Vec<ChatMessage>,
+    chat_input: Entity<TextareaState>,
+    provider_select: Entity<SelectState<SearchableVec<SharedString>>>,
+    selected_provider: SharedString,
     tokio_rt: Arc<tokio::runtime::Runtime>,
     compile_task: Option<Task<()>>,
     watch_task: Option<Task<()>>,
@@ -88,8 +125,30 @@ impl PolyglotStudio {
             state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
             state
         });
+        let chat_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Ask to translate keys, add a locale, or fix plurals…")
+                .auto_grow(2, 5)
+        });
+        let provider_items: Vec<SharedString> =
+            AI_PROVIDERS.iter().map(|&p| SharedString::from(p)).collect();
+        let selected_provider = provider_items
+            .first()
+            .cloned()
+            .unwrap_or_else(|| SharedString::from("Codex"));
+        let provider_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(provider_items),
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
+        });
 
         let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
+        let chat_sub = cx.subscribe_in(&chat_input, window, Self::on_chat_input_event);
+        let provider_sub =
+            cx.subscribe_in(&provider_select, window, Self::on_provider_select_event);
         let weak = cx.entity().downgrade();
         let appearance_sub = window.observe_window_appearance(move |window, cx| {
             let _ = weak.update(cx, |studio, cx| {
@@ -103,6 +162,8 @@ impl PolyglotStudio {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
+        let chat_messages = initial_chat_messages(&selected_provider);
+
         let mut studio = Self {
             focus_handle,
             model: WorkspaceModel::new(),
@@ -112,12 +173,17 @@ impl PolyglotStudio {
             source_editor,
             output_editor,
             show_diagnostics: true,
+            show_ai_chat: true,
+            chat_messages,
+            chat_input,
+            provider_select,
+            selected_provider,
             tokio_rt,
             compile_task: None,
             watch_task: None,
             _watcher: None,
             last_self_save: None,
-            _subscriptions: vec![sub, appearance_sub],
+            _subscriptions: vec![sub, chat_sub, provider_sub, appearance_sub],
         };
 
         for path in initial_paths {
@@ -927,7 +993,99 @@ impl PolyglotStudio {
 
     fn set_diagnostics_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_diagnostics = visible;
-        set_app_menus(self.show_diagnostics, cx);
+        set_app_menus(self.show_diagnostics, self.show_ai_chat, cx);
+        cx.notify();
+    }
+
+    fn set_ai_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.show_ai_chat = visible;
+        set_app_menus(self.show_diagnostics, self.show_ai_chat, cx);
+        cx.notify();
+    }
+
+    fn on_provider_select_event(
+        &mut self,
+        _state: &Entity<SelectState<SearchableVec<SharedString>>>,
+        event: &SelectEvent<SearchableVec<SharedString>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let SelectEvent::Confirm(Some(provider)) = event {
+            self.selected_provider = provider.clone();
+            cx.notify();
+        }
+    }
+
+    fn on_chat_input_event(
+        &mut self,
+        _state: &Entity<TextareaState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let InputEvent::PressEnter { shift: false, .. } = event {
+            self.submit_chat_input(window, cx);
+        }
+    }
+
+    fn submit_chat_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.chat_input.read(cx).value().to_string();
+        let prompt = raw.trim().to_string();
+        if prompt.is_empty() {
+            return;
+        }
+        self.chat_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        self.send_mock_chat_prompt(prompt, cx);
+    }
+
+    fn send_mock_chat_prompt(&mut self, prompt: String, cx: &mut Context<Self>) {
+        let provider = self.selected_provider.clone();
+        self.chat_messages.push(ChatMessage {
+            role: ChatRole::User,
+            provider: None,
+            content: prompt.clone(),
+        });
+
+        let context_hint = if let Some(proj) = self.model.active_project() {
+            let file_hint = self
+                .model
+                .active_file()
+                .and_then(|p| p.strip_prefix(&proj.root_dir).ok())
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| proj.config.project.name.clone());
+            let locales: Vec<&str> = proj
+                .files_by_locale
+                .iter()
+                .map(|(l, _)| l.as_str())
+                .collect();
+            format!(
+                "Context: {} ({}, locales: {}).",
+                file_hint,
+                proj.config.project.source_format.display_name(),
+                if locales.is_empty() {
+                    "none".to_string()
+                } else {
+                    locales.join(", ")
+                }
+            )
+        } else {
+            "No project is open yet — open or load a sample project to attach locale files as context.".to_string()
+        };
+
+        self.chat_messages.push(ChatMessage {
+            role: ChatRole::Assistant,
+            provider: Some(provider.clone()),
+            content: format!(
+                "[{provider} mock] Ready to assist with: \"{prompt}\"\n\n{context_hint}\n\nProvider integration is mocked here; once wired to {provider}, translation drafts will preserve variables, plural selectors, and target compatibility."
+            ),
+        });
+        cx.notify();
+    }
+
+    fn clear_chat(&mut self, cx: &mut Context<Self>) {
+        self.chat_messages = initial_chat_messages(&self.selected_provider);
         cx.notify();
     }
 
@@ -1453,6 +1611,213 @@ impl PolyglotStudio {
                     ),
             )
     }
+
+    fn render_center_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_resizable("polyglot-center-split")
+            .child(resizable_panel().child(self.render_center_editor(cx)))
+            .child(
+                resizable_panel()
+                    .visible(self.show_diagnostics)
+                    .size(px(200.))
+                    .size_range(px(110.)..px(460.))
+                    .child(self.render_diagnostics_panel(cx)),
+            )
+    }
+
+    fn render_ai_chat_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_empty_conversation = self.chat_messages.len() <= 1;
+        let quick_prompts = [
+            "Translate missing keys to Spanish",
+            "Review plural & placeholder syntax",
+            "Add a French (fr) locale draft",
+        ];
+
+        v_flex()
+            .size_full()
+            .bg(cx.theme().sidebar)
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Icon::new(IconName::Bot)
+                                    .size_3p5()
+                                    .text_color(cx.theme().primary),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("AI TRANSLATION"),
+                            )
+                            .child(Tag::secondary().small().outline().child("Mock")),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .when(!is_empty_conversation, |row| {
+                                row.child(
+                                    Button::new("clear-ai-chat-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Clear")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.clear_chat(cx);
+                                        })),
+                                )
+                            })
+                            .child(self.panel_close_button(
+                                "close-ai-chat-btn",
+                                |this, cx| this.set_ai_chat_visible(false, cx),
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .id("ai-chat-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .p_3()
+                    .child(
+                        v_flex()
+                            .gap_2p5()
+                            .children(self.chat_messages.iter().enumerate().map(|(ix, msg)| {
+                                let is_user = msg.role == ChatRole::User;
+                                let bubble_bg = if is_user {
+                                    cx.theme().primary.opacity(0.14)
+                                } else {
+                                    cx.theme().background
+                                };
+                                let border_color = if is_user {
+                                    cx.theme().primary.opacity(0.35)
+                                } else {
+                                    cx.theme().border
+                                };
+                                let author = if is_user {
+                                    SharedString::from("You")
+                                } else {
+                                    msg.provider
+                                        .clone()
+                                        .unwrap_or_else(|| self.selected_provider.clone())
+                                };
+
+                                v_flex()
+                                    .id(("chat-msg", ix))
+                                    .gap_1()
+                                    .p_2p5()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(border_color)
+                                    .bg(bubble_bg)
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .when(!is_user, |hdr| {
+                                                hdr.child(
+                                                    Icon::new(IconName::Bot)
+                                                        .size_3()
+                                                        .text_color(cx.theme().primary),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .text_color(if is_user {
+                                                        cx.theme().primary
+                                                    } else {
+                                                        cx.theme().foreground
+                                                    })
+                                                    .child(author),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().foreground)
+                                            .child(msg.content.clone()),
+                                    )
+                            }))
+                            .when(is_empty_conversation, |col| {
+                                col.child(
+                                    v_flex()
+                                        .pt_1()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("Quick prompts"),
+                                        )
+                                        .children(quick_prompts.into_iter().enumerate().map(
+                                            |(ix, prompt)| {
+                                                let prompt_owned = prompt.to_string();
+                                                Button::new(("chat-quick-prompt", ix))
+                                                    .xsmall()
+                                                    .outline()
+                                                    .label(prompt)
+                                                    .on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            this.send_mock_chat_prompt(
+                                                                prompt_owned.clone(),
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                            },
+                                        )),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .p_2p5()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
+                    .child(Textarea::new(&self.chat_input).small())
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Select::new(&self.provider_select)
+                                        .xsmall()
+                                        .placeholder("Provider")
+                                        .w_full(),
+                                ),
+                            )
+                            .child(
+                                Button::new("chat-send-btn")
+                                    .xsmall()
+                                    .primary()
+                                    .icon(IconName::ArrowUp)
+                                    .label("Send")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.submit_chat_input(window, cx);
+                                    })),
+                            ),
+                    ),
+            )
+    }
 }
 
 impl Focusable for PolyglotStudio {
@@ -1487,6 +1852,9 @@ impl Render for PolyglotStudio {
             }))
             .on_action(cx.listener(|this, _: &ToggleDiagnosticsPanel, _, cx| {
                 this.set_diagnostics_visible(!this.show_diagnostics, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAiChatPanel, _, cx| {
+                this.set_ai_chat_visible(!this.show_ai_chat, cx);
             }))
             .on_action(cx.listener(|this, _: &NextProjectTab, window, cx| {
                 let len = this.model.projects.len();
@@ -1523,13 +1891,13 @@ impl Render for PolyglotStudio {
                                 .size_range(px(170.)..px(420.))
                                 .child(self.render_left_sidebar(cx)),
                         )
-                        .child(resizable_panel().child(self.render_center_editor(cx)))
+                        .child(resizable_panel().child(self.render_center_pane(cx)))
                         .child(
                             resizable_panel()
-                                .visible(self.show_diagnostics)
-                                .size(px(360.))
-                                .size_range(px(240.)..px(680.))
-                                .child(self.render_diagnostics_panel(cx)),
+                                .visible(self.show_ai_chat)
+                                .size(px(340.))
+                                .size_range(px(260.)..px(560.))
+                                .child(self.render_ai_chat_panel(cx)),
                         ),
                 ),
             )

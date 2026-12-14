@@ -10,6 +10,7 @@ gpui_kit::actions!(
         BuildProject,
         OpenSettings,
         ToggleDiagnosticsPanel,
+        ToggleAiChatPanel,
         NextProjectTab,
         PrevProjectTab,
         MinimizeWindow,
@@ -30,6 +31,7 @@ pub fn init_app_menu(cx: &mut App) {
         KeyBinding::new("cmd-w", CloseProjectTab, None),
         KeyBinding::new("cmd-b", BuildProject, None),
         KeyBinding::new("cmd-shift-d", ToggleDiagnosticsPanel, None),
+        KeyBinding::new("cmd-shift-a", ToggleAiChatPanel, None),
         KeyBinding::new("cmd-shift-]", NextProjectTab, None),
         KeyBinding::new("cmd-shift-[", PrevProjectTab, None),
         KeyBinding::new("cmd-m", MinimizeWindow, None),
@@ -43,11 +45,11 @@ pub fn init_app_menu(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Quit, cx| cx.quit());
 
-    set_app_menus(true, cx);
+    set_app_menus(true, true, cx);
 }
 
 /// Builds and installs the native application menu bar, keeping View checkmarks in sync.
-pub fn set_app_menus(show_diagnostics: bool, cx: &mut App) {
+pub fn set_app_menus(show_diagnostics: bool, show_ai_chat: bool, cx: &mut App) {
     cx.set_menus(vec![
         Menu::new("Polyglot").items([
             MenuItem::action("Settings…", OpenSettings),
@@ -84,6 +86,7 @@ pub fn set_app_menus(show_diagnostics: bool, cx: &mut App) {
         Menu::new("View").items([
             MenuItem::action("Diagnostics & Warnings", ToggleDiagnosticsPanel)
                 .checked(show_diagnostics),
+            MenuItem::action("AI Assistant", ToggleAiChatPanel).checked(show_ai_chat),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", MinimizeWindow),
