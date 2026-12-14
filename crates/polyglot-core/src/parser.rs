@@ -1,0 +1,295 @@
+use crate::diagnostics::{CompilerDiagnostic, Severity, WarningCode};
+use crate::ir::{
+    InlineExpr, LocaleResource, MessageEntry, Pattern, PatternElement, SelectVariant, SpanInfo,
+    TermEntry, VariantKey,
+};
+use fluent_bundle::{FluentBundle, FluentResource};
+use fluent_syntax::ast;
+use fluent_syntax::parser;
+use indexmap::IndexMap;
+use std::path::Path;
+use unic_langid::LanguageIdentifier;
+
+/// Parsed result for a single `.ftl` file.
+#[derive(Debug, Clone)]
+pub struct ParsedFtl {
+    pub messages: IndexMap<String, MessageEntry>,
+    pub terms: IndexMap<String, TermEntry>,
+    pub resource_comments: Vec<String>,
+    pub diagnostics: Vec<CompilerDiagnostic>,
+}
+
+/// Parses an `.ftl` file using `fluent_syntax::parser::parse` and lowers into Polyglot IR.
+pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedFtl {
+    let mut diagnostics = Vec::new();
+    let resource = match parser::parse(source) {
+        Ok(res) => res,
+        Err((res, errors)) => {
+            for err in errors {
+                let (line, col) = byte_offset_to_line_col(source, err.pos.start);
+                diagnostics.push(
+                    CompilerDiagnostic::error(
+                        WarningCode::SyntaxError,
+                        format!("Fluent syntax error: {}", err),
+                    )
+                    .with_locale(locale)
+                    .with_location(Some(file.to_path_buf()), Some(line), Some(col)),
+                );
+            }
+            res
+        }
+    };
+
+    let mut messages = IndexMap::new();
+    let mut terms = IndexMap::new();
+    let mut resource_comments = Vec::new();
+
+    for entry in resource.body {
+        match entry {
+            ast::Entry::Message(msg) => {
+                let id = msg.id.name.to_string();
+                let (line, col) = find_entry_line_col(source, &id);
+                let span = SpanInfo {
+                    file: Some(file.to_path_buf()),
+                    line: Some(line),
+                    column: Some(col),
+                };
+                let comment = msg.comment.map(|c| c.content.join("\n"));
+                let value = msg.value.map(lower_pattern);
+                let mut attributes = IndexMap::new();
+                for attr in msg.attributes {
+                    attributes.insert(attr.id.name.to_string(), lower_pattern(attr.value));
+                }
+                messages.insert(
+                    id.clone(),
+                    MessageEntry {
+                        id,
+                        comment,
+                        value,
+                        attributes,
+                        span,
+                    },
+                );
+            }
+            ast::Entry::Term(term) => {
+                let id = term.id.name.to_string();
+                let (line, col) = find_entry_line_col(source, &format!("-{id}"));
+                let span = SpanInfo {
+                    file: Some(file.to_path_buf()),
+                    line: Some(line),
+                    column: Some(col),
+                };
+                let comment = term.comment.map(|c| c.content.join("\n"));
+                let value = lower_pattern(term.value);
+                let mut attributes = IndexMap::new();
+                for attr in term.attributes {
+                    attributes.insert(attr.id.name.to_string(), lower_pattern(attr.value));
+                }
+                terms.insert(
+                    id.clone(),
+                    TermEntry {
+                        id,
+                        comment,
+                        value,
+                        attributes,
+                        span,
+                    },
+                );
+            }
+            ast::Entry::ResourceComment(comment) => {
+                resource_comments.push(comment.content.join("\n"));
+            }
+            ast::Entry::Comment(_) | ast::Entry::GroupComment(_) => {}
+            ast::Entry::Junk { content } => {
+                let trimmed = content.trim();
+                if !trimmed.is_empty() && !diagnostics.iter().any(|d| d.severity == Severity::Error)
+                {
+                    diagnostics.push(
+                        CompilerDiagnostic::error(
+                            WarningCode::SyntaxError,
+                            format!("unparseable Fluent entry: {trimmed}"),
+                        )
+                        .with_locale(locale)
+                        .with_location(Some(file.to_path_buf()), None, None),
+                    );
+                }
+            }
+        }
+    }
+
+    ParsedFtl {
+        messages,
+        terms,
+        resource_comments,
+        diagnostics,
+    }
+}
+
+/// Validates aggregated locale `.ftl` sources against `fluent_bundle` to catch runtime conflicts
+/// (such as duplicate message or term IDs across files in the same locale).
+pub fn validate_locale_bundle(
+    locale: &LanguageIdentifier,
+    resource: &LocaleResource,
+) -> Vec<CompilerDiagnostic> {
+    let mut diagnostics = Vec::new();
+    let mut bundle = FluentBundle::new(vec![locale.clone()]);
+
+    for (path, raw) in &resource.raw_sources {
+        let fluent_res = match FluentResource::try_new(raw.clone()) {
+            Ok(res) => res,
+            Err((res, _errs)) => res,
+        };
+        if let Err(errors) = bundle.add_resource(fluent_res) {
+            for err in errors {
+                diagnostics.push(
+                    CompilerDiagnostic::warning(
+                        WarningCode::BundleValidation,
+                        format!("Fluent bundle error: {err:?}"),
+                    )
+                    .with_locale(locale.to_string())
+                    .with_location(Some(path.clone()), None, None),
+                );
+            }
+        }
+    }
+
+    diagnostics
+}
+
+fn lower_pattern(pattern: ast::Pattern<&str>) -> Pattern {
+    let elements = pattern
+        .elements
+        .into_iter()
+        .map(lower_pattern_element)
+        .collect();
+    Pattern { elements }
+}
+
+fn lower_pattern_element(el: ast::PatternElement<&str>) -> PatternElement {
+    match el {
+        ast::PatternElement::TextElement { value } => PatternElement::Text(value.to_string()),
+        ast::PatternElement::Placeable { expression } => lower_expression(expression),
+    }
+}
+
+fn lower_expression(expr: ast::Expression<&str>) -> PatternElement {
+    match expr {
+        ast::Expression::Select { selector, variants } => PatternElement::Select {
+            selector: lower_inline_expression(selector),
+            variants: variants
+                .into_iter()
+                .map(|v| SelectVariant {
+                    key: match v.key {
+                        ast::VariantKey::Identifier { name } => {
+                            VariantKey::Identifier(name.to_string())
+                        }
+                        ast::VariantKey::NumberLiteral { value } => {
+                            VariantKey::Number(value.to_string())
+                        }
+                    },
+                    is_default: v.default,
+                    pattern: lower_pattern(v.value),
+                })
+                .collect(),
+        },
+        ast::Expression::Inline(inline) => match lower_inline_expression(inline) {
+            InlineExpr::Variable(name) => PatternElement::Variable(name),
+            InlineExpr::StringLiteral(v) => PatternElement::StringLiteral(v),
+            InlineExpr::NumberLiteral(v) => PatternElement::NumberLiteral(v),
+            InlineExpr::FunctionCall {
+                name,
+                positional,
+                named,
+            } => PatternElement::FunctionCall {
+                name,
+                positional,
+                named,
+            },
+            InlineExpr::MessageRef { id, attribute } => PatternElement::MessageRef { id, attribute },
+            InlineExpr::TermRef {
+                id,
+                attribute,
+                named_args,
+            } => PatternElement::TermRef {
+                id,
+                attribute,
+                named_args,
+            },
+        },
+    }
+}
+
+fn lower_inline_expression(inline: ast::InlineExpression<&str>) -> InlineExpr {
+    match inline {
+        ast::InlineExpression::StringLiteral { value } => {
+            InlineExpr::StringLiteral(value.to_string())
+        }
+        ast::InlineExpression::NumberLiteral { value } => {
+            InlineExpr::NumberLiteral(value.to_string())
+        }
+        ast::InlineExpression::VariableReference { id } => {
+            InlineExpr::Variable(id.name.to_string())
+        }
+        ast::InlineExpression::FunctionReference { id, arguments } => InlineExpr::FunctionCall {
+            name: id.name.to_string(),
+            positional: arguments
+                .positional
+                .into_iter()
+                .map(lower_inline_expression)
+                .collect(),
+            named: lower_named_args(arguments.named),
+        },
+        ast::InlineExpression::MessageReference { id, attribute } => InlineExpr::MessageRef {
+            id: id.name.to_string(),
+            attribute: attribute.map(|a| a.name.to_string()),
+        },
+        ast::InlineExpression::TermReference {
+            id,
+            attribute,
+            arguments,
+        } => InlineExpr::TermRef {
+            id: id.name.to_string(),
+            attribute: attribute.map(|a| a.name.to_string()),
+            named_args: arguments
+                .map(|a| lower_named_args(a.named))
+                .unwrap_or_default(),
+        },
+        ast::InlineExpression::Placeable { expression } => match *expression {
+            ast::Expression::Inline(inner) => lower_inline_expression(inner),
+            ast::Expression::Select { selector, .. } => lower_inline_expression(selector),
+        },
+    }
+}
+
+fn lower_named_args(named: Vec<ast::NamedArgument<&str>>) -> IndexMap<String, InlineExpr> {
+    let mut map = IndexMap::new();
+    for arg in named {
+        map.insert(arg.name.name.to_string(), lower_inline_expression(arg.value));
+    }
+    map
+}
+
+fn byte_offset_to_line_col(source: &str, offset: usize) -> (usize, usize) {
+    let clamped = offset.min(source.len());
+    let prefix = &source[..clamped];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let col = prefix
+        .rsplit('\n')
+        .next()
+        .map(|s| s.chars().count() + 1)
+        .unwrap_or(1);
+    (line, col)
+}
+
+fn find_entry_line_col(source: &str, prefix_key: &str) -> (usize, usize) {
+    for (idx, line) in source.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix(prefix_key)
+            && rest.trim_start().starts_with('=')
+        {
+            let col = line.len() - trimmed.len() + 1;
+            return (idx + 1, col);
+        }
+    }
+    (1, 1)
+}

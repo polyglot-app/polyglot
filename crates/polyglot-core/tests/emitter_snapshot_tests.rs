@@ -1,0 +1,349 @@
+use polyglot_core::config::{AndroidPluralStyle, PolyglotConfig, TargetConfig, TargetFormat};
+use polyglot_core::diagnostics::WarningCode;
+use polyglot_core::{build_catalog_from_sources, compile_catalog};
+use pretty_assertions::assert_eq;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+fn sample_catalog_and_config(targets: Vec<TargetConfig>) -> (PolyglotConfig, polyglot_core::ProjectCatalog) {
+    let mut cfg = PolyglotConfig::default_sample("PolyglotFixture");
+    cfg.project.locales = vec!["en".to_string(), "es".to_string()];
+    cfg.targets = targets;
+
+    let en_ftl = r#"
+### Sample resource header
+
+# Brand term
+-brand = Polyglot
+    .case = nominative
+
+# Greeting with term and attribute
+greeting = Welcome to { -brand(case: "accusative") }, { $user }!
+    .tooltip = Open { -brand } settings
+
+# Plural items with exact zero
+inbox-count = { $count ->
+    [0] No messages
+    [one] { NUMBER($count) } message
+   *[other] { NUMBER($count) } messages
+}
+
+# Gender selector (non-plural)
+liked = { $gender ->
+    [female] She liked your photo.
+    [male] He liked your photo.
+   *[other] They liked your photo.
+}
+
+# Android special characters & dates
+special-chars = It's "@quoted" on { DATETIME($date, dateStyle: "short") }.
+"#;
+
+    let es_ftl = r#"
+-brand = Polyglot
+
+greeting = ¡Bienvenido a { -brand }, { $user }!
+    .tooltip = Abrir ajustes de { -brand }
+
+inbox-count = { $count ->
+    [0] Sin mensajes
+    [one] { NUMBER($count) } mensaje
+   *[other] { NUMBER($count) } mensajes
+}
+
+liked = { $gender ->
+    [female] A ella le gustó tu foto.
+    [male] A él le gustó tu foto.
+   *[other] Les gustó tu foto.
+}
+
+special-chars = Es "@citado" el { DATETIME($date) }.
+"#;
+
+    let mut raw = BTreeMap::new();
+    raw.insert(
+        "en".to_string(),
+        vec![(PathBuf::from("locales/en/main.ftl"), en_ftl.to_string())],
+    );
+    raw.insert(
+        "es".to_string(),
+        vec![(PathBuf::from("locales/es/main.ftl"), es_ftl.to_string())],
+    );
+
+    let catalog = build_catalog_from_sources(&cfg, &raw).unwrap();
+    assert!(
+        catalog.diagnostics.is_empty(),
+        "unexpected parse diagnostics: {:#?}",
+        catalog.diagnostics
+    );
+    (cfg, catalog)
+}
+
+fn target(id: &str, format: TargetFormat) -> TargetConfig {
+    TargetConfig {
+        id: id.to_string(),
+        format,
+        output: PathBuf::from(format!("build/{id}")),
+        plural_style: AndroidPluralStyle::Icu,
+        include_comments: true,
+    }
+}
+
+#[test]
+fn emits_normalized_fluent_and_rust_keys() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![
+        target("fluent", TargetFormat::Fluent),
+        target("rust", TargetFormat::RustKeys),
+    ]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+
+    // Fluent target preserves everything without warnings
+    let fluent_res = &report.targets[0];
+    assert!(fluent_res.diagnostics.is_empty());
+    assert_eq!(fluent_res.files.len(), 2);
+    let en_out = &fluent_res.files[0].content;
+    assert!(en_out.contains("-brand = Polyglot"));
+    assert!(en_out.contains(".tooltip = Open { -brand } settings"));
+
+    // Rust keys target generates constants
+    let rust_res = &report.targets[1];
+    let rust_code = &rust_res.files[0].content;
+    assert!(rust_code.contains("pub const GREETING: &str = \"greeting\";"));
+    assert!(rust_code.contains("pub const GREETING_TOOLTIP: (&str, &str) = (\"greeting\", \"tooltip\");"));
+    assert!(rust_code.contains("pub const INBOX_COUNT: &str = \"inbox-count\";"));
+}
+
+#[test]
+fn emits_apple_xcstrings_and_warns_on_unsupported_fluent_features() {
+    let (cfg, catalog) =
+        sample_catalog_and_config(vec![target("xcstrings", TargetFormat::AppleXcstrings)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+
+    let codes: Vec<WarningCode> = res.diagnostics.iter().map(|d| d.code).collect();
+    assert!(codes.contains(&WarningCode::UnsupportedTermDefinition));
+    assert!(codes.contains(&WarningCode::ParameterizedTermReference));
+    assert!(codes.contains(&WarningCode::FlattenedAttribute));
+    assert!(codes.contains(&WarningCode::UnsupportedExactNumericSelector));
+    assert!(codes.contains(&WarningCode::UnsupportedSelector));
+    assert!(codes.contains(&WarningCode::LossyFunctionCall));
+
+    let json: serde_json::Value = serde_json::from_str(&res.files[0].content).unwrap();
+    assert_eq!(json["sourceLanguage"], "en");
+    assert_eq!(json["version"], "1.0");
+    assert_eq!(
+        json["strings"]["greeting"]["localizations"]["en"]["stringUnit"]["value"],
+        "Welcome to Polyglot, %@!"
+    );
+    assert_eq!(
+        json["strings"]["greeting.tooltip"]["localizations"]["es"]["stringUnit"]["value"],
+        "Abrir ajustes de Polyglot"
+    );
+    assert_eq!(
+        json["strings"]["inbox-count"]["localizations"]["en"]["variations"]["plural"]["one"]
+            ["stringUnit"]["value"],
+        "%lld message"
+    );
+    assert_eq!(
+        json["strings"]["liked"]["localizations"]["en"]["stringUnit"]["value"],
+        "They liked your photo."
+    );
+}
+
+#[test]
+fn emits_apple_legacy_strings_and_valid_stringsdict_plist() {
+    let (cfg, catalog) =
+        sample_catalog_and_config(vec![target("apple_legacy", TargetFormat::AppleStrings)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+
+    let en_strings = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.lproj/Localizable.strings"))
+        .expect("missing en.lproj/Localizable.strings");
+    assert!(en_strings.content.contains("\"greeting\" = \"Welcome to Polyglot, %@!\";"));
+    assert!(en_strings.content.contains("\"greeting.tooltip\" = \"Open Polyglot settings\";"));
+
+    let en_dict = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.lproj/Localizable.stringsdict"))
+        .expect("missing en.lproj/Localizable.stringsdict");
+    let parsed_plist: plist::Value = plist::from_bytes(en_dict.content.as_bytes()).unwrap();
+    let root = parsed_plist.as_dictionary().unwrap();
+    assert!(root.contains_key("inbox-count"));
+}
+
+#[test]
+fn emits_android_xml_in_icu_and_plurals_xml_modes() {
+    let mut legacy_android = target("android_legacy", TargetFormat::AndroidXml);
+    legacy_android.plural_style = AndroidPluralStyle::PluralsXml;
+
+    let (cfg, catalog) = sample_catalog_and_config(vec![
+        target("android_icu", TargetFormat::AndroidXml),
+        legacy_android,
+    ]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+
+    // Modern ICU Android XML
+    let icu_res = &report.targets[0];
+    let en_xml = icu_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("values/strings.xml"))
+        .unwrap();
+    let es_xml = icu_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("values-es/strings.xml"))
+        .unwrap();
+
+    assert!(en_xml.content.contains("<string name=\"greeting\">Welcome to Polyglot, {user}!</string>"));
+    assert!(en_xml.content.contains("<string name=\"greeting_tooltip\">Open Polyglot settings</string>"));
+    assert!(en_xml.content.contains("{count, plural, =0 {No messages} one {{count, number} message} other {{count, number} messages}}"));
+    assert!(en_xml.content.contains("{gender, select, female {She liked your photo.} male {He liked your photo.} other {They liked your photo.}}"));
+    assert!(en_xml.content.contains("It\\'\\'s \\\"@quoted\\\""));
+    assert!(es_xml.content.contains("¡Bienvenido a Polyglot, {user}!"));
+
+    // Legacy <plurals> Android XML warns on exact numeric and string selectors
+    let legacy_res = &report.targets[1];
+    assert!(
+        legacy_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
+    );
+    assert!(
+        legacy_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
+    );
+    let legacy_en = legacy_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("values/strings.xml"))
+        .unwrap();
+    assert!(legacy_en.content.contains("<plurals name=\"inbox_count\">"));
+    assert!(legacy_en.content.contains("<item quantity=\"one\">%1$d message</item>"));
+}
+
+#[test]
+fn emits_csv_and_tsv_with_valid_tabular_structure() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![
+        target("csv", TargetFormat::Csv),
+        target("tsv", TargetFormat::Tsv),
+    ]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+
+    let csv_content = &report.targets[0].files[0].content;
+    let mut rdr = csv::Reader::from_reader(csv_content.as_bytes());
+    let headers = rdr.headers().unwrap().clone();
+    assert_eq!(headers, vec!["key", "comment", "en", "es"]);
+    let records: Vec<csv::StringRecord> = rdr.records().map(|r| r.unwrap()).collect();
+    assert!(records.iter().any(|r| &r[0] == "greeting" && &r[2] == "Welcome to Polyglot, {user}!"));
+    assert!(records.iter().any(|r| &r[0] == "inbox-count[one]" && &r[3] == "{count} mensaje"));
+
+    let tsv_content = &report.targets[1].files[0].content;
+    let mut tsv_rdr = csv::ReaderBuilder::new()
+        .delimiter(b'\t')
+        .from_reader(tsv_content.as_bytes());
+    assert_eq!(tsv_rdr.headers().unwrap(), &vec!["key", "comment", "en", "es"]);
+}
+
+#[test]
+fn emits_icu_v1_and_icu_v2_json() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![
+        target("icu1", TargetFormat::IcuV1),
+        target("icu2", TargetFormat::IcuV2),
+    ]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+
+    let icu1_en: serde_json::Value =
+        serde_json::from_str(&report.targets[0].files[0].content).unwrap();
+    assert_eq!(
+        icu1_en["inbox-count"],
+        "{count, plural, =0 {No messages} one {{count, number} message} other {{count, number} messages}}"
+    );
+    assert_eq!(
+        icu1_en["liked"],
+        "{gender, select, female {She liked your photo.} male {He liked your photo.} other {They liked your photo.}}"
+    );
+
+    let icu2_en: serde_json::Value =
+        serde_json::from_str(&report.targets[1].files[0].content).unwrap();
+    assert_eq!(icu2_en["greeting"], "Welcome to Polyglot, {$user}!");
+    assert_eq!(
+        icu2_en["inbox-count"],
+        ".input {$count :number}\n.match $count\n0 {{No messages}}\none {{{$count :number} message}}\n* {{{$count :number} messages}}"
+    );
+    assert_eq!(
+        icu2_en["liked"],
+        ".match $gender\nfemale {{She liked your photo.}}\nmale {{He liked your photo.}}\n* {{They liked your photo.}}"
+    );
+}
+
+#[test]
+fn emits_valid_gettext_po_parseable_by_polib() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![target("po", TargetFormat::GettextPo)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let po_res = &report.targets[0];
+
+    assert!(
+        po_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
+    );
+    assert!(
+        po_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
+    );
+
+    let es_po = po_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es.po"))
+        .unwrap();
+    let parsed = polib::po_file::parse_from_reader(es_po.content.as_bytes())
+        .expect("polib failed to parse generated .po");
+    let greeting = parsed
+        .find_message(
+            Some("greeting"),
+            "Welcome to Polyglot, {user}!",
+            None,
+        )
+        .expect("missing greeting in es.po");
+    assert_eq!(greeting.msgstr().unwrap(), "¡Bienvenido a Polyglot, {user}!");
+
+    let inbox = parsed
+        .find_message(
+            Some("inbox-count"),
+            "{count} message",
+            Some("{count} messages"),
+        )
+        .expect("missing plural inbox-count in es.po");
+    assert_eq!(
+        inbox.msgstr_plural().unwrap().as_slice(),
+        &["{count} mensaje", "{count} mensajes"]
+    );
+
+    insta::assert_snapshot!(
+        "android_icu_en",
+        report_android_icu_snapshot(&cfg, &catalog)
+    );
+}
+
+fn report_android_icu_snapshot(
+    _cfg: &PolyglotConfig,
+    catalog: &polyglot_core::ProjectCatalog,
+) -> String {
+    let mut cfg2 = PolyglotConfig::default_sample("Snap");
+    cfg2.project.locales = vec!["en".to_string()];
+    cfg2.targets = vec![target("android", TargetFormat::AndroidXml)];
+    let rep = compile_catalog(&cfg2, catalog, None).unwrap();
+    rep.targets[0].files[0].content.clone()
+}

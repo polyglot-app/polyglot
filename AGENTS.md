@@ -13,7 +13,8 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
   1. Stop and explain to the user why the existing locked dependencies cannot satisfy the requirement.
   2. Propose the exact crate name, version, features, and rationale.
   3. Wait for explicit user approval before editing any `Cargo.toml` or `Cargo.lock`.
-- Always use `--locked` when running `cargo check`, `cargo build`, or `cargo test` once implementation starts, to ensure `Cargo.lock` is never modified silently.
+- All Cargo tasks MUST always be run via the repository `justfile` (`just <task>`), rather than invoking `cargo` directly. Run `just --list` to view available tasks and descriptions.
+- All `justfile` Cargo recipes enforce `--locked` so `Cargo.lock` is never modified silently.
 
 ## Workspace Architecture & Rules
 
@@ -22,9 +23,9 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 - `crates/polyglot-gui`: Cross-platform desktop GUI using Longbridge `gpui-kit`.
 - **Source of Truth**: Project Fluent (`.ftl`) is always the source of truth. Emit explicit compiler warnings whenever a Fluent feature is unsupported or lossily represented in a target format.
 
-## Verification
+## Task Execution & Verification
 
-Before reporting any implementation step complete, run:
-- `cargo check --workspace --locked --all-targets`
-- `cargo test --workspace --locked`
-- `cargo clippy --workspace --locked --all-targets`
+- **MANDATORY**: All Cargo tasks (checking, building, testing, linting, formatting, and running CLI/GUI binaries) **MUST** be executed via `justfile` recipes (`just <recipe>`). Do not run raw `cargo` commands directly.
+- Before reporting any implementation step complete, run:
+  - `just verify` (runs `just check`, `just test`, and `just clippy`)
+  - Or individually: `just check`, `just test`, `just clippy`

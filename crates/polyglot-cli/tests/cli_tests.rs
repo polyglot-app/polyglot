@@ -1,0 +1,91 @@
+use assert_cmd::Command;
+use predicates::prelude::*;
+use std::fs;
+use tempfile::TempDir;
+
+#[test]
+fn cli_init_inspect_check_and_build_workflow() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+
+    // 1. polyglot init
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["init", dir.to_str().unwrap(), "--name", "SampleApp"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Initialized Polyglot project"));
+
+    assert!(dir.join("polyglot.toml").exists());
+    assert!(dir.join("locales/en/main.ftl").exists());
+    assert!(dir.join("locales/es/main.ftl").exists());
+
+    // 2. Second init without --force fails
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["init", dir.to_str().unwrap()])
+        .assert()
+        .failure();
+
+    // 3. polyglot inspect
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["inspect", "--config", dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Project: SampleApp"))
+        .stdout(predicate::str::contains("apple_xcstrings").or(predicate::str::contains("Apple String Catalog")));
+
+    // 4. polyglot check (dry run; does not create build/)
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["check", "--config", dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning[W001]"));
+    assert!(!dir.join("build").exists());
+
+    // 5. polyglot build --strict fails due to term warnings
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["build", "--config", dir.to_str().unwrap(), "--strict"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("strict mode"));
+
+    // 6. polyglot build writes all target outputs
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["build", "--config", dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Built 5 target(s)"));
+
+    assert!(dir.join("build/apple/Localizable.xcstrings").exists());
+    assert!(dir.join("build/android/res/values/strings.xml").exists());
+    assert!(dir.join("build/android/res/values-es/strings.xml").exists());
+    assert!(dir.join("build/export/strings.csv").exists());
+    assert!(dir.join("build/icu2/en.json").exists());
+    assert!(dir.join("build/po/en.po").exists());
+}
+
+#[test]
+fn cli_build_fails_on_fluent_syntax_error() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["init", dir.to_str().unwrap()])
+        .assert()
+        .success();
+
+    fs::write(dir.join("locales/en/main.ftl"), "broken-entry = { $unclosed\n").unwrap();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["check", "--config", dir.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("error[E001]"));
+}

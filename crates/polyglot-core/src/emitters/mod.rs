@@ -1,0 +1,31 @@
+pub mod android;
+pub mod apple;
+pub mod common;
+pub mod fluent;
+pub mod gettext;
+pub mod icu;
+pub mod tabular;
+
+use crate::config::{TargetConfig, TargetFormat};
+use crate::emitters::common::TargetCompileResult;
+use crate::error::PolyglotError;
+use crate::ir::ProjectCatalog;
+
+/// Dispatches compilation for a single [`TargetConfig`].
+pub fn compile_target(
+    catalog: &ProjectCatalog,
+    target: &TargetConfig,
+) -> Result<TargetCompileResult, PolyglotError> {
+    match target.format {
+        TargetFormat::Fluent => Ok(fluent::emit_fluent(catalog, target)),
+        TargetFormat::RustKeys => Ok(fluent::emit_rust_keys(catalog, target)),
+        TargetFormat::AppleXcstrings => apple::emit_apple_xcstrings(catalog, target),
+        TargetFormat::AppleStrings => apple::emit_apple_strings(catalog, target),
+        TargetFormat::AndroidXml => android::emit_android_xml(catalog, target),
+        TargetFormat::Csv => tabular::emit_tabular(catalog, target, b','),
+        TargetFormat::Tsv => tabular::emit_tabular(catalog, target, b'\t'),
+        TargetFormat::IcuV1 => icu::emit_icu_v1(catalog, target),
+        TargetFormat::IcuV2 => icu::emit_icu_v2(catalog, target),
+        TargetFormat::GettextPo => gettext::emit_gettext_po(catalog, target),
+    }
+}
