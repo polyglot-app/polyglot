@@ -511,7 +511,7 @@ notify =
         .iter()
         .any(|d| d.code == WarningCode::UnsupportedMarkup));
 
-    // Fluent target warns on MF2 markup & multi-selector
+    // Fluent target nests dotted MF2 keys cleanly, warns on markup/multi-selector, and parses validly as FTL
     assert!(
         ftl_res
             .diagnostics
@@ -519,4 +519,18 @@ notify =
             .any(|d| d.code == WarningCode::UnsupportedMultiSelector)
     );
     assert!(ftl_res.files[0].content.contains("welcome = Welcome, { $user }!"));
+    let ftl_roundtrip = polyglot_core::parser::parse_ftl(
+        &ftl_res.files[0].content,
+        Path::new("build/fluent/en.ftl"),
+        "en",
+    );
+    assert!(
+        ftl_roundtrip
+            .diagnostics
+            .iter()
+            .all(|d| d.severity != polyglot_core::Severity::Error),
+        "emitted .ftl had parse errors: {:#?}\n{}",
+        ftl_roundtrip.diagnostics,
+        ftl_res.files[0].content
+    );
 }

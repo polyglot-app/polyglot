@@ -54,13 +54,13 @@ fn cli_init_inspect_check_and_build_workflow() {
         .failure()
         .stderr(predicate::str::contains("strict mode"));
 
-    // 6. polyglot build writes all 6 targets
+    // 6. polyglot build writes all 7 targets (including fluent from .mf2)
     Command::cargo_bin("polyglot")
         .unwrap()
         .args(["build", "--config", dir.to_str().unwrap()])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Built 6 target(s)"));
+        .stdout(predicate::str::contains("Built 7 target(s)"));
 
     assert!(dir.join("build/apple/Localizable.xcstrings").exists());
     assert!(dir.join("build/android/res/values/strings.xml").exists());
@@ -70,6 +70,8 @@ fn cli_init_inspect_check_and_build_workflow() {
     assert!(dir.join("build/export/strings.csv").exists());
     assert!(dir.join("build/icu2/en.json").exists());
     assert!(dir.join("build/po/en.po").exists());
+    assert!(dir.join("build/fluent/en.ftl").exists());
+    assert!(dir.join("build/fluent/es.ftl").exists());
 }
 
 #[test]

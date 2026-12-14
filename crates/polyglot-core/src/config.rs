@@ -204,6 +204,60 @@ impl PolyglotConfig {
         project_name: impl Into<String>,
         source_format: SourceFormat,
     ) -> Self {
+        let mut targets = vec![
+            TargetConfig {
+                id: "apple".to_string(),
+                format: TargetFormat::AppleXcstrings,
+                output: PathBuf::from("build/apple/Localizable.xcstrings"),
+                plural_style: AndroidPluralStyle::default(),
+                include_comments: true,
+            },
+            TargetConfig {
+                id: "android".to_string(),
+                format: TargetFormat::AndroidXml,
+                output: PathBuf::from("build/android/res"),
+                plural_style: AndroidPluralStyle::Icu,
+                include_comments: true,
+            },
+            TargetConfig {
+                id: "flutter".to_string(),
+                format: TargetFormat::FlutterArb,
+                output: PathBuf::from("build/arb"),
+                plural_style: AndroidPluralStyle::default(),
+                include_comments: true,
+            },
+            TargetConfig {
+                id: "csv".to_string(),
+                format: TargetFormat::Csv,
+                output: PathBuf::from("build/export/strings.csv"),
+                plural_style: AndroidPluralStyle::default(),
+                include_comments: true,
+            },
+            TargetConfig {
+                id: "icu_v2".to_string(),
+                format: TargetFormat::IcuV2,
+                output: PathBuf::from("build/icu2"),
+                plural_style: AndroidPluralStyle::default(),
+                include_comments: true,
+            },
+            TargetConfig {
+                id: "gettext".to_string(),
+                format: TargetFormat::GettextPo,
+                output: PathBuf::from("build/po"),
+                plural_style: AndroidPluralStyle::default(),
+                include_comments: true,
+            },
+        ];
+        if source_format != SourceFormat::Fluent {
+            targets.push(TargetConfig {
+                id: "fluent".to_string(),
+                format: TargetFormat::Fluent,
+                output: PathBuf::from("build/fluent"),
+                plural_style: AndroidPluralStyle::default(),
+                include_comments: true,
+            });
+        }
+
         Self {
             version: 1,
             project: ProjectConfig {
@@ -215,50 +269,7 @@ impl PolyglotConfig {
                 include: source_format.default_include(),
                 strict: false,
             },
-            targets: vec![
-                TargetConfig {
-                    id: "apple".to_string(),
-                    format: TargetFormat::AppleXcstrings,
-                    output: PathBuf::from("build/apple/Localizable.xcstrings"),
-                    plural_style: AndroidPluralStyle::default(),
-                    include_comments: true,
-                },
-                TargetConfig {
-                    id: "android".to_string(),
-                    format: TargetFormat::AndroidXml,
-                    output: PathBuf::from("build/android/res"),
-                    plural_style: AndroidPluralStyle::Icu,
-                    include_comments: true,
-                },
-                TargetConfig {
-                    id: "flutter".to_string(),
-                    format: TargetFormat::FlutterArb,
-                    output: PathBuf::from("build/arb"),
-                    plural_style: AndroidPluralStyle::default(),
-                    include_comments: true,
-                },
-                TargetConfig {
-                    id: "csv".to_string(),
-                    format: TargetFormat::Csv,
-                    output: PathBuf::from("build/export/strings.csv"),
-                    plural_style: AndroidPluralStyle::default(),
-                    include_comments: true,
-                },
-                TargetConfig {
-                    id: "icu_v2".to_string(),
-                    format: TargetFormat::IcuV2,
-                    output: PathBuf::from("build/icu2"),
-                    plural_style: AndroidPluralStyle::default(),
-                    include_comments: true,
-                },
-                TargetConfig {
-                    id: "gettext".to_string(),
-                    format: TargetFormat::GettextPo,
-                    output: PathBuf::from("build/po"),
-                    plural_style: AndroidPluralStyle::default(),
-                    include_comments: true,
-                },
-            ],
+            targets,
         }
     }
 

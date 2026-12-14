@@ -2,8 +2,10 @@ use crate::config::{SourceFormat, TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{CompiledFile, TargetCompileResult, default_match_variant};
 use crate::ir::{
-    InlineExpr, LocaleResource, Pattern, PatternElement, ProjectCatalog, VariantKey,
+    InlineExpr, LocaleResource, MessageEntry, Pattern, PatternElement, ProjectCatalog, SpanInfo,
+    VariantKey,
 };
+use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -160,7 +162,9 @@ fn serialize_locale_ftl(
         out.push('\n');
     }
 
-    for msg in resource.messages.values() {
+    let grouped_messages = group_messages_for_fluent(resource, warn_mf2_lossy);
+
+    for msg in grouped_messages.values() {
         if include_comments && let Some(comment) = &msg.comment {
             for line in comment.lines() {
                 out.push_str(&format!("# {line}\n"));
@@ -187,6 +191,88 @@ fn serialize_locale_ftl(
     out
 }
 
+fn group_messages_for_fluent(
+    resource: &LocaleResource,
+    nest_dotted_keys: bool,
+) -> IndexMap<String, MessageEntry> {
+    if !nest_dotted_keys {
+        return resource.messages.clone();
+    }
+
+    let mut grouped: IndexMap<String, MessageEntry> = IndexMap::new();
+    for msg in resource.messages.values() {
+        if let Some((parent_raw, attr_raw)) = msg.id.split_once('.')
+            && !attr_raw.contains('.')
+            && is_valid_fluent_ident(parent_raw)
+            && is_valid_fluent_ident(attr_raw)
+            && let Some(val) = &msg.value
+        {
+            let entry = grouped
+                .entry(parent_raw.to_string())
+                .or_insert_with(|| MessageEntry {
+                    id: parent_raw.to_string(),
+                    comment: None,
+                    value: None,
+                    attributes: IndexMap::new(),
+                    span: SpanInfo::default(),
+                });
+            entry.attributes.insert(attr_raw.to_string(), val.clone());
+            if entry.comment.is_none() {
+                entry.comment = msg.comment.clone();
+            }
+            continue;
+        }
+
+        let safe_id = sanitize_fluent_ident(&msg.id);
+        grouped.insert(
+            safe_id.clone(),
+            MessageEntry {
+                id: safe_id,
+                comment: msg.comment.clone(),
+                value: msg.value.clone(),
+                attributes: msg.attributes.clone(),
+                span: msg.span.clone(),
+            },
+        );
+    }
+    grouped
+}
+
+fn is_valid_fluent_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+fn sanitize_fluent_ident(s: &str) -> String {
+    if is_valid_fluent_ident(s) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    for (ix, ch) in s.chars().enumerate() {
+        if ix == 0 && !ch.is_ascii_alphabetic() {
+            out.push('m');
+            if ch.is_ascii_alphanumeric() {
+                out.push(ch);
+            } else {
+                out.push('_');
+            }
+        } else if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-') {
+            out.push(ch);
+        } else {
+            out.push('-');
+        }
+    }
+    if out.is_empty() {
+        "msg".to_string()
+    } else {
+        out
+    }
+}
+
 fn serialize_pattern(
     pattern: &Pattern,
     target: &TargetConfig,
@@ -198,7 +284,13 @@ fn serialize_pattern(
     let mut out = String::new();
     for el in &pattern.elements {
         match el {
-            PatternElement::Text(t) => out.push_str(t),
+            PatternElement::Text(t) => {
+                if warn_mf2_lossy {
+                    out.push_str(&escape_fluent_text(t));
+                } else {
+                    out.push_str(t);
+                }
+            }
             PatternElement::Variable(v) => out.push_str(&format!("{{ ${v} }}")),
             PatternElement::StringLiteral(s) => out.push_str(&format!("{{ \"{s}\" }}")),
             PatternElement::NumberLiteral(n) => out.push_str(&format!("{{ {n} }}")),
@@ -238,9 +330,12 @@ fn serialize_pattern(
                 out.push_str(&format!("{{ -{id}{attr_part}{args_part} }}"));
             }
             PatternElement::Select { selector, variants } => {
+                let has_default = variants.iter().any(|v| v.is_default);
+                let last_ix = variants.len().saturating_sub(1);
                 out.push_str(&format!("{{ {} ->\n", serialize_inline(selector)));
-                for v in variants {
-                    let star = if v.is_default { "*" } else { " " };
+                for (ix, v) in variants.iter().enumerate() {
+                    let is_def = v.is_default || (!has_default && ix == last_ix);
+                    let star = if is_def { "*" } else { " " };
                     let key = match &v.key {
                         VariantKey::Identifier(s) | VariantKey::Number(s) => s,
                     };
@@ -306,6 +401,9 @@ fn serialize_inline(expr: &InlineExpr) -> String {
             positional,
             named,
         } => {
+            if name == "string" && named.is_empty() && positional.len() == 1 {
+                return serialize_inline(&positional[0]);
+            }
             let mut args: Vec<String> = positional.iter().map(serialize_inline).collect();
             for (k, v) in named {
                 args.push(format!("{k}: {}", serialize_inline(v)));
@@ -337,4 +435,16 @@ fn serialize_inline(expr: &InlineExpr) -> String {
             format!("-{id}{attr_part}{args_part}")
         }
     }
+}
+
+fn escape_fluent_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '{' => out.push_str("{\"{\"}"),
+            '}' => out.push_str("{\"}\"}"),
+            other => out.push(other),
+        }
+    }
+    out
 }

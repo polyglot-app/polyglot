@@ -504,7 +504,14 @@ mod tests {
                 .iter()
                 .any(|t| t.format == polyglot_core::TargetFormat::FlutterArb)
         );
+        assert!(
+            report
+                .targets
+                .iter()
+                .any(|t| t.format == polyglot_core::TargetFormat::Fluent)
+        );
         assert!(tmp1.0.join("build/arb/app_en.arb").exists());
+        assert!(tmp1.0.join("build/fluent/en.ftl").exists());
         model.apply_compile_result(0, cfg, report);
         assert!(matches!(model.status(), CompileStatus::Warnings(_)));
         assert!(model.selected_output_text().contains("sourceLanguage"));
