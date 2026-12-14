@@ -11,7 +11,7 @@
     <key>CFBundleIconFile</key>
     <string>Polyglot</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.polyglot.gui</string>
+    <string>app.polyglot</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>

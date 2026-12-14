@@ -66,7 +66,7 @@ run-gui *args:
         <key>CFBundleExecutable</key>
         <string>Polyglot</string>
         <key>CFBundleIdentifier</key>
-        <string>dev.polyglot.gui</string>
+        <string>app.polyglot</string>
         <key>CFBundleName</key>
         <string>Polyglot</string>
         <key>CFBundlePackageType</key>
