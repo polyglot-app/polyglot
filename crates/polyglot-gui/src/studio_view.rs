@@ -1,3 +1,5 @@
+use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
+use crate::settings::{GuiSettings, ThemePreference};
 use crate::workspace_model::{
     CompileStatus, TreeDescriptor, TreeNodeKind, WorkspaceModel, compile_and_write_async,
     create_sample_project_at,
@@ -12,8 +14,8 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex,
-    v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar,
+    WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -35,6 +37,7 @@ const COMPILE_DEBOUNCE_MS: u64 = 250;
 /// Main Polyglot localization studio window view.
 pub struct PolyglotStudio {
     model: WorkspaceModel,
+    settings: GuiSettings,
     tree_state: Entity<TreeState>,
     node_meta: HashMap<String, TreeNodeKind>,
     source_editor: Entity<EditorState>,
@@ -49,6 +52,9 @@ pub struct PolyglotStudio {
 
 impl PolyglotStudio {
     pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = GuiSettings::load();
+        settings.theme.apply(Some(window), cx);
+
         let tokio_rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
@@ -58,17 +64,34 @@ impl PolyglotStudio {
 
         let tree_state = cx.new(|cx| TreeState::new(cx));
         let source_editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .default_value("// Open a project folder containing polyglot.toml to begin.")
+            let mut state = EditorState::new(window, cx)
+                .default_value("// Open a project folder containing polyglot.toml to begin.");
+            state.set_highlighter_factory(polyglot_highlighter_factory(), cx);
+            state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+            state
         });
         let output_editor = cx.new(|cx| {
-            EditorState::new(window, cx).default_value("// Compiled output will appear here.")
+            let mut state = EditorState::new(window, cx)
+                .default_value("// Compiled output will appear here.");
+            state.set_highlighter_factory(polyglot_highlighter_factory(), cx);
+            state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+            state
         });
 
         let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
+        let weak = cx.entity().downgrade();
+        let appearance_sub = window.observe_window_appearance(move |window, cx| {
+            let _ = weak.update(cx, |studio, cx| {
+                if studio.settings.theme == ThemePreference::System {
+                    ThemePreference::System.apply(Some(window), cx);
+                    cx.notify();
+                }
+            });
+        });
 
         let mut studio = Self {
             model: WorkspaceModel::new(),
+            settings,
             tree_state,
             node_meta: HashMap::new(),
             source_editor,
@@ -78,7 +101,7 @@ impl PolyglotStudio {
             watch_task: None,
             _watcher: None,
             last_self_save: None,
-            _subscriptions: vec![sub],
+            _subscriptions: vec![sub, appearance_sub],
         };
 
         if let Some(path) = initial_path
@@ -148,8 +171,10 @@ impl PolyglotStudio {
         if let Some(proj_ix) = self.model.active_project_ix {
             self.model.active_file_locale = self.model.locale_for_file(proj_ix, Some(path));
         }
+        let lang = PolyglotLanguage::from_source_path(path);
         self.source_editor.update(cx, |editor, cx| {
             editor.set_value(content, window, cx);
+            editor.set_highlighter(lang.as_str(), cx);
         });
         cx.notify();
     }
@@ -237,8 +262,19 @@ impl PolyglotStudio {
 
     fn sync_output_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.model.selected_output_text();
+        let lang = self
+            .model
+            .selected_target_result()
+            .and_then(|t| {
+                t.files
+                    .get(self.model.selected_output_file_ix)
+                    .map(|f| PolyglotLanguage::from_target_file(t.format, &f.relative_path))
+            })
+            .unwrap_or(PolyglotLanguage::PlainText);
+
         self.output_editor.update(cx, |editor, cx| {
             editor.set_value(text, window, cx);
+            editor.set_highlighter(lang.as_str(), cx);
         });
     }
 
@@ -348,6 +384,65 @@ impl PolyglotStudio {
         }
     }
 
+    fn on_open_settings_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let studio = cx.entity().clone();
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let current_pref = studio.read(cx).settings.theme;
+            let studio_for_click = studio.clone();
+
+            dialog
+                .title("Settings")
+                .w(px(420.))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .py_1()
+                        .child(
+                            v_flex()
+                                .gap_1p5()
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(div().text_sm().font_semibold().child("Appearance"))
+                                        .child(
+                                            Tag::secondary()
+                                                .small()
+                                                .child(current_pref.label()),
+                                        ),
+                                )
+                                .child(
+                                    TabBar::new("settings-theme-tabs")
+                                        .segmented()
+                                        .selected_index(current_pref.index())
+                                        .children(
+                                            ThemePreference::ALL
+                                                .iter()
+                                                .map(|pref| Tab::new().label(pref.label())),
+                                        )
+                                        .on_click(move |ix, window, cx| {
+                                            let chosen = ThemePreference::from_index(*ix);
+                                            studio_for_click.update(cx, |studio, cx| {
+                                                studio.settings.theme = chosen;
+                                                chosen.apply(Some(window), cx);
+                                                if let Err(err) = studio.settings.save() {
+                                                    warn!(error = %err, "failed to save GUI settings");
+                                                }
+                                                cx.notify();
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(current_pref.description()),
+                                ),
+                        ),
+                )
+        });
+    }
+
     fn on_tree_item_activated(
         &mut self,
         node_id: &str,
@@ -442,6 +537,16 @@ impl PolyglotStudio {
                                 .disabled(self.model.active_project().is_none())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.schedule_compile(Duration::ZERO, window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("settings-btn")
+                                .small()
+                                .ghost()
+                                .icon(IconName::Settings)
+                                .label("Settings")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.on_open_settings_click(window, cx);
                                 })),
                         )
                         .child(
@@ -644,6 +749,16 @@ impl PolyglotStudio {
                                 .text_sm()
                                 .font_semibold()
                                 .child("Open a Polyglot project or create a sample workspace"),
+                        )
+                        .child(
+                            Button::new("settings-btn")
+                                .small()
+                                .ghost()
+                                .icon(IconName::Settings)
+                                .label("Settings")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.on_open_settings_click(window, cx);
+                                })),
                         )
                         .child(
                             h_flex()

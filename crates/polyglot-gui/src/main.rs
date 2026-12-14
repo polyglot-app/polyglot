@@ -1,3 +1,5 @@
+mod highlighter;
+mod settings;
 mod studio_view;
 mod workspace_model;
 
@@ -22,6 +24,8 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            let saved_settings = settings::GuiSettings::load();
+            saved_settings.theme.apply(None, cx);
 
             let bounds = Bounds::centered(
                 None,
