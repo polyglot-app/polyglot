@@ -13,8 +13,8 @@ Fluent, Rust keys, Apple String Catalogs (.xcstrings), Apple .strings/.stringsdi
 Android XML strings, Flutter ARB (.arb), CSV/TSV, ICU MF1/MF2, and GNU gettext (.po).
 """
 authors = ["Polyglot Contributors"]
-license-file = "LICENSE"
 out-dir = "dist/packager"
+binaries-dir = "target/release"
 before-packaging-command = "cargo build --locked --release -p polyglot-gui -p polyglot-cli"
 
 icons = [
@@ -23,8 +23,8 @@ icons = [
 ]
 
 binaries = [
-  { path = "target/release/polyglot-gui", name = "Polyglot", main = true },
-  { path = "target/release/polyglot", name = "polyglot" },
+  { path = "polyglot-gui", main = true },
+  { path = "polyglot" },
 ]
 
 [macos]
@@ -37,5 +37,5 @@ section = "devel"
 desktop-template = "scripts/packaging/linux/polyglot.desktop"
 
 [pacman]
-# Produces Arch Linux .pkg.tar.zst + PKGBUILD
-pkgdesc = "Localization compiler and desktop studio for ICU MessageFormat v2 and Fluent"
+# Produces Arch Linux pacman package archive + PKGBUILD
+depends = ["glibc"]

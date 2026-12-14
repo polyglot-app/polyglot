@@ -4,16 +4,29 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 VERSION="${VERSION:-0.1.0}"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist/linux}"
-ARCH="$(uname -m)"
+TARGET_ARCH="${TARGET_ARCH:-}"
+HOST_OS="$(uname -s)"
 
 cd "$ROOT_DIR"
 mkdir -p "$OUT_DIR/bin"
 
-echo "==> Building Linux release executables"
-cargo build --locked --release -p polyglot-gui -p polyglot-cli
+if [[ -n "$TARGET_ARCH" ]]; then
+    ARCH="${TARGET_ARCH%%-*}"
+    echo "==> Building Linux release executables ($TARGET_ARCH)"
+    cargo build --locked --release --target "$TARGET_ARCH" -p polyglot-gui -p polyglot-cli
+    BUILD_DIR="target/$TARGET_ARCH/release"
+else
+    ARCH="$(uname -m)"
+    if [[ "$HOST_OS" != "Linux" ]]; then
+        echo "warning: running package-linux.sh on $HOST_OS without TARGET_ARCH; compiled binaries target host ($HOST_OS/$ARCH)" >&2
+    fi
+    echo "==> Building Linux release executables ($ARCH)"
+    cargo build --locked --release -p polyglot-gui -p polyglot-cli
+    BUILD_DIR="target/release"
+fi
 
-cp -f "target/release/polyglot-gui" "$OUT_DIR/bin/polyglot-gui"
-cp -f "target/release/polyglot" "$OUT_DIR/bin/polyglot"
+cp -f "$BUILD_DIR/polyglot-gui" "$OUT_DIR/bin/polyglot-gui"
+cp -f "$BUILD_DIR/polyglot" "$OUT_DIR/bin/polyglot"
 chmod +x "$OUT_DIR/bin/polyglot-gui" "$OUT_DIR/bin/polyglot"
 cp -f "$OUT_DIR/bin/polyglot-gui" "$OUT_DIR/polyglot-gui-$VERSION-linux-$ARCH"
 cp -f "$OUT_DIR/bin/polyglot" "$OUT_DIR/polyglot-cli-$VERSION-linux-$ARCH"
@@ -30,10 +43,16 @@ else
     echo "note: cargo-generate-rpm not installed; install with: cargo install cargo-generate-rpm"
 fi
 
-# Arch Linux .pkg.tar.zst (plus .deb / .AppImage) via cargo-packager or zstd fallback
-if command -v cargo-packager >/dev/null 2>&1; then
+# Linux .deb / .AppImage / pacman bundles via cargo-packager (Linux hosts only)
+if [[ "$HOST_OS" == "Linux" ]] && command -v cargo-packager >/dev/null 2>&1; then
     echo "==> Building Linux packages via cargo-packager"
-    cargo packager --release --config "$ROOT_DIR/Packager.toml" --formats deb,appimage,pacman --out-dir "$OUT_DIR" || true
+    PACKAGER_ARGS=(--config "$ROOT_DIR/Packager.toml" --formats deb,appimage,pacman --binaries-dir "$OUT_DIR/bin" --out-dir "$OUT_DIR")
+    if [[ -n "$TARGET_ARCH" ]]; then
+        PACKAGER_ARGS+=(--target "$TARGET_ARCH")
+    fi
+    cargo packager "${PACKAGER_ARGS[@]}" || true
+elif command -v cargo-packager >/dev/null 2>&1; then
+    echo "note: skipping cargo-packager Linux formats (deb/appimage/pacman require a Linux host)"
 fi
 
 if ! compgen -G "$OUT_DIR/*.pkg.tar.zst" >/dev/null && command -v zstd >/dev/null 2>&1; then
@@ -45,10 +64,16 @@ if ! compgen -G "$OUT_DIR/*.pkg.tar.zst" >/dev/null && command -v zstd >/dev/nul
     cp -f "$OUT_DIR/bin/polyglot-gui" "$STAGE/usr/bin/polyglot-gui"
     cp -f "$OUT_DIR/bin/polyglot" "$STAGE/usr/bin/polyglot"
     cp -f "$ROOT_DIR/scripts/packaging/linux/polyglot.desktop" "$STAGE/usr/share/applications/polyglot.desktop"
-    if [[ -f "$ROOT_DIR/icons/polyglot-icon.png" ]]; then
-        cp -f "$ROOT_DIR/icons/polyglot-icon.png" "$STAGE/usr/share/icons/hicolor/512x512/apps/polyglot.png"
+    if [[ -f "$ROOT_DIR/icons/icon.png" ]]; then
+        cp -f "$ROOT_DIR/icons/icon.png" "$STAGE/usr/share/icons/hicolor/512x512/apps/polyglot.png"
+    elif [[ -f "$ROOT_DIR/icons/logo.png" ]]; then
+        cp -f "$ROOT_DIR/icons/logo.png" "$STAGE/usr/share/icons/hicolor/512x512/apps/polyglot.png"
     fi
-    SIZE_BYTES=$(du -sb "$STAGE/usr" | awk '{print $1}')
+    if SIZE_BYTES=$(du -sb "$STAGE/usr" 2>/dev/null | awk '{print $1}') && [[ -n "$SIZE_BYTES" ]]; then
+        :
+    else
+        SIZE_BYTES=$(( $(du -sk "$STAGE/usr" | awk '{print $1}') * 1024 ))
+    fi
     cat > "$STAGE/.PKGINFO" << PKGINFO
 pkgname = polyglot
 pkgbase = polyglot
@@ -64,8 +89,8 @@ license = Apache-2.0
 PKGINFO
     tar --zstd -C "$STAGE" -cf "$OUT_DIR/polyglot-${VERSION}-1-${PKG_ARCH}.pkg.tar.zst" .PKGINFO usr
     rm -rf "$STAGE"
-else
-    echo "note: neither cargo-packager nor zstd found for .pkg.tar.zst"
+elif ! compgen -G "$OUT_DIR/*.pkg.tar.zst" >/dev/null; then
+    echo "note: zstd not installed; install zstd to generate .pkg.tar.zst"
 fi
 
 echo "==> Linux release artifacts in $OUT_DIR:"
