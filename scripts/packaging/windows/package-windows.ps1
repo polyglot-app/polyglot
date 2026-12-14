@@ -8,8 +8,15 @@ $ErrorActionPreference = "Stop"
 $RootDir = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 Set-Location $RootDir
 
+Write-Host "==> Compiling i18n catalogs (GUI & CLI)"
+cargo run --locked -p polyglot-cli -- build --config crates/polyglot-gui/polyglot.toml
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+cargo run --locked -p polyglot-cli -- build --config crates/polyglot-cli/polyglot.toml
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Write-Host "==> Building Windows release executables (.exe)"
 cargo build --locked --release -p polyglot-gui -p polyglot-cli
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $Dest = Join-Path $RootDir $OutDir
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null

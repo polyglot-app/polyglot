@@ -17,6 +17,10 @@ ARCH_LABEL="$TARGET_ARCH"
 cd "$ROOT_DIR"
 mkdir -p "$OUT_DIR"
 
+echo "==> Compiling i18n catalogs (GUI & CLI)"
+cargo run --locked -p polyglot-cli -- build --config crates/polyglot-gui/polyglot.toml
+cargo run --locked -p polyglot-cli -- build --config crates/polyglot-cli/polyglot.toml
+
 echo "==> Building release binaries (macOS Apple Silicon: $TARGET_ARCH)"
 cargo build --locked --release --target "$TARGET_ARCH" -p polyglot-gui -p polyglot-cli
 GUI_BIN="target/$TARGET_ARCH/release/polyglot-gui"

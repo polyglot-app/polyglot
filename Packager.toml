@@ -15,7 +15,7 @@ Android XML strings, Flutter ARB (.arb), CSV/TSV, ICU MF1/MF2, and GNU gettext (
 authors = ["Polyglot Contributors"]
 out-dir = "dist/packager"
 binaries-dir = "target/release"
-before-packaging-command = "cargo build --locked --release -p polyglot-gui -p polyglot-cli"
+before-packaging-command = "cargo run --locked -p polyglot-cli -- build --config crates/polyglot-gui/polyglot.toml && cargo run --locked -p polyglot-cli -- build --config crates/polyglot-cli/polyglot.toml && cargo build --locked --release -p polyglot-gui -p polyglot-cli"
 
 icons = [
   "icons/logo.png",

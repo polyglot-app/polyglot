@@ -10,6 +10,10 @@ HOST_OS="$(uname -s)"
 cd "$ROOT_DIR"
 mkdir -p "$OUT_DIR/bin"
 
+echo "==> Compiling i18n catalogs (GUI & CLI)"
+cargo run --locked -p polyglot-cli -- build --config crates/polyglot-gui/polyglot.toml
+cargo run --locked -p polyglot-cli -- build --config crates/polyglot-cli/polyglot.toml
+
 if [[ -n "$TARGET_ARCH" ]]; then
     ARCH="${TARGET_ARCH%%-*}"
     echo "==> Building Linux release executables ($TARGET_ARCH)"

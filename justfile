@@ -38,8 +38,8 @@ fmt-check:
 build:
     cargo build --workspace --locked
 
-# Build all workspace binaries and libraries (release)
-build-release:
+# Build all workspace binaries and libraries (release, after compiling i18n catalogs)
+build-release: build-i18n
     cargo build --workspace --locked --release
 
 # Run the polyglot CLI with optional arguments
