@@ -251,8 +251,8 @@ impl PolyglotStudio {
         }
         let lang = PolyglotLanguage::from_source_path(path);
         self.source_editor.update(cx, |editor, cx| {
-            editor.set_value(content, window, cx);
             editor.set_highlighter(lang.as_str(), cx);
+            editor.set_value(content, window, cx);
         });
         cx.notify();
     }
@@ -372,8 +372,8 @@ impl PolyglotStudio {
             .unwrap_or(PolyglotLanguage::PlainText);
 
         self.output_editor.update(cx, |editor, cx| {
-            editor.set_value(text, window, cx);
             editor.set_highlighter(lang.as_str(), cx);
+            editor.set_value(text, window, cx);
         });
     }
 

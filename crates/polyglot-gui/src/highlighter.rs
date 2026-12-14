@@ -189,14 +189,20 @@ fn tokenize(lang: PolyglotLanguage, text: &str) -> Vec<(Range<usize>, &'static s
         PolyglotLanguage::Rust => tokenize_rust(text),
         PolyglotLanguage::PlainText => Vec::new(),
     };
-    normalize_spans(raw, text.len())
+    normalize_spans(raw, text)
 }
 
 fn normalize_spans(
     mut spans: Vec<(Range<usize>, &'static str)>,
-    max_len: usize,
+    text: &str,
 ) -> Vec<(Range<usize>, &'static str)> {
-    spans.retain(|(r, _)| r.start < r.end && r.end <= max_len);
+    let max_len = text.len();
+    spans.retain(|(r, _)| {
+        r.start < r.end
+            && r.end <= max_len
+            && text.is_char_boundary(r.start)
+            && text.is_char_boundary(r.end)
+    });
     spans.sort_by_key(|(r, _)| (r.start, r.end));
     let mut clean: Vec<(Range<usize>, &'static str)> = Vec::with_capacity(spans.len());
     let mut end_cursor = 0usize;
@@ -208,6 +214,17 @@ fn normalize_spans(
         clean.push((r, cap));
     }
     clean
+}
+
+/// Advances `idx` by one UTF-8 character (`idx` must be a valid char boundary in `s`).
+#[inline]
+fn advance_char(s: &str, idx: usize) -> usize {
+    let bytes = s.as_bytes();
+    if bytes[idx] < 0x80 {
+        idx + 1
+    } else {
+        idx + s[idx..].chars().next().map(char::len_utf8).unwrap_or(1)
+    }
 }
 
 /// Line-by-line iteration yielding `(line_start_byte, line_without_newline)`.
@@ -330,7 +347,7 @@ fn tokenize_fluent_inline(
             i = block_end;
             continue;
         }
-        i += 1;
+        i = advance_char(line, i);
     }
 }
 
@@ -397,7 +414,7 @@ fn tokenize_fluent_placeable(
                     spans.push(((base_offset + start)..(base_offset + i), "property"));
                 }
             }
-            _ => i += 1,
+            _ => i = advance_char(inner, i),
         }
     }
 }
@@ -421,7 +438,7 @@ fn find_matching_brace(slice: &str) -> Option<usize> {
             }
             _ => {}
         }
-        i += 1;
+        i = advance_char(slice, i);
     }
     None
 }
@@ -494,7 +511,7 @@ fn tokenize_toml_or_code_values(
                     spans.push(((line_start + start)..(line_start + i), "boolean"));
                 }
             }
-            _ => i += 1,
+            _ => i = advance_char(line, i),
         }
     }
 }
@@ -540,7 +557,7 @@ fn tokenize_json(text: &str) -> Vec<(Range<usize>, &'static str)> {
                     _ => {}
                 }
             }
-            _ => i += 1,
+            _ => i = advance_char(text, i),
         }
     }
     spans
@@ -581,7 +598,7 @@ fn tokenize_xml(text: &str) -> Vec<(Range<usize>, &'static str)> {
                 i += 1;
             }
         } else {
-            i += 1;
+            i = advance_char(text, i);
         }
     }
     spans
@@ -596,7 +613,7 @@ fn tokenize_xml_tag(tag: &str, base: usize, spans: &mut Vec<(Range<usize>, &'sta
     let name_start = i;
     while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' && bytes[i] != b'/'
     {
-        i += 1;
+        i = advance_char(tag, i);
     }
     if i > name_start {
         spans.push(((base + name_start)..(base + i), "tag"));
@@ -613,7 +630,7 @@ fn tokenize_xml_tag(tag: &str, base: usize, spans: &mut Vec<(Range<usize>, &'sta
             }
             spans.push(((base + start)..(base + i), "attribute"));
         } else {
-            i += 1;
+            i = advance_char(tag, i);
         }
     }
 }
@@ -653,7 +670,7 @@ fn tokenize_apple_strings(text: &str) -> Vec<(Range<usize>, &'static str)> {
             spans.push((i..(i + 1), "keyword"));
             i += 1;
         } else {
-            i += 1;
+            i = advance_char(text, i);
         }
     }
     spans
@@ -692,7 +709,7 @@ fn tokenize_gettext_po(text: &str) -> Vec<(Range<usize>, &'static str)> {
                 tokenize_string_with_placeholders(line, pos, end, &mut spans_with_offset(&mut spans, line_start));
                 pos = end;
             } else {
-                pos += 1;
+                pos = advance_char(line, pos);
             }
         }
     }
@@ -728,10 +745,7 @@ fn tokenize_delimited(text: &str, delim: char) -> Vec<(Range<usize>, &'static st
         let mut col_idx = 0usize;
         let mut cell_start = 0usize;
         let mut in_quotes = false;
-        let bytes = line.as_bytes();
-        let mut i = 0usize;
-        while i < bytes.len() {
-            let ch = bytes[i] as char;
+        for (i, ch) in line.char_indices() {
             if ch == '"' {
                 in_quotes = !in_quotes;
             } else if ch == delim && !in_quotes {
@@ -743,11 +757,10 @@ fn tokenize_delimited(text: &str, delim: char) -> Vec<(Range<usize>, &'static st
                     };
                     spans.push(((line_start + cell_start)..(line_start + i), cap));
                 }
-                spans.push(((line_start + i)..(line_start + i + 1), "keyword"));
+                spans.push(((line_start + i)..(line_start + i + ch.len_utf8()), "keyword"));
                 col_idx += 1;
-                cell_start = i + 1;
+                cell_start = i + ch.len_utf8();
             }
-            i += 1;
         }
         if cell_start < line.len() {
             let cap = match col_idx {
@@ -796,7 +809,7 @@ fn tokenize_rust(text: &str) -> Vec<(Range<usize>, &'static str)> {
                     spans.push(((line_start + start)..(line_start + i), "constant"));
                 }
             } else {
-                i += 1;
+                i = advance_char(line, i);
             }
         }
     }
@@ -860,7 +873,7 @@ fn tokenize_string_with_placeholders<S: SpanPush>(
             seg_start = i;
             continue;
         }
-        i += 1;
+        i = advance_char(slice, i);
     }
     if seg_start < bytes.len() {
         sink.push_span((start + seg_start)..end, "string");
@@ -872,7 +885,10 @@ fn scan_quoted_string(text: &str, open_quote: usize) -> usize {
     let mut i = open_quote + 1;
     while i < bytes.len() {
         if bytes[i] == b'\\' {
-            i = (i + 2).min(bytes.len());
+            i += 1;
+            if i < bytes.len() {
+                i = advance_char(text, i);
+            }
             continue;
         }
         if bytes[i] == b'"' {
@@ -881,7 +897,7 @@ fn scan_quoted_string(text: &str, open_quote: usize) -> usize {
         if bytes[i] == b'\n' {
             return i;
         }
-        i += 1;
+        i = advance_char(text, i);
     }
     bytes.len()
 }
@@ -926,11 +942,17 @@ mod tests {
             !hl.tokens.is_empty() || lang == PolyglotLanguage::PlainText,
             "expected tokens for {lang:?}"
         );
+        for (r, _) in &hl.tokens {
+            assert!(sample.is_char_boundary(r.start));
+            assert!(sample.is_char_boundary(r.end));
+        }
         let full = 0..sample.len();
         let runs = hl.styles(&full, &TestResolver);
         let mut cursor = 0usize;
         for (r, _) in &runs {
             assert_eq!(r.start, cursor, "gap/overlap in {lang:?} runs: {runs:?}");
+            assert!(sample.is_char_boundary(r.start));
+            assert!(sample.is_char_boundary(r.end));
             assert!(r.start < r.end);
             cursor = r.end;
         }
@@ -938,29 +960,34 @@ mod tests {
     }
 
     #[test]
-    fn highlights_fluent_and_all_output_formats_contiguously() {
-        let ftl = "### Header\n-brand = Polyglot\n# Note\ngreeting = Hi { $user }!\n    .tip = { NUMBER($n) }\nitems = { $n ->\n    [one] One\n   *[other] Many\n}\n";
+    fn highlights_fluent_and_all_output_formats_contiguously_including_multibyte_utf8() {
+        let ftl = "### Header 日本語\n-brand = Polyglot\n# Note ¡Hola!\ngreeting = ¡Bienvenido, { $user }! 🎉\n    .tip = { NUMBER($n) }\nitems = { $n ->\n    [one] One\n   *[other] Many\n}\n";
         assert_contiguous_styles(PolyglotLanguage::Fluent, ftl);
 
-        let toml = "version = 1\n[project]\nname = \"App\"\nstrict = false\n";
+        let toml = "version = 1\n[project]\nname = \"App 🚀\"\nstrict = false\n";
         assert_contiguous_styles(PolyglotLanguage::Toml, toml);
 
-        let json = "{\n  \"sourceLanguage\": \"en\",\n  \"count\": 2,\n  \"ok\": true\n}\n";
+        let json = "{\n  \"sourceLanguage\": \"en\",\n  \"es\": \"¡Bienvenido, {user}! 🎉\",\n  \"count\": 2,\n  \"ok\": true\n}\n";
         assert_contiguous_styles(PolyglotLanguage::Json, json);
 
-        let xml = "<?xml version=\"1.0\"?>\n<resources>\n  <!-- cmt -->\n  <string name=\"hi\">Hello {user}</string>\n</resources>\n";
+        let xml = "<?xml version=\"1.0\"?>\n<resources>\n  <!-- cmt 日本語 -->\n  <string name=\"hi\">¡Bienvenido, {user}! 🎉</string>\n</resources>\n";
         assert_contiguous_styles(PolyglotLanguage::Xml, xml);
 
-        let strings = "/* cmt */\n\"hi\" = \"Hello %@\";\n";
+        let strings = "/* cmt 日本語 */\n\"hi\" = \"¡Hola %@! 🎉\";\n";
         assert_contiguous_styles(PolyglotLanguage::AppleStrings, strings);
 
-        let po = "#. Note\nmsgctxt \"hi\"\nmsgid \"Hi\"\nmsgstr \"Hola {user}\"\n";
+        let po = "#. Note 日本語\nmsgctxt \"hi\"\nmsgid \"Hi\"\nmsgstr \"¡Bienvenido {user}! 🎉\"\n";
         assert_contiguous_styles(PolyglotLanguage::GettextPo, po);
 
-        let csv = "key,comment,en\nhi,Note,Hello\n";
+        let csv = "key,comment,en,es\nwelcome,Greeting,\"Welcome, {user}!\",\"¡Bienvenido a Polyglot, {user}! 🎉\"\n";
         assert_contiguous_styles(PolyglotLanguage::Csv, csv);
+        // Also ensure XML tokenizer never panics even on raw CSV text containing multi-byte UTF-8
+        assert_contiguous_styles(PolyglotLanguage::Xml, csv);
 
-        let rust = "// @generated\npub const HI: &str = \"hi\";\n";
+        let tsv = "key\tcomment\ten\tes\nwelcome\tGreeting\tHello\t¡Hola 日本語!\n";
+        assert_contiguous_styles(PolyglotLanguage::Tsv, tsv);
+
+        let rust = "// @generated 日本語\npub const HI: &str = \"¡hola!\";\n";
         assert_contiguous_styles(PolyglotLanguage::Rust, rust);
     }
 }
