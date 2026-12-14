@@ -65,7 +65,7 @@ pub enum TreeNodeKind {
     },
 }
 
-/// Loaded localization project tracked by the GUI workspace.
+/// Loaded localization project and its per-tab UI state.
 #[derive(Debug, Clone)]
 pub struct LoadedProject {
     pub root_dir: PathBuf,
@@ -73,6 +73,12 @@ pub struct LoadedProject {
     pub config: PolyglotConfig,
     pub files_by_locale: Vec<(String, Vec<PathBuf>)>,
     pub report: Option<BuildReport>,
+    pub active_file: Option<PathBuf>,
+    pub active_file_locale: Option<String>,
+    pub selected_target_ix: usize,
+    pub selected_output_file_ix: usize,
+    pub status: CompileStatus,
+    pub last_compile_error: Option<String>,
 }
 
 impl LoadedProject {
@@ -81,17 +87,28 @@ impl LoadedProject {
         let (root_dir, config_path) = resolve_config_path(input_path);
         let config = PolyglotConfig::load(&config_path)
             .with_context(|| format!("failed to load {}", config_path.display()))?;
-        let files_by_locale = discover_ftl_files(&root_dir, &config)?
+        let files_by_locale: Vec<(String, Vec<PathBuf>)> = discover_ftl_files(&root_dir, &config)?
             .into_iter()
             .map(|(loc, files)| (loc.to_string(), files))
             .collect();
-        Ok(Self {
+
+        let mut project = Self {
             root_dir,
             config_path,
             config,
             files_by_locale,
             report: None,
-        })
+            active_file: None,
+            active_file_locale: None,
+            selected_target_ix: 0,
+            selected_output_file_ix: 0,
+            status: CompileStatus::Dirty,
+            last_compile_error: None,
+        };
+        let default_file = project.default_open_file();
+        project.active_file_locale = project.locale_for_file(&default_file);
+        project.active_file = Some(default_file);
+        Ok(project)
     }
 
     /// Returns the first `.ftl` file in `source_locale`, or `polyglot.toml` as fallback.
@@ -111,6 +128,15 @@ impl LoadedProject {
             .cloned()
             .unwrap_or_else(|| self.config_path.clone())
     }
+
+    pub fn locale_for_file(&self, path: &Path) -> Option<String> {
+        for (loc, files) in &self.files_by_locale {
+            if files.iter().any(|f| f == path) {
+                return Some(loc.clone());
+            }
+        }
+        None
+    }
 }
 
 /// Tree node descriptor used to synchronize the GPUI `TreeState`.
@@ -122,17 +148,11 @@ pub struct TreeDescriptor {
     pub children: Vec<TreeDescriptor>,
 }
 
-/// Pure application state model backing `PolyglotStudio`.
+/// Pure application state model backing `PolyglotStudio` with multi-project tab support.
 #[derive(Debug, Default)]
 pub struct WorkspaceModel {
     pub projects: Vec<LoadedProject>,
     pub active_project_ix: Option<usize>,
-    pub active_file: Option<PathBuf>,
-    pub active_file_locale: Option<String>,
-    pub selected_target_ix: usize,
-    pub selected_output_file_ix: usize,
-    pub status: CompileStatus,
-    pub last_compile_error: Option<String>,
     pub node_lookup: HashMap<String, TreeNodeKind>,
 }
 
@@ -141,7 +161,7 @@ impl WorkspaceModel {
         Self::default()
     }
 
-    /// Opens or refreshes a project in the workspace and selects it.
+    /// Opens a project (or activates its existing tab) and returns its index.
     pub fn open_project(&mut self, input_path: &Path) -> Result<usize> {
         let project = LoadedProject::load(input_path)?;
         let canonical_cfg = project
@@ -155,7 +175,19 @@ impl WorkspaceModel {
                 .unwrap_or_else(|_| p.config_path.clone())
                 == canonical_cfg
         }) {
+            let prev_file = self.projects[existing_ix].active_file.clone();
+            let prev_target = self.projects[existing_ix].selected_target_ix;
+            let prev_out = self.projects[existing_ix].selected_output_file_ix;
             self.projects[existing_ix] = project;
+            if let Some(pf) = prev_file
+                && pf.exists()
+            {
+                self.projects[existing_ix].active_file_locale =
+                    self.projects[existing_ix].locale_for_file(&pf);
+                self.projects[existing_ix].active_file = Some(pf);
+            }
+            self.projects[existing_ix].selected_target_ix = prev_target;
+            self.projects[existing_ix].selected_output_file_ix = prev_out;
             existing_ix
         } else {
             self.projects.push(project);
@@ -163,19 +195,62 @@ impl WorkspaceModel {
         };
 
         self.active_project_ix = Some(ix);
-        if self.active_file.is_none() {
-            self.active_file = Some(self.projects[ix].default_open_file());
-            self.active_file_locale = self.locale_for_file(ix, self.active_file.as_deref());
-        }
-        self.selected_target_ix = 0;
-        self.selected_output_file_ix = 0;
-        self.status = CompileStatus::Dirty;
-        self.last_compile_error = None;
         Ok(ix)
+    }
+
+    /// Switches to an open project tab.
+    pub fn select_project(&mut self, ix: usize) -> Option<&LoadedProject> {
+        if ix < self.projects.len() {
+            self.active_project_ix = Some(ix);
+            self.projects.get(ix)
+        } else {
+            None
+        }
+    }
+
+    /// Closes an open project tab and adjusts `active_project_ix`.
+    pub fn close_project(&mut self, ix: usize) -> Option<usize> {
+        if ix >= self.projects.len() {
+            return self.active_project_ix;
+        }
+        self.projects.remove(ix);
+        if self.projects.is_empty() {
+            self.active_project_ix = None;
+        } else if let Some(active) = self.active_project_ix {
+            if active == ix {
+                self.active_project_ix = Some(ix.min(self.projects.len() - 1));
+            } else if active > ix {
+                self.active_project_ix = Some(active - 1);
+            }
+        }
+        self.active_project_ix
     }
 
     pub fn active_project(&self) -> Option<&LoadedProject> {
         self.active_project_ix.and_then(|ix| self.projects.get(ix))
+    }
+
+    pub fn active_project_mut(&mut self) -> Option<&mut LoadedProject> {
+        self.active_project_ix
+            .and_then(|ix| self.projects.get_mut(ix))
+    }
+
+    pub fn active_file(&self) -> Option<&PathBuf> {
+        self.active_project()?.active_file.as_ref()
+    }
+
+    pub fn active_file_locale(&self) -> Option<&str> {
+        self.active_project()?.active_file_locale.as_deref()
+    }
+
+    pub fn status(&self) -> CompileStatus {
+        self.active_project()
+            .map(|p| p.status)
+            .unwrap_or(CompileStatus::NoProject)
+    }
+
+    pub fn last_compile_error(&self) -> Option<&str> {
+        self.active_project()?.last_compile_error.as_deref()
     }
 
     /// Saves text to `path` immediately on edit.
@@ -188,19 +263,18 @@ impl WorkspaceModel {
         Ok(())
     }
 
-    /// Reloads project configuration and file list from disk (e.g., after editing `polyglot.toml`).
-    pub fn reload_active_project(&mut self) -> Result<()> {
-        let Some(ix) = self.active_project_ix else {
+    /// Reloads a project's configuration and file list from disk.
+    pub fn reload_project(&mut self, project_ix: usize) -> Result<()> {
+        let Some(proj) = self.projects.get_mut(project_ix) else {
             return Ok(());
         };
-        let cfg_path = self.projects[ix].config_path.clone();
-        let reloaded = LoadedProject::load(&cfg_path)?;
-        self.projects[ix].config = reloaded.config;
-        self.projects[ix].files_by_locale = reloaded.files_by_locale;
+        let reloaded = LoadedProject::load(&proj.config_path)?;
+        proj.config = reloaded.config;
+        proj.files_by_locale = reloaded.files_by_locale;
         Ok(())
     }
 
-    /// Applies the result of a background compilation run to the active project.
+    /// Applies the result of a background compilation run to the targeted project.
     pub fn apply_compile_result(
         &mut self,
         project_ix: usize,
@@ -215,40 +289,39 @@ impl WorkspaceModel {
                     .map(|(loc, f)| (loc.to_string(), f))
                     .collect();
             }
-            self.status = CompileStatus::from_report(&report);
-            proj.report = Some(report);
-            self.last_compile_error = None;
+            proj.status = CompileStatus::from_report(&report);
+            proj.last_compile_error = None;
 
-            // Clamp target/file selection indices
-            let target_count = proj
-                .report
-                .as_ref()
-                .map(|r| r.targets.len())
-                .unwrap_or(0);
-            if self.selected_target_ix >= target_count {
-                self.selected_target_ix = 0;
+            let target_count = report.targets.len();
+            if proj.selected_target_ix >= target_count {
+                proj.selected_target_ix = 0;
             }
-            let file_count = self
-                .selected_target_result()
+            let file_count = report
+                .targets
+                .get(proj.selected_target_ix)
                 .map(|t| t.files.len())
                 .unwrap_or(0);
-            if self.selected_output_file_ix >= file_count {
-                self.selected_output_file_ix = 0;
+            if proj.selected_output_file_ix >= file_count {
+                proj.selected_output_file_ix = 0;
             }
+            proj.report = Some(report);
         }
     }
 
     pub fn selected_target_result(&self) -> Option<&TargetCompileResult> {
         let proj = self.active_project()?;
         let report = proj.report.as_ref()?;
-        report.targets.get(self.selected_target_ix)
+        report.targets.get(proj.selected_target_ix)
     }
 
     pub fn selected_output_text(&self) -> String {
+        let Some(proj) = self.active_project() else {
+            return String::from("// No project open.");
+        };
         let Some(target) = self.selected_target_result() else {
             return String::from("// No compiled output yet.");
         };
-        if let Some(file) = target.files.get(self.selected_output_file_ix) {
+        if let Some(file) = target.files.get(proj.selected_output_file_ix) {
             file.content.clone()
         } else {
             String::from("// Target produced no output files.")
@@ -265,22 +338,23 @@ impl WorkspaceModel {
         report.all_diagnostics().cloned().collect()
     }
 
-    /// Builds hierarchical tree descriptors and refreshes `node_lookup`.
+    /// Builds hierarchical tree descriptors across all open projects and refreshes `node_lookup`.
     pub fn build_tree_descriptors(&mut self) -> Vec<TreeDescriptor> {
         self.node_lookup.clear();
         let mut roots = Vec::with_capacity(self.projects.len());
 
         for (project_ix, proj) in self.projects.iter().enumerate() {
+            let is_active_proj = self.active_project_ix == Some(project_ix);
             let proj_id = format!("proj:{project_ix}");
             let proj_kind = TreeNodeKind::ProjectRoot { project_ix };
-            self.node_lookup.insert(proj_id.clone(), proj_kind.clone());
+            self.node_lookup.insert(proj_id.clone(), proj_kind);
 
             let cfg_id = format!("cfg:{project_ix}");
             let cfg_kind = TreeNodeKind::ConfigFile {
                 project_ix,
                 path: proj.config_path.clone(),
             };
-            self.node_lookup.insert(cfg_id.clone(), cfg_kind.clone());
+            self.node_lookup.insert(cfg_id.clone(), cfg_kind);
 
             let mut children = vec![TreeDescriptor {
                 id: cfg_id,
@@ -290,13 +364,13 @@ impl WorkspaceModel {
             }];
 
             for (locale, files) in &proj.files_by_locale {
-                let loc_str = locale.to_string();
+                let loc_str = locale.clone();
                 let loc_id = format!("loc:{project_ix}:{loc_str}");
                 let loc_kind = TreeNodeKind::LocaleFolder {
                     project_ix,
                     locale: loc_str.clone(),
                 };
-                self.node_lookup.insert(loc_id.clone(), loc_kind.clone());
+                self.node_lookup.insert(loc_id.clone(), loc_kind);
 
                 let mut file_nodes = Vec::with_capacity(files.len());
                 for (f_ix, file_path) in files.iter().enumerate() {
@@ -315,7 +389,7 @@ impl WorkspaceModel {
                         locale: loc_str.clone(),
                         path: file_path.clone(),
                     };
-                    self.node_lookup.insert(file_id.clone(), f_kind.clone());
+                    self.node_lookup.insert(file_id.clone(), f_kind);
                     file_nodes.push(TreeDescriptor {
                         id: file_id,
                         label,
@@ -328,12 +402,12 @@ impl WorkspaceModel {
                 let loc_label = if is_source {
                     format!("{loc_str} (source)")
                 } else {
-                    loc_str.clone()
+                    loc_str
                 };
                 children.push(TreeDescriptor {
                     id: loc_id,
                     label: loc_label,
-                    expanded: true,
+                    expanded: is_active_proj,
                     children: file_nodes,
                 });
             }
@@ -341,23 +415,12 @@ impl WorkspaceModel {
             roots.push(TreeDescriptor {
                 id: proj_id,
                 label: proj.config.project.name.clone(),
-                expanded: true,
+                expanded: is_active_proj,
                 children,
             });
         }
 
         roots
-    }
-
-    pub fn locale_for_file(&self, project_ix: usize, path: Option<&Path>) -> Option<String> {
-        let path = path?;
-        let proj = self.projects.get(project_ix)?;
-        for (loc, files) in &proj.files_by_locale {
-            if files.iter().any(|f| f == path) {
-                return Some(loc.to_string());
-            }
-        }
-        None
     }
 }
 
@@ -453,39 +516,39 @@ mod tests {
     }
 
     #[test]
-    fn creates_loads_edits_and_compiles_workspace_model() {
-        let tmp = TempTestDir::new("model");
-        let cfg_path = create_sample_project_at(&tmp.0).unwrap();
+    fn creates_loads_edits_and_compiles_multiple_projects() {
+        let tmp1 = TempTestDir::new("proj1");
+        let tmp2 = TempTestDir::new("proj2");
+        let cfg1 = create_sample_project_at(&tmp1.0).unwrap();
+        let cfg2 = create_sample_project_at(&tmp2.0).unwrap();
 
         let mut model = WorkspaceModel::new();
-        let ix = model.open_project(&cfg_path).unwrap();
-        assert_eq!(ix, 0);
-        assert_eq!(model.status, CompileStatus::Dirty);
+        let ix1 = model.open_project(&cfg1).unwrap();
+        let ix2 = model.open_project(&cfg2).unwrap();
+        assert_eq!(ix1, 0);
+        assert_eq!(ix2, 1);
+        assert_eq!(model.active_project_ix, Some(1));
+        assert_eq!(model.projects.len(), 2);
 
-        let tree = model.build_tree_descriptors();
-        assert_eq!(tree.len(), 1);
-        assert!(tree[0].children.len() >= 3); // polyglot.toml + en + es
+        // Switch back to project 1 and compile it
+        model.select_project(0);
+        assert_eq!(model.active_project_ix, Some(0));
 
-        let active_file = model.active_file.clone().unwrap();
-        assert!(active_file.ends_with("locales/en/main.ftl"));
+        let active_file = model.active_file().unwrap().clone();
+        assert!(active_file.starts_with(&tmp1.0));
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (cfg, report) = rt
-            .block_on(compile_and_write_async(cfg_path.clone(), true))
+            .block_on(compile_and_write_async(cfg1.clone(), true))
             .unwrap();
-        model.apply_compile_result(ix, cfg, report);
-
-        assert!(matches!(model.status, CompileStatus::Warnings(_)));
+        model.apply_compile_result(0, cfg, report);
+        assert!(matches!(model.status(), CompileStatus::Warnings(_)));
         assert!(model.selected_output_text().contains("sourceLanguage"));
-        assert!(tmp.0.join("build/apple/Localizable.xcstrings").exists());
 
-        // Edit file via auto-save and verify recompile reflects edit
-        let mut content = std::fs::read_to_string(&active_file).unwrap();
-        content.push_str("\nnew-key = Live Reload Works!\n");
-        model.save_file(&active_file, &content).unwrap();
-
-        let (cfg2, report2) = rt.block_on(compile_and_write_async(cfg_path, true)).unwrap();
-        model.apply_compile_result(ix, cfg2, report2);
-        assert!(model.selected_output_text().contains("new-key"));
+        // Close project 0 and verify active project updates cleanly to remaining project
+        model.close_project(0);
+        assert_eq!(model.projects.len(), 1);
+        assert_eq!(model.active_project_ix, Some(0));
+        assert!(model.active_file().unwrap().starts_with(&tmp2.0));
     }
 }

@@ -1,6 +1,7 @@
 mod highlighter;
 mod settings;
 mod studio_view;
+mod themes;
 mod workspace_model;
 
 use gpui_kit::component::TitleBar;
@@ -15,36 +16,39 @@ fn main() {
         .with_target(false)
         .init();
 
-    let startup_path = std::env::args_os().nth(1).map(PathBuf::from).or_else(|| {
+    let mut startup_paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    if startup_paths.is_empty() {
         let cwd_toml = PathBuf::from("polyglot.toml");
-        cwd_toml.exists().then_some(cwd_toml)
-    });
+        if cwd_toml.exists() {
+            startup_paths.push(cwd_toml);
+        }
+    }
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             let saved_settings = settings::GuiSettings::load();
-            saved_settings.theme.apply(None, cx);
+            saved_settings.theme.apply(saved_settings.palette, None, cx);
 
             let bounds = Bounds::centered(
                 None,
                 Size {
-                    width: px(1280.),
-                    height: px(820.),
+                    width: px(1320.),
+                    height: px(840.),
                 },
                 cx,
             );
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(Size {
-                    width: px(880.),
-                    height: px(560.),
+                    width: px(900.),
+                    height: px(580.),
                 }),
                 ..TitleBar::window_options()
             };
 
-            let initial = startup_path.clone();
+            let initial = startup_paths.clone();
             gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| PolyglotStudio::new(initial, window, cx))
             })

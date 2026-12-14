@@ -1,4 +1,5 @@
-use gpui_kit::component::{Theme, ThemeMode};
+use crate::themes::{ThemePalette, apply_palette_and_mode};
+use gpui_kit::component::ThemeMode;
 use gpui_kit::{App, Window};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -48,13 +49,14 @@ impl ThemePreference {
         }
     }
 
-    /// Applies this preference to the GPUI Component global [`Theme`].
-    pub fn apply(self, window: Option<&mut Window>, cx: &mut App) {
-        match self {
-            Self::System => Theme::sync_system_appearance(window, cx),
-            Self::Light => Theme::change(ThemeMode::Light, window, cx),
-            Self::Dark => Theme::change(ThemeMode::Dark, window, cx),
-        }
+    /// Applies both the palette and this appearance mode to the GPUI Component [`Theme`].
+    pub fn apply(self, palette: ThemePalette, window: Option<&mut Window>, cx: &mut App) {
+        let forced = match self {
+            Self::System => None,
+            Self::Light => Some(ThemeMode::Light),
+            Self::Dark => Some(ThemeMode::Dark),
+        };
+        apply_palette_and_mode(palette, forced, window, cx);
     }
 }
 
@@ -63,6 +65,8 @@ impl ThemePreference {
 pub struct GuiSettings {
     #[serde(default)]
     pub theme: ThemePreference,
+    #[serde(default)]
+    pub palette: ThemePalette,
 }
 
 impl GuiSettings {
@@ -74,7 +78,7 @@ impl GuiSettings {
         Some(home.join(".config").join("polyglot").join("gui_settings.conf"))
     }
 
-    /// Loads saved GUI settings or returns defaults (`ThemePreference::System`).
+    /// Loads saved GUI settings or returns defaults (`System` + `TokyoNight`).
     pub fn load() -> Self {
         let Some(path) = Self::config_path() else {
             return Self::default();
@@ -89,14 +93,20 @@ impl GuiSettings {
         };
         let mut settings = Self::default();
         for line in raw.lines() {
-            if let Some((k, v)) = line.split_once('=')
-                && k.trim() == "theme"
-            {
-                settings.theme = match v.trim() {
-                    "light" => ThemePreference::Light,
-                    "dark" => ThemePreference::Dark,
-                    _ => ThemePreference::System,
-                };
+            if let Some((k, v)) = line.split_once('=') {
+                match k.trim() {
+                    "theme" | "mode" => {
+                        settings.theme = match v.trim() {
+                            "light" => ThemePreference::Light,
+                            "dark" => ThemePreference::Dark,
+                            _ => ThemePreference::System,
+                        };
+                    }
+                    "palette" => {
+                        settings.palette = ThemePalette::from_slug(v);
+                    }
+                    _ => {}
+                }
             }
         }
         settings
@@ -115,12 +125,15 @@ impl GuiSettings {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let val = match self.theme {
+        let mode_val = match self.theme {
             ThemePreference::System => "system",
             ThemePreference::Light => "light",
             ThemePreference::Dark => "dark",
         };
-        std::fs::write(path, format!("theme={val}\n"))
+        std::fs::write(
+            path,
+            format!("theme={mode_val}\npalette={}\n", self.palette.slug()),
+        )
     }
 }
 
@@ -129,9 +142,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_to_system_and_round_trips_json() {
+    fn defaults_to_system_and_tokyo_night_and_round_trips() {
         let settings = GuiSettings::default();
         assert_eq!(settings.theme, ThemePreference::System);
+        assert_eq!(settings.palette, ThemePalette::TokyoNight);
 
         let dir = std::env::temp_dir().join(format!(
             "polyglot-settings-test-{}",
@@ -142,12 +156,13 @@ mod tests {
         ));
         let path = dir.join("gui_settings.conf");
 
-        let dark = GuiSettings {
+        let custom = GuiSettings {
             theme: ThemePreference::Dark,
+            palette: ThemePalette::Catppuccin,
         };
-        dark.save_to(&path).unwrap();
+        custom.save_to(&path).unwrap();
         let loaded = GuiSettings::load_from(&path);
-        assert_eq!(loaded, dark);
+        assert_eq!(loaded, custom);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
