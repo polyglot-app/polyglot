@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/polyglot-core",
+    "crates/polyglot-cli",
+    "crates/polyglot-gui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+polyglot-core = { path = "crates/polyglot-core" }
+
+# Fluent & locale handling
+fluent-syntax = "0.12.0"
+fluent-bundle = "0.16.0"
+unic-langid = { version = "0.9.6", features = ["serde"] }
+
+# Serialization & target formats
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1.2.3"
+csv = "1.4.0"
+quick-xml = { version = "0.42.0", features = ["serialize"] }
+plist = "1.10.5"
+polib = "0.3.0"
+indexmap = { version = "2.15.0", features = ["serde"] }
+
+# Errors, diagnostics, async, CLI, filesystem
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "fs", "sync", "time", "io-util"] }
+clap = { version = "4.6.10", features = ["derive"] }
+walkdir = "3.1.1"
+globset = "0.4.22"
+notify = "9.0.0"
+
+# GUI (Longbridge GPUI-KIT)
+gpui-kit = "0.13.0"
+
+# Testing & dev dependencies
+tempfile = "3.27.0"
+pretty_assertions = "1.4.1"
+insta = { version = "1.49.0", features = ["json"] }
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
