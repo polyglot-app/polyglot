@@ -1,5 +1,8 @@
+mod i18n;
+
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
+use i18n::{count, keys, source_format_label, t, target_format_label, tf};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
     BuildReport, PolyglotConfig, Severity, SourceFormat, compile_project_async,
@@ -27,11 +30,7 @@ impl From<CliSourceFormat> for SourceFormat {
 }
 
 #[derive(Debug, Parser)]
-#[command(
-    name = "polyglot",
-    version,
-    about = "Localization compiler for ICU MessageFormat v2 & Fluent targeting Rust, Apple, Android, Flutter, ICU, CSV/TSV, and gettext"
-)]
+#[command(name = "polyglot", version, about = t(keys::CLI_ABOUT))]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -39,64 +38,54 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Scaffold a new polyglot.toml and starter localization files
+    #[command(about = t(keys::CLI_INIT_ABOUT))]
     Init {
-        /// Directory to initialize (defaults to current directory)
-        #[arg(default_value = ".")]
+        #[arg(default_value = ".", help = t(keys::CLI_INIT_PATH_HELP))]
         path: PathBuf,
-        /// Project name
-        #[arg(long)]
+        #[arg(long, help = t(keys::CLI_INIT_NAME_HELP))]
         name: Option<String>,
-        /// Source catalog format (`icu-v2` by default, or `fluent`)
-        #[arg(long, value_enum, default_value_t = CliSourceFormat::IcuV2)]
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = CliSourceFormat::IcuV2,
+            help = t(keys::CLI_INIT_SOURCE_FORMAT_HELP)
+        )]
         source_format: CliSourceFormat,
-        /// Overwrite existing polyglot.toml if present
-        #[arg(long)]
+        #[arg(long, help = t(keys::CLI_INIT_FORCE_HELP))]
         force: bool,
     },
-    /// Compile source files into configured target formats
+    #[command(about = t(keys::CLI_BUILD_ABOUT))]
     Build {
-        /// Path to polyglot.toml or project directory
-        #[arg(short, long, default_value = "polyglot.toml")]
+        #[arg(short, long, default_value = "polyglot.toml", help = t(keys::CLI_BUILD_CONFIG_HELP))]
         config: PathBuf,
-        /// Compile only the target with this ID
-        #[arg(short, long)]
+        #[arg(short, long, help = t(keys::CLI_BUILD_TARGET_HELP))]
         target: Option<String>,
-        /// Fail build if any compiler warning is emitted
-        #[arg(long)]
+        #[arg(long, help = t(keys::CLI_BUILD_STRICT_HELP))]
         strict: bool,
-        /// Run compilation and report diagnostics without writing output files
-        #[arg(long)]
+        #[arg(long, help = t(keys::CLI_BUILD_DRY_RUN_HELP))]
         dry_run: bool,
     },
-    /// Validate source files and target compatibility without writing outputs
+    #[command(about = t(keys::CLI_CHECK_ABOUT))]
     Check {
-        /// Path to polyglot.toml or project directory
-        #[arg(short, long, default_value = "polyglot.toml")]
+        #[arg(short, long, default_value = "polyglot.toml", help = t(keys::CLI_CHECK_CONFIG_HELP))]
         config: PathBuf,
-        /// Check only the target with this ID
-        #[arg(short, long)]
+        #[arg(short, long, help = t(keys::CLI_CHECK_TARGET_HELP))]
         target: Option<String>,
-        /// Fail check if any compiler warning is emitted
-        #[arg(long)]
+        #[arg(long, help = t(keys::CLI_CHECK_STRICT_HELP))]
         strict: bool,
     },
-    /// Inspect configured locales, source files, and targets
+    #[command(about = t(keys::CLI_INSPECT_ABOUT))]
     Inspect {
-        /// Path to polyglot.toml or project directory
-        #[arg(short, long, default_value = "polyglot.toml")]
+        #[arg(short, long, default_value = "polyglot.toml", help = t(keys::CLI_INSPECT_CONFIG_HELP))]
         config: PathBuf,
     },
-    /// Watch source files and polyglot.toml and rebuild automatically on changes
+    #[command(about = t(keys::CLI_WATCH_ABOUT))]
     Watch {
-        /// Path to polyglot.toml or project directory
-        #[arg(short, long, default_value = "polyglot.toml")]
+        #[arg(short, long, default_value = "polyglot.toml", help = t(keys::CLI_WATCH_CONFIG_HELP))]
         config: PathBuf,
-        /// Watch and compile only the target with this ID
-        #[arg(short, long)]
+        #[arg(short, long, help = t(keys::CLI_WATCH_TARGET_HELP))]
         target: Option<String>,
-        /// Fail rebuild if any compiler warning is emitted
-        #[arg(long)]
+        #[arg(long, help = t(keys::CLI_WATCH_STRICT_HELP))]
         strict: bool,
     },
 }
@@ -145,17 +134,25 @@ async fn cmd_init(
     let config_path = dir.join("polyglot.toml");
     if config_path.exists() && !force {
         bail!(
-            "{} already exists (pass --force to overwrite)",
-            config_path.display()
+            "{}",
+            tf(
+                keys::INIT_ALREADY_EXISTS,
+                &[("path", config_path.display().to_string().into())],
+            )
         );
     }
 
     let created_cfg = scaffold_sample_project(dir, name.as_deref(), source_format, force)?;
     let ext = source_format.extensions()[0];
     println!(
-        "Initialized Polyglot project ({}) at {}",
-        source_format.display_name(),
-        dir.display()
+        "{}",
+        tf(
+            keys::INIT_SUCCESS,
+            &[
+                ("format", source_format_label(source_format).into()),
+                ("dir", dir.display().to_string().into()),
+            ],
+        )
     );
     println!("  - {}", created_cfg.display());
     println!("  - {}", dir.join(format!("locales/en/main.{ext}")).display());
@@ -174,31 +171,68 @@ async fn cmd_build(
 
     let strict = strict_flag || config.project.strict;
     if report.is_failure(strict) {
+        let key = if strict {
+            keys::BUILD_FAILED_STRICT
+        } else {
+            keys::BUILD_FAILED
+        };
         bail!(
-            "compilation failed with {} error(s) and {} warning(s){}",
-            report.error_count(),
-            report.warning_count(),
-            if strict { " (strict mode)" } else { "" }
+            "{}",
+            tf(
+                key,
+                &[
+                    ("errors", count(keys::COUNT_ERRORS, report.error_count()).into()),
+                    (
+                        "warnings",
+                        count(keys::COUNT_WARNINGS, report.warning_count()).into(),
+                    ),
+                ],
+            )
         );
     }
 
     if dry_run {
         let file_count: usize = report.targets.iter().map(|t| t.files.len()).sum();
         println!(
-            "Dry run complete: {} target(s), {} generated file(s), {} warning(s).",
-            report.targets.len(),
-            file_count,
-            report.warning_count()
+            "{}",
+            tf(
+                keys::BUILD_DRY_RUN_COMPLETE,
+                &[
+                    (
+                        "targets",
+                        count(keys::COUNT_TARGETS, report.targets.len()).into(),
+                    ),
+                    (
+                        "files",
+                        count(keys::COUNT_GENERATED_FILES, file_count).into(),
+                    ),
+                    (
+                        "warnings",
+                        count(keys::COUNT_WARNINGS, report.warning_count()).into(),
+                    ),
+                ],
+            )
         );
         return Ok(());
     }
 
     let written = write_build_outputs_async(&project_root, &config, &report).await?;
     println!(
-        "Built {} target(s) -> {} file(s) ({} warning(s)):",
-        report.targets.len(),
-        written.len(),
-        report.warning_count()
+        "{}",
+        tf(
+            keys::BUILD_COMPLETE,
+            &[
+                (
+                    "targets",
+                    count(keys::COUNT_TARGETS, report.targets.len()).into(),
+                ),
+                ("files", count(keys::COUNT_FILES, written.len()).into()),
+                (
+                    "warnings",
+                    count(keys::COUNT_WARNINGS, report.warning_count()).into(),
+                ),
+            ],
+        )
     );
     for path in written {
         println!("  {}", path.display());
@@ -213,50 +247,92 @@ async fn cmd_inspect(config_input: &Path) -> Result<()> {
     let catalog = load_catalog_async(&project_root, &config).await?;
 
     println!(
-        "Project: {} (format: {}, source: {})",
-        config.project.name,
-        config.project.source_format.display_name(),
-        config.project.source_locale
+        "{}",
+        tf(
+            keys::INSPECT_PROJECT,
+            &[
+                ("name", config.project.name.as_str().into()),
+                (
+                    "format",
+                    source_format_label(config.project.source_format).into(),
+                ),
+                ("source", config.project.source_locale.as_str().into()),
+            ],
+        )
     );
-    println!("Config:  {}", config_path.display());
-    println!("Locales:");
+    println!(
+        "{}",
+        tf(
+            keys::INSPECT_CONFIG,
+            &[("path", config_path.display().to_string().into())],
+        )
+    );
+    println!("{}", t(keys::INSPECT_LOCALES_HEADING));
     for (loc, paths) in &files {
         let res = catalog.locales.get(loc);
         let msg_count = res.map(|r| r.messages.len()).unwrap_or(0);
         let term_count = res.map(|r| r.terms.len()).unwrap_or(0);
         println!(
-            "  - {loc}: {msg_count} message(s), {term_count} term(s), {} file(s)",
-            paths.len()
+            "{}",
+            tf(
+                keys::INSPECT_LOCALE_SUMMARY,
+                &[
+                    ("locale", loc.to_string().into()),
+                    ("messages", count(keys::COUNT_MESSAGES, msg_count).into()),
+                    ("terms", count(keys::COUNT_TERMS, term_count).into()),
+                    ("files", count(keys::COUNT_FILES, paths.len()).into()),
+                ],
+            )
         );
         for p in paths {
             println!("      {}", p.display());
         }
     }
-    println!("Targets:");
+    println!("{}", t(keys::INSPECT_TARGETS_HEADING));
     for target in &config.targets {
         println!(
-            "  - {} [{}] -> {}",
-            target.id,
-            target.format.display_name(),
-            target.output.display()
+            "{}",
+            tf(
+                keys::INSPECT_TARGET_SUMMARY,
+                &[
+                    ("id", target.id.as_str().into()),
+                    ("format", target_format_label(target.format).into()),
+                    ("output", target.output.display().to_string().into()),
+                ],
+            )
         );
     }
     Ok(())
 }
 
-async fn cmd_watch(config_input: &Path, target_filter: Option<&str>, strict_flag: bool) -> Result<()> {
+async fn cmd_watch(
+    config_input: &Path,
+    target_filter: Option<&str>,
+    strict_flag: bool,
+) -> Result<()> {
     let (project_root, config_path) = resolve_config_path(config_input);
     let config = PolyglotConfig::load_async(&config_path).await?;
     let watch_dir = project_root.join(&config.project.source_dir);
 
     println!(
-        "Watching {} and {} (Ctrl+C to stop)...",
-        config_path.display(),
-        watch_dir.display()
+        "{}",
+        tf(
+            keys::WATCH_STARTING,
+            &[
+                ("config", config_path.display().to_string().into()),
+                ("dir", watch_dir.display().to_string().into()),
+            ],
+        )
     );
 
     if let Err(err) = cmd_build(config_input, target_filter, strict_flag, false).await {
-        eprintln!("Initial build failed: {err}");
+        eprintln!(
+            "{}",
+            tf(
+                keys::WATCH_INITIAL_BUILD_FAILED,
+                &[("error", err.to_string().into())],
+            )
+        );
     }
 
     let (tx, mut rx) = mpsc::unbounded_channel::<()>();
@@ -280,9 +356,15 @@ async fn cmd_watch(config_input: &Path, target_filter: Option<&str>, strict_flag
         // Debounce rapid editor saves.
         tokio::time::sleep(Duration::from_millis(200)).await;
         while rx.try_recv().is_ok() {}
-        println!("\nChange detected, rebuilding...");
+        println!("\n{}", t(keys::WATCH_CHANGE_DETECTED));
         if let Err(err) = cmd_build(config_input, target_filter, strict_flag, false).await {
-            eprintln!("Rebuild failed: {err}");
+            eprintln!(
+                "{}",
+                tf(
+                    keys::WATCH_REBUILD_FAILED,
+                    &[("error", err.to_string().into())],
+                )
+            );
         }
     }
 

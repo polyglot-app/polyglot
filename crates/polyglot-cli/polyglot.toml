@@ -1,0 +1,19 @@
+[project]
+name = "Polyglot CLI"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en"]
+source_dir = "locales"
+strict = false
+
+[[targets]]
+id = "fluent"
+format = "fluent"
+output = "src/i18n/fluent"
+include_comments = true
+
+[[targets]]
+id = "rust_keys"
+format = "rust_keys"
+output = "src/i18n/keys.rs"
+include_comments = true

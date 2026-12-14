@@ -60,7 +60,20 @@ fn cli_init_inspect_check_and_build_workflow() {
         .args(["build", "--config", dir.to_str().unwrap()])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Built 7 target(s)"));
+        .stdout(predicate::str::contains("Built 7 targets"));
+
+    // 7. polyglot --help renders descriptions sourced from generated Fluent bundle
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Localization compiler for ICU MessageFormat v2 & Fluent",
+        ))
+        .stdout(predicate::str::contains(
+            "Scaffold a new polyglot.toml and starter localization files",
+        ));
 
     assert!(dir.join("build/apple/Localizable.xcstrings").exists());
     assert!(dir.join("build/android/res/values/strings.xml").exists());
