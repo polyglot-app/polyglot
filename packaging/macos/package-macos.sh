@@ -10,37 +10,16 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 ICON_PNG="${ICON_PNG:-$ROOT_DIR/icons/polyglot-icon.png}"
-TARGET_ARCH="${TARGET_ARCH:-}"
+TARGET_ARCH="aarch64-apple-darwin"
+ARCH_LABEL="$TARGET_ARCH"
 
 cd "$ROOT_DIR"
 mkdir -p "$OUT_DIR"
 
-echo "==> Building release binaries (macOS)"
-if [[ "${UNIVERSAL:-0}" == "1" ]]; then
-    cargo build --locked --release --target aarch64-apple-darwin -p polyglot-gui -p polyglot-cli
-    cargo build --locked --release --target x86_64-apple-darwin -p polyglot-gui -p polyglot-cli
-    GUI_BIN="$OUT_DIR/polyglot-gui-universal"
-    CLI_BIN="$OUT_DIR/polyglot-universal"
-    lipo -create \
-        "target/aarch64-apple-darwin/release/polyglot-gui" \
-        "target/x86_64-apple-darwin/release/polyglot-gui" \
-        -output "$GUI_BIN"
-    lipo -create \
-        "target/aarch64-apple-darwin/release/polyglot" \
-        "target/x86_64-apple-darwin/release/polyglot" \
-        -output "$CLI_BIN"
-    ARCH_LABEL="universal"
-elif [[ -n "$TARGET_ARCH" ]]; then
-    cargo build --locked --release --target "$TARGET_ARCH" -p polyglot-gui -p polyglot-cli
-    GUI_BIN="target/$TARGET_ARCH/release/polyglot-gui"
-    CLI_BIN="target/$TARGET_ARCH/release/polyglot"
-    ARCH_LABEL="$TARGET_ARCH"
-else
-    cargo build --locked --release -p polyglot-gui -p polyglot-cli
-    GUI_BIN="target/release/polyglot-gui"
-    CLI_BIN="target/release/polyglot"
-    ARCH_LABEL="$(uname -m)-apple-darwin"
-fi
+echo "==> Building release binaries (macOS Apple Silicon: $TARGET_ARCH)"
+cargo build --locked --release --target "$TARGET_ARCH" -p polyglot-gui -p polyglot-cli
+GUI_BIN="target/$TARGET_ARCH/release/polyglot-gui"
+CLI_BIN="target/$TARGET_ARCH/release/polyglot"
 
 echo "==> Assembling $APP_NAME"
 rm -rf "$APP_DIR"
@@ -80,11 +59,13 @@ fi
 codesign --verify --deep --strict "$APP_DIR"
 
 ZIP_PATH="$OUT_DIR/Polyglot-$VERSION-$ARCH_LABEL.app.zip"
+CLI_TAR_PATH="$OUT_DIR/polyglot-cli-$VERSION-$ARCH_LABEL.tar.gz"
 DMG_PATH="$OUT_DIR/Polyglot-$VERSION-$ARCH_LABEL.dmg"
 DMG_STAGE="$OUT_DIR/dmg-staging"
 
-rm -f "$ZIP_PATH" "$DMG_PATH"
+rm -f "$ZIP_PATH" "$CLI_TAR_PATH" "$DMG_PATH"
 ditto -c -k --keepParent "$APP_DIR" "$ZIP_PATH"
+tar -C "$MACOS_DIR" -czf "$CLI_TAR_PATH" polyglot
 
 notarize_artifact() {
     local artifact="$1"

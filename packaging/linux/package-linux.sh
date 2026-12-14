@@ -15,6 +15,8 @@ cargo build --locked --release -p polyglot-gui -p polyglot-cli
 cp -f "target/release/polyglot-gui" "$OUT_DIR/bin/polyglot-gui"
 cp -f "target/release/polyglot" "$OUT_DIR/bin/polyglot"
 chmod +x "$OUT_DIR/bin/polyglot-gui" "$OUT_DIR/bin/polyglot"
+cp -f "$OUT_DIR/bin/polyglot-gui" "$OUT_DIR/polyglot-gui-$VERSION-linux-$ARCH"
+cp -f "$OUT_DIR/bin/polyglot" "$OUT_DIR/polyglot-cli-$VERSION-linux-$ARCH"
 
 # Tarball with standalone executables
 tar -C "$OUT_DIR/bin" -czf "$OUT_DIR/polyglot-$VERSION-linux-$ARCH.tar.gz" polyglot-gui polyglot
@@ -28,11 +30,13 @@ else
     echo "note: cargo-generate-rpm not installed; install with: cargo install cargo-generate-rpm"
 fi
 
-# Arch Linux .pkg.tar.zst package via cargo-packager or pure Arch package archive
+# Arch Linux .pkg.tar.zst (plus .deb / .AppImage) via cargo-packager or zstd fallback
 if command -v cargo-packager >/dev/null 2>&1; then
     echo "==> Building Linux packages via cargo-packager"
     cargo packager --release --config "$ROOT_DIR/Packager.toml" --formats deb,appimage,pacman --out-dir "$OUT_DIR" || true
-elif command -v zstd >/dev/null 2>&1; then
+fi
+
+if ! compgen -G "$OUT_DIR/*.pkg.tar.zst" >/dev/null && command -v zstd >/dev/null 2>&1; then
     echo "==> Building Arch Linux .pkg.tar.zst package"
     PKG_ARCH="$ARCH"
     STAGE="$OUT_DIR/arch-pkg-root"

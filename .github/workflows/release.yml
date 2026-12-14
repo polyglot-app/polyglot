@@ -5,19 +5,27 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (e.g. v0.1.0). Leave empty for a dry-run artifact build."
+        required: false
+        type: string
+
+permissions:
+  contents: write
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   macos:
-    name: macOS (.app signed & notarized + .dmg)
+    name: macOS Apple Silicon (GUI .app/.dmg + CLI)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
 
       - name: Import Apple Signing Certificate (if configured)
         if: ${{ secrets.APPLE_CERTIFICATE_P12 != '' }}
@@ -35,16 +43,15 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "temp_pw" "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH"
 
-      - name: Package macOS .app and .dmg
+      - name: Package macOS Apple Silicon .app, .dmg & CLI
         env:
-          UNIVERSAL: "1"
-          VERSION: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_PATH }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
-          VERSION="${VERSION#v}"
+          VERSION="${RELEASE_TAG#v}"
           VERSION="${VERSION:-0.1.0}"
           export VERSION
           ./packaging/macos/package-macos.sh
@@ -55,17 +62,20 @@ jobs:
           path: |
             dist/macos/*.dmg
             dist/macos/*.app.zip
+            dist/macos/polyglot-cli-*.tar.gz
 
   windows:
-    name: Windows (.exe release binaries)
+    name: Windows (GUI & CLI .exe + .zip)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Build & Package Windows Release (.exe)
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
         run: |
-          $ver = "${{ github.ref_name }}".TrimStart('v')
+          $ver = "$env:RELEASE_TAG".TrimStart('v')
           if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.1.0" }
           .\packaging\windows\package-windows.ps1 -Version $ver
 
@@ -73,12 +83,12 @@ jobs:
         with:
           name: polyglot-windows
           path: |
-            dist/windows/Polyglot.exe
-            dist/windows/polyglot.exe
+            dist/windows/polyglot-gui-*.exe
+            dist/windows/polyglot-cli-*.exe
             dist/windows/*.zip
 
   linux:
-    name: Linux (binaries + .rpm + .pkg.tar.zst + .deb)
+    name: Linux (GUI & CLI binaries + .tar.gz + .rpm + .pkg.tar.zst + .deb)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -98,9 +108,9 @@ jobs:
 
       - name: Package Linux executables, .rpm & .pkg.tar.zst
         env:
-          VERSION: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
         run: |
-          VERSION="${VERSION#v}"
+          VERSION="${RELEASE_TAG#v}"
           VERSION="${VERSION:-0.1.0}"
           export VERSION
           ./packaging/linux/package-linux.sh
@@ -109,9 +119,42 @@ jobs:
         with:
           name: polyglot-linux
           path: |
-            dist/linux/bin/*
+            dist/linux/polyglot-gui-*-linux-*
+            dist/linux/polyglot-cli-*-linux-*
             dist/linux/*.tar.gz
             dist/linux/*.rpm
             dist/linux/*.pkg.tar.zst
             dist/linux/*.deb
             dist/linux/*.AppImage
+
+  release:
+    name: Create GitHub Release
+    needs: [macos, windows, linux]
+    if: ${{ startsWith(github.ref, 'refs/tags/') || inputs.tag != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts from all platforms
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/* \
+              --target "${{ github.sha }}" \
+              --title "Polyglot $RELEASE_TAG" \
+              --generate-notes
+          fi
