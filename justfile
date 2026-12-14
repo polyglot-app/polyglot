@@ -48,7 +48,43 @@ run-cli *args:
 
 # Run the polyglot-gui desktop application with optional arguments
 run-gui *args:
-    cargo run --locked -p polyglot-gui -- {{args}}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+        cargo build --locked -p polyglot-gui
+        bundle="target/debug/Polyglot.app/Contents"
+        mkdir -p "$bundle/MacOS"
+        cat > "$bundle/Info.plist" << 'PLIST'
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+        <key>CFBundleDevelopmentRegion</key>
+        <string>en</string>
+        <key>CFBundleDisplayName</key>
+        <string>Polyglot</string>
+        <key>CFBundleExecutable</key>
+        <string>Polyglot</string>
+        <key>CFBundleIdentifier</key>
+        <string>dev.polyglot.gui</string>
+        <key>CFBundleName</key>
+        <string>Polyglot</string>
+        <key>CFBundlePackageType</key>
+        <string>APPL</string>
+        <key>CFBundleShortVersionString</key>
+        <string>0.1.0</string>
+        <key>LSMinimumSystemVersion</key>
+        <string>11.0</string>
+        <key>NSHighResolutionCapable</key>
+        <true/>
+    </dict>
+    </plist>
+    PLIST
+        cp -f "target/debug/polyglot-gui" "$bundle/MacOS/Polyglot"
+        exec "$bundle/MacOS/Polyglot" {{args}}
+    else
+        cargo run --locked -p polyglot-gui -- {{args}}
+    fi
 
 # Run full verification suite (check, test, clippy)
 verify: check test clippy

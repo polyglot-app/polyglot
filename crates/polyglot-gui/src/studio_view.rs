@@ -768,17 +768,6 @@ impl PolyglotStudio {
                                 })),
                         )
                         .child(
-                            Button::new("sample-project-btn")
-                                .xsmall()
-                                .text_xs()
-                                .ghost()
-                                .icon(IconName::FilePlus)
-                                .label("Sample")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.on_new_sample_click(window, cx);
-                                })),
-                        )
-                        .child(
                             Button::new("build-now-btn")
                                 .xsmall()
                                 .text_xs()
@@ -790,17 +779,6 @@ impl PolyglotStudio {
                                     if let Some(proj_ix) = this.model.active_project_ix {
                                         this.schedule_compile(proj_ix, Duration::ZERO, window, cx);
                                     }
-                                })),
-                        )
-                        .child(
-                            Button::new("settings-btn")
-                                .xsmall()
-                                .text_xs()
-                                .ghost()
-                                .icon(IconName::Settings)
-                                .label("Settings")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.on_open_settings_click(window, cx);
                                 })),
                         )
                         .child(
