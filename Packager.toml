@@ -1,0 +1,42 @@
+# Unified cross-platform configuration for `cargo-packager`
+# Install tool: `cargo install cargo-packager --locked`
+# Build packages: `cargo packager --release`
+
+name = "polyglot"
+product-name = "Polyglot"
+identifier = "dev.polyglot.gui"
+version = "0.1.0"
+description = "Localization compiler and desktop studio for ICU MessageFormat v2 and Fluent"
+long-description = """
+Polyglot compiles ICU MessageFormat v2 (.mf2) and Project Fluent (.ftl) sources into \
+Fluent, Rust keys, Apple String Catalogs (.xcstrings), Apple .strings/.stringsdict, \
+Android XML strings, Flutter ARB (.arb), CSV/TSV, ICU MF1/MF2, and GNU gettext (.po).
+"""
+authors = ["Polyglot Contributors"]
+license-file = "LICENSE"
+out-dir = "dist/packager"
+before-packaging-command = "cargo build --locked --release -p polyglot-gui -p polyglot-cli"
+
+icons = [
+  "icons/polyglot-icon.png",
+  "icons/polyglot-icon.icns",
+  "icons/polyglot-icon.ico",
+]
+
+binaries = [
+  { path = "target/release/polyglot-gui", name = "Polyglot", main = true },
+  { path = "target/release/polyglot", name = "polyglot" },
+]
+
+[macos]
+frameworks = []
+minimum-system-version = "11.0"
+# Override via APPLE_SIGNING_IDENTITY / APPLE_API_KEY env vars in CI or release script
+
+[deb]
+section = "devel"
+desktop-template = "packaging/linux/polyglot.desktop"
+
+[pacman]
+# Produces Arch Linux .pkg.tar.zst + PKGBUILD
+pkgdesc = "Localization compiler and desktop studio for ICU MessageFormat v2 and Fluent"

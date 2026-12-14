@@ -89,6 +89,14 @@ run-gui *args:
 # Run full verification suite (check, test, clippy)
 verify: check test clippy
 
+# Build release macOS Polyglot.app bundle & .dmg (sign/notarize if Apple env vars are set)
+package-macos:
+    ./packaging/macos/package-macos.sh
+
+# Build release Linux executables plus .rpm / .pkg.tar.zst installers
+package-linux:
+    ./packaging/linux/package-linux.sh
+
 # Remove Cargo build artifacts
 clean:
     cargo clean

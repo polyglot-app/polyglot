@@ -1,0 +1,117 @@
+name: Release Packaging
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    name: macOS (.app signed & notarized + .dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Import Apple Signing Certificate (if configured)
+        if: ${{ secrets.APPLE_CERTIFICATE_P12 != '' }}
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/cert.p12"
+          echo "$APPLE_CERTIFICATE_P12" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "temp_pw" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "temp_pw" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "temp_pw" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+      - name: Package macOS .app and .dmg
+        env:
+          UNIVERSAL: "1"
+          VERSION: ${{ github.ref_name }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_PATH }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          VERSION="${VERSION#v}"
+          VERSION="${VERSION:-0.1.0}"
+          export VERSION
+          ./packaging/macos/package-macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polyglot-macos
+          path: |
+            dist/macos/*.dmg
+            dist/macos/*.app.zip
+
+  windows:
+    name: Windows (.exe release binaries)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build & Package Windows Release (.exe)
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.1.0" }
+          .\packaging\windows\package-windows.ps1 -Version $ver
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polyglot-windows
+          path: |
+            dist/windows/Polyglot.exe
+            dist/windows/polyglot.exe
+            dist/windows/*.zip
+
+  linux:
+    name: Linux (binaries + .rpm + .pkg.tar.zst + .deb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install GPUI Linux system libraries & zstd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev libasound2-dev \
+            libfontconfig1-dev libssl-dev zstd pkg-config
+
+      - name: Install cargo-generate-rpm & cargo-packager
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-generate-rpm,cargo-packager
+
+      - name: Package Linux executables, .rpm & .pkg.tar.zst
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          VERSION="${VERSION#v}"
+          VERSION="${VERSION:-0.1.0}"
+          export VERSION
+          ./packaging/linux/package-linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polyglot-linux
+          path: |
+            dist/linux/bin/*
+            dist/linux/*.tar.gz
+            dist/linux/*.rpm
+            dist/linux/*.pkg.tar.zst
+            dist/linux/*.deb
+            dist/linux/*.AppImage
