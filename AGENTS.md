@@ -26,6 +26,7 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 - `crates/polyglot-cli`: Command-line interface using `clap` and `tokio`.
 - `crates/polyglot-gui`: Cross-platform desktop GUI using Longbridge `gpui-kit`.
 - **Source of Truth**: Project Fluent (`.ftl`) is always the source of truth. Emit explicit compiler warnings whenever a Fluent feature is unsupported or lossily represented in a target format.
+- **Native File Dialogs**: Do NOT customize native file/folder dialog button labels (always leave `PathPromptOptions::prompt` as `None` so the OS uses its standard default button label).
 
 ## Task Execution & Verification
 

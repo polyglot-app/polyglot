@@ -2050,7 +2050,7 @@ impl PolyglotStudio {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(t(keys::DIALOG_SELECT_FOLDER).into()),
+            prompt: None,
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
@@ -2091,7 +2091,7 @@ impl PolyglotStudio {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(t(keys::DIALOG_SELECT_NEW_PROJECT_FOLDER).into()),
+            prompt: None,
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
