@@ -5016,6 +5016,7 @@ impl PolyglotStudio {
     fn render_diagnostics_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let diagnostics = self.model.active_diagnostics();
         let last_err = self.model.last_compile_error().map(str::to_owned);
+        let project_root = self.model.active_project().map(|p| p.root_dir.clone());
         let err_count = diagnostics
             .iter()
             .filter(|d| d.severity == Severity::Error)
@@ -5027,6 +5028,7 @@ impl PolyglotStudio {
 
         v_flex()
             .size_full()
+            .min_w_0()
             .bg(cx.theme().sidebar)
             .child(
                 h_flex()
@@ -5063,76 +5065,202 @@ impl PolyglotStudio {
                     ),
             )
             .child(
-                div()
-                    .id("diagnostics-scroll")
-                    .flex_1()
-                    .overflow_y_scrollbar()
-                    .p_2()
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .when_some(last_err.clone(), |col, msg| {
-                                col.child(
-                                    h_flex()
-                                        .gap_2()
-                                        .p_1p5()
-                                        .rounded(cx.theme().radius)
-                                        .bg(cx.theme().danger.opacity(0.12))
-                                        .child(
-                                            Icon::new(IconName::CircleX)
-                                                .size_3p5()
-                                                .text_color(cx.theme().danger),
-                                        )
-                                        .child(div().text_xs().child(msg)),
-                                )
-                            })
-                            .when(diagnostics.is_empty() && last_err.is_none(), |col| {
-                                col.child(
-                                    div()
-                                        .p_2()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(t(keys::DIAGNOSTICS_EMPTY)),
-                                )
-                            })
-                            .children(diagnostics.into_iter().enumerate().map(|(ix, diag)| {
-                                let is_err = diag.severity == Severity::Error;
-                                let icon = if is_err {
-                                    IconName::CircleX
-                                } else {
-                                    IconName::TriangleAlert
-                                };
-                                let icon_color = if is_err {
-                                    cx.theme().danger
-                                } else {
-                                    cx.theme().warning
-                                };
-                                let file_to_open = diag.file.clone();
-                                let diag_text = SharedString::from(diag.to_string());
+                div().flex_1().min_w_0().min_h_0().child(
+                    div()
+                        .id("diagnostics-scroll")
+                        .size_full()
+                        .overflow_scrollbar()
+                        .child(
+                            v_flex()
+                                .min_w_full()
+                                .p_2()
+                                .gap_1p5()
+                                .when_some(last_err.clone(), |col, msg| {
+                                    col.child(
+                                        h_flex()
+                                            .items_start()
+                                            .gap_2()
+                                            .p_2()
+                                            .rounded(cx.theme().radius)
+                                            .bg(cx.theme().danger.opacity(0.12))
+                                            .child(
+                                                Icon::new(IconName::CircleX)
+                                                    .size_3p5()
+                                                    .flex_none()
+                                                    .mt_0p5()
+                                                    .text_color(cx.theme().danger),
+                                            )
+                                            .child(div().flex_1().min_w_0().text_xs().child(msg)),
+                                    )
+                                })
+                                .when(diagnostics.is_empty() && last_err.is_none(), |col| {
+                                    col.child(
+                                        div()
+                                            .p_2()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(t(keys::DIAGNOSTICS_EMPTY)),
+                                    )
+                                })
+                                .children(diagnostics.into_iter().enumerate().map(|(ix, diag)| {
+                                    let is_err = diag.severity == Severity::Error;
+                                    let icon = if is_err {
+                                        IconName::CircleX
+                                    } else {
+                                        IconName::TriangleAlert
+                                    };
+                                    let icon_color = if is_err {
+                                        cx.theme().danger
+                                    } else {
+                                        cx.theme().warning
+                                    };
+                                    let code_label = SharedString::from(diag.code.as_str());
+                                    let target_label = diag
+                                        .target_id
+                                        .as_deref()
+                                        .map(|id| SharedString::from(format!("target:{id}")));
+                                    let locale_label = diag
+                                        .locale
+                                        .as_deref()
+                                        .map(|l| SharedString::from(l.to_string()));
+                                    let msg_id_label = diag
+                                        .message_id
+                                        .as_deref()
+                                        .map(|id| SharedString::from(id.to_string()));
+                                    let message_text = SharedString::from(diag.message.clone());
+                                    let location_text = diag.file.as_ref().map(|file| {
+                                        let rel = project_root
+                                            .as_deref()
+                                            .and_then(|root| file.strip_prefix(root).ok())
+                                            .unwrap_or(file.as_path());
+                                        let mut loc = rel.display().to_string();
+                                        if let Some(line) = diag.line {
+                                            loc.push_str(&format!(":{line}"));
+                                            if let Some(col) = diag.column {
+                                                loc.push_str(&format!(":{col}"));
+                                            }
+                                        }
+                                        SharedString::from(loc)
+                                    });
+                                    let file_to_open = diag.file.clone();
 
-                                h_flex()
-                                    .id(("diag-row", ix))
-                                    .items_start()
-                                    .gap_2()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded(cx.theme().radius)
-                                    .hover(|s| s.bg(cx.theme().accent))
-                                    .when_some(file_to_open, |row, file| {
-                                        row.cursor_pointer().on_click(cx.listener(
-                                            move |studio, _, window, cx| {
-                                                if file.exists() {
-                                                    studio.load_file_into_editor(&file, window, cx);
-                                                    studio.refresh_tree(cx);
-                                                    studio.persist_session(cx);
-                                                }
-                                            },
-                                        ))
-                                    })
-                                    .child(Icon::new(icon).size_3p5().text_color(icon_color))
-                                    .child(div().text_xs().flex_1().child(diag_text))
-                            })),
-                    ),
+                                    v_flex()
+                                        .id(("diag-row", ix))
+                                        .gap_1()
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded(cx.theme().radius)
+                                        .border_1()
+                                        .border_color(cx.theme().border.opacity(0.6))
+                                        .hover(|s| s.bg(cx.theme().accent))
+                                        .when_some(file_to_open, |row, file| {
+                                            row.cursor_pointer().on_click(cx.listener(
+                                                move |studio, _, window, cx| {
+                                                    if file.exists() {
+                                                        studio.load_file_into_editor(
+                                                            &file, window, cx,
+                                                        );
+                                                        studio.refresh_tree(cx);
+                                                        studio.persist_session(cx);
+                                                    }
+                                                },
+                                            ))
+                                        })
+                                        // Line 1: severity icon, code badge, target, locale, message ID
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    Icon::new(icon)
+                                                        .size_3p5()
+                                                        .flex_none()
+                                                        .text_color(icon_color),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_none()
+                                                        .px_1p5()
+                                                        .py_0p5()
+                                                        .rounded(px(4.))
+                                                        .bg(icon_color.opacity(0.14))
+                                                        .font_family(
+                                                            cx.theme().mono_font_family.clone(),
+                                                        )
+                                                        .text_xs()
+                                                        .font_semibold()
+                                                        .text_color(icon_color)
+                                                        .child(code_label),
+                                                )
+                                                .when_some(target_label, |row, target| {
+                                                    row.child(
+                                                        div()
+                                                            .flex_none()
+                                                            .px_1p5()
+                                                            .py_0p5()
+                                                            .rounded(px(4.))
+                                                            .bg(cx.theme().secondary)
+                                                            .text_xs()
+                                                            .text_color(
+                                                                cx.theme().muted_foreground,
+                                                            )
+                                                            .child(target),
+                                                    )
+                                                })
+                                                .when_some(locale_label, |row, loc| {
+                                                    row.child(
+                                                        div()
+                                                            .flex_none()
+                                                            .px_1p5()
+                                                            .py_0p5()
+                                                            .rounded(px(4.))
+                                                            .bg(cx.theme().secondary)
+                                                            .text_xs()
+                                                            .text_color(
+                                                                cx.theme().muted_foreground,
+                                                            )
+                                                            .child(loc),
+                                                    )
+                                                })
+                                                .when_some(msg_id_label, |row, msg_id| {
+                                                    row.child(
+                                                        div()
+                                                            .flex_none()
+                                                            .font_family(
+                                                                cx.theme().mono_font_family.clone(),
+                                                            )
+                                                            .text_xs()
+                                                            .font_medium()
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(msg_id),
+                                                    )
+                                                }),
+                                        )
+                                        // Line 2: human-readable diagnostic message
+                                        .child(
+                                            div()
+                                                .pl_5()
+                                                .text_xs()
+                                                .text_color(cx.theme().foreground)
+                                                .child(message_text),
+                                        )
+                                        // Line 3: relative file location (line:col)
+                                        .when_some(location_text, |col, loc| {
+                                            col.child(
+                                                div()
+                                                    .pl_5()
+                                                    .font_family(
+                                                        cx.theme().mono_font_family.clone(),
+                                                    )
+                                                    .text_xs()
+                                                    .whitespace_nowrap()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(loc),
+                                            )
+                                        })
+                                })),
+                        ),
+                ),
             )
     }
 
