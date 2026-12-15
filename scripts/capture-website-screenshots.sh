@@ -8,16 +8,16 @@ set -euo pipefail
 #   ./scripts/capture-website-screenshots.sh [options]
 #
 # Options:
-#   --theme <dark|light>   Appearance mode to capture (default: dark)
-#   --palette <slug>       Color palette slug (default: polyglot)
-#   --out-dir <path>       Output directory (default: website/public/screenshots)
-#   --scene <name>         Capture only one scene: overview|editor|config|ai|themes
-#   --release              Build and capture using the release binary
-#   --remove-svg           Delete legacy placeholder .svg files after PNGs are captured
-#   -h, --help             Show this help message
+#   --theme <both|dark|light>  Appearance mode(s) to capture (default: both)
+#   --palette <slug>           Color palette slug (default: polyglot)
+#   --out-dir <path>           Output directory (default: website/public/screenshots)
+#   --scene <name>             Capture only one scene: overview|editor|config|ai|themes
+#   --release                  Build and capture using the release binary
+#   --remove-svg               Delete legacy placeholder .svg files after PNGs are captured
+#   -h, --help                 Show this help message
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-THEME="dark"
+THEME="both"
 PALETTE="polyglot"
 OUT_DIR="${ROOT_DIR}/website/public/screenshots"
 ONLY_SCENE=""
@@ -186,12 +186,23 @@ else
   exit 1
 fi
 
-# 3. Create deterministic demo workspace (ShopApp + Website)
+# 3. Create deterministic demo workspace (Acme -> ShopApp + Website)
 DEMO_DIR="${TMP_DIR}/demo"
 SHOP_DIR="${DEMO_DIR}/ShopApp"
 SITE_DIR="${DEMO_DIR}/Website"
 
 mkdir -p "${SHOP_DIR}/locales/en-US" "${SHOP_DIR}/locales/es" "${SHOP_DIR}/locales/fr" "${SITE_DIR}/locales/en"
+
+cat >"${DEMO_DIR}/polyglot.toml" <<'TOML'
+version = 1
+
+[workspace]
+name = "Acme"
+members = [
+    "ShopApp",
+    "Website",
+]
+TOML
 
 cat >"${SHOP_DIR}/polyglot.toml" <<'TOML'
 [project]
@@ -347,34 +358,35 @@ MF2
 capture_scene() {
   local scene="$1"
   local filename="$2"
-  shift 2
+  local mode="$3"
+  shift 3
   local projects=("$@")
 
-  local out_png="${OUT_DIR}/${filename}.png"
-  local ready_file="${TMP_DIR}/ready-${scene}"
+  local out_png="${OUT_DIR}/${filename}-${mode}.png"
+  local ready_file="${TMP_DIR}/ready-${scene}-${mode}"
   rm -f "$ready_file"
 
-  echo "==> Capturing ${filename}.png (scene=${scene}, palette=${PALETTE}, theme=${THEME})..."
+  echo "==> Capturing ${filename}-${mode}.png (scene=${scene}, palette=${PALETTE}, theme=${mode})..."
   "$BIN" \
     --screenshot-scene "$scene" \
-    --theme "$THEME" \
+    --theme "$mode" \
     --palette "$PALETTE" \
     --ready-file "$ready_file" \
     "${projects[@]}" \
-    >"${TMP_DIR}/${scene}.log" 2>&1 &
+    >"${TMP_DIR}/${scene}-${mode}.log" 2>&1 &
   CURRENT_PID=$!
 
   # Wait up to 25 seconds for the app to finish compiling and painting.
   local waited=0
   while [[ ! -f "$ready_file" ]]; do
     if ! kill -0 "$CURRENT_PID" 2>/dev/null; then
-      echo "Error: polyglot-gui exited early while preparing scene '${scene}'." >&2
-      cat "${TMP_DIR}/${scene}.log" >&2 || true
+      echo "Error: polyglot-gui exited early while preparing scene '${scene}' (${mode})." >&2
+      cat "${TMP_DIR}/${scene}-${mode}.log" >&2 || true
       exit 1
     fi
     if (( waited >= 250 )); then
-      echo "Error: timed out waiting for scene '${scene}' to become ready." >&2
-      cat "${TMP_DIR}/${scene}.log" >&2 || true
+      echo "Error: timed out waiting for scene '${scene}' (${mode}) to become ready." >&2
+      cat "${TMP_DIR}/${scene}-${mode}.log" >&2 || true
       exit 1
     fi
     sleep 0.1
@@ -396,7 +408,7 @@ capture_scene() {
       echo "Error: could not find an on-screen macOS window for polyglot-gui (pid=${CURRENT_PID})." >&2
       "$FIND_WIN_BIN" "$CURRENT_PID" --debug || true
       echo "--- polyglot-gui log ---" >&2
-      cat "${TMP_DIR}/${scene}.log" >&2 || true
+      cat "${TMP_DIR}/${scene}-${mode}.log" >&2 || true
       exit 1
     fi
 
@@ -433,30 +445,51 @@ should_capture() {
   [[ -z "$ONLY_SCENE" || "$ONLY_SCENE" == "$1" ]]
 }
 
-if should_capture "overview"; then
-  capture_scene "overview" "studio-overview" "${SHOP_DIR}/polyglot.toml" "${SITE_DIR}/polyglot.toml"
-fi
-if should_capture "editor"; then
-  capture_scene "editor" "feature-editor" "${SHOP_DIR}/polyglot.toml"
-fi
-if should_capture "config"; then
-  capture_scene "config" "feature-config" "${SHOP_DIR}/polyglot.toml"
-fi
-if should_capture "ai"; then
-  capture_scene "ai" "feature-ai" "${SHOP_DIR}/polyglot.toml"
-fi
-if should_capture "themes"; then
-  capture_scene "themes" "feature-themes" "${SHOP_DIR}/polyglot.toml"
-fi
+MODES=()
+case "$THEME" in
+  both)
+    MODES=(dark light)
+    ;;
+  dark|light)
+    MODES=("$THEME")
+    ;;
+  *)
+    echo "Error: --theme must be 'both', 'dark', or 'light' (got '${THEME}')." >&2
+    exit 2
+    ;;
+esac
 
-if (( REMOVE_SVG == 1 )); then
-  for name in studio-overview feature-editor feature-config feature-ai feature-themes; do
-    if [[ -f "${OUT_DIR}/${name}.png" && -f "${OUT_DIR}/${name}.svg" ]]; then
-      rm -f "${OUT_DIR}/${name}.svg"
-      echo "    Removed placeholder ${OUT_DIR}/${name}.svg"
-    fi
-  done
-fi
+WORKSPACE_CFG="${DEMO_DIR}/polyglot.toml"
+
+for mode in "${MODES[@]}"; do
+  if should_capture "overview"; then
+    capture_scene "overview" "studio-overview" "$mode" "$WORKSPACE_CFG"
+  fi
+  if should_capture "editor"; then
+    capture_scene "editor" "feature-editor" "$mode" "$WORKSPACE_CFG"
+  fi
+  if should_capture "config"; then
+    capture_scene "config" "feature-config" "$mode" "$WORKSPACE_CFG"
+  fi
+  if should_capture "ai"; then
+    capture_scene "ai" "feature-ai" "$mode" "$WORKSPACE_CFG"
+  fi
+  if should_capture "themes"; then
+    capture_scene "themes" "feature-themes" "$mode" "$WORKSPACE_CFG"
+  fi
+done
+
+# Remove legacy unsuffixed .png files once both dark and light variants exist for a scene.
+for name in studio-overview feature-editor feature-config feature-ai feature-themes; do
+  if [[ -f "${OUT_DIR}/${name}-dark.png" && -f "${OUT_DIR}/${name}-light.png" && -f "${OUT_DIR}/${name}.png" ]]; then
+    rm -f "${OUT_DIR}/${name}.png"
+    echo "    Removed legacy ${OUT_DIR}/${name}.png"
+  fi
+  if (( REMOVE_SVG == 1 )) && [[ -f "${OUT_DIR}/${name}.svg" ]] && { [[ -f "${OUT_DIR}/${name}-dark.png" ]] || [[ -f "${OUT_DIR}/${name}-light.png" ]]; }; then
+    rm -f "${OUT_DIR}/${name}.svg"
+    echo "    Removed placeholder ${OUT_DIR}/${name}.svg"
+  fi
+done
 
 echo "==> Done! Captured website screenshots into ${OUT_DIR}."
 echo "    Rebuild the website with: cd website && npm run build"

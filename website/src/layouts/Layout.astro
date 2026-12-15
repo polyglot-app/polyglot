@@ -22,7 +22,67 @@ const description = t('meta.description', undefined, locale);
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
-    <meta name="theme-color" content="#101C1B" />
+    <meta name="theme-color" content="#F7FAF8" id="meta-theme-color" />
+    <script is:inline>
+      (() => {
+        const STORAGE_KEY = 'polyglot-theme';
+        const mql = window.matchMedia('(prefers-color-scheme: dark)');
+
+        const readPref = () => {
+          try {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved === 'light' || saved === 'dark' || saved === 'system') {
+              return saved;
+            }
+          } catch {}
+          return 'system';
+        };
+
+        const apply = (pref) => {
+          const resolved = pref === 'system' ? (mql.matches ? 'dark' : 'light') : pref;
+          const root = document.documentElement;
+          root.dataset.themePref = pref;
+          root.dataset.theme = resolved;
+          root.style.colorScheme = resolved;
+          const meta = document.getElementById('meta-theme-color');
+          if (meta) {
+            meta.setAttribute('content', resolved === 'dark' ? '#101C1B' : '#F7FAF8');
+          }
+          document.querySelectorAll('[data-theme-option]').forEach((btn) => {
+            btn.setAttribute(
+              'aria-pressed',
+              btn.getAttribute('data-theme-option') === pref ? 'true' : 'false'
+            );
+          });
+        };
+
+        window.__polyglotApplyTheme = (pref) => {
+          const next = pref === 'light' || pref === 'dark' ? pref : 'system';
+          try {
+            localStorage.setItem(STORAGE_KEY, next);
+          } catch {}
+          apply(next);
+        };
+
+        apply(readPref());
+
+        mql.addEventListener('change', () => {
+          if (readPref() === 'system') {
+            apply('system');
+          }
+        });
+
+        document.addEventListener('DOMContentLoaded', () => {
+          apply(readPref());
+          document.querySelectorAll('[data-theme-option]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const choice = btn.getAttribute('data-theme-option') || 'system';
+              window.__polyglotApplyTheme(choice);
+            });
+          });
+        });
+      })();
+    </script>
   </head>
   <body>
     <slot />
