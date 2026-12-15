@@ -166,8 +166,7 @@ dialog-settings-title = Settings
 settings-tab-appearance = Appearance
 settings-tab-ai-providers = AI Providers
 settings-appearance-heading = Appearance Mode
-settings-palette-heading = Color Palette (Dark & Light)
-settings-palette-variants = {$dark} / {$light}
+settings-palette-heading = Color Palette
 settings-ai-keys-desc = API keys saved here are stored securely in your operating system's credential store (never written to disk) and take priority over environment variables.
 settings-ai-keyring-unavailable = OS credential store unavailable ({$error}). Configure API keys via environment variables instead.
 settings-ai-key-placeholder = Paste API key…
@@ -190,13 +189,13 @@ theme-dark-desc = Always use the dark color theme.
 palette-polyglot = Polyglot
 palette-tokyo-night = Tokyo Night
 palette-catppuccin = Catppuccin
-palette-one = One Dark / Light
+palette-one = One
 palette-github = GitHub
 palette-solarized = Solarized
 palette-gruvbox = Gruvbox
 palette-rose-pine = Rosé Pine
 palette-nord = Nord
-palette-ayu = Ayu Mirage / Light
+palette-ayu = Ayu
 palette-everforest = Everforest
 
 # Diagnostics & Warnings Panel

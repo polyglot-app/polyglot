@@ -2484,7 +2484,7 @@ impl PolyglotStudio {
                                                 let studio_for_palette = studio.clone();
 
                                                 ListItem::new(("palette-opt", ix))
-                                                    .h(px(36.))
+                                                    .h(px(32.))
                                                     .px_2()
                                                     .rounded(cx.theme().radius)
                                                     .selected(is_selected)
@@ -2515,7 +2515,7 @@ impl PolyglotStudio {
                                                             .child(
                                                                 h_flex()
                                                                     .items_center()
-                                                                    .gap_2()
+                                                                    .gap_2p5()
                                                                     .child(
                                                                         h_flex()
                                                                             .items_center()
@@ -2526,25 +2526,12 @@ impl PolyglotStudio {
                                                                             .child(swatch_dot(light_acc, cx)),
                                                                     )
                                                                     .child(
-                                                                        v_flex()
-                                                                            .child(
-                                                                                div()
-                                                                                    .text_xs()
-                                                                                    .font_semibold()
-                                                                                    .child(palette.display_name()),
-                                                                            )
-                                                                            .child(
-                                                                                div()
-                                                                                    .text_xs()
-                                                                                    .text_color(cx.theme().muted_foreground)
-                                                                                    .child(tf(
-                                                                                        keys::SETTINGS_PALETTE_VARIANTS,
-                                                                                        &[
-                                                                                            ("dark", palette.dark_theme_name().into()),
-                                                                                            ("light", palette.light_theme_name().into()),
-                                                                                        ],
-                                                                                    )),
-                                                                            ),
+                                                                        div()
+                                                                            .text_xs()
+                                                                            .when(is_selected, |d| {
+                                                                                d.font_semibold()
+                                                                            })
+                                                                            .child(palette.display_name()),
                                                                     ),
                                                             )
                                                             .when(is_selected, |row| {
