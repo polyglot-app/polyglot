@@ -725,18 +725,27 @@ impl PolyglotStudio {
         self.sync_app_menus(cx);
         self.restoring_session = false;
 
-        if shot.scene == ScreenshotScene::Themes {
-            self.open_settings_dialog(0, window, cx);
-        }
-
         cx.activate(true);
         window.activate_window();
         cx.notify();
 
-        if let Some(ready_path) = shot.ready_file {
+        let open_settings_after_mount = shot.scene == ScreenshotScene::Themes;
+        let ready_file = shot.ready_file;
+        if open_settings_after_mount || ready_file.is_some() {
             self.screenshot_ready_task = Some(cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor()
-                    .timer(Duration::from_millis(550))
+                    .timer(Duration::from_millis(200))
+                    .await;
+                let _ = this.update_in(cx, |studio, window, cx| {
+                    cx.activate(true);
+                    window.activate_window();
+                    if open_settings_after_mount {
+                        studio.open_settings_dialog(0, window, cx);
+                    }
+                    cx.notify();
+                });
+                cx.background_executor()
+                    .timer(Duration::from_millis(450))
                     .await;
                 let _ = this.update_in(cx, |_, window, cx| {
                     cx.activate(true);
@@ -744,12 +753,14 @@ impl PolyglotStudio {
                     cx.notify();
                 });
                 cx.background_executor()
-                    .timer(Duration::from_millis(200))
+                    .timer(Duration::from_millis(150))
                     .await;
-                if let Some(parent) = ready_path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                if let Some(ready_path) = ready_file {
+                    if let Some(parent) = ready_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(&ready_path, "ready\n");
                 }
-                let _ = std::fs::write(&ready_path, "ready\n");
             }));
         }
     }
