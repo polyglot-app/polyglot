@@ -9,7 +9,7 @@ use genai::adapter::AdapterKind;
 use genai::resolver::{AuthData, AuthResolver};
 use genai::{Client, ModelIden};
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
 use tracing::warn;
 
@@ -32,6 +32,7 @@ pub enum KeySource {
 /// Thread-safe facade over the OS credential store + in-memory cache for AI provider API keys.
 pub struct KeyStore {
     store: Option<Arc<CredentialStore>>,
+    require_user_presence: bool,
     cache: RwLock<BTreeMap<String, String>>,
     backend_error: Option<String>,
 }
@@ -40,19 +41,24 @@ impl KeyStore {
     /// Initializes the native OS credential store for the current platform and loads any
     /// previously saved provider API keys into the in-memory cache.
     ///
-    /// If the platform credential store is unavailable (for example, a headless Linux session
-    /// without a Secret Service daemon), initialization degrades gracefully to env-var-only
-    /// mode while recording [`Self::backend_error`] for display in Settings.
+    /// On macOS this uses the Data Protection Keychain with `require-user-presence`
+    /// (`kSecAccessControlUserPresence`) so biometric / Touch ID authentication is used.
+    ///
+    /// If the platform credential store is unavailable (for example, an unsigned macOS binary
+    /// lacking Data Protection Keychain entitlements, or a headless Linux session without a
+    /// Secret Service daemon), initialization degrades gracefully to env-var-only mode while
+    /// recording [`Self::backend_error`] for display in Settings.
     pub fn init_platform() -> Arc<Self> {
         match create_platform_store() {
-            Ok(store) => {
+            Ok((store, require_user_presence)) => {
                 keyring_core::set_default_store(store.clone());
-                Arc::new(Self::from_store(store))
+                Arc::new(Self::from_store_with_policy(store, require_user_presence))
             }
             Err(err) => {
                 warn!(error = %err, "OS credential store unavailable; falling back to env vars only");
                 Arc::new(Self {
                     store: None,
+                    require_user_presence: false,
                     cache: RwLock::new(BTreeMap::new()),
                     backend_error: Some(err.to_string()),
                 })
@@ -60,10 +66,15 @@ impl KeyStore {
         }
     }
 
-    /// Creates a [`KeyStore`] backed by an explicit [`CredentialStore`] (used by both
-    /// platform initialization and isolated unit tests with `keyring_core::mock::Store`).
+    /// Creates a [`KeyStore`] backed by an explicit [`CredentialStore`] (used by isolated unit
+    /// tests with `keyring_core::mock::Store`).
+    #[cfg(test)]
     pub fn from_store(store: Arc<CredentialStore>) -> Self {
-        let (initial_map, load_err) = match load_map_from_store(&store) {
+        Self::from_store_with_policy(store, false)
+    }
+
+    fn from_store_with_policy(store: Arc<CredentialStore>, require_user_presence: bool) -> Self {
+        let (initial_map, load_err) = match load_map_from_store(&store, require_user_presence) {
             Ok(map) => (map, None),
             Err(err) => {
                 warn!(error = %err, "failed to read saved API keys from OS credential store");
@@ -72,6 +83,7 @@ impl KeyStore {
         };
         Self {
             store: Some(store),
+            require_user_presence,
             cache: RwLock::new(initial_map),
             backend_error: load_err,
         }
@@ -104,7 +116,7 @@ impl KeyStore {
 
         let mut next = self.snapshot();
         next.insert(env_name.to_string(), value.to_string());
-        persist_map_to_store(store, &next)?;
+        persist_map_to_store(store, self.require_user_presence, &next)?;
         *self.cache.write().expect("keystore lock poisoned") = next;
         Ok(())
     }
@@ -122,7 +134,7 @@ impl KeyStore {
 
         let mut next = self.snapshot();
         next.remove(env_name);
-        persist_map_to_store(store, &next)?;
+        persist_map_to_store(store, self.require_user_presence, &next)?;
         *self.cache.write().expect("keystore lock poisoned") = next;
         Ok(())
     }
@@ -189,9 +201,22 @@ pub fn build_genai_client(keystore: Arc<KeyStore>) -> genai::Result<Client> {
     Client::builder().with_auth_resolver(auth_resolver).build()
 }
 
-fn load_map_from_store(store: &Arc<CredentialStore>) -> Result<BTreeMap<String, String>> {
-    let entry = Entry::new_in_store(store, KEYRING_SERVICE, KEYRING_USER)
-        .context("failed to open OS keyring entry")?;
+fn open_entry(store: &Arc<CredentialStore>, require_user_presence: bool) -> Result<Entry> {
+    if require_user_presence {
+        let modifiers = HashMap::from([("access-policy", "require-user-presence")]);
+        Entry::new_in_store_with_modifiers(store, KEYRING_SERVICE, KEYRING_USER, &modifiers)
+            .context("failed to open OS keyring entry with userPresence access policy")
+    } else {
+        Entry::new_in_store(store, KEYRING_SERVICE, KEYRING_USER)
+            .context("failed to open OS keyring entry")
+    }
+}
+
+fn load_map_from_store(
+    store: &Arc<CredentialStore>,
+    require_user_presence: bool,
+) -> Result<BTreeMap<String, String>> {
+    let entry = open_entry(store, require_user_presence)?;
     match entry.get_password() {
         Ok(raw) => {
             if raw.trim().is_empty() {
@@ -211,10 +236,10 @@ fn load_map_from_store(store: &Arc<CredentialStore>) -> Result<BTreeMap<String, 
 
 fn persist_map_to_store(
     store: &Arc<CredentialStore>,
+    require_user_presence: bool,
     map: &BTreeMap<String, String>,
 ) -> Result<()> {
-    let entry = Entry::new_in_store(store, KEYRING_SERVICE, KEYRING_USER)
-        .context("failed to open OS keyring entry")?;
+    let entry = open_entry(store, require_user_presence)?;
     if map.is_empty() {
         match entry.delete_credential() {
             Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
@@ -230,28 +255,29 @@ fn persist_map_to_store(
 }
 
 #[cfg(target_os = "macos")]
-fn create_platform_store() -> Result<Arc<CredentialStore>> {
-    let store = apple_native_keyring_store::keychain::Store::new()
-        .map_err(|err| anyhow!("macOS Keychain store failed to initialize: {err}"))?;
-    Ok(store)
+fn create_platform_store() -> Result<(Arc<CredentialStore>, bool)> {
+    let store = apple_native_keyring_store::protected::Store::new().map_err(|err| {
+        anyhow!("macOS Data Protection Keychain store failed to initialize: {err}")
+    })?;
+    Ok((store, true))
 }
 
 #[cfg(target_os = "linux")]
-fn create_platform_store() -> Result<Arc<CredentialStore>> {
+fn create_platform_store() -> Result<(Arc<CredentialStore>, bool)> {
     let store = zbus_secret_service_keyring_store::Store::new()
         .map_err(|err| anyhow!("Linux Secret Service store failed to initialize: {err}"))?;
-    Ok(store)
+    Ok((store, false))
 }
 
 #[cfg(target_os = "windows")]
-fn create_platform_store() -> Result<Arc<CredentialStore>> {
+fn create_platform_store() -> Result<(Arc<CredentialStore>, bool)> {
     let store = windows_native_keyring_store::Store::new()
         .map_err(|err| anyhow!("Windows Credential Manager store failed to initialize: {err}"))?;
-    Ok(store)
+    Ok((store, false))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-fn create_platform_store() -> Result<Arc<CredentialStore>> {
+fn create_platform_store() -> Result<(Arc<CredentialStore>, bool)> {
     Err(anyhow!(
         "No native OS credential store is configured for this target platform"
     ))

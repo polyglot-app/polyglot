@@ -1,0 +1,57 @@
+name: Polyglot
+options:
+  bundleIdPrefix: app
+  deploymentTarget:
+    macOS: "12.0"
+  createIntermediateGroups: true
+
+targets:
+  Polyglot:
+    type: application
+    platform: macOS
+    sources:
+      - path: ../../macos/Stub/main.c
+      - path: ../../icons/macos/Polyglot.icns
+        buildPhase: resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleDisplayName: Polyglot
+        CFBundleName: Polyglot
+        CFBundleExecutable: Polyglot
+        CFBundleIconFile: Polyglot
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "0.1.0"
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSHighResolutionCapable: true
+        NSSupportsAutomaticGraphicsSwitching: true
+    entitlements:
+      path: ../../macos/Polyglot.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: Polyglot
+        PRODUCT_BUNDLE_IDENTIFIER: app.polyglot
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: YES
+        DEVELOPMENT_TEAM: "${DEVELOPMENT_TEAM}"
+    postCompileScripts:
+      - name: Install Rust Binary
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          BIN="${POLYGLOT_PREBUILT_BIN:-}"
+          if [[ -z "$BIN" ]]; then
+            export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+            REPO_ROOT="$(cd "$PROJECT_DIR/../.." && pwd)"
+            cd "$REPO_ROOT"
+            if [[ "$CONFIGURATION" == "Release" ]]; then
+              cargo build --locked --release -p polyglot-gui
+              BIN="$REPO_ROOT/target/release/polyglot-gui"
+            else
+              cargo build --locked -p polyglot-gui
+              BIN="$REPO_ROOT/target/debug/polyglot-gui"
+            fi
+          fi
+          cp -f "$BIN" "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
+          chmod +x "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"

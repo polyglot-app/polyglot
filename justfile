@@ -47,50 +47,29 @@ run-cli *args:
     cargo run --locked -p polyglot-cli -- {{args}}
 
 # Run the polyglot-gui desktop application with optional arguments
+# On macOS, builds and signs Polyglot.app via XcodeGen + xcodebuild when DEVELOPMENT_TEAM is set.
 run-gui *args:
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ "$(uname -s)" == "Darwin" ]]; then
-        cargo build --locked -p polyglot-gui
-        bundle="target/debug/Polyglot.app/Contents"
-        mkdir -p "$bundle/MacOS" "$bundle/Resources"
-        if [[ ! -f "icons/macos/Polyglot.icns" ]]; then
-            ./scripts/macos/generate-icons.sh
-        fi
-        cp -f "icons/macos/Polyglot.icns" "$bundle/Resources/Polyglot.icns"
-        cat > "$bundle/Info.plist" << 'PLIST'
-    <?xml version="1.0" encoding="UTF-8"?>
-    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-    <plist version="1.0">
-    <dict>
-        <key>CFBundleDevelopmentRegion</key>
-        <string>en</string>
-        <key>CFBundleDisplayName</key>
-        <string>Polyglot</string>
-        <key>CFBundleExecutable</key>
-        <string>Polyglot</string>
-        <key>CFBundleIconFile</key>
-        <string>Polyglot</string>
-        <key>CFBundleIdentifier</key>
-        <string>app.polyglot</string>
-        <key>CFBundleName</key>
-        <string>Polyglot</string>
-        <key>CFBundlePackageType</key>
-        <string>APPL</string>
-        <key>CFBundleShortVersionString</key>
-        <string>0.1.0</string>
-        <key>LSMinimumSystemVersion</key>
-        <string>11.0</string>
-        <key>NSHighResolutionCapable</key>
-        <true/>
-    </dict>
-    </plist>
-    PLIST
-        cp -f "target/debug/polyglot-gui" "$bundle/MacOS/Polyglot"
-        exec "$bundle/MacOS/Polyglot" {{args}}
+        exec ./scripts/macos/run-signed-gui.sh {{args}}
     else
         cargo run --locked -p polyglot-gui -- {{args}}
     fi
+
+# Generate and open the macOS Xcode project in target/xcode/Polyglot.xcodeproj (for signing/debugging)
+xcode:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ ! -f "icons/macos/Polyglot.icns" ]]; then
+        ./scripts/macos/generate-icons.sh
+    fi
+    mkdir -p target/xcode
+    DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-}" xcodegen generate \
+        --spec macos/project.yml \
+        --project target/xcode \
+        --project-root target/xcode
+    open target/xcode/Polyglot.xcodeproj
 
 # Compile polyglot-gui's own .mf2 catalog into generated Fluent (.ftl) and Rust keys
 build-gui-i18n:
