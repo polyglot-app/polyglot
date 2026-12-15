@@ -729,6 +729,7 @@ impl PolyglotStudio {
             self.open_settings_dialog(0, window, cx);
         }
 
+        cx.activate(true);
         window.activate_window();
         cx.notify();
 
@@ -737,9 +738,13 @@ impl PolyglotStudio {
                 cx.background_executor()
                     .timer(Duration::from_millis(550))
                     .await;
-                let _ = this.update(cx, |_, cx| cx.notify());
+                let _ = this.update_in(cx, |_, window, cx| {
+                    cx.activate(true);
+                    window.activate_window();
+                    cx.notify();
+                });
                 cx.background_executor()
-                    .timer(Duration::from_millis(150))
+                    .timer(Duration::from_millis(200))
                     .await;
                 if let Some(parent) = ready_path.parent() {
                     let _ = std::fs::create_dir_all(parent);

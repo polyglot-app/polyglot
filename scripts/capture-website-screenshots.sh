@@ -104,49 +104,78 @@ if [[ "$OS" == "Darwin" ]]; then
   FIND_WIN_SRC="${TMP_DIR}/find_window.swift"
   FIND_WIN_BIN="${TMP_DIR}/find_window"
   cat >"$FIND_WIN_SRC" <<'SWIFT'
+import AppKit
 import CoreGraphics
 import Foundation
 
 guard CommandLine.arguments.count >= 2, let targetPid = Int32(CommandLine.arguments[1]) else {
     exit(2)
 }
+let debugMode = CommandLine.arguments.contains("--debug")
 
-let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-    exit(1)
+if let app = NSRunningApplication(processIdentifier: targetPid) {
+    _ = app.activate(options: [.activateAllWindows])
 }
 
-var bestId: Int64 = -1
-var bestArea: Double = -1.0
+func findWindow(options: CGWindowListOption, requireLayerZero: Bool) -> Int64? {
+    guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+        return nil
+    }
+    var bestId: Int64?
+    var bestArea: Double = -1.0
 
-for info in list {
-    guard
-        let pid = info[kCGWindowOwnerPID as String] as? Int32,
-        pid == targetPid,
-        let layer = info[kCGWindowLayer as String] as? Int32,
-        layer == 0,
-        let winId = info[kCGWindowNumber as String] as? Int64,
-        let bounds = info[kCGWindowBounds as String] as? [String: Any],
-        let width = bounds["Width"] as? Double,
-        let height = bounds["Height"] as? Double,
-        width >= 300.0 && height >= 200.0
-    else {
-        continue
+    for info in list {
+        guard
+            let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+            pid == targetPid,
+            let winId = (info[kCGWindowNumber as String] as? NSNumber)?.int64Value,
+            let layer = (info[kCGWindowLayer as String] as? NSNumber)?.int32Value,
+            let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+            let rect = CGRect(dictionaryRepresentation: boundsDict)
+        else {
+            continue
+        }
+        if debugMode {
+            let name = info[kCGWindowName as String] as? String ?? ""
+            let onscreen = (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false
+            fputs("  win=\(winId) layer=\(layer) onscreen=\(onscreen) bounds=\(Int(rect.width))x\(Int(rect.height)) name=\"\(name)\"\n", stderr)
+        }
+        if requireLayerZero && layer != 0 {
+            continue
+        }
+        if rect.width < 300.0 || rect.height < 200.0 {
+            continue
+        }
+        let area = Double(rect.width * rect.height)
+        if area > bestArea {
+            bestArea = area
+            bestId = winId
+        }
     }
-    let area = width * height
-    if area > bestArea {
-        bestArea = area
-        bestId = winId
-    }
+    return bestId
 }
 
-if bestId >= 0 {
-    print(bestId)
+if debugMode {
+    fputs("Debug window scan for pid=\(targetPid):\n", stderr)
+    _ = findWindow(options: [.optionAll], requireLayerZero: false)
     exit(0)
+}
+
+let searchPasses: [(CGWindowListOption, Bool)] = [
+    ([.optionOnScreenOnly, .excludeDesktopElements], true),
+    ([.optionAll, .excludeDesktopElements], true),
+    ([.optionAll], false),
+]
+
+for (opts, layerZero) in searchPasses {
+    if let winId = findWindow(options: opts, requireLayerZero: layerZero) {
+        print(winId)
+        exit(0)
+    }
 }
 exit(1)
 SWIFT
-  swiftc -O "$FIND_WIN_SRC" -o "$FIND_WIN_BIN"
+  swiftc -O -framework AppKit -framework CoreGraphics "$FIND_WIN_SRC" -o "$FIND_WIN_BIN"
 elif [[ "$OS" == "Linux" ]]; then
   if ! command -v xdotool >/dev/null 2>&1 || ! command -v import >/dev/null 2>&1; then
     echo "Error: Linux capture requires 'xdotool' and ImageMagick 'import' in an X11 session." >&2
@@ -365,7 +394,9 @@ capture_scene() {
     done
     if [[ -z "$win_id" ]]; then
       echo "Error: could not find an on-screen macOS window for polyglot-gui (pid=${CURRENT_PID})." >&2
-      echo "Make sure you run this script from a logged-in desktop session (not headless SSH)." >&2
+      "$FIND_WIN_BIN" "$CURRENT_PID" --debug || true
+      echo "--- polyglot-gui log ---" >&2
+      cat "${TMP_DIR}/${scene}.log" >&2 || true
       exit 1
     fi
 
