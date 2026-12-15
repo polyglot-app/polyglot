@@ -7,7 +7,7 @@ gpui_kit::actions!(
     polyglot,
     [
         OpenProject,
-        NewSampleProject,
+        NewProject,
         CloseProjectTab,
         ClearRecentProjects,
         NoRecentProjects,
@@ -38,7 +38,7 @@ pub fn init_app_menu(recent_projects: &[PathBuf], cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-o", OpenProject, None),
-        KeyBinding::new("cmd-n", NewSampleProject, None),
+        KeyBinding::new("cmd-n", NewProject, None),
         KeyBinding::new("cmd-w", CloseProjectTab, None),
         KeyBinding::new("cmd-b", BuildProject, None),
         KeyBinding::new("cmd-shift-d", ToggleDiagnosticsPanel, None),
@@ -100,7 +100,7 @@ pub fn set_app_menus(
             MenuItem::action(t(keys::MENU_QUIT), Quit),
         ]),
         Menu::new(t(keys::MENU_FILE)).items([
-            MenuItem::action(t(keys::MENU_NEW_SAMPLE_PROJECT), NewSampleProject),
+            MenuItem::action(t(keys::MENU_NEW_PROJECT), NewProject),
             MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
             MenuItem::submenu(Menu::new(t(keys::MENU_OPEN_RECENT)).items(recent_items)),
             MenuItem::separator(),

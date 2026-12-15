@@ -7,17 +7,18 @@ use crate::ai::providers::{
 };
 use crate::ai::tools::{ProjectHandle, ToolUiEffect};
 use crate::app_menu::{
-    BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow, NewSampleProject,
+    BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow, NewProject,
     NextProjectTab, OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab,
     ToggleAiChatPanel, ToggleDiagnosticsPanel, ZoomWindow, set_app_menus,
 };
+use crate::config_editor::{ConfigEditorEvent, ConfigEditorView};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
-use crate::settings::{GuiSettings, ThemePreference};
+use crate::settings::{ConfigEditorMode, GuiSettings, ThemePreference};
 use crate::themes::ThemePalette;
 use crate::workspace_model::{
     ActiveDocument, CompileStatus, TreeDescriptor, TreeNodeKind, WorkspaceModel,
-    compile_and_write_async, create_sample_project_with_format,
+    compile_and_write_async, create_empty_project,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -46,8 +47,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
-use polyglot_core::{Severity, SourceFormat};
-use std::collections::HashMap;
+use polyglot_core::Severity;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -220,6 +221,9 @@ pub struct PolyglotStudio {
     node_meta: HashMap<String, TreeNodeKind>,
     source_editor: Entity<EditorState>,
     output_editor: Entity<EditorState>,
+    config_editor: Entity<ConfigEditorView>,
+    last_synced_source_text: Option<(PathBuf, String)>,
+    force_gui_config_paths: HashSet<PathBuf>,
     show_diagnostics: bool,
     show_ai_chat: bool,
     chat_input: Entity<TextareaState>,
@@ -271,6 +275,7 @@ impl PolyglotStudio {
             state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
             state
         });
+        let config_editor = cx.new(|cx| ConfigEditorView::new(window, cx));
         let chat_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(t(keys::AI_CHAT_INPUT_PLACEHOLDER))
@@ -292,6 +297,7 @@ impl PolyglotStudio {
         });
 
         let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
+        let config_sub = cx.subscribe_in(&config_editor, window, Self::on_config_editor_event);
         let chat_sub = cx.subscribe_in(&chat_input, window, Self::on_chat_input_event);
         let model_sub = cx.subscribe_in(&model_select, window, Self::on_model_select_event);
         let weak = cx.entity().downgrade();
@@ -315,6 +321,9 @@ impl PolyglotStudio {
             node_meta: HashMap::new(),
             source_editor,
             output_editor,
+            config_editor,
+            last_synced_source_text: None,
+            force_gui_config_paths: HashSet::new(),
             show_diagnostics: true,
             show_ai_chat: true,
             chat_input,
@@ -336,7 +345,7 @@ impl PolyglotStudio {
             watch_task: None,
             _watcher: None,
             last_self_save: None,
-            _subscriptions: vec![sub, chat_sub, model_sub, appearance_sub],
+            _subscriptions: vec![sub, config_sub, chat_sub, model_sub, appearance_sub],
         };
 
         studio.refresh_ai_models(window, cx);
@@ -441,7 +450,14 @@ impl PolyglotStudio {
         }
         self.activate_project_ui(proj_ix, window, cx);
         self.restore_active_chat_draft(window, cx);
-        self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
+        if self
+            .model
+            .projects
+            .get(proj_ix)
+            .is_some_and(|p| p.is_configured)
+        {
+            self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
+        }
         Ok(())
     }
 
@@ -505,11 +521,9 @@ impl PolyglotStudio {
         if self.model.select_project(proj_ix).is_some() {
             self.activate_project_ui(proj_ix, window, cx);
             self.restore_active_chat_draft(window, cx);
-            if self
-                .model
-                .active_project()
-                .is_some_and(|p| p.report.is_none() && !self.is_project_ai_running(&p.config_path))
-            {
+            if self.model.active_project().is_some_and(|p| {
+                p.is_configured && p.report.is_none() && !self.is_project_ai_running(&p.config_path)
+            }) {
                 self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
             }
         }
@@ -522,11 +536,13 @@ impl PolyglotStudio {
             // Dropping the closed project's session cancels only its in-flight AI stream & compile task.
             self.ai_sessions.remove(&key);
             self.compile_tasks.remove(&key);
+            self.force_gui_config_paths.remove(&key);
         }
         let next_active = self.model.close_project(proj_ix);
         if let Some(active_ix) = next_active {
             self.activate_project_ui(active_ix, window, cx);
         } else {
+            self.last_synced_source_text = None;
             self.refresh_tree(cx);
             self.source_editor.update(cx, |editor, cx| {
                 editor.set_value(t(keys::EDITOR_PLACEHOLDER_OPEN), window, cx);
@@ -558,6 +574,7 @@ impl PolyglotStudio {
             }
             None => {}
         }
+        self.sync_config_editor_readonly(cx);
         self.refresh_tree(cx);
         self.rebuild_watchers(window, cx);
         cx.notify();
@@ -628,11 +645,158 @@ impl PolyglotStudio {
             proj.set_active_source(path.to_path_buf(), locale);
         }
         let lang = PolyglotLanguage::from_source_path(path);
+        self.last_synced_source_text = Some((path.to_path_buf(), content.clone()));
         self.source_editor.update(cx, |editor, cx| {
             editor.set_highlighter(lang.as_str(), cx);
             editor.set_value(content, window, cx);
         });
+        if path.file_name().is_some_and(|n| n == "polyglot.toml") {
+            self.config_editor.update(cx, |cfg, cx| {
+                cfg.load_from_path(path, window, cx);
+            });
+            self.sync_config_editor_readonly(cx);
+        }
         cx.notify();
+    }
+
+    fn is_active_config_file(&self) -> bool {
+        !self.model.is_viewing_output()
+            && self
+                .model
+                .active_file()
+                .is_some_and(|p| p.file_name().is_some_and(|n| n == "polyglot.toml"))
+    }
+
+    fn effective_config_editor_mode(&self) -> ConfigEditorMode {
+        if let Some(path) = self.model.active_file()
+            && path.file_name().is_some_and(|n| n == "polyglot.toml")
+            && self
+                .force_gui_config_paths
+                .contains(&canonical_config_key(path))
+        {
+            return ConfigEditorMode::Gui;
+        }
+        self.settings.config_editor_mode
+    }
+
+    fn sync_config_editor_readonly(&self, cx: &mut Context<Self>) {
+        let locked = self.is_active_project_ai_locked();
+        self.config_editor.update(cx, |cfg, cx| {
+            cfg.set_readonly(locked, cx);
+        });
+    }
+
+    fn set_config_editor_mode(
+        &mut self,
+        mode: ConfigEditorMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(path) = self.model.active_file().cloned()
+            && path.file_name().is_some_and(|n| n == "polyglot.toml")
+        {
+            self.force_gui_config_paths
+                .remove(&canonical_config_key(&path));
+            self.settings.config_editor_mode = mode;
+            if let Err(err) = self.settings.save() {
+                warn!(error = %err, "failed to save config editor mode preference");
+            }
+            match mode {
+                ConfigEditorMode::Gui => {
+                    self.config_editor.update(cx, |cfg, cx| {
+                        cfg.load_from_path(&path, window, cx);
+                    });
+                }
+                ConfigEditorMode::Toml => {
+                    let content = std::fs::read_to_string(&path).unwrap_or_default();
+                    self.last_synced_source_text = Some((path.clone(), content.clone()));
+                    self.source_editor.update(cx, |editor, cx| {
+                        editor.set_highlighter(PolyglotLanguage::Toml.as_str(), cx);
+                        editor.set_value(content, window, cx);
+                    });
+                }
+            }
+            self.sync_config_editor_readonly(cx);
+            cx.notify();
+        }
+    }
+
+    fn on_config_editor_event(
+        &mut self,
+        _state: &Entity<ConfigEditorView>,
+        event: &ConfigEditorEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ConfigEditorEvent::SwitchToToml => {
+                self.set_config_editor_mode(ConfigEditorMode::Toml, window, cx);
+            }
+            ConfigEditorEvent::Changed { config_path, draft } => {
+                if self.is_project_ai_running(config_path) {
+                    return;
+                }
+                let Some(project_ix) = self.project_index_by_key(&canonical_config_key(config_path))
+                else {
+                    return;
+                };
+                let toml_text = match draft.to_toml_string() {
+                    Ok(text) => text,
+                    Err(err) => {
+                        error!(error = %err, file = %config_path.display(), "failed to serialize polyglot.toml");
+                        if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                            proj.last_compile_error = Some(err.to_string());
+                            proj.status = CompileStatus::Errors(1);
+                        }
+                        cx.notify();
+                        return;
+                    }
+                };
+                self.last_self_save = Some((config_path.clone(), Instant::now()));
+                if let Err(err) = self.model.save_file(config_path, &toml_text) {
+                    error!(error = %err, file = %config_path.display(), "failed to save polyglot.toml");
+                    if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                        proj.last_compile_error = Some(err.to_string());
+                        proj.status = CompileStatus::Errors(1);
+                    }
+                    cx.notify();
+                    return;
+                }
+
+                // Keep the raw TOML source editor synchronized quietly without triggering re-save.
+                if self.model.active_file().is_some_and(|p| p == config_path) {
+                    self.last_synced_source_text = Some((config_path.clone(), toml_text.clone()));
+                    self.source_editor.update(cx, |editor, cx| {
+                        editor.set_highlighter(PolyglotLanguage::Toml.as_str(), cx);
+                        editor.set_value(toml_text, window, cx);
+                    });
+                }
+
+                let _ = self.model.reload_project(project_ix);
+                self.refresh_tree(cx);
+                self.rebuild_watchers(window, cx);
+
+                let is_configured = self
+                    .model
+                    .projects
+                    .get(project_ix)
+                    .is_some_and(|p| p.is_configured);
+                if is_configured {
+                    if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                        proj.status = CompileStatus::Dirty;
+                    }
+                    cx.notify();
+                    self.schedule_compile(
+                        project_ix,
+                        Duration::from_millis(COMPILE_DEBOUNCE_MS),
+                        window,
+                        cx,
+                    );
+                } else {
+                    cx.notify();
+                }
+            }
+        }
     }
 
     fn load_output_into_editor(
@@ -691,6 +855,14 @@ impl PolyglotStudio {
         };
 
         let text = state.read(cx).value().to_string();
+        if self
+            .last_synced_source_text
+            .as_ref()
+            .is_some_and(|(p, prev)| p == &active_file && prev == &text)
+        {
+            return;
+        }
+        self.last_synced_source_text = Some((active_file.clone(), text.clone()));
         self.last_self_save = Some((active_file.clone(), Instant::now()));
         if let Err(err) = self.model.save_file(&active_file, &text) {
             error!(error = %err, file = %active_file.display(), "auto-save failed");
@@ -706,20 +878,37 @@ impl PolyglotStudio {
             .file_name()
             .is_some_and(|n| n == "polyglot.toml")
         {
-            let _ = self.model.reload_project(project_ix);
+            if let Err(err) = self.model.reload_project(project_ix) {
+                if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                    proj.last_compile_error = Some(err.to_string());
+                    proj.status = CompileStatus::Errors(1);
+                }
+                cx.notify();
+                return;
+            }
             self.refresh_tree(cx);
+            self.rebuild_watchers(window, cx);
         }
 
-        if let Some(proj) = self.model.projects.get_mut(project_ix) {
-            proj.status = CompileStatus::Dirty;
+        let is_configured = self
+            .model
+            .projects
+            .get(project_ix)
+            .is_some_and(|p| p.is_configured);
+        if is_configured {
+            if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                proj.status = CompileStatus::Dirty;
+            }
+            cx.notify();
+            self.schedule_compile(
+                project_ix,
+                Duration::from_millis(COMPILE_DEBOUNCE_MS),
+                window,
+                cx,
+            );
+        } else {
+            cx.notify();
         }
-        cx.notify();
-        self.schedule_compile(
-            project_ix,
-            Duration::from_millis(COMPILE_DEBOUNCE_MS),
-            window,
-            cx,
-        );
     }
 
     fn schedule_compile(
@@ -732,7 +921,7 @@ impl PolyglotStudio {
         let Some(proj) = self.model.projects.get(project_ix) else {
             return;
         };
-        if self.is_project_ai_running(&proj.config_path) {
+        if !proj.is_configured || self.is_project_ai_running(&proj.config_path) {
             return;
         }
         let config_path = proj.config_path.clone();
@@ -936,163 +1125,77 @@ impl PolyglotStudio {
         .detach();
     }
 
-    fn on_new_sample_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let studio = cx.entity().clone();
-        window.open_dialog(cx, move |dialog, _window, cx| {
-            let studio_mf2 = studio.clone();
-            let studio_ftl = studio.clone();
-
-            dialog
-                .title(t(keys::DIALOG_SAMPLE_TITLE))
-                .w(px(460.))
-                .child(
-                    v_flex()
-                        .gap_3()
-                        .py_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(t(keys::DIALOG_SAMPLE_SUBTITLE)),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_2()
-                                .child(
-                                    v_flex()
-                                        .p_3()
-                                        .gap_1p5()
-                                        .border_1()
-                                        .border_color(cx.theme().primary)
-                                        .rounded(cx.theme().radius)
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_semibold()
-                                                        .child(t(keys::DIALOG_SAMPLE_MF2_TITLE)),
-                                                )
-                                                .child(
-                                                    Tag::primary().small().child(t(
-                                                        keys::DIALOG_SAMPLE_DEFAULT_BADGE,
-                                                    )),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(t(keys::DIALOG_SAMPLE_MF2_DESC)),
-                                        )
-                                        .child(
-                                            h_flex().pt_1().child(
-                                                Button::new("sample-mf2-btn")
-                                                    .small()
-                                                    .primary()
-                                                    .icon(IconName::FilePlus)
-                                                    .label(t(keys::DIALOG_SAMPLE_MF2_BTN))
-                                                    .on_click(move |_, window, cx| {
-                                                        window.close_dialog(cx);
-                                                        studio_mf2.update(cx, |s, cx| {
-                                                            s.open_sample_with_format(
-                                                                SourceFormat::IcuV2,
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    }),
-                                            ),
-                                        ),
-                                )
-                                .child(
-                                    v_flex()
-                                        .p_3()
-                                        .gap_1p5()
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .rounded(cx.theme().radius)
+    fn on_new_project_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(t(keys::DIALOG_SELECT_NEW_PROJECT_FOLDER).into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |studio, window, cx| {
+                    let config_path = dir.join("polyglot.toml");
+                    let created_new = if !config_path.exists() {
+                        match create_empty_project(&dir) {
+                            Ok(_) => true,
+                            Err(err) => {
+                                warn!(error = %err, dir = %dir.display(), "failed to scaffold new project");
+                                let detail = err.to_string();
+                                window.open_dialog(cx, move |dialog, _, cx| {
+                                    dialog
+                                        .title(t(keys::DIALOG_NEW_PROJECT_ERROR_TITLE))
+                                        .w(px(460.))
                                         .child(
                                             div()
                                                 .text_sm()
-                                                .font_semibold()
-                                                .child(t(keys::DIALOG_SAMPLE_FLUENT_TITLE)),
+                                                .text_color(cx.theme().foreground)
+                                                .child(detail.clone()),
                                         )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(t(keys::DIALOG_SAMPLE_FLUENT_DESC)),
-                                        )
-                                        .child(
-                                            h_flex().pt_1().child(
-                                                Button::new("sample-fluent-btn")
-                                                    .small()
-                                                    .secondary()
-                                                    .icon(IconName::FilePlus)
-                                                    .label(t(keys::DIALOG_SAMPLE_FLUENT_BTN))
-                                                    .on_click(move |_, window, cx| {
-                                                        window.close_dialog(cx);
-                                                        studio_ftl.update(cx, |s, cx| {
-                                                            s.open_sample_with_format(
-                                                                SourceFormat::Fluent,
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    }),
-                                            ),
-                                        ),
-                                ),
-                        ),
-                )
-        });
-    }
+                                });
+                                cx.notify();
+                                return;
+                            }
+                        }
+                    } else {
+                        false
+                    };
 
-    fn open_sample_with_format(
-        &mut self,
-        source_format: SourceFormat,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let slug = match source_format {
-            SourceFormat::IcuV2 => "mf2",
-            SourceFormat::Fluent => "fluent",
-        };
-        let same_format_count = self
-            .model
-            .projects
-            .iter()
-            .filter(|p| p.config.project.source_format == source_format)
-            .count();
-        let dir_name = if same_format_count == 0 {
-            format!("polyglot-sample-{slug}")
-        } else {
-            format!("polyglot-sample-{slug}-{}", same_format_count + 1)
-        };
-        let sample_dir = std::env::temp_dir().join(dir_name);
-        let already_open = self.model.projects.iter().any(|p| p.root_dir == sample_dir);
-        if !already_open && sample_dir.exists() {
-            let _ = std::fs::remove_dir_all(&sample_dir);
-        }
-        if let Err(err) = create_sample_project_with_format(&sample_dir, source_format) {
-            if let Some(proj) = self.model.active_project_mut() {
-                proj.last_compile_error = Some(err.to_string());
-                proj.status = CompileStatus::Errors(1);
+                    // Always drop the user into the GUI editor for a newly created project
+                    // without overriding their saved config editor mode preference.
+                    studio
+                        .force_gui_config_paths
+                        .insert(canonical_config_key(&config_path));
+                    if let Err(err) = studio.open_project_path(&dir, window, cx) {
+                        warn!(error = %err, dir = %dir.display(), "failed to open new project");
+                        let detail = err.to_string();
+                        window.open_dialog(cx, move |dialog, _, cx| {
+                            dialog
+                                .title(t(keys::DIALOG_NEW_PROJECT_ERROR_TITLE))
+                                .w(px(460.))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(cx.theme().foreground)
+                                        .child(detail.clone()),
+                                )
+                        });
+                    } else {
+                        if studio.model.active_file() != Some(&config_path) {
+                            studio.load_file_into_editor(&config_path, window, cx);
+                            studio.refresh_tree(cx);
+                        }
+                        if created_new {
+                            info!(dir = %dir.display(), "created new Polyglot project");
+                        }
+                    }
+                    cx.notify();
+                });
             }
-            cx.notify();
-            return;
-        }
-        info!(dir = %sample_dir.display(), ?source_format, "opened sample Polyglot project");
-        if let Err(err) = self.open_project_path(&sample_dir, window, cx)
-            && let Some(proj) = self.model.active_project_mut()
-        {
-            proj.last_compile_error = Some(err.to_string());
-            proj.status = CompileStatus::Errors(1);
-        }
-        cx.notify();
+        })
+        .detach();
     }
 
     fn on_open_settings_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1790,6 +1893,9 @@ impl PolyglotStudio {
         let Some(proj) = self.model.active_project() else {
             return (None, None);
         };
+        if !proj.is_configured {
+            return (None, None);
+        }
         let active_file = self
             .model
             .active_file()
@@ -1902,6 +2008,7 @@ impl PolyglotStudio {
         });
 
         self.ai_session_mut(target_key.as_deref()).task = Some(ui_task);
+        self.sync_config_editor_readonly(cx);
         cx.notify();
     }
 
@@ -2148,6 +2255,7 @@ impl PolyglotStudio {
 
         // Rebuild watchers so newly created locale directories are watched once unlocked.
         self.rebuild_watchers(window, cx);
+        self.sync_config_editor_readonly(cx);
 
         // If files were modified without a subsequent compile_project (e.g. user clicked Stop),
         // schedule one clean compile for that project to reconcile diagnostics and outputs.
@@ -2313,16 +2421,24 @@ impl PolyglotStudio {
                                     .text_xs()
                                     .whitespace_nowrap()
                                     .when(is_active, |d| d.font_medium())
-                                    .child(tf(
-                                        keys::TAB_PROJECT_LABEL,
-                                        &[
-                                            ("name", proj.config.project.name.as_str().into()),
-                                            (
-                                                "locale",
-                                                proj.config.project.source_locale.as_str().into(),
-                                            ),
-                                        ],
-                                    )),
+                                    .child(if proj.config.project.source_locale.is_empty() {
+                                        proj.config.project.name.clone()
+                                    } else {
+                                        tf(
+                                            keys::TAB_PROJECT_LABEL,
+                                            &[
+                                                ("name", proj.config.project.name.as_str().into()),
+                                                (
+                                                    "locale",
+                                                    proj.config
+                                                        .project
+                                                        .source_locale
+                                                        .as_str()
+                                                        .into(),
+                                                ),
+                                            ],
+                                        )
+                                    }),
                             )
                             .when(is_ai_running, |tab| {
                                 tab.child(
@@ -2352,6 +2468,10 @@ impl PolyglotStudio {
             CompileStatus::NoProject => (
                 status_icon_for(status, cx),
                 Tag::secondary().small().child(label),
+            ),
+            CompileStatus::NeedsSetup => (
+                status_icon_for(status, cx),
+                Tag::info().small().outline().child(label),
             ),
             CompileStatus::UpToDate => (
                 status_icon_for(status, cx),
@@ -2494,6 +2614,8 @@ impl PolyglotStudio {
     fn render_center_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_output = self.model.is_viewing_output();
         let is_ai_locked = self.is_active_project_ai_locked();
+        let is_config_file = self.is_active_config_file();
+        let config_mode = self.effective_config_editor_mode();
 
         let (status_path, status_locale, status_language, output_format_label) =
             if let Some((target, file)) = self.model.active_output_file() {
@@ -2597,6 +2719,12 @@ impl PolyglotStudio {
                             .size_full(),
                     )
                     .into_any_element()
+            } else if is_config_file && config_mode == ConfigEditorMode::Gui {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.config_editor.clone())
+                    .into_any_element()
             } else if self.model.active_file().is_some() {
                 div()
                     .flex_1()
@@ -2635,14 +2763,14 @@ impl PolyglotStudio {
                                     })),
                             )
                             .child(
-                                Button::new("empty-sample-btn")
+                                Button::new("empty-new-btn")
                                     .xsmall()
                                     .text_xs()
                                     .secondary()
                                     .icon(IconName::FilePlus)
-                                    .label(t(keys::EDITOR_EMPTY_SAMPLE_BTN))
+                                    .label(t(keys::EDITOR_EMPTY_NEW_BTN))
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.on_new_sample_click(window, cx);
+                                        this.on_new_project_click(window, cx);
                                     })),
                             ),
                     )
@@ -2698,6 +2826,28 @@ impl PolyglotStudio {
                                         .small()
                                         .outline()
                                         .child(t(keys::STATUS_READ_ONLY)),
+                                )
+                            })
+                            .when(is_config_file, |row| {
+                                let selected_ix = match config_mode {
+                                    ConfigEditorMode::Gui => 0,
+                                    ConfigEditorMode::Toml => 1,
+                                };
+                                row.child(
+                                    TabBar::new("config-editor-mode-tabs")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(selected_ix)
+                                        .child(Tab::new().label(t(keys::CONFIG_MODE_GUI)))
+                                        .child(Tab::new().label(t(keys::CONFIG_MODE_TOML)))
+                                        .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                                            let next = if *ix == 0 {
+                                                ConfigEditorMode::Gui
+                                            } else {
+                                                ConfigEditorMode::Toml
+                                            };
+                                            this.set_config_editor_mode(next, window, cx);
+                                        })),
                                 )
                             })
                             .when_some(output_format_label, |row, label| {
@@ -2855,7 +3005,8 @@ impl PolyglotStudio {
         let active_project_format = self
             .model
             .active_project()
-            .map(|p| source_format_label(p.config.project.source_format));
+            .and_then(|p| p.draft.project.source_format)
+            .map(source_format_label);
         let quick_prompts = [
             t(keys::AI_CHAT_QUICK_PROMPT_1),
             t(keys::AI_CHAT_QUICK_PROMPT_2),
@@ -3449,8 +3600,8 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &ClearRecentProjects, _, cx| {
                 this.on_clear_recent_projects(cx);
             }))
-            .on_action(cx.listener(|this, _: &NewSampleProject, window, cx| {
-                this.on_new_sample_click(window, cx);
+            .on_action(cx.listener(|this, _: &NewProject, window, cx| {
+                this.on_new_project_click(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseProjectTab, window, cx| {
                 if let Some(ix) = this.model.active_project_ix {
@@ -3532,6 +3683,9 @@ fn status_icon_for(status: CompileStatus, cx: &App) -> Icon {
         CompileStatus::NoProject => Icon::new(IconName::Circle)
             .size_3p5()
             .text_color(cx.theme().muted_foreground),
+        CompileStatus::NeedsSetup => Icon::new(IconName::FileCog)
+            .size_3p5()
+            .text_color(cx.theme().info),
         CompileStatus::UpToDate => Icon::new(IconName::CircleCheck)
             .size_3p5()
             .text_color(cx.theme().success),

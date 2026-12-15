@@ -1,5 +1,6 @@
 mod ai;
 mod app_menu;
+mod config_editor;
 mod highlighter;
 mod i18n;
 mod settings;

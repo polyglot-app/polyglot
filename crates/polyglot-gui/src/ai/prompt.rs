@@ -25,7 +25,7 @@ pub fn system_prompt(ctx: Option<&ProjectContext>) -> String {
             "source files.\n\n",
             "No localization project is currently open in the editor. You can still answer ",
             "localization, pluralization, BCP 47, ICU MF2, and Fluent questions, or guide the user ",
-            "to open or create a sample project so you can inspect and edit its files directly."
+            "to open or create a project so you can inspect and edit its files directly."
         )
         .to_string();
     };

@@ -66,6 +66,15 @@ impl ThemePreference {
 /// Maximum number of recent project paths remembered in GUI settings.
 pub const MAX_RECENT_PROJECTS: usize = 10;
 
+/// Editing mode for `polyglot.toml` in the center editor pane. Defaults to [`ConfigEditorMode::Gui`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigEditorMode {
+    #[default]
+    Gui,
+    Toml,
+}
+
 /// Persistent desktop GUI preferences stored locally (never stores secrets or API keys).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuiSettings {
@@ -76,6 +85,9 @@ pub struct GuiSettings {
     /// Last selected `genai` namespaced model specification (`"provider::model"`).
     #[serde(default)]
     pub ai_model: Option<String>,
+    /// Last selected editing mode for `polyglot.toml` (GUI vs TOML source).
+    #[serde(default)]
+    pub config_editor_mode: ConfigEditorMode,
     /// Most-recently-opened project root directories (newest first).
     #[serde(default)]
     pub recent_projects: Vec<PathBuf>,
@@ -124,6 +136,12 @@ impl GuiSettings {
                     "ai_model" => {
                         let trimmed = v.trim();
                         settings.ai_model = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                    }
+                    "config_editor_mode" => {
+                        settings.config_editor_mode = match v.trim() {
+                            "toml" => ConfigEditorMode::Toml,
+                            _ => ConfigEditorMode::Gui,
+                        };
                     }
                     "recent_project" => {
                         let trimmed = v.trim();
@@ -191,7 +209,14 @@ impl GuiSettings {
             ThemePreference::Light => "light",
             ThemePreference::Dark => "dark",
         };
-        let mut out = format!("theme={mode_val}\npalette={}\n", self.palette.slug());
+        let cfg_mode_val = match self.config_editor_mode {
+            ConfigEditorMode::Gui => "gui",
+            ConfigEditorMode::Toml => "toml",
+        };
+        let mut out = format!(
+            "theme={mode_val}\npalette={}\nconfig_editor_mode={cfg_mode_val}\n",
+            self.palette.slug()
+        );
         if let Some(model) = self.ai_model.as_deref().filter(|m| !m.trim().is_empty()) {
             out.push_str(&format!("ai_model={}\n", model.trim()));
         }
@@ -228,6 +253,7 @@ mod tests {
             theme: ThemePreference::Dark,
             palette: ThemePalette::Catppuccin,
             ai_model: Some("anthropic::claude-sonnet-4-5".to_string()),
+            config_editor_mode: ConfigEditorMode::Toml,
             recent_projects: vec![
                 PathBuf::from("/tmp/alpha"),
                 PathBuf::from("/tmp/beta"),

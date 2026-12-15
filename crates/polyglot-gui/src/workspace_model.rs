@@ -1,10 +1,12 @@
 use crate::i18n::{keys, t, tf};
 use anyhow::{Context, Result};
 use polyglot_core::{
-    BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, SourceFormat,
-    TargetCompileResult, TargetFormat, compile_project_async, discover_source_files,
-    resolve_config_path, scaffold_sample_project, write_build_outputs_async,
+    BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, PolyglotConfigDraft,
+    ProjectConfig, TargetCompileResult, TargetFormat, compile_project_async, discover_source_files,
+    resolve_config_path, scaffold_empty_project, write_build_outputs_async,
 };
+#[cfg(test)]
+use polyglot_core::{SourceFormat, TargetConfig, scaffold_sample_project};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,6 +16,7 @@ use std::path::{Path, PathBuf};
 pub enum CompileStatus {
     #[default]
     NoProject,
+    NeedsSetup,
     UpToDate,
     Dirty,
     Compiling,
@@ -25,6 +28,7 @@ impl CompileStatus {
     pub fn label(self) -> String {
         match self {
             Self::NoProject => t(keys::STATUS_NO_PROJECT),
+            Self::NeedsSetup => t(keys::STATUS_NEEDS_SETUP),
             Self::UpToDate => t(keys::STATUS_UP_TO_DATE),
             Self::Dirty => t(keys::STATUS_DIRTY),
             Self::Compiling => t(keys::STATUS_COMPILING),
@@ -116,6 +120,9 @@ pub struct LoadedProject {
     pub root_dir: PathBuf,
     pub config_path: PathBuf,
     pub config: PolyglotConfig,
+    pub draft: PolyglotConfigDraft,
+    /// `true` once both `source_format` and `source_locale` are validly configured.
+    pub is_configured: bool,
     pub files_by_locale: Vec<(String, Vec<PathBuf>)>,
     pub report: Option<BuildReport>,
     pub active_doc: Option<ActiveDocument>,
@@ -129,19 +136,56 @@ pub struct LoadedProject {
 
 impl LoadedProject {
     /// Loads configuration and discovers source files for a directory or `polyglot.toml`.
+    ///
+    /// Supports both fully configured projects and freshly scaffolded projects whose
+    /// `source_format` or `source_locale` has not been chosen yet.
     pub fn load(input_path: &Path) -> Result<Self> {
         let (root_dir, config_path) = resolve_config_path(input_path);
-        let config = PolyglotConfig::load(&config_path)
+        let draft = PolyglotConfigDraft::load(&config_path)
             .with_context(|| format!("failed to load {}", config_path.display()))?;
-        let files_by_locale: Vec<(String, Vec<PathBuf>)> = discover_source_files(&root_dir, &config)?
-            .into_iter()
-            .map(|(loc, files)| (loc.to_string(), files))
-            .collect();
+
+        let (config, is_configured, files_by_locale, status) = match draft.try_into_config() {
+            Ok(config) => {
+                let files_by_locale: Vec<(String, Vec<PathBuf>)> =
+                    discover_source_files(&root_dir, &config)?
+                        .into_iter()
+                        .map(|(loc, files)| (loc.to_string(), files))
+                        .collect();
+                (config, true, files_by_locale, CompileStatus::Dirty)
+            }
+            Err(_) => {
+                // Keep a placeholder PolyglotConfig for display metadata until setup completes.
+                let placeholder = PolyglotConfig {
+                    version: draft.version,
+                    project: ProjectConfig {
+                        name: if draft.project.name.trim().is_empty() {
+                            root_dir
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("Untitled")
+                                .to_string()
+                        } else {
+                            draft.project.name.clone()
+                        },
+                        source_format: draft.project.source_format.unwrap_or_default(),
+                        source_locale: draft.project.source_locale.clone().unwrap_or_default(),
+                        locales: draft.project.locales.clone(),
+                        source_dir: draft.project.source_dir.clone(),
+                        include: draft.project.include.clone(),
+                        strict: draft.project.strict,
+                    },
+                    targets: draft.targets.clone(),
+                };
+                (placeholder, false, Vec::new(), CompileStatus::NeedsSetup)
+            }
+        };
 
         let mut project = Self {
             root_dir,
             config_path,
             config,
+            draft,
+            is_configured,
             files_by_locale,
             report: None,
             active_doc: None,
@@ -149,10 +193,14 @@ impl LoadedProject {
             active_file_locale: None,
             selected_target_ix: 0,
             selected_output_file_ix: 0,
-            status: CompileStatus::Dirty,
+            status,
             last_compile_error: None,
         };
-        let default_file = project.default_open_file();
+        let default_file = if is_configured {
+            project.default_open_file()
+        } else {
+            project.config_path.clone()
+        };
         let locale = project.locale_for_file(&default_file);
         project.active_file_locale = locale.clone();
         project.active_file = Some(default_file.clone());
@@ -388,7 +436,14 @@ impl WorkspaceModel {
         };
         let reloaded = LoadedProject::load(&proj.config_path)?;
         proj.config = reloaded.config;
+        proj.draft = reloaded.draft;
+        proj.is_configured = reloaded.is_configured;
         proj.files_by_locale = reloaded.files_by_locale;
+        if !proj.is_configured {
+            proj.status = CompileStatus::NeedsSetup;
+            proj.report = None;
+            proj.last_compile_error = None;
+        }
         Ok(())
     }
 
@@ -400,6 +455,8 @@ impl WorkspaceModel {
         report: BuildReport,
     ) {
         if let Some(proj) = self.projects.get_mut(project_ix) {
+            proj.draft = PolyglotConfigDraft::from(&config);
+            proj.is_configured = true;
             proj.config = config;
             if let Ok(files) = discover_source_files(&proj.root_dir, &proj.config) {
                 proj.files_by_locale = files
@@ -654,7 +711,14 @@ pub async fn compile_and_write_async(
     Ok((config, report))
 }
 
-/// Scaffolds a starter Polyglot project inside `dir` for `source_format`.
+/// Scaffolds an unconfigured starter `polyglot.toml` inside `dir` with no assumed source
+/// language, source format, or output targets.
+pub fn create_empty_project(dir: &Path) -> Result<PathBuf> {
+    Ok(scaffold_empty_project(dir, None)?)
+}
+
+/// Scaffolds a sample Polyglot project inside `dir` for unit tests.
+#[cfg(test)]
 pub fn create_sample_project_with_format(
     dir: &Path,
     source_format: SourceFormat,
@@ -779,5 +843,56 @@ mod tests {
         assert_eq!(model.projects.len(), 1);
         assert_eq!(model.active_project_ix, Some(0));
         assert!(model.active_file().unwrap().starts_with(&tmp2.0));
+    }
+
+    #[test]
+    fn creates_empty_project_and_configures_via_draft() {
+        let tmp = TempTestDir::new("empty-new");
+        let cfg_path = create_empty_project(&tmp.0).unwrap();
+
+        let mut model = WorkspaceModel::new();
+        let ix = model.open_project(&tmp.0).unwrap();
+        let proj = &model.projects[ix];
+        assert!(!proj.is_configured);
+        assert_eq!(proj.status, CompileStatus::NeedsSetup);
+        assert_eq!(proj.draft.project.source_format, None);
+        assert_eq!(proj.draft.project.source_locale, None);
+        assert!(proj.draft.project.locales.is_empty());
+        assert!(proj.draft.targets.is_empty());
+        assert_eq!(model.active_file(), Some(&cfg_path));
+
+        // Configure metadata & targets through the draft (simulating the GUI config editor)
+        let mut draft = proj.draft.clone();
+        draft.project.name = "Fresh App".into();
+        draft.project.source_format = Some(SourceFormat::IcuV2);
+        draft.project.source_locale = Some("fr".into());
+        draft.project.locales = vec!["fr".into(), "de".into()];
+        draft.targets.push(TargetConfig {
+            id: "flutter".into(),
+            format: TargetFormat::FlutterArb,
+            output: PathBuf::from("build/arb"),
+            include_comments: true,
+            plural_style: Default::default(),
+        });
+        assert!(draft.is_complete());
+
+        let toml_text = draft.to_toml_string().unwrap();
+        model.save_file(&cfg_path, &toml_text).unwrap();
+        model.reload_project(ix).unwrap();
+
+        let proj = &model.projects[ix];
+        assert!(proj.is_configured);
+        assert_eq!(proj.config.project.name, "Fresh App");
+        assert_eq!(proj.config.project.source_format, SourceFormat::IcuV2);
+        assert_eq!(proj.config.project.source_locale, "fr");
+        assert_eq!(proj.config.targets.len(), 1);
+
+        // Compile the freshly configured project (even before any .mf2 files exist)
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (cfg, report) = rt
+            .block_on(compile_and_write_async(cfg_path, true))
+            .unwrap();
+        model.apply_compile_result(ix, cfg, report);
+        assert_eq!(model.projects[ix].status, CompileStatus::UpToDate);
     }
 }

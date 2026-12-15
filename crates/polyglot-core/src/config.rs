@@ -107,6 +107,21 @@ pub enum TargetFormat {
 }
 
 impl TargetFormat {
+    /// All supported target formats in display order.
+    pub const ALL: &'static [Self] = &[
+        Self::AppleXcstrings,
+        Self::AppleStrings,
+        Self::AndroidXml,
+        Self::FlutterArb,
+        Self::Fluent,
+        Self::RustKeys,
+        Self::IcuV2,
+        Self::IcuV1,
+        Self::GettextPo,
+        Self::Csv,
+        Self::Tsv,
+    ];
+
     /// Human-readable display label for CLI/GUI output.
     pub fn display_name(self) -> &'static str {
         match self {
@@ -122,6 +137,40 @@ impl TargetFormat {
             Self::IcuV2 => "ICU MessageFormat v2",
             Self::GettextPo => "GNU gettext (.po)",
         }
+    }
+
+    /// Suggested default target identifier when adding a target in the GUI.
+    pub fn default_id(self) -> &'static str {
+        match self {
+            Self::Fluent => "fluent",
+            Self::RustKeys => "rust_keys",
+            Self::AppleXcstrings => "apple",
+            Self::AppleStrings => "apple_strings",
+            Self::AndroidXml => "android",
+            Self::FlutterArb => "flutter",
+            Self::Csv => "csv",
+            Self::Tsv => "tsv",
+            Self::IcuV1 => "icu_v1",
+            Self::IcuV2 => "icu_v2",
+            Self::GettextPo => "gettext",
+        }
+    }
+
+    /// Suggested default output path when adding a target in the GUI.
+    pub fn default_output(self) -> PathBuf {
+        PathBuf::from(match self {
+            Self::Fluent => "build/fluent",
+            Self::RustKeys => "build/keys.rs",
+            Self::AppleXcstrings => "build/apple/Localizable.xcstrings",
+            Self::AppleStrings => "build/apple_strings",
+            Self::AndroidXml => "build/android",
+            Self::FlutterArb => "build/arb",
+            Self::Csv => "build/translations.csv",
+            Self::Tsv => "build/translations.tsv",
+            Self::IcuV1 => "build/icu_v1",
+            Self::IcuV2 => "build/icu_v2",
+            Self::GettextPo => "build/po",
+        })
     }
 
     /// Whether the target natively supports all Fluent semantics without flattening.
@@ -335,6 +384,171 @@ impl PolyglotConfig {
     pub fn parsed_source_locale(&self) -> Result<LanguageIdentifier, PolyglotError> {
         parse_langid(&self.project.source_locale)
     }
+}
+
+/// Partially configured `polyglot.toml` representation used when scaffolding a blank project
+/// or editing `polyglot.toml` interactively before a source format, source locale, or targets
+/// have been selected.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PolyglotConfigDraft {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    pub project: ProjectConfigDraft,
+    #[serde(default)]
+    pub targets: Vec<TargetConfig>,
+}
+
+/// Partially configured `[project]` table inside [`PolyglotConfigDraft`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectConfigDraft {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_format: Option<SourceFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_locale: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locales: Vec<String>,
+    #[serde(default = "default_source_dir")]
+    pub source_dir: PathBuf,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include: Vec<String>,
+    #[serde(default)]
+    pub strict: bool,
+}
+
+impl From<&PolyglotConfig> for PolyglotConfigDraft {
+    fn from(cfg: &PolyglotConfig) -> Self {
+        Self {
+            version: cfg.version,
+            project: ProjectConfigDraft {
+                name: cfg.project.name.clone(),
+                source_format: Some(cfg.project.source_format),
+                source_locale: Some(cfg.project.source_locale.clone()),
+                locales: cfg.project.locales.clone(),
+                source_dir: cfg.project.source_dir.clone(),
+                include: cfg.project.include.clone(),
+                strict: cfg.project.strict,
+            },
+            targets: cfg.targets.clone(),
+        }
+    }
+}
+
+impl PolyglotConfigDraft {
+    /// Creates an unconfigured starter draft with no assumed source language, format, or targets.
+    pub fn new_blank(project_name: impl Into<String>) -> Self {
+        Self {
+            version: 1,
+            project: ProjectConfigDraft {
+                name: project_name.into(),
+                source_format: None,
+                source_locale: None,
+                locales: Vec::new(),
+                source_dir: default_source_dir(),
+                include: Vec::new(),
+                strict: false,
+            },
+            targets: Vec::new(),
+        }
+    }
+
+    /// Parses a `polyglot.toml` string without requiring `source_format` or `source_locale` yet.
+    pub fn from_toml_str(content: &str, source_path: &Path) -> Result<Self, PolyglotError> {
+        toml::from_str(content).map_err(|source| PolyglotError::ConfigParse {
+            path: source_path.to_path_buf(),
+            source,
+        })
+    }
+
+    /// Loads a `polyglot.toml` draft from disk.
+    pub fn load(path: &Path) -> Result<Self, PolyglotError> {
+        let content = std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::from_toml_str(&content, path)
+    }
+
+    /// Serializes this draft to formatted TOML.
+    pub fn to_toml_string(&self) -> Result<String, PolyglotError> {
+        Ok(toml::to_string_pretty(self)?)
+    }
+
+    /// Converts a completed draft into a validated [`PolyglotConfig`].
+    pub fn try_into_config(&self) -> Result<PolyglotConfig, PolyglotError> {
+        let source_format = self.project.source_format.ok_or_else(|| {
+            PolyglotError::InvalidConfig("project.source_format is not configured yet".to_string())
+        })?;
+        let source_locale = self
+            .project
+            .source_locale
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                PolyglotError::InvalidConfig(
+                    "project.source_locale is not configured yet".to_string(),
+                )
+            })?
+            .to_string();
+
+        let mut cfg = PolyglotConfig {
+            version: self.version,
+            project: ProjectConfig {
+                name: self.project.name.clone(),
+                source_format,
+                source_locale,
+                locales: self.project.locales.clone(),
+                source_dir: self.project.source_dir.clone(),
+                include: self.project.include.clone(),
+                strict: self.project.strict,
+            },
+            targets: self.targets.clone(),
+        };
+        cfg.normalize_and_validate()?;
+        Ok(cfg)
+    }
+
+    /// Returns `true` when both `source_format` and `source_locale` are chosen and the config
+    /// passes full [`PolyglotConfig::normalize_and_validate`] validation.
+    pub fn is_complete(&self) -> bool {
+        self.try_into_config().is_ok()
+    }
+}
+
+/// Scaffolds an unconfigured `polyglot.toml` inside `project_dir` without assuming a source
+/// language, source format, or output targets.
+pub fn scaffold_empty_project(
+    project_dir: &Path,
+    project_name: Option<&str>,
+) -> Result<PathBuf, PolyglotError> {
+    std::fs::create_dir_all(project_dir).map_err(|source| PolyglotError::Io {
+        path: project_dir.to_path_buf(),
+        source,
+    })?;
+    let config_path = project_dir.join("polyglot.toml");
+    let resolved_name = project_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            project_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "My Project".to_string());
+
+    let draft = PolyglotConfigDraft::new_blank(resolved_name);
+    let toml_text = draft.to_toml_string()?;
+    std::fs::write(&config_path, toml_text).map_err(|source| PolyglotError::Io {
+        path: config_path.clone(),
+        source,
+    })?;
+    Ok(config_path)
 }
 
 /// Parses a BCP-47 locale string into a `LanguageIdentifier`.
