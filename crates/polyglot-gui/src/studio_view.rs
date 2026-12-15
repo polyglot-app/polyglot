@@ -5815,14 +5815,16 @@ impl PolyglotStudio {
                             .into_any_element()
                     }),
             )
-            .child(
+            .child({
+                let line_h = self.chat_input.read(cx).line_height().unwrap_or(px(20.));
+                let send_btn_size = line_h * 2.0 + px(6.);
                 h_flex()
                     .p_2p5()
                     .gap_2()
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .bg(cx.theme().background)
-                    .items_stretch()
+                    .items_end()
                     .when(!has_project, |footer| footer.opacity(0.55))
                     .child(
                         div().flex_1().min_w_0().child(
@@ -5833,10 +5835,10 @@ impl PolyglotStudio {
                     )
                     .child(if is_streaming {
                         Button::new("chat-stop-btn")
-                            .small()
+                            .large()
                             .danger()
-                            .h_full()
-                            .w(px(34.))
+                            .w(send_btn_size)
+                            .h(send_btn_size)
                             .icon(IconName::Square)
                             .tooltip(t(keys::AI_CHAT_STOP_BTN))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -5845,10 +5847,10 @@ impl PolyglotStudio {
                             .into_any_element()
                     } else {
                         Button::new("chat-send-btn")
-                            .small()
+                            .large()
                             .primary()
-                            .h_full()
-                            .w(px(34.))
+                            .w(send_btn_size)
+                            .h(send_btn_size)
                             .disabled(controls_disabled || self.selected_model.is_none())
                             .icon(IconName::ArrowUp)
                             .tooltip(t(keys::AI_CHAT_SEND_BTN))
@@ -5856,8 +5858,8 @@ impl PolyglotStudio {
                                 this.submit_chat_input(window, cx);
                             }))
                             .into_any_element()
-                    }),
-            )
+                    })
+            })
     }
 }
 
