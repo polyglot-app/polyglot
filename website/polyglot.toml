@@ -1,0 +1,16 @@
+version = 1
+
+[project]
+name = "Polyglot Website"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en"]
+source_dir = "locales"
+include = ["**/*.mf2"]
+strict = false
+
+[[targets]]
+id = "web"
+format = "next_intl"
+output = "src/i18n"
+include_comments = false

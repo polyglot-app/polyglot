@@ -77,6 +77,10 @@ build-cli-i18n:
 # Compile both GUI and CLI .mf2 catalogs into generated Fluent (.ftl) and Rust keys
 build-i18n: build-gui-i18n build-cli-i18n
 
+# Compile website .mf2 catalog into generated JSON strings for Astro
+build-website-i18n:
+    cargo run --locked -p polyglot-cli -- build --config website/polyglot.toml
+
 # Run full verification suite (check, test, clippy)
 verify: check test clippy
 

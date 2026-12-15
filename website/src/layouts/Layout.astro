@@ -1,0 +1,30 @@
+---
+import '../styles/global.css';
+import { defaultLocale, t } from '../i18n';
+
+interface Props {
+  locale?: string;
+}
+
+const { locale = defaultLocale } = Astro.props;
+const title = t('meta.title', undefined, locale);
+const description = t('meta.description', undefined, locale);
+---
+
+<!doctype html>
+<html lang={locale}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#101C1B" />
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

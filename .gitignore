@@ -8,3 +8,8 @@
 /crates/polyglot-cli/src/i18n/keys.rs
 /crates/polyglot-gui/src/i18n/fluent/
 /crates/polyglot-gui/src/i18n/keys.rs
+
+# Website (Astro) build outputs & dependencies
+/website/node_modules
+/website/dist
+/website/.astro
