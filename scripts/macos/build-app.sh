@@ -82,6 +82,35 @@ if [[ -z "$TEAM_ID" && -n "${APPLE_SIGNING_IDENTITY:-}" && "${APPLE_SIGNING_IDEN
 fi
 BUNDLE_ID="${PRODUCT_BUNDLE_IDENTIFIER:-app.polyglot}"
 
+# 2b. Optional pre-downloaded provisioning profile (used for manual Developer ID signing on CI).
+PROFILE_UUID=""
+PROFILE_NAME=""
+XCODE_SIGN_STYLE="Automatic"
+if [[ "$CONFIG" == "Release" && -n "${APPLE_PROVISIONING_PROFILE_PATH:-}" ]]; then
+    if [[ ! -f "$APPLE_PROVISIONING_PROFILE_PATH" ]]; then
+        echo "error: APPLE_PROVISIONING_PROFILE_PATH does not exist: $APPLE_PROVISIONING_PROFILE_PATH" >&2
+        exit 1
+    fi
+    PROFILE_PLIST="$(mktemp)"
+    security cms -D -i "$APPLE_PROVISIONING_PROFILE_PATH" > "$PROFILE_PLIST"
+    PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")"
+    PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROFILE_PLIST")"
+    if [[ -z "$TEAM_ID" ]]; then
+        TEAM_ID="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PROFILE_PLIST" 2>/dev/null || true)"
+    fi
+    rm -f "$PROFILE_PLIST"
+
+    # Install into both legacy (Xcode <=15) and modern (Xcode 16+) provisioning profile locations.
+    for PROFILE_DIR in \
+        "$HOME/Library/MobileDevice/Provisioning Profiles" \
+        "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+        mkdir -p "$PROFILE_DIR"
+        cp -f "$APPLE_PROVISIONING_PROFILE_PATH" "$PROFILE_DIR/${PROFILE_UUID}.provisionprofile"
+    done
+    echo "==> Installed provisioning profile '$PROFILE_NAME' ($PROFILE_UUID)"
+    XCODE_SIGN_STYLE="Manual"
+fi
+
 # 3. Generate target/xcode/Polyglot.xcodeproj via XcodeGen.
 if ! command -v xcodegen >/dev/null 2>&1; then
     echo "error: xcodegen is required (install via 'brew install xcodegen')" >&2
@@ -97,7 +126,7 @@ XCODE_PROJ="$XCODE_DIR/Polyglot.xcodeproj"
 DERIVED_DATA="$XCODE_DIR/DerivedData"
 mkdir -p "$XCODE_DIR"
 
-DEVELOPMENT_TEAM="$TEAM_ID" xcodegen generate --quiet \
+DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE="$XCODE_SIGN_STYLE" xcodegen generate --quiet \
     --spec "$ROOT_DIR/macos/project.yml" \
     --project "$XCODE_DIR" \
     --project-root "$XCODE_DIR"
@@ -177,36 +206,48 @@ elif [[ "$CONFIG" == "Release" ]]; then
     EXPORT_DIR="$XCODE_DIR/export"
     EXPORT_PLIST="$XCODE_DIR/ExportOptions.plist"
     EXPORT_METHOD="${APPLE_EXPORT_METHOD:-developer-id}"
-    rm -rf "$ARCHIVE_PATH" "$EXPORT_DIR"
+    rm -rf "$ARCHIVE_PATH" "$EXPORT_DIR" "$EXPORT_PLIST"
 
-    xcodebuild "${COMMON_XCODE_ARGS[@]}" \
-        -archivePath "$ARCHIVE_PATH" \
-        -allowProvisioningUpdates \
-        "${AUTH_FLAGS[@]}" \
-        "DEVELOPMENT_TEAM=$TEAM_ID" \
-        archive
+    if [[ "$XCODE_SIGN_STYLE" == "Manual" ]]; then
+        SIGN_CERT="${APPLE_SIGNING_IDENTITY:-Developer ID Application}"
+        xcodebuild "${COMMON_XCODE_ARGS[@]}" \
+            -archivePath "$ARCHIVE_PATH" \
+            "DEVELOPMENT_TEAM=$TEAM_ID" \
+            "CODE_SIGN_STYLE=Manual" \
+            "CODE_SIGN_IDENTITY=$SIGN_CERT" \
+            "PROVISIONING_PROFILE_SPECIFIER=$PROFILE_NAME" \
+            archive
 
-    cat > "$EXPORT_PLIST" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>method</key>
-    <string>${EXPORT_METHOD}</string>
-    <key>signingStyle</key>
-    <string>automatic</string>
-    <key>teamID</key>
-    <string>${TEAM_ID}</string>
-</dict>
-</plist>
-PLIST
+        /usr/libexec/PlistBuddy -c "Add :method string \"${EXPORT_METHOD}\"" "$EXPORT_PLIST"
+        /usr/libexec/PlistBuddy -c "Add :signingStyle string manual" "$EXPORT_PLIST"
+        /usr/libexec/PlistBuddy -c "Add :teamID string \"${TEAM_ID}\"" "$EXPORT_PLIST"
+        /usr/libexec/PlistBuddy -c "Add :signingCertificate string \"${SIGN_CERT}\"" "$EXPORT_PLIST"
+        /usr/libexec/PlistBuddy -c "Add :provisioningProfiles dict" "$EXPORT_PLIST"
+        /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:${BUNDLE_ID} string \"${PROFILE_UUID}\"" "$EXPORT_PLIST"
 
-    xcodebuild -exportArchive \
-        -archivePath "$ARCHIVE_PATH" \
-        -exportPath "$EXPORT_DIR" \
-        -exportOptionsPlist "$EXPORT_PLIST" \
-        -allowProvisioningUpdates \
-        "${AUTH_FLAGS[@]}"
+        xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_DIR" \
+            -exportOptionsPlist "$EXPORT_PLIST"
+    else
+        xcodebuild "${COMMON_XCODE_ARGS[@]}" \
+            -archivePath "$ARCHIVE_PATH" \
+            -allowProvisioningUpdates \
+            "${AUTH_FLAGS[@]}" \
+            "DEVELOPMENT_TEAM=$TEAM_ID" \
+            archive
+
+        /usr/libexec/PlistBuddy -c "Add :method string \"${EXPORT_METHOD}\"" "$EXPORT_PLIST"
+        /usr/libexec/PlistBuddy -c "Add :signingStyle string automatic" "$EXPORT_PLIST"
+        /usr/libexec/PlistBuddy -c "Add :teamID string \"${TEAM_ID}\"" "$EXPORT_PLIST"
+
+        xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_DIR" \
+            -exportOptionsPlist "$EXPORT_PLIST" \
+            -allowProvisioningUpdates \
+            "${AUTH_FLAGS[@]}"
+    fi
 
     BUILT_APP="$EXPORT_DIR/Polyglot.app"
 else
