@@ -70,7 +70,7 @@ features.editor.body = Work on .mf2 or .ftl files with syntax highlighting, mult
 features.editor.image_alt = Polyglot studio editor showing syntax-highlighted ICU MessageFormat v2 source code and live compiler warnings in the diagnostics panel.
 
 features.config.label = Workspaces & visual config
-features.config.title = Manage workspaces, locales, and targets without fighting TOML
+features.config.title = Manage workspaces, locales, and output targets
 features.config.body = Group multiple apps under a single workspace polyglot.toml to open and compile them together. Configure source languages, add locales from the BCP 47 catalog, and add or remove output targets from the visual editor or sidebar tree.
 features.config.image_alt = Polyglot visual polyglot.toml editor showing source format picker, BCP 47 locale badges, and configured output targets.
 
