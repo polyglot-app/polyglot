@@ -104,6 +104,7 @@ pub enum TargetFormat {
     IcuV1,
     IcuV2,
     GettextPo,
+    XliffV2,
 }
 
 impl TargetFormat {
@@ -118,6 +119,7 @@ impl TargetFormat {
         Self::IcuV2,
         Self::IcuV1,
         Self::GettextPo,
+        Self::XliffV2,
         Self::Csv,
         Self::Tsv,
     ];
@@ -136,6 +138,7 @@ impl TargetFormat {
             Self::IcuV1 => "ICU MessageFormat v1",
             Self::IcuV2 => "ICU MessageFormat v2",
             Self::GettextPo => "GNU gettext (.po)",
+            Self::XliffV2 => "XLIFF 2.0 (.xlf)",
         }
     }
 
@@ -153,6 +156,7 @@ impl TargetFormat {
             Self::IcuV1 => "icu_v1",
             Self::IcuV2 => "icu_v2",
             Self::GettextPo => "gettext",
+            Self::XliffV2 => "xliff",
         }
     }
 
@@ -170,6 +174,7 @@ impl TargetFormat {
             Self::IcuV1 => "build/icu_v1",
             Self::IcuV2 => "build/icu_v2",
             Self::GettextPo => "build/po",
+            Self::XliffV2 => "build/xliff",
         })
     }
 

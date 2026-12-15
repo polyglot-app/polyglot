@@ -80,9 +80,12 @@ my-app/
     ├── icu2/                            # format = "icu_v2"
     │   ├── en.json
     │   └── es.json
-    └── po/                              # format = "gettext_po"
-        ├── en.po
-        └── es.po
+    ├── po/                              # format = "gettext_po"
+    │   ├── en.po
+    │   └── es.po
+    └── xliff/                           # format = "xliff_v2"
+        ├── en.xlf
+        └── es.xlf
 ```
 
 ---
@@ -134,6 +137,11 @@ format = "gettext_po"
 output = "build/po"
 
 [[targets]]
+id = "xliff"
+format = "xliff_v2"
+output = "build/xliff"
+
+[[targets]]
 id = "rust"
 format = "rust_keys"
 output = "build/rust/rust_keys.rs"
@@ -151,7 +159,7 @@ output = "build/rust/rust_keys.rs"
 | :--- | :--- | :--- | :--- |
 | `name` | `string` | *(required)* | Human-readable project name displayed in CLI/GUI. |
 | `source_format` | `enum` | `"icu_v2"` | Source format: `"icu_v2"` (Fluent-style `.mf2` files, default) or `"fluent"` (`.ftl` files). |
-| `source_locale` | `string` | *(required)* | Primary BCP-47 locale (e.g. `"en"`). Used as Apple `sourceLanguage`, Android `values/`, and gettext `msgid`. |
+| `source_locale` | `string` | *(required)* | Primary BCP-47 locale (e.g. `"en"`). Used as Apple `sourceLanguage`, Android `values/`, gettext `msgid`, and XLIFF `srcLang`. |
 | `locales` | `string[]` | `[source_locale]` | Ordered list of BCP-47 locales to discover and compile. `source_locale` is prepended automatically if omitted. |
 | `source_dir` | `path` | `"locales"` | Root directory containing `.mf2` or `.ftl` source files (`<locale>/*` or `<locale>.<ext>`). |
 | `include` | `string[]` | `["**/*.mf2"]` / `["**/*.ftl"]` | Glob patterns matched relative to each locale directory (defaults from `source_format` if omitted). |
@@ -161,7 +169,7 @@ output = "build/rust/rust_keys.rs"
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `id` | `string` | *(required)* | Unique target identifier (used with `--target <id>` and GUI target tabs). |
-| `format` | `enum` | *(required)* | Target format: `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings`, `android_xml`, `flutter_arb`, `csv`, `tsv`, `icu_v1`, `icu_v2`, or `gettext_po`. |
+| `format` | `enum` | *(required)* | Target format: `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings`, `android_xml`, `flutter_arb`, `csv`, `tsv`, `icu_v1`, `icu_v2`, `gettext_po`, or `xliff_v2`. |
 | `output` | `path` | *(required)* | Output path. For single-file formats (`apple_xcstrings`, `csv`, `tsv`, `rust_keys`), a path with a file extension writes directly to that file; otherwise it is treated as an output directory. |
 | `plural_style` | `enum` | `"icu"` | `android_xml` only: `"icu"` embeds ICU `MessageFormat` in `<string>`; `"plurals_xml"` emits `<plurals><item>` tags. |
 | `include_comments` | `bool` | `true` | Emit Fluent `#` comments into target comments/metadata where supported (or warn if unsupported). |
@@ -218,7 +226,7 @@ This table summarizes every major Project Fluent feature and how it maps to each
 1. **Configuration (`polyglot.toml`)**: Parse project name, source locale, target locales, Fluent source directory/globs, strictness, and per-target output settings.
 2. **Parser & IR**: Parse `.ftl` files via `fluent-syntax`, capture spans for diagnostics, validate bundles via `fluent-bundle`, and build `ProjectCatalog`.
 3. **Resolver & Diagnostics**: Inline static `-term` and message references with cycle detection; generate structured `CompilerDiagnostic` warnings for every lossy/unsupported feature.
-4. **Target Emitters**: Implement emitters for `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings` (`.strings` + `.stringsdict`), `android_xml` (ICU & `<plurals>`), `csv`, `tsv`, `icu_v1`, `icu_v2`, and `gettext_po`.
+4. **Target Emitters**: Implement emitters for `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings` (`.strings` + `.stringsdict`), `android_xml` (ICU & `<plurals>`), `csv`, `tsv`, `icu_v1`, `icu_v2`, `gettext_po`, and `xliff_v2`.
 5. **CLI (`polyglot`)**: Implement `init`, `build`, `check`, `watch`, and `inspect` subcommands using `clap` and `tokio`.
 6. **Tests**: Unit tests for parser/IR/warnings, `insta` snapshot tests for all output formats, and `assert_cmd` integration tests for CLI workflows.
 

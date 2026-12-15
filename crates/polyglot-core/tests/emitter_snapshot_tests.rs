@@ -415,6 +415,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("icu1", TargetFormat::IcuV1),
         target("icu2", TargetFormat::IcuV2),
         target("po", TargetFormat::GettextPo),
+        target("xliff", TargetFormat::XliffV2),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -618,5 +619,130 @@ notify =
         "emitted .ftl had parse errors: {:#?}\n{}",
         ftl_roundtrip.diagnostics,
         ftl_res.files[0].content
+    );
+}
+
+#[test]
+fn emits_valid_xliff_v2_with_placeholders_groups_notes_and_untranslated_units() {
+    let (cfg, mut catalog) =
+        sample_catalog_and_config(vec![target("xliff", TargetFormat::XliffV2)]);
+
+    // Remove `special-chars` from `es` to also exercise untranslated `state="initial"` units.
+    catalog
+        .locales
+        .get_mut(&polyglot_core::config::parse_langid("es").unwrap())
+        .unwrap()
+        .messages
+        .shift_remove("special-chars");
+
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let xliff_res = &report.targets[0];
+    assert_eq!(xliff_res.format, TargetFormat::XliffV2);
+    assert_eq!(xliff_res.files.len(), 2);
+
+    let en_file = xliff_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.xlf"))
+        .expect("missing en.xlf");
+    let es_file = xliff_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es.xlf"))
+        .expect("missing es.xlf");
+
+    // Both files must be well-formed XML parseable by quick-xml.
+    for file in [en_file, es_file] {
+        let mut reader = quick_xml::Reader::from_str(&file.content);
+        let mut depth = 0usize;
+        loop {
+            match reader.read_event() {
+                Ok(quick_xml::events::Event::Start(_)) => depth += 1,
+                Ok(quick_xml::events::Event::End(_)) => {
+                    assert!(depth > 0, "unexpected closing tag in {}", file.relative_path.display());
+                    depth -= 1;
+                }
+                Ok(quick_xml::events::Event::Eof) => break,
+                Ok(_) => {}
+                Err(err) => panic!(
+                    "invalid XML in {}: {err}\n{}",
+                    file.relative_path.display(),
+                    file.content
+                ),
+            }
+        }
+        assert_eq!(depth, 0, "unbalanced XML tags in {}", file.relative_path.display());
+    }
+
+    // Source locale omits trgLang and <target> elements.
+    assert!(en_file.content.contains(
+        r#"<xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.0" srcLang="en">"#
+    ));
+    assert!(!en_file.content.contains("trgLang="));
+    assert!(!en_file.content.contains("<target>"));
+    assert!(en_file.content.contains(
+        r#"<source>Welcome to Polyglot, <ph id="1" dataRef="d1" equiv="{$user}"/>!</source>"#
+    ));
+
+    // Target locale includes trgLang, <notes>, <originalData>, matching <ph> IDs, and <group> plurals/selectors.
+    assert!(es_file.content.contains(
+        r#"<xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.0" srcLang="en" trgLang="es">"#
+    ));
+    assert!(es_file.content.contains(
+        r#"<note category="description">Greeting with term and attribute</note>"#
+    ));
+    assert!(es_file.content.contains(r#"<data id="d1">{$user}</data>"#));
+    assert!(es_file.content.contains(
+        r#"<source>Welcome to Polyglot, <ph id="1" dataRef="d1" equiv="{$user}"/>!</source>"#
+    ));
+    assert!(es_file.content.contains(
+        r#"<target>¡Bienvenido a Polyglot, <ph id="1" dataRef="d1" equiv="{$user}"/>!</target>"#
+    ));
+    assert!(es_file.content.contains(r#"<unit id="greeting.tooltip">"#));
+    assert!(es_file.content.contains(r#"<group id="inbox-count" name="inbox-count">"#));
+    assert!(es_file.content.contains(r#"<unit id="inbox-count.0" name="0">"#));
+    assert!(es_file.content.contains(r#"<unit id="inbox-count.one" name="one">"#));
+    assert!(es_file.content.contains(r#"<unit id="inbox-count.other" name="other">"#));
+    assert!(es_file.content.contains(r#"<group id="liked" name="liked">"#));
+    assert!(es_file.content.contains(r#"<unit id="liked.female" name="female">"#));
+
+    // Untranslated key in `es` is emitted with `state="initial"` and source-only segment.
+    let special_idx = es_file
+        .content
+        .find(r#"<unit id="special-chars">"#)
+        .expect("missing untranslated special-chars unit in es.xlf");
+    let special_block = &es_file.content[special_idx..];
+    let special_end = special_block
+        .find("</unit>")
+        .expect("missing </unit> for special-chars");
+    let special_unit = &special_block[..special_end];
+    assert!(special_unit.contains(r#"<segment state="initial">"#));
+    assert!(special_unit.contains("<source>"));
+    assert!(!special_unit.contains("<target"));
+
+    // Expected diagnostics: standalone terms, flattened attributes, lossy function calls, and missing message.
+    assert!(
+        xliff_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedTermDefinition)
+    );
+    assert!(
+        xliff_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::FlattenedAttribute)
+    );
+    assert!(
+        xliff_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::LossyFunctionCall)
+    );
+    assert!(
+        xliff_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::MissingLocaleMessage)
     );
 }

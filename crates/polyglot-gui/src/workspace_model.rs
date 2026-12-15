@@ -110,6 +110,7 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::Csv => keys::OUTPUT_GROUP_CSV,
         TargetFormat::Tsv => keys::OUTPUT_GROUP_TSV,
         TargetFormat::GettextPo => keys::OUTPUT_GROUP_GETTEXT,
+        TargetFormat::XliffV2 => keys::OUTPUT_GROUP_XLIFF,
     };
     t(key)
 }

@@ -32,7 +32,7 @@ impl PolyglotLanguage {
             "mf2" | "icu_mf2" => Self::IcuMf2,
             "toml" => Self::Toml,
             "json" | "xcstrings" | "icu_v1" | "icu_v2" => Self::Json,
-            "xml" | "stringsdict" => Self::Xml,
+            "xml" | "stringsdict" | "xlf" | "xliff" => Self::Xml,
             "apple_strings" | "strings" => Self::AppleStrings,
             "gettext_po" | "po" => Self::GettextPo,
             "csv" => Self::Csv,
@@ -81,7 +81,7 @@ impl PolyglotLanguage {
             Some("mf2") => Self::IcuMf2,
             Some("toml") => Self::Toml,
             Some("json") | Some("xcstrings") | Some("arb") => Self::Json,
-            Some("xml") | Some("stringsdict") => Self::Xml,
+            Some("xml") | Some("stringsdict") | Some("xlf") | Some("xliff") => Self::Xml,
             Some("strings") => Self::AppleStrings,
             Some("po") => Self::GettextPo,
             Some("csv") => Self::Csv,
@@ -109,7 +109,7 @@ impl PolyglotLanguage {
                     Self::AppleStrings
                 }
             }
-            TargetFormat::AndroidXml => Self::Xml,
+            TargetFormat::AndroidXml | TargetFormat::XliffV2 => Self::Xml,
             TargetFormat::Csv => Self::Csv,
             TargetFormat::Tsv => Self::Tsv,
             TargetFormat::GettextPo => Self::GettextPo,
