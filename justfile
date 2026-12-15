@@ -43,11 +43,11 @@ build-release: build-i18n
     cargo build --workspace --locked --release
 
 # Run the polyglot CLI with optional arguments
-run-cli *args:
+run-cli *args: build-i18n
     cargo run --locked -p polyglot-cli -- {{args}}
 
 # Run the polyglot-gui desktop application with optional arguments
-run-gui *args: build-gui-i18n
+run-gui *args: build-i18n
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ "$(uname -s)" == "Darwin" ]]; then
