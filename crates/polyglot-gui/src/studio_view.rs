@@ -11,7 +11,7 @@ use crate::app_menu::{
     NextProjectTab, OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab,
     ToggleAiChatPanel, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
 };
-use crate::config_editor::{ConfigEditorEvent, ConfigEditorView};
+use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
 use crate::settings::{
@@ -29,7 +29,7 @@ use gpui_kit::component::input::{
     Editor, EditorState, Input, InputEvent, InputState, Textarea, TextareaState,
 };
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::resizable::{
     ResizableState, h_resizable, resizable_panel, v_resizable,
 };
@@ -54,7 +54,7 @@ use gpui_kit::{
     px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
-use polyglot_core::Severity;
+use polyglot_core::{AndroidPluralStyle, Severity, TargetConfig, TargetFormat};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1164,6 +1164,95 @@ impl PolyglotStudio {
                     cx.notify();
                 }
             }
+        }
+    }
+
+    fn add_output_target(
+        &mut self,
+        project_ix: usize,
+        format: TargetFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((config_path, mut draft)) = self
+            .model
+            .projects
+            .get(project_ix)
+            .map(|p| (p.config_path.clone(), p.draft.clone()))
+        else {
+            return;
+        };
+
+        if self.is_project_ai_running(&config_path) {
+            return;
+        }
+        if draft.targets.iter().any(|t| t.format == format) {
+            return;
+        }
+
+        let existing_ids: HashSet<String> = draft.targets.iter().map(|t| t.id.clone()).collect();
+        let id = unique_target_id(format.default_id(), &existing_ids);
+        draft.targets.push(TargetConfig {
+            id,
+            format,
+            output: format.default_output(),
+            plural_style: AndroidPluralStyle::default(),
+            include_comments: true,
+        });
+
+        let toml_text = match draft.to_toml_string() {
+            Ok(text) => text,
+            Err(err) => {
+                error!(error = %err, file = %config_path.display(), "failed to serialize polyglot.toml");
+                if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                    proj.last_compile_error = Some(err.to_string());
+                    proj.status = CompileStatus::Errors(1);
+                }
+                cx.notify();
+                return;
+            }
+        };
+
+        self.last_self_save = Some((config_path.clone(), Instant::now()));
+        if let Err(err) = self.model.save_file(&config_path, &toml_text) {
+            error!(error = %err, file = %config_path.display(), "failed to save polyglot.toml");
+            if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                proj.last_compile_error = Some(err.to_string());
+                proj.status = CompileStatus::Errors(1);
+            }
+            cx.notify();
+            return;
+        }
+
+        if self.model.active_file().is_some_and(|p| p == &config_path) {
+            self.last_synced_source_text = Some((config_path.clone(), toml_text.clone()));
+            self.source_editor.update(cx, |editor, cx| {
+                editor.set_highlighter(PolyglotLanguage::Toml.as_str(), cx);
+                editor.set_value(toml_text, window, cx);
+            });
+            self.config_editor.update(cx, |cfg, cx| {
+                cfg.load_from_path(&config_path, window, cx);
+            });
+            self.sync_config_editor_readonly(cx);
+        }
+
+        let _ = self.model.reload_project(project_ix);
+        self.refresh_tree(cx);
+        self.rebuild_watchers(window, cx);
+
+        if self
+            .model
+            .projects
+            .get(project_ix)
+            .is_some_and(|p| p.is_configured)
+        {
+            if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                proj.status = CompileStatus::Dirty;
+            }
+            cx.notify();
+            self.schedule_compile(project_ix, Duration::ZERO, window, cx);
+        } else {
+            cx.notify();
         }
     }
 
@@ -3424,6 +3513,12 @@ impl PolyglotStudio {
             .enumerate()
             .filter_map(|(ix, p)| self.is_project_ai_running(&p.config_path).then_some(ix))
             .collect();
+        let enabled_formats_by_project: Vec<HashSet<TargetFormat>> = self
+            .model
+            .projects
+            .iter()
+            .map(|p| p.draft.targets.iter().map(|t| t.format).collect())
+            .collect();
         let ai_locked_ctx = ai_locked_projects.clone();
         let watcher_paused = self
             .model
@@ -3511,9 +3606,14 @@ impl PolyglotStudio {
                                 }
                                 _ => None,
                             };
+                            let output_add_project = match kind {
+                                Some(TreeNodeKind::OutputRoot { project_ix }) => Some(*project_ix),
+                                _ => None,
+                            };
                             let indent = px((entry.depth() as f32) * 14.0 + 6.0);
                             let view_handle = view.clone();
                             let view_for_add = view.clone();
+                            let view_for_output = view.clone();
                             let clicked_id = item_id.clone();
 
                             ListItem::new(ix)
@@ -3569,6 +3669,103 @@ impl PolyglotStudio {
                                                                 proj_ix, loc, window, cx,
                                                             );
                                                         });
+                                                    }),
+                                            )
+                                        })
+                                        .when_some(output_add_project, |row, proj_ix| {
+                                            let locked = ai_locked_projects.contains(&proj_ix);
+                                            let has_available = enabled_formats_by_project
+                                                .get(proj_ix)
+                                                .is_some_and(|used| {
+                                                    TargetFormat::ALL
+                                                        .iter()
+                                                        .any(|fmt| !used.contains(fmt))
+                                                });
+                                            let disabled = locked || !has_available;
+
+                                            row.child(
+                                                div()
+                                                    .id(("output-add-target-wrap", ix))
+                                                    .on_click(|_, _, cx| cx.stop_propagation())
+                                                    .child(if disabled {
+                                                        Button::new(("output-add-target-btn", ix))
+                                                            .xsmall()
+                                                            .ghost()
+                                                            .disabled(true)
+                                                            .icon(IconName::Plus)
+                                                            .into_any_element()
+                                                    } else {
+                                                        let view_for_menu = view_for_output.clone();
+                                                        Button::new(("output-add-target-btn", ix))
+                                                            .xsmall()
+                                                            .ghost()
+                                                            .icon(IconName::Plus)
+                                                            .dropdown_menu(
+                                                                move |mut menu, _window, cx| {
+                                                                    let used: HashSet<
+                                                                        TargetFormat,
+                                                                    > = view_for_menu
+                                                                        .read(cx)
+                                                                        .model
+                                                                        .projects
+                                                                        .get(proj_ix)
+                                                                        .map(|p| {
+                                                                            p.draft
+                                                                                .targets
+                                                                                .iter()
+                                                                                .map(|t| t.format)
+                                                                                .collect()
+                                                                        })
+                                                                        .unwrap_or_default();
+                                                                    let remaining: Vec<
+                                                                        TargetFormat,
+                                                                    > = TargetFormat::ALL
+                                                                        .iter()
+                                                                        .copied()
+                                                                        .filter(|fmt| {
+                                                                            !used.contains(fmt)
+                                                                        })
+                                                                        .collect();
+                                                                    if remaining.is_empty() {
+                                                                        return menu;
+                                                                    }
+                                                                    menu = menu
+                                                                        .scrollable(true)
+                                                                        .max_h(px(320.));
+                                                                    for fmt in remaining {
+                                                                        let view_click =
+                                                                            view_for_menu.clone();
+                                                                        menu = menu.item(
+                                                                            PopupMenuItem::new(
+                                                                                target_format_label(
+                                                                                    fmt,
+                                                                                ),
+                                                                            )
+                                                                            .on_click(
+                                                                                move |_,
+                                                                                      window,
+                                                                                      cx| {
+                                                                                    view_click
+                                                                                        .update(
+                                                                                            cx,
+                                                                                            |studio,
+                                                                                             cx| {
+                                                                                                studio.add_output_target(
+                                                                                                    proj_ix,
+                                                                                                    fmt,
+                                                                                                    window,
+                                                                                                    cx,
+                                                                                                );
+                                                                                            },
+                                                                                        );
+                                                                                },
+                                                                            ),
+                                                                        );
+                                                                    }
+                                                                    menu
+                                                                },
+                                                            )
+                                                            .into_any_element()
                                                     }),
                                             )
                                         }),

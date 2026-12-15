@@ -715,6 +715,7 @@ impl WorkspaceModel {
                 });
             }
 
+            let mut group_nodes = Vec::new();
             if let Some(report) = &proj.report {
                 let mut grouped: Vec<(String, Vec<(usize, &TargetCompileResult)>)> = Vec::new();
                 for (target_ix, target) in report.targets.iter().enumerate() {
@@ -730,12 +731,6 @@ impl WorkspaceModel {
                 }
 
                 if !grouped.is_empty() {
-                    let out_root_id = format!("out-root:{project_ix}");
-                    self.node_lookup.insert(
-                        out_root_id.clone(),
-                        TreeNodeKind::OutputRoot { project_ix },
-                    );
-
                     let active_out_target = match proj.active_doc {
                         Some(ActiveDocument::Output { target_ix, .. }) if is_active_proj => {
                             Some(target_ix)
@@ -743,7 +738,7 @@ impl WorkspaceModel {
                         _ => None,
                     };
 
-                    let mut group_nodes = Vec::with_capacity(grouped.len());
+                    group_nodes.reserve(grouped.len());
                     for (group_name, group_targets) in grouped {
                         let group_id = format!("out-group:{project_ix}:{group_name}");
                         self.node_lookup.insert(
@@ -804,14 +799,21 @@ impl WorkspaceModel {
                             children: out_file_nodes,
                         });
                     }
-
-                    children.push(TreeDescriptor {
-                        id: out_root_id,
-                        label: t(keys::TREE_OUTPUT_HEADING),
-                        expanded: is_active_proj,
-                        children: group_nodes,
-                    });
                 }
+            }
+
+            if proj.is_configured || !group_nodes.is_empty() {
+                let out_root_id = format!("out-root:{project_ix}");
+                self.node_lookup.insert(
+                    out_root_id.clone(),
+                    TreeNodeKind::OutputRoot { project_ix },
+                );
+                children.push(TreeDescriptor {
+                    id: out_root_id,
+                    label: t(keys::TREE_OUTPUT_HEADING),
+                    expanded: is_active_proj && !group_nodes.is_empty(),
+                    children: group_nodes,
+                });
             }
 
             roots.push(TreeDescriptor {
@@ -1060,6 +1062,20 @@ mod tests {
             .unwrap();
         model.apply_compile_result(ix, cfg, report);
         assert_eq!(model.projects[ix].status, CompileStatus::UpToDate);
+
+        // Even with zero targets configured, OutputRoot is still present so users can add targets from the tree.
+        model.projects[ix].report = None;
+        let tree = model.build_tree_descriptors();
+        assert!(
+            tree[0]
+                .children
+                .iter()
+                .any(|node| matches!(
+                    model.node_lookup.get(&node.id),
+                    Some(TreeNodeKind::OutputRoot { project_ix: 0 })
+                )),
+            "Output root should appear for configured projects even before targets exist"
+        );
     }
 
     #[test]

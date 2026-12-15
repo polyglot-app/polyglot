@@ -1498,7 +1498,7 @@ fn build_target_format_options() -> Vec<TargetFormatOption> {
         .collect()
 }
 
-fn unique_target_id(base: &str, existing: &HashSet<String>) -> String {
+pub(crate) fn unique_target_id(base: &str, existing: &HashSet<String>) -> String {
     if !existing.contains(base) {
         return base.to_string();
     }
