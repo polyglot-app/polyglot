@@ -34,7 +34,12 @@ pub struct OpenRecentProject {
 }
 
 /// Registers global keyboard shortcuts, app-level menu handlers, and the native macOS menu bar.
-pub fn init_app_menu(recent_projects: &[PathBuf], cx: &mut App) {
+pub fn init_app_menu(
+    show_diagnostics: bool,
+    show_ai_chat: bool,
+    recent_projects: &[PathBuf],
+    cx: &mut App,
+) {
     cx.bind_keys([
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-o", OpenProject, None),
@@ -56,7 +61,7 @@ pub fn init_app_menu(recent_projects: &[PathBuf], cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Quit, cx| cx.quit());
 
-    set_app_menus(true, true, recent_projects, cx);
+    set_app_menus(show_diagnostics, show_ai_chat, recent_projects, cx);
 }
 
 /// Builds and installs the native application menu bar, keeping View checkmarks and recent

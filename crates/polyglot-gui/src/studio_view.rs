@@ -14,7 +14,10 @@ use crate::app_menu::{
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
-use crate::settings::{ConfigEditorMode, GuiSettings, ThemePreference};
+use crate::settings::{
+    ConfigEditorMode, GuiSettings, SavedActiveDocument, SavedProjectSession, SavedWindowBounds,
+    ThemePreference,
+};
 use crate::themes::ThemePalette;
 use crate::workspace_model::{
     ActiveDocument, CompileStatus, TreeDescriptor, TreeNodeKind, WorkspaceModel,
@@ -27,7 +30,9 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::resizable::{
+    ResizableState, h_resizable, resizable_panel, v_resizable,
+};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{
     SearchableVec, Select, SelectEvent, SelectGroup, SelectItem, SelectState,
@@ -58,6 +63,10 @@ use tracing::{error, info, warn};
 
 const COMPILE_DEBOUNCE_MS: u64 = 250;
 const AI_WATCH_GRACE_MS: u64 = 600;
+const SESSION_SAVE_DEBOUNCE_MS: u64 = 300;
+const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
+const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
+const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
 
 /// Aborts a spawned Tokio task immediately when the owning GPUI task is dropped (e.g. on Stop).
 struct AbortOnDrop(tokio::task::AbortHandle);
@@ -227,6 +236,12 @@ pub struct PolyglotStudio {
     force_gui_config_paths: HashSet<PathBuf>,
     show_diagnostics: bool,
     show_ai_chat: bool,
+    left_sidebar_width: f32,
+    ai_panel_width: f32,
+    diagnostics_height: f32,
+    pending_output_restore: HashMap<PathBuf, (String, PathBuf)>,
+    session_save_task: Option<Task<()>>,
+    restoring_session: bool,
     chat_input: Entity<TextareaState>,
     ai_keystore: Arc<KeyStore>,
     ai_client: genai::Client,
@@ -312,6 +327,44 @@ impl PolyglotStudio {
                 }
             });
         });
+        let bounds_sub = cx.observe_window_bounds(window, |studio, window, cx| {
+            studio.settings.layout.window_bounds =
+                Some(SavedWindowBounds::from_window_bounds(window.window_bounds()));
+            studio.schedule_session_save(window, cx);
+        });
+        let weak_close = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = weak_close.update(cx, |studio, cx| {
+                studio.settings.layout.window_bounds =
+                    Some(SavedWindowBounds::from_window_bounds(window.window_bounds()));
+                studio.persist_session(cx);
+            });
+            true
+        });
+        let quit_sub = cx.on_app_quit(|studio, cx| {
+            studio.persist_session(cx);
+            async {}
+        });
+
+        let show_diagnostics = settings.layout.show_diagnostics;
+        let show_ai_chat = settings.layout.show_ai_chat;
+        let left_sidebar_width = settings
+            .layout
+            .left_sidebar_width
+            .unwrap_or(DEFAULT_LEFT_SIDEBAR_WIDTH)
+            .clamp(170.0, 420.0);
+        let ai_panel_width = settings
+            .layout
+            .ai_panel_width
+            .unwrap_or(DEFAULT_AI_PANEL_WIDTH)
+            .clamp(260.0, 560.0);
+        let diagnostics_height = settings
+            .layout
+            .diagnostics_height
+            .unwrap_or(DEFAULT_DIAGNOSTICS_HEIGHT)
+            .clamp(110.0, 460.0);
+        let mut no_project_ai_session = ProjectAiSession::new();
+        no_project_ai_session.draft_input = settings.session.no_project_ai_draft.clone();
 
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -327,8 +380,14 @@ impl PolyglotStudio {
             config_editor,
             last_synced_source_text: None,
             force_gui_config_paths: HashSet::new(),
-            show_diagnostics: true,
-            show_ai_chat: true,
+            show_diagnostics,
+            show_ai_chat,
+            left_sidebar_width,
+            ai_panel_width,
+            diagnostics_height,
+            pending_output_restore: HashMap::new(),
+            session_save_task: None,
+            restoring_session: false,
             chat_input,
             ai_keystore,
             ai_client,
@@ -338,7 +397,7 @@ impl PolyglotStudio {
             model_select,
             selected_model,
             ai_sessions: HashMap::new(),
-            no_project_ai_session: ProjectAiSession::new(),
+            no_project_ai_session,
             settings_active_tab: 0,
             settings_key_inputs: HashMap::new(),
             settings_key_error: None,
@@ -350,18 +409,209 @@ impl PolyglotStudio {
             watch_task: None,
             _watcher: None,
             last_self_save: None,
-            _subscriptions: vec![sub, config_sub, chat_sub, model_sub, appearance_sub],
+            _subscriptions: vec![
+                sub,
+                config_sub,
+                chat_sub,
+                model_sub,
+                appearance_sub,
+                bounds_sub,
+                quit_sub,
+            ],
         };
 
         studio.refresh_ai_models(window, cx);
+        studio.restore_saved_session(initial_paths, window, cx);
 
-        for path in initial_paths {
-            if let Err(err) = studio.open_project_path(&path, window, cx) {
-                warn!(error = %err, path = %path.display(), "failed to open startup project");
+        studio
+    }
+
+    fn restore_saved_session(
+        &mut self,
+        initial_paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.restoring_session = true;
+        let saved_session = self.settings.session.clone();
+        let mut projects_to_compile = Vec::new();
+
+        for saved_proj in saved_session.open_projects {
+            if !saved_proj.root_dir.join("polyglot.toml").exists() {
+                continue;
+            }
+            match self.model.open_project(&saved_proj.root_dir) {
+                Ok(proj_ix) => {
+                    if let Some(proj) = self.model.projects.get_mut(proj_ix) {
+                        let key = canonical_config_key(&proj.config_path);
+                        let mut ai_sess = ProjectAiSession::new();
+                        ai_sess.draft_input = saved_proj.ai_draft_prompt;
+                        self.ai_sessions.insert(key.clone(), ai_sess);
+
+                        match saved_proj.active_doc {
+                            Some(SavedActiveDocument::Source { path }) if path.is_file() => {
+                                let locale = proj.locale_for_file(&path);
+                                proj.set_active_source(path, locale);
+                            }
+                            Some(SavedActiveDocument::Output {
+                                target_id,
+                                relative_path,
+                            }) => {
+                                self.pending_output_restore
+                                    .insert(key, (target_id, relative_path));
+                                if proj.is_configured {
+                                    projects_to_compile.push(proj_ix);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Err(err) => {
+                    warn!(
+                        error = %err,
+                        path = %saved_proj.root_dir.display(),
+                        "skipping saved session project that failed to load"
+                    );
+                }
             }
         }
 
-        studio
+        // Restore previously active project tab before applying any explicit CLI paths.
+        if let Some(active_root) = saved_session.active_project {
+            let target = canonical_config_key(&active_root);
+            if let Some(ix) = self
+                .model
+                .projects
+                .iter()
+                .position(|p| canonical_config_key(&p.root_dir) == target || p.root_dir == active_root)
+            {
+                self.model.select_project(ix);
+            }
+        }
+
+        // Open any explicit startup paths on top of the restored session.
+        for path in initial_paths {
+            match self.model.open_project(&path) {
+                Ok(proj_ix) => {
+                    if let Some(proj) = self.model.projects.get(proj_ix) {
+                        let key = canonical_config_key(&proj.config_path);
+                        let root_dir = proj.root_dir.clone();
+                        self.ai_sessions
+                            .entry(key)
+                            .or_insert_with(ProjectAiSession::new);
+                        self.settings.record_recent_project(&root_dir);
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, path = %path.display(), "failed to open startup project");
+                }
+            }
+        }
+
+        if let Some(active_ix) = self.model.active_project_ix {
+            self.activate_project_ui(active_ix, window, cx);
+            if self
+                .model
+                .projects
+                .get(active_ix)
+                .is_some_and(|p| p.is_configured)
+                && !projects_to_compile.contains(&active_ix)
+            {
+                projects_to_compile.push(active_ix);
+            }
+        } else {
+            self.refresh_tree(cx);
+        }
+
+        self.restore_active_chat_draft(window, cx);
+        for proj_ix in projects_to_compile {
+            self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
+        }
+
+        self.restoring_session = false;
+        self.sync_app_menus(cx);
+        self.persist_session(cx);
+    }
+
+    fn persist_session(&mut self, cx: &mut Context<Self>) {
+        if self.restoring_session {
+            return;
+        }
+        self.save_active_chat_draft(cx);
+
+        self.settings.layout.show_diagnostics = self.show_diagnostics;
+        self.settings.layout.show_ai_chat = self.show_ai_chat;
+        self.settings.layout.left_sidebar_width = Some(self.left_sidebar_width);
+        self.settings.layout.ai_panel_width = Some(self.ai_panel_width);
+        self.settings.layout.diagnostics_height = Some(self.diagnostics_height);
+
+        let mut open_projects = Vec::with_capacity(self.model.projects.len());
+        for proj in &self.model.projects {
+            let key = canonical_config_key(&proj.config_path);
+            let active_doc = match &proj.active_doc {
+                Some(ActiveDocument::Source { path, .. }) => {
+                    Some(SavedActiveDocument::Source { path: path.clone() })
+                }
+                Some(ActiveDocument::Output { target_ix, file_ix }) => proj
+                    .report
+                    .as_ref()
+                    .and_then(|r| r.targets.get(*target_ix))
+                    .and_then(|t| {
+                        t.files
+                            .get(*file_ix)
+                            .map(|f| SavedActiveDocument::Output {
+                                target_id: t.target_id.clone(),
+                                relative_path: f.relative_path.clone(),
+                            })
+                    })
+                    .or_else(|| {
+                        self.pending_output_restore.get(&key).map(
+                            |(target_id, relative_path)| SavedActiveDocument::Output {
+                                target_id: target_id.clone(),
+                                relative_path: relative_path.clone(),
+                            },
+                        )
+                    }),
+                None => None,
+            };
+            let ai_draft_prompt = self
+                .ai_sessions
+                .get(&key)
+                .map(|s| s.draft_input.clone())
+                .unwrap_or_default();
+
+            open_projects.push(SavedProjectSession {
+                root_dir: proj.root_dir.clone(),
+                active_doc,
+                ai_draft_prompt,
+            });
+        }
+
+        self.settings.session.open_projects = open_projects;
+        self.settings.session.active_project = self
+            .model
+            .active_project()
+            .map(|p| p.root_dir.clone());
+        self.settings.session.no_project_ai_draft = self.no_project_ai_session.draft_input.clone();
+
+        if let Err(err) = self.settings.save() {
+            warn!(error = %err, "failed to persist GUI session");
+        }
+    }
+
+    fn schedule_session_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.restoring_session {
+            return;
+        }
+        self.session_save_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(SESSION_SAVE_DEBOUNCE_MS))
+                .await;
+            let _ = this.update(cx, |studio, cx| {
+                studio.persist_session(cx);
+            });
+        }));
     }
 
     fn active_project_key(&self) -> Option<PathBuf> {
@@ -455,6 +705,7 @@ impl PolyglotStudio {
         }
         self.activate_project_ui(proj_ix, window, cx);
         self.restore_active_chat_draft(window, cx);
+        self.persist_session(cx);
         if self
             .model
             .projects
@@ -526,6 +777,7 @@ impl PolyglotStudio {
         if self.model.select_project(proj_ix).is_some() {
             self.activate_project_ui(proj_ix, window, cx);
             self.restore_active_chat_draft(window, cx);
+            self.persist_session(cx);
             if self.model.active_project().is_some_and(|p| {
                 p.is_configured && p.report.is_none() && !self.is_project_ai_running(&p.config_path)
             }) {
@@ -542,6 +794,7 @@ impl PolyglotStudio {
             self.ai_sessions.remove(&key);
             self.compile_tasks.remove(&key);
             self.force_gui_config_paths.remove(&key);
+            self.pending_output_restore.remove(&key);
         }
         let next_active = self.model.close_project(proj_ix);
         if let Some(active_ix) = next_active {
@@ -561,6 +814,7 @@ impl PolyglotStudio {
             self.watch_task = None;
         }
         self.restore_active_chat_draft(window, cx);
+        self.persist_session(cx);
         cx.notify();
     }
 
@@ -961,6 +1215,23 @@ impl PolyglotStudio {
                 match result {
                     Ok((cfg, report)) => {
                         studio.model.apply_compile_result(ix, cfg, report);
+                        if let Some((target_id, rel_path)) =
+                            studio.pending_output_restore.remove(&project_key_for_task)
+                            && let Some(proj) = studio.model.projects.get_mut(ix)
+                            && let Some((t_ix, f_ix)) = proj.report.as_ref().and_then(|r| {
+                                r.targets.iter().enumerate().find_map(|(ti, t)| {
+                                    if t.target_id != target_id {
+                                        return None;
+                                    }
+                                    t.files
+                                        .iter()
+                                        .position(|f| f.relative_path == rel_path)
+                                        .map(|fi| (ti, fi))
+                                })
+                            })
+                        {
+                            proj.set_active_output(t_ix, f_ix);
+                        }
                         studio.refresh_tree(cx);
                         if studio.model.active_project_ix == Some(ix)
                             && studio.model.is_viewing_output()
@@ -1354,6 +1625,7 @@ impl PolyglotStudio {
                 self.load_file_into_editor(&new_path, window, cx);
                 self.refresh_tree(cx);
                 self.rebuild_watchers(window, cx);
+                self.persist_session(cx);
                 self.schedule_compile(
                     project_ix,
                     Duration::from_millis(COMPILE_DEBOUNCE_MS),
@@ -1531,6 +1803,7 @@ impl PolyglotStudio {
                 }
                 self.refresh_tree(cx);
                 self.rebuild_watchers(window, cx);
+                self.persist_session(cx);
                 self.schedule_compile(
                     project_ix,
                     Duration::from_millis(COMPILE_DEBOUNCE_MS),
@@ -1661,6 +1934,7 @@ impl PolyglotStudio {
                 }
                 self.refresh_tree(cx);
                 self.rebuild_watchers(window, cx);
+                self.persist_session(cx);
                 self.schedule_compile(
                     project_ix,
                     Duration::from_millis(COMPILE_DEBOUNCE_MS),
@@ -2132,33 +2406,55 @@ impl PolyglotStudio {
         });
     }
 
+    /// Handles clicking a tree row. Returns `true` when the tree was rebuilt (e.g. switching
+    /// projects), signaling the caller to stop click propagation so `TreeState`'s outer click
+    /// handler does not toggle-collapse the newly expanded project with a stale row index.
     fn on_tree_item_activated(
         &mut self,
         node_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(kind) = self.node_meta.get(node_id).cloned() else {
-            return;
+            return false;
         };
+        let mut stop_propagation = false;
         match kind {
             TreeNodeKind::ProjectRoot { project_ix } => {
-                self.switch_project_tab(project_ix, window, cx);
+                if self.model.active_project_ix != Some(project_ix) {
+                    self.switch_project_tab(project_ix, window, cx);
+                    stop_propagation = true;
+                }
             }
             TreeNodeKind::ConfigFile { project_ix, path } => {
-                if self.model.active_project_ix != Some(project_ix) {
+                let switched = self.model.active_project_ix != Some(project_ix);
+                if switched {
                     self.save_active_chat_draft(cx);
                     self.model.select_project(project_ix);
                     self.restore_active_chat_draft(window, cx);
                 }
                 self.load_file_into_editor(&path, window, cx);
+                if switched {
+                    self.refresh_tree(cx);
+                    self.rebuild_watchers(window, cx);
+                    if self.model.active_project().is_some_and(|p| {
+                        p.is_configured
+                            && p.report.is_none()
+                            && !self.is_project_ai_running(&p.config_path)
+                    }) {
+                        self.schedule_compile(project_ix, Duration::from_millis(10), window, cx);
+                    }
+                    stop_propagation = true;
+                }
+                self.persist_session(cx);
             }
             TreeNodeKind::SourceFile {
                 project_ix,
                 locale,
                 path,
             } => {
-                if self.model.active_project_ix != Some(project_ix) {
+                let switched = self.model.active_project_ix != Some(project_ix);
+                if switched {
                     self.save_active_chat_draft(cx);
                     self.model.select_project(project_ix);
                     self.restore_active_chat_draft(window, cx);
@@ -2167,39 +2463,63 @@ impl PolyglotStudio {
                     proj.set_active_source(path.clone(), Some(locale));
                 }
                 self.load_file_into_editor(&path, window, cx);
+                if switched {
+                    self.refresh_tree(cx);
+                    self.rebuild_watchers(window, cx);
+                    if self.model.active_project().is_some_and(|p| {
+                        p.is_configured
+                            && p.report.is_none()
+                            && !self.is_project_ai_running(&p.config_path)
+                    }) {
+                        self.schedule_compile(project_ix, Duration::from_millis(10), window, cx);
+                    }
+                    stop_propagation = true;
+                }
+                self.persist_session(cx);
             }
             TreeNodeKind::OutputFile {
                 project_ix,
                 target_ix,
                 file_ix,
             } => {
-                if self.model.active_project_ix != Some(project_ix) {
+                let switched = self.model.active_project_ix != Some(project_ix);
+                if switched {
                     self.save_active_chat_draft(cx);
                     self.model.select_project(project_ix);
                     self.restore_active_chat_draft(window, cx);
                 }
                 self.load_output_into_editor(target_ix, file_ix, window, cx);
+                if switched {
+                    self.refresh_tree(cx);
+                    self.rebuild_watchers(window, cx);
+                    stop_propagation = true;
+                }
+                self.persist_session(cx);
             }
             TreeNodeKind::LocaleFolder { project_ix, .. }
             | TreeNodeKind::OutputRoot { project_ix }
             | TreeNodeKind::OutputGroup { project_ix, .. } => {
                 if self.model.active_project_ix != Some(project_ix) {
                     self.switch_project_tab(project_ix, window, cx);
+                    stop_propagation = true;
                 }
             }
         }
         cx.notify();
+        stop_propagation
     }
 
     fn set_diagnostics_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_diagnostics = visible;
         self.sync_app_menus(cx);
+        self.persist_session(cx);
         cx.notify();
     }
 
     fn set_ai_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_ai_chat = visible;
         self.sync_app_menus(cx);
+        self.persist_session(cx);
         cx.notify();
     }
 
@@ -2333,13 +2653,25 @@ impl PolyglotStudio {
 
     fn on_chat_input_event(
         &mut self,
-        _state: &Entity<TextareaState>,
+        state: &Entity<TextareaState>,
         event: &InputEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let InputEvent::PressEnter { shift: false, .. } = event {
-            self.submit_chat_input(window, cx);
+        match event {
+            InputEvent::Change => {
+                let next_draft = state.read(cx).value().to_string();
+                let key = self.active_project_key();
+                let session = self.ai_session_mut(key.as_deref());
+                if session.draft_input != next_draft {
+                    session.draft_input = next_draft;
+                    self.schedule_session_save(window, cx);
+                }
+            }
+            InputEvent::PressEnter { shift: false, .. } => {
+                self.submit_chat_input(window, cx);
+            }
+            _ => {}
         }
     }
 
@@ -2360,6 +2692,7 @@ impl PolyglotStudio {
         });
         let key = self.active_project_key();
         self.ai_session_mut(key.as_deref()).draft_input.clear();
+        self.persist_session(cx);
         self.start_ai_turn(prompt, window, cx);
     }
 
@@ -3080,9 +3413,12 @@ impl PolyglotStudio {
                                 .pr_1p5()
                                 .selected(selected)
                                 .on_click(move |_, window, cx| {
-                                    view_handle.update(cx, |studio, cx| {
-                                        studio.on_tree_item_activated(&clicked_id, window, cx);
+                                    let stop = view_handle.update(cx, |studio, cx| {
+                                        studio.on_tree_item_activated(&clicked_id, window, cx)
                                     });
+                                    if stop {
+                                        cx.stop_propagation();
+                                    }
                                 })
                                 .child(
                                     h_flex()
@@ -3612,6 +3948,7 @@ impl PolyglotStudio {
                                                 if file.exists() {
                                                     studio.load_file_into_editor(&file, window, cx);
                                                     studio.refresh_tree(cx);
+                                                    studio.persist_session(cx);
                                                 }
                                             },
                                         ))
@@ -3624,12 +3961,25 @@ impl PolyglotStudio {
     }
 
     fn render_center_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let studio = cx.entity().clone();
         v_resizable("polyglot-center-split")
+            .on_resize(move |state: &Entity<ResizableState>, window, cx| {
+                let sizes = state.read(cx).sizes().clone();
+                if let Some(&diag_px) = sizes.get(1) {
+                    let h = f32::from(diag_px);
+                    studio.update(cx, |s, cx| {
+                        if s.show_diagnostics && h >= 110.0 {
+                            s.diagnostics_height = h.clamp(110.0, 460.0);
+                            s.schedule_session_save(window, cx);
+                        }
+                    });
+                }
+            })
             .child(resizable_panel().child(self.render_center_editor(cx)))
             .child(
                 resizable_panel()
                     .visible(self.show_diagnostics)
-                    .size(px(200.))
+                    .size(px(self.diagnostics_height))
                     .size_range(px(110.)..px(460.))
                     .child(self.render_diagnostics_panel(cx)),
             )
@@ -4294,12 +4644,37 @@ impl Render for PolyglotStudio {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.render_toolbar(cx))
-            .child(
+            .child({
+                let studio_resize = cx.entity().clone();
                 div().flex_1().min_h_0().child(
                     h_resizable("polyglot-main-split")
+                        .on_resize(move |state: &Entity<ResizableState>, window, cx| {
+                            let sizes = state.read(cx).sizes().clone();
+                            let left = sizes.first().copied().map(f32::from);
+                            let right = sizes.get(2).copied().map(f32::from);
+                            studio_resize.update(cx, |s, cx| {
+                                let mut changed = false;
+                                if let Some(w) = left
+                                    && w >= 170.0
+                                {
+                                    s.left_sidebar_width = w.clamp(170.0, 420.0);
+                                    changed = true;
+                                }
+                                if s.show_ai_chat
+                                    && let Some(w) = right
+                                    && w >= 260.0
+                                {
+                                    s.ai_panel_width = w.clamp(260.0, 560.0);
+                                    changed = true;
+                                }
+                                if changed {
+                                    s.schedule_session_save(window, cx);
+                                }
+                            });
+                        })
                         .child(
                             resizable_panel()
-                                .size(px(250.))
+                                .size(px(self.left_sidebar_width))
                                 .size_range(px(170.)..px(420.))
                                 .child(self.render_left_sidebar(cx)),
                         )
@@ -4307,12 +4682,12 @@ impl Render for PolyglotStudio {
                         .child(
                             resizable_panel()
                                 .visible(self.show_ai_chat)
-                                .size(px(340.))
+                                .size(px(self.ai_panel_width))
                                 .size_range(px(260.)..px(560.))
                                 .child(self.render_ai_chat_panel(cx)),
                         ),
-                ),
-            )
+                )
+            })
     }
 }
 
