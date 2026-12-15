@@ -6,55 +6,28 @@ VERSION="${VERSION:-0.1.0}"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist/macos}"
 APP_NAME="Polyglot.app"
 APP_DIR="$OUT_DIR/$APP_NAME"
-CONTENTS_DIR="$APP_DIR/Contents"
-MACOS_DIR="$CONTENTS_DIR/MacOS"
-RESOURCES_DIR="$CONTENTS_DIR/Resources"
-MACOS_ICONS_DIR="$ROOT_DIR/icons/macos"
-MACOS_ICNS="$MACOS_ICONS_DIR/Polyglot.icns"
-TARGET_ARCH="aarch64-apple-darwin"
+TARGET_ARCH="${TARGET_ARCH:-aarch64-apple-darwin}"
 ARCH_LABEL="$TARGET_ARCH"
 
 cd "$ROOT_DIR"
 mkdir -p "$OUT_DIR"
 
-echo "==> Compiling i18n catalogs (GUI & CLI)"
-cargo run --locked -p polyglot-cli -- build --config crates/polyglot-gui/polyglot.toml
-cargo run --locked -p polyglot-cli -- build --config crates/polyglot-cli/polyglot.toml
-
-echo "==> Building release binaries (macOS Apple Silicon: $TARGET_ARCH)"
+echo "==> Building release binaries (macOS: $TARGET_ARCH)"
 cargo build --locked --release --target "$TARGET_ARCH" -p polyglot-gui -p polyglot-cli
-GUI_BIN="target/$TARGET_ARCH/release/polyglot-gui"
-CLI_BIN="target/$TARGET_ARCH/release/polyglot"
+GUI_BIN="$ROOT_DIR/target/$TARGET_ARCH/release/polyglot-gui"
+CLI_BIN="$ROOT_DIR/target/$TARGET_ARCH/release/polyglot"
 
-echo "==> Assembling $APP_NAME"
-rm -rf "$APP_DIR"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
-cp -f "$GUI_BIN" "$MACOS_DIR/Polyglot"
-chmod +x "$MACOS_DIR/Polyglot"
+echo "==> Assembling & signing $APP_NAME via XcodeGen + xcodebuild"
+"$ROOT_DIR/scripts/macos/build-app.sh" \
+    --config Release \
+    --version "$VERSION" \
+    --target "$TARGET_ARCH" \
+    --prebuilt-bin "$GUI_BIN" \
+    --out "$APP_DIR"
 
-sed "s/@VERSION@/$VERSION/g" "$ROOT_DIR/scripts/packaging/macos/Info.plist.template" > "$CONTENTS_DIR/Info.plist"
-plutil -lint "$CONTENTS_DIR/Info.plist"
-
-if [[ ! -f "$MACOS_ICNS" || ! -d "$MACOS_ICONS_DIR/AppIcon.xcassets/AppIcon.appiconset" ]] || \
-   [[ -f "$ROOT_DIR/icons/logo.png" && "$ROOT_DIR/icons/logo.png" -nt "$MACOS_ICNS" ]] || \
-   [[ -f "$ROOT_DIR/icons/icon.png" && "$ROOT_DIR/icons/icon.png" -nt "$MACOS_ICNS" ]]; then
-    echo "==> Generating macOS icon set in icons/macos"
-    "$ROOT_DIR/scripts/macos/generate-icons.sh"
-fi
-
-echo "==> Installing Polyglot.icns into $APP_NAME"
-cp -f "$MACOS_ICNS" "$RESOURCES_DIR/Polyglot.icns"
-
-IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
-echo "==> Signing $APP_NAME (identity: $IDENTITY)"
-if [[ "$IDENTITY" == "-" ]]; then
-    codesign --force --deep --sign - "$APP_DIR"
-else
-    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$MACOS_DIR/Polyglot"
-    codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$APP_DIR"
-fi
 codesign --verify --deep --strict "$APP_DIR"
 
+IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
 ZIP_PATH="$OUT_DIR/Polyglot-$VERSION-$ARCH_LABEL.app.zip"
 CLI_TAR_PATH="$OUT_DIR/polyglot-cli-$VERSION-$ARCH_LABEL.tar.gz"
 CLI_STAGE="$OUT_DIR/cli-staging"

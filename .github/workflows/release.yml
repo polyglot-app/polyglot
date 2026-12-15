@@ -27,6 +27,9 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
       - name: Import Apple Signing Certificate (if configured)
         env:
           APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
@@ -52,6 +55,7 @@ jobs:
       - name: Package macOS Apple Silicon .app, .dmg & CLI
         env:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}

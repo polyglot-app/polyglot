@@ -47,28 +47,23 @@ run-cli *args:
     cargo run --locked -p polyglot-cli -- {{args}}
 
 # Run the polyglot-gui desktop application with optional arguments
-# On macOS, builds and signs Polyglot.app via XcodeGen + xcodebuild when DEVELOPMENT_TEAM is set.
+# On macOS, builds and signs Polyglot.app via XcodeGen + xcodebuild (with Touch ID / Data Protection Keychain when DEVELOPMENT_TEAM is set).
 run-gui *args:
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ "$(uname -s)" == "Darwin" ]]; then
-        exec ./scripts/macos/run-signed-gui.sh {{args}}
+        exec ./scripts/macos/build-app.sh --config Debug --run -- {{args}}
     else
         cargo run --locked -p polyglot-gui -- {{args}}
     fi
 
+# Build macOS Polyglot.app via the unified XcodeGen + xcodebuild pipeline (config: Debug or Release)
+build-macos-app config="Debug":
+    ./scripts/macos/build-app.sh --config {{config}}
+
 # Generate and open the macOS Xcode project in target/xcode/Polyglot.xcodeproj (for signing/debugging)
 xcode:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [[ ! -f "icons/macos/Polyglot.icns" ]]; then
-        ./scripts/macos/generate-icons.sh
-    fi
-    mkdir -p target/xcode
-    DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-}" xcodegen generate \
-        --spec macos/project.yml \
-        --project target/xcode \
-        --project-root target/xcode
+    ./scripts/macos/build-app.sh --generate-only
     open target/xcode/Polyglot.xcodeproj
 
 # Compile polyglot-gui's own .mf2 catalog into generated Fluent (.ftl) and Rust keys
