@@ -7,9 +7,9 @@ use crate::ai::providers::{
 };
 use crate::ai::tools::{ProjectHandle, ToolUiEffect};
 use crate::app_menu::{
-    BuildProject, CloseProjectTab, MinimizeWindow, NewSampleProject, NextProjectTab, OpenProject,
-    OpenSettings, PrevProjectTab, ToggleAiChatPanel, ToggleDiagnosticsPanel, ZoomWindow,
-    set_app_menus,
+    BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow, NewSampleProject,
+    NextProjectTab, OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab,
+    ToggleAiChatPanel, ToggleDiagnosticsPanel, ZoomWindow, set_app_menus,
 };
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
@@ -429,14 +429,72 @@ impl PolyglotStudio {
         let proj_ix = self.model.open_project(path)?;
         if let Some(proj) = self.model.projects.get(proj_ix) {
             let key = canonical_config_key(&proj.config_path);
+            let root_dir = proj.root_dir.clone();
             self.ai_sessions
                 .entry(key)
                 .or_insert_with(ProjectAiSession::new);
+            self.settings.record_recent_project(&root_dir);
+            if let Err(err) = self.settings.save() {
+                warn!(error = %err, "failed to persist recent projects");
+            }
+            self.sync_app_menus(cx);
         }
         self.activate_project_ui(proj_ix, window, cx);
         self.restore_active_chat_draft(window, cx);
         self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
         Ok(())
+    }
+
+    fn on_open_recent_project(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) = self.open_project_path(path, window, cx) {
+            warn!(error = %err, dir = %path.display(), "failed to open recent project");
+            self.settings.remove_recent_project(path);
+            let _ = self.settings.save();
+            self.sync_app_menus(cx);
+            let detail = if !path.join("polyglot.toml").exists() {
+                tf(
+                    keys::DIALOG_OPEN_ERROR_MISSING_CONFIG,
+                    &[("dir", path.display().to_string().into())],
+                )
+            } else {
+                err.to_string()
+            };
+            window.open_dialog(cx, move |dialog, _, cx| {
+                dialog
+                    .title(t(keys::DIALOG_OPEN_ERROR_TITLE))
+                    .w(px(460.))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().foreground)
+                            .child(detail.clone()),
+                    )
+            });
+        }
+        cx.notify();
+    }
+
+    fn on_clear_recent_projects(&mut self, cx: &mut Context<Self>) {
+        self.settings.clear_recent_projects();
+        if let Err(err) = self.settings.save() {
+            warn!(error = %err, "failed to save cleared recent projects");
+        }
+        self.sync_app_menus(cx);
+        cx.notify();
+    }
+
+    fn sync_app_menus(&self, cx: &mut Context<Self>) {
+        set_app_menus(
+            self.show_diagnostics,
+            self.show_ai_chat,
+            &self.settings.recent_projects,
+            cx,
+        );
     }
 
     fn switch_project_tab(&mut self, proj_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1558,13 +1616,13 @@ impl PolyglotStudio {
 
     fn set_diagnostics_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_diagnostics = visible;
-        set_app_menus(self.show_diagnostics, self.show_ai_chat, cx);
+        self.sync_app_menus(cx);
         cx.notify();
     }
 
     fn set_ai_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_ai_chat = visible;
-        set_app_menus(self.show_diagnostics, self.show_ai_chat, cx);
+        self.sync_app_menus(cx);
         cx.notify();
     }
 
@@ -1709,7 +1767,10 @@ impl PolyglotStudio {
     }
 
     fn submit_chat_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_ai_session().streaming || !self.ai_has_models {
+        if self.model.active_project().is_none()
+            || self.active_ai_session().streaming
+            || !self.ai_has_models
+        {
             return;
         }
         let raw = self.chat_input.read(cx).value().to_string();
@@ -1764,6 +1825,9 @@ impl PolyglotStudio {
     }
 
     fn start_ai_turn(&mut self, prompt: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.active_project().is_none() {
+            return;
+        }
         let Some(model_spec) = self.selected_model.clone() else {
             return;
         };
@@ -2778,10 +2842,12 @@ impl PolyglotStudio {
     }
 
     fn render_ai_chat_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_project = self.model.active_project().is_some();
         let session = self.active_ai_session();
-        let is_streaming = session.streaming;
+        let is_streaming = has_project && session.streaming;
         let is_empty_conversation = session.is_empty_conversation();
-        let show_no_keys = !self.ai_models_loading && !self.ai_has_models;
+        let show_no_keys = has_project && !self.ai_models_loading && !self.ai_has_models;
+        let controls_disabled = !has_project || show_no_keys;
         let active_provider_badge = self
             .selected_model
             .as_deref()
@@ -2816,7 +2882,11 @@ impl PolyglotStudio {
                             .child(
                                 Icon::new(IconName::Bot)
                                     .size_3p5()
-                                    .text_color(cx.theme().primary),
+                                    .text_color(if has_project {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    }),
                             )
                             .child(
                                 div()
@@ -2825,7 +2895,7 @@ impl PolyglotStudio {
                                     .text_color(cx.theme().muted_foreground)
                                     .child(t(keys::AI_CHAT_HEADING)),
                             )
-                            .when_some(active_provider_badge, |row, label| {
+                            .when_some(active_provider_badge.filter(|_| has_project), |row, label| {
                                 row.child(Tag::secondary().small().outline().child(label))
                             }),
                     )
@@ -2846,12 +2916,13 @@ impl PolyglotStudio {
                                 Button::new("ai-refresh-models-btn")
                                     .xsmall()
                                     .ghost()
+                                    .disabled(!has_project)
                                     .icon(IconName::RefreshCw)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.refresh_ai_models(window, cx);
                                     })),
                             )
-                            .when(!is_empty_conversation, |row| {
+                            .when(has_project && !is_empty_conversation, |row| {
                                 row.child(
                                     Button::new("clear-ai-chat-btn")
                                         .xsmall()
@@ -2876,7 +2947,35 @@ impl PolyglotStudio {
                     .min_h_0()
                     .overflow_y_scrollbar()
                     .p_3()
-                    .child(if show_no_keys {
+                    .child(if !has_project {
+                        v_flex()
+                            .h_full()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .p_4()
+                            .opacity(0.7)
+                            .child(
+                                Icon::new(IconName::Bot)
+                                    .size_6()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t(keys::AI_CHAT_NO_PROJECT_TITLE)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_center()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t(keys::AI_CHAT_NO_PROJECT_HINT)),
+                            )
+                            .into_any_element()
+                    } else if show_no_keys {
                         v_flex()
                             .gap_3()
                             .p_3()
@@ -3266,10 +3365,11 @@ impl PolyglotStudio {
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .bg(cx.theme().background)
+                    .when(!has_project, |footer| footer.opacity(0.55))
                     .child(
                         Textarea::new(&self.chat_input)
                             .small()
-                            .disabled(show_no_keys),
+                            .disabled(controls_disabled),
                     )
                     .child(
                         h_flex()
@@ -3278,7 +3378,7 @@ impl PolyglotStudio {
                             .justify_between()
                             .gap_2()
                             .child(div().flex_1().min_w_0().child(
-                                if self.ai_models_loading {
+                                if has_project && self.ai_models_loading {
                                     h_flex()
                                         .items_center()
                                         .gap_1p5()
@@ -3294,7 +3394,7 @@ impl PolyglotStudio {
                                 } else {
                                     Select::new(&self.model_select)
                                         .xsmall()
-                                        .disabled(show_no_keys || is_streaming)
+                                        .disabled(controls_disabled || is_streaming)
                                         .placeholder(t(keys::AI_CHAT_MODEL_PLACEHOLDER))
                                         .search_placeholder(t(keys::AI_CHAT_MODEL_SEARCH))
                                         .menu_max_h(px(320.))
@@ -3316,7 +3416,7 @@ impl PolyglotStudio {
                                 Button::new("chat-send-btn")
                                     .xsmall()
                                     .primary()
-                                    .disabled(show_no_keys || self.selected_model.is_none())
+                                    .disabled(controls_disabled || self.selected_model.is_none())
                                     .icon(IconName::ArrowUp)
                                     .label(t(keys::AI_CHAT_SEND_BTN))
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -3342,6 +3442,12 @@ impl Render for PolyglotStudio {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &OpenProject, window, cx| {
                 this.on_open_project_click(window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &OpenRecentProject, window, cx| {
+                this.on_open_recent_project(&action.path, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ClearRecentProjects, _, cx| {
+                this.on_clear_recent_projects(cx);
             }))
             .on_action(cx.listener(|this, _: &NewSampleProject, window, cx| {
                 this.on_new_sample_click(window, cx);

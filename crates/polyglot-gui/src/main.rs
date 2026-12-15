@@ -31,8 +31,8 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            app_menu::init_app_menu(cx);
             let saved_settings = settings::GuiSettings::load();
+            app_menu::init_app_menu(&saved_settings.recent_projects, cx);
             saved_settings.theme.apply(saved_settings.palette, None, cx);
 
             let bounds = Bounds::centered(

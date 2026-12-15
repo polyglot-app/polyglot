@@ -1,6 +1,7 @@
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
+use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
+use std::path::{Path, PathBuf};
 
 gpui_kit::actions!(
     polyglot,
@@ -8,6 +9,8 @@ gpui_kit::actions!(
         OpenProject,
         NewSampleProject,
         CloseProjectTab,
+        ClearRecentProjects,
+        NoRecentProjects,
         BuildProject,
         OpenSettings,
         ToggleDiagnosticsPanel,
@@ -23,8 +26,15 @@ gpui_kit::actions!(
     ]
 );
 
+/// Opens a specific project from the File → Open Recent submenu.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = polyglot, no_json)]
+pub struct OpenRecentProject {
+    pub path: PathBuf,
+}
+
 /// Registers global keyboard shortcuts, app-level menu handlers, and the native macOS menu bar.
-pub fn init_app_menu(cx: &mut App) {
+pub fn init_app_menu(recent_projects: &[PathBuf], cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-o", OpenProject, None),
@@ -46,11 +56,37 @@ pub fn init_app_menu(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Quit, cx| cx.quit());
 
-    set_app_menus(true, true, cx);
+    set_app_menus(true, true, recent_projects, cx);
 }
 
-/// Builds and installs the native application menu bar, keeping View checkmarks in sync.
-pub fn set_app_menus(show_diagnostics: bool, show_ai_chat: bool, cx: &mut App) {
+/// Builds and installs the native application menu bar, keeping View checkmarks and recent
+/// projects in sync.
+pub fn set_app_menus(
+    show_diagnostics: bool,
+    show_ai_chat: bool,
+    recent_projects: &[PathBuf],
+    cx: &mut App,
+) {
+    let recent_items = if recent_projects.is_empty() {
+        vec![MenuItem::action(t(keys::MENU_NO_RECENT_PROJECTS), NoRecentProjects).disabled(true)]
+    } else {
+        let mut items: Vec<MenuItem> = recent_projects
+            .iter()
+            .map(|path| {
+                MenuItem::action(
+                    format_recent_project_label(path),
+                    OpenRecentProject { path: path.clone() },
+                )
+            })
+            .collect();
+        items.push(MenuItem::separator());
+        items.push(MenuItem::action(
+            t(keys::MENU_CLEAR_RECENTS),
+            ClearRecentProjects,
+        ));
+        items
+    };
+
     cx.set_menus(vec![
         Menu::new(t(keys::MENU_APP_NAME)).items([
             MenuItem::action(t(keys::MENU_SETTINGS), OpenSettings),
@@ -66,6 +102,7 @@ pub fn set_app_menus(show_diagnostics: bool, show_ai_chat: bool, cx: &mut App) {
         Menu::new(t(keys::MENU_FILE)).items([
             MenuItem::action(t(keys::MENU_NEW_SAMPLE_PROJECT), NewSampleProject),
             MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
+            MenuItem::submenu(Menu::new(t(keys::MENU_OPEN_RECENT)).items(recent_items)),
             MenuItem::separator(),
             MenuItem::action(t(keys::MENU_CLOSE_PROJECT_TAB), CloseProjectTab),
         ]),
@@ -95,4 +132,30 @@ pub fn set_app_menus(show_diagnostics: bool, show_ai_chat: bool, cx: &mut App) {
             MenuItem::action(t(keys::MENU_ZOOM), ZoomWindow),
         ]),
     ]);
+}
+
+/// Formats a recent project path for the File → Open Recent submenu (e.g. `my-app — ~/work/my-app`).
+fn format_recent_project_label(path: &Path) -> String {
+    let display_path = abbreviate_home(path);
+    match path.file_name().and_then(|n| n.to_str()) {
+        Some(name) if !name.is_empty() && name != display_path => {
+            format!("{name} — {display_path}")
+        }
+        _ => display_path,
+    }
+}
+
+fn abbreviate_home(path: &Path) -> String {
+    if let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        && let Ok(rel) = path.strip_prefix(&home)
+    {
+        return if rel.as_os_str().is_empty() {
+            "~".to_string()
+        } else {
+            format!("~/{}", rel.display())
+        };
+    }
+    path.display().to_string()
 }
