@@ -75,6 +75,7 @@ pub enum TreeNodeKind {
     OutputGroup {
         project_ix: usize,
         group: String,
+        target_ids: Vec<String>,
     },
     OutputFile {
         project_ix: usize,
@@ -422,6 +423,117 @@ impl WorkspaceModel {
         self.active_project()?.last_compile_error.as_deref()
     }
 
+    /// Removes one or more configured output targets from `polyglot.toml`, deletes their
+    /// generated files on disk, and prunes empty directories created for those targets.
+    ///
+    /// Returns `(config_path, serialized_toml, removed_active_output)`.
+    pub fn remove_output_targets(
+        &mut self,
+        project_ix: usize,
+        target_ids: &[String],
+    ) -> Result<(PathBuf, String, bool)> {
+        let proj = self
+            .projects
+            .get(project_ix)
+            .ok_or_else(|| anyhow::anyhow!("project index {project_ix} not found"))?;
+        let id_set: std::collections::HashSet<&str> =
+            target_ids.iter().map(String::as_str).collect();
+        if id_set.is_empty() {
+            bail!("no output targets specified for removal");
+        }
+
+        let root_dir = proj.root_dir.clone();
+        let config_path = proj.config_path.clone();
+        let mut draft = proj.draft.clone();
+
+        let removed_configs: Vec<polyglot_core::TargetConfig> = draft
+            .targets
+            .iter()
+            .filter(|t| id_set.contains(t.id.as_str()))
+            .cloned()
+            .collect();
+        if removed_configs.is_empty() {
+            bail!("target not found in polyglot.toml");
+        }
+
+        let removed_active_output = match proj.active_doc {
+            Some(ActiveDocument::Output { target_ix, .. }) => proj
+                .report
+                .as_ref()
+                .and_then(|r| r.targets.get(target_ix))
+                .is_some_and(|t| id_set.contains(t.target_id.as_str())),
+            _ => false,
+        };
+
+        // Collect all generated file paths belonging to the removed targets.
+        let mut files_to_delete: Vec<PathBuf> = Vec::new();
+        let mut output_roots: Vec<PathBuf> = Vec::new();
+        for target_cfg in &removed_configs {
+            let base_out = root_dir.join(&target_cfg.output);
+            if base_out.is_file() {
+                files_to_delete.push(base_out.clone());
+            } else {
+                output_roots.push(base_out);
+            }
+            if let Some(report) = &proj.report
+                && let Some(compiled) = report.targets.iter().find(|r| r.target_id == target_cfg.id)
+            {
+                for file in &compiled.files {
+                    let path = polyglot_core::resolve_output_file_path(&root_dir, target_cfg, file);
+                    if !files_to_delete.contains(&path) {
+                        files_to_delete.push(path);
+                    }
+                }
+            }
+        }
+
+        // Delete generated files (ignoring files that were never written or already deleted).
+        let canonical_root = root_dir.canonicalize().unwrap_or_else(|_| root_dir.clone());
+        for file_path in &files_to_delete {
+            match std::fs::remove_file(file_path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(err).with_context(|| {
+                        format!("failed to delete generated file {}", file_path.display())
+                    });
+                }
+            }
+            // Prune empty parent directories strictly inside the project root.
+            prune_empty_ancestors(file_path.parent(), &root_dir, &canonical_root);
+        }
+        for dir_path in &output_roots {
+            prune_empty_ancestors(Some(dir_path.as_path()), &root_dir, &canonical_root);
+        }
+
+        draft.targets.retain(|t| !id_set.contains(t.id.as_str()));
+        let toml_text = draft
+            .to_toml_string()
+            .with_context(|| format!("failed to serialize {}", config_path.display()))?;
+        self.save_file(&config_path, &toml_text)?;
+
+        Ok((config_path, toml_text, removed_active_output))
+    }
+
+    /// Returns a list of formatted output paths belonging to `target_ids` for confirmation display.
+    pub fn target_output_paths_preview(
+        &self,
+        project_ix: usize,
+        target_ids: &[String],
+    ) -> Vec<String> {
+        let Some(proj) = self.projects.get(project_ix) else {
+            return Vec::new();
+        };
+        let id_set: std::collections::HashSet<&str> =
+            target_ids.iter().map(String::as_str).collect();
+        proj.draft
+            .targets
+            .iter()
+            .filter(|t| id_set.contains(t.id.as_str()))
+            .map(|t| t.output.display().to_string())
+            .collect()
+    }
+
     /// Saves text to `path` immediately on edit.
     pub fn save_file(&self, path: &Path, content: &str) -> Result<()> {
         if let Some(parent) = path.parent() {
@@ -743,11 +855,16 @@ impl WorkspaceModel {
                     group_nodes.reserve(grouped.len());
                     for (group_name, group_targets) in grouped {
                         let group_id = format!("out-group:{project_ix}:{group_name}");
+                        let target_ids: Vec<String> = group_targets
+                            .iter()
+                            .map(|(_, t)| t.target_id.clone())
+                            .collect();
                         self.node_lookup.insert(
                             group_id.clone(),
                             TreeNodeKind::OutputGroup {
                                 project_ix,
                                 group: group_name.clone(),
+                                target_ids,
                             },
                         );
 
@@ -827,6 +944,24 @@ impl WorkspaceModel {
         }
 
         roots
+    }
+}
+
+/// Removes empty directories starting at `start`, stopping strictly inside `root_dir`.
+fn prune_empty_ancestors(start: Option<&Path>, root_dir: &Path, canonical_root: &Path) {
+    let mut cur = start.map(Path::to_path_buf);
+    while let Some(dir) = cur {
+        if dir == root_dir {
+            break;
+        }
+        let canon = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+        if canon == canonical_root || !canon.starts_with(canonical_root) {
+            break;
+        }
+        if std::fs::remove_dir(&dir).is_err() {
+            break;
+        }
+        cur = dir.parent().map(Path::to_path_buf);
     }
 }
 
@@ -1135,5 +1270,46 @@ mod tests {
             assert!(fallback.is_some());
             assert_ne!(model.active_file(), Some(&renamed));
         }
+    }
+
+    #[test]
+    fn removes_output_target_and_deletes_generated_files() {
+        let tmp = TempTestDir::new("remove-target");
+        let cfg_path = create_sample_project_with_format(&tmp.0, SourceFormat::IcuV2).unwrap();
+        let mut model = WorkspaceModel::new();
+        let ix = model.open_project(&cfg_path).unwrap();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (cfg, report) = rt
+            .block_on(compile_and_write_async(cfg_path.clone(), true))
+            .unwrap();
+        model.apply_compile_result(ix, cfg, report);
+
+        // Verify gettext output exists on disk before removal, along with sibling android output.
+        let po_en = tmp.0.join("build/po/en.po");
+        let po_es = tmp.0.join("build/po/es.po");
+        let android_en = tmp.0.join("build/android/res/values/strings.xml");
+        assert!(po_en.is_file());
+        assert!(po_es.is_file());
+        assert!(android_en.is_file());
+
+        let (saved_cfg, _toml, _removed_active) = model
+            .remove_output_targets(ix, &["gettext".to_string()])
+            .unwrap();
+        assert_eq!(saved_cfg, cfg_path);
+        assert!(!po_en.exists());
+        assert!(!po_es.exists());
+        assert!(!tmp.0.join("build/po").exists());
+        // Sibling target files remain untouched.
+        assert!(android_en.is_file());
+
+        model.reload_project(ix).unwrap();
+        assert!(
+            !model.projects[ix]
+                .draft
+                .targets
+                .iter()
+                .any(|t| t.id == "gettext")
+        );
     }
 }

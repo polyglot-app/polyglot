@@ -261,6 +261,8 @@ banner-ai-control-message = AI Assistant is editing this project — source file
 # Tree File Actions & Context Menu
 tree-ctx-rename = Rename…
 tree-ctx-delete = Delete…
+tree-ctx-close-project = Close Project
+tree-ctx-remove-target = Remove…
 dialog-new-file-title = New File in {$locale}
 dialog-new-file-label = File Name
 dialog-new-file-placeholder = messages.{$ext}
@@ -273,4 +275,7 @@ dialog-rename-file-btn = Rename
 dialog-delete-file-title = Delete File
 dialog-delete-file-message = Permanently delete "{$name}" from locale {$locale}? This action cannot be undone.
 dialog-delete-file-btn = Delete
+dialog-remove-target-title = Remove Output Target
+dialog-remove-target-message = Remove "{$name}" from polyglot.toml and delete its generated output files? This action cannot be undone.
+dialog-remove-target-btn = Remove
 dialog-cancel-btn = Cancel

@@ -2148,6 +2148,182 @@ impl PolyglotStudio {
         }
     }
 
+    fn open_remove_target_dialog(
+        &mut self,
+        project_ix: usize,
+        display_name: String,
+        target_ids: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if target_ids.is_empty()
+            || self
+                .model
+                .projects
+                .get(project_ix)
+                .is_none_or(|p| self.is_project_ai_running(&p.config_path))
+        {
+            return;
+        }
+
+        self.file_dialog_error = None;
+        self.file_dialog_sub = None;
+
+        let message = tf(
+            keys::DIALOG_REMOVE_TARGET_MESSAGE,
+            &[("name", display_name.as_str().into())],
+        );
+        let output_paths = self
+            .model
+            .target_output_paths_preview(project_ix, &target_ids);
+        let studio = cx.entity().clone();
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let err_msg = studio.read(cx).file_dialog_error.clone();
+            let studio_remove = studio.clone();
+            let ids_remove = target_ids.clone();
+            let paths_list = output_paths.clone();
+
+            dialog
+                .title(t(keys::DIALOG_REMOVE_TARGET_TITLE))
+                .w(px(440.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .py_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().foreground)
+                                .child(message.clone()),
+                        )
+                        .when(!paths_list.is_empty(), |col| {
+                            col.child(
+                                v_flex()
+                                    .gap_0p5()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .bg(cx.theme().secondary.opacity(0.4))
+                                    .children(paths_list.into_iter().map(|path| {
+                                        div()
+                                            .text_xs()
+                                            .font_family(cx.theme().mono_font_family.clone())
+                                            .text_color(cx.theme().muted_foreground)
+                                            .truncate()
+                                            .child(path)
+                                    })),
+                            )
+                        })
+                        .when_some(err_msg, |col, err| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().danger)
+                                    .child(err),
+                            )
+                        }),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("remove-target-cancel-btn")
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("remove-target-confirm-btn")
+                                .small()
+                                .danger()
+                                .icon(IconName::Trash)
+                                .label(t(keys::DIALOG_REMOVE_TARGET_BTN))
+                                .on_click(move |_, window, cx| {
+                                    studio_remove.update(cx, |s, cx| {
+                                        s.confirm_remove_output_targets(
+                                            project_ix,
+                                            &ids_remove,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    fn confirm_remove_output_targets(
+        &mut self,
+        project_ix: usize,
+        target_ids: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(cfg_path) = self
+            .model
+            .projects
+            .get(project_ix)
+            .map(|p| p.config_path.clone())
+        {
+            self.last_self_save = Some((cfg_path, Instant::now()));
+        }
+
+        match self.model.remove_output_targets(project_ix, target_ids) {
+            Ok((config_path, toml_text, removed_active_output)) => {
+                self.file_dialog_error = None;
+                window.close_dialog(cx);
+
+                if self.model.active_file().is_some_and(|p| p == &config_path) {
+                    self.last_synced_source_text = Some((config_path.clone(), toml_text.clone()));
+                    self.source_editor.update(cx, |editor, cx| {
+                        editor.set_highlighter(PolyglotLanguage::Toml.as_str(), cx);
+                        editor.set_value(toml_text, window, cx);
+                    });
+                    self.config_editor.update(cx, |cfg, cx| {
+                        cfg.load_from_path(&config_path, window, cx);
+                    });
+                    self.sync_config_editor_readonly(cx);
+                }
+
+                let _ = self.model.reload_project(project_ix);
+
+                if removed_active_output && self.model.active_project_ix == Some(project_ix) {
+                    self.load_file_into_editor(&config_path, window, cx);
+                }
+
+                self.refresh_tree(cx);
+                self.rebuild_watchers(window, cx);
+                self.persist_session(cx);
+
+                if self
+                    .model
+                    .projects
+                    .get(project_ix)
+                    .is_some_and(|p| p.is_configured)
+                {
+                    if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                        proj.status = CompileStatus::Dirty;
+                    }
+                    cx.notify();
+                    self.schedule_compile(project_ix, Duration::ZERO, window, cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            Err(err) => {
+                self.file_dialog_error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
     fn open_settings_dialog(
         &mut self,
         initial_tab: usize,
@@ -3771,52 +3947,138 @@ impl PolyglotStudio {
                                         }),
                                 )
                         })
-                        .context_menu(move |_, entry, menu, _window, _cx| {
+                        .context_menu(move |_, entry, menu, _window, cx| {
                             let item_id = entry.item().id.to_string();
-                            let Some(TreeNodeKind::SourceFile {
-                                project_ix,
-                                locale,
-                                path,
-                            }) = node_meta_ctx.get(&item_id).cloned()
-                            else {
+                            let Some(kind) = node_meta_ctx.get(&item_id).cloned() else {
                                 return menu;
                             };
-                            let locked = ai_locked_ctx.contains(&project_ix);
-                            let view_rename = view_ctx.clone();
-                            let view_delete = view_ctx.clone();
-                            let locale_rename = locale.clone();
-                            let path_rename = path.clone();
 
-                            menu.item(
-                                PopupMenuItem::new(t(keys::TREE_CTX_RENAME))
-                                    .icon(IconName::Pencil)
-                                    .disabled(locked)
-                                    .on_click(move |_, window, cx| {
-                                        let locale = locale_rename.clone();
-                                        let path = path_rename.clone();
-                                        view_rename.update(cx, |studio, cx| {
-                                            studio.open_rename_file_dialog(
-                                                project_ix, locale, path, window, cx,
-                                            );
+                            match kind {
+                                TreeNodeKind::ProjectRoot { project_ix } => {
+                                    let view_close = view_ctx.clone();
+                                    menu.item(
+                                        PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_PROJECT))
+                                            .icon(IconName::X)
+                                            .on_click(move |_, window, cx| {
+                                                view_close.update(cx, |studio, cx| {
+                                                    studio.close_project_tab(
+                                                        project_ix, window, cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                                }
+                                TreeNodeKind::SourceFile {
+                                    project_ix,
+                                    locale,
+                                    path,
+                                } => {
+                                    let locked = ai_locked_ctx.contains(&project_ix);
+                                    let view_rename = view_ctx.clone();
+                                    let view_delete = view_ctx.clone();
+                                    let locale_rename = locale.clone();
+                                    let path_rename = path.clone();
+
+                                    menu.item(
+                                        PopupMenuItem::new(t(keys::TREE_CTX_RENAME))
+                                            .icon(IconName::Pencil)
+                                            .disabled(locked)
+                                            .on_click(move |_, window, cx| {
+                                                let locale = locale_rename.clone();
+                                                let path = path_rename.clone();
+                                                view_rename.update(cx, |studio, cx| {
+                                                    studio.open_rename_file_dialog(
+                                                        project_ix, locale, path, window, cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                                    .separator()
+                                    .item(
+                                        PopupMenuItem::new(t(keys::TREE_CTX_DELETE))
+                                            .icon(IconName::Trash)
+                                            .danger()
+                                            .disabled(locked)
+                                            .on_click(move |_, window, cx| {
+                                                let locale = locale.clone();
+                                                let path = path.clone();
+                                                view_delete.update(cx, |studio, cx| {
+                                                    studio.open_delete_file_dialog(
+                                                        project_ix, locale, path, window, cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                                }
+                                TreeNodeKind::OutputGroup {
+                                    project_ix,
+                                    group,
+                                    target_ids,
+                                } => {
+                                    let locked = ai_locked_ctx.contains(&project_ix);
+                                    let view_remove = view_ctx.clone();
+                                    menu.item(
+                                        PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
+                                            .icon(IconName::Trash)
+                                            .danger()
+                                            .disabled(locked || target_ids.is_empty())
+                                            .on_click(move |_, window, cx| {
+                                                let group = group.clone();
+                                                let target_ids = target_ids.clone();
+                                                view_remove.update(cx, |studio, cx| {
+                                                    studio.open_remove_target_dialog(
+                                                        project_ix,
+                                                        group,
+                                                        target_ids,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                                }
+                                TreeNodeKind::OutputFile {
+                                    project_ix,
+                                    target_ix,
+                                    ..
+                                } => {
+                                    let locked = ai_locked_ctx.contains(&project_ix);
+                                    let target_info = view_ctx
+                                        .read(cx)
+                                        .model
+                                        .projects
+                                        .get(project_ix)
+                                        .and_then(|p| p.report.as_ref())
+                                        .and_then(|r| r.targets.get(target_ix))
+                                        .map(|t| {
+                                            (t.target_id.clone(), target_format_label(t.format))
                                         });
-                                    }),
-                            )
-                            .separator()
-                            .item(
-                                PopupMenuItem::new(t(keys::TREE_CTX_DELETE))
-                                    .icon(IconName::Trash)
-                                    .danger()
-                                    .disabled(locked)
-                                    .on_click(move |_, window, cx| {
-                                        let locale = locale.clone();
-                                        let path = path.clone();
-                                        view_delete.update(cx, |studio, cx| {
-                                            studio.open_delete_file_dialog(
-                                                project_ix, locale, path, window, cx,
-                                            );
-                                        });
-                                    }),
-                            )
+                                    let Some((target_id, display_name)) = target_info else {
+                                        return menu;
+                                    };
+                                    let view_remove = view_ctx.clone();
+                                    menu.item(
+                                        PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
+                                            .icon(IconName::Trash)
+                                            .danger()
+                                            .disabled(locked)
+                                            .on_click(move |_, window, cx| {
+                                                let display_name = display_name.clone();
+                                                let target_id = target_id.clone();
+                                                view_remove.update(cx, |studio, cx| {
+                                                    studio.open_remove_target_dialog(
+                                                        project_ix,
+                                                        display_name,
+                                                        vec![target_id],
+                                                        window,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                                }
+                                _ => menu,
+                            }
                         }),
                     )
                     .into_any_element()
