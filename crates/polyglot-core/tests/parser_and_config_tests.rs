@@ -206,29 +206,38 @@ after-error = Still recovered!
 }
 
 #[test]
-fn empty_project_draft_assumes_no_format_locale_or_targets() {
+fn empty_project_draft_defaults_to_mf2_and_host_locale_with_no_targets() {
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = polyglot_core::scaffold_empty_project(dir.path(), Some("Fresh App")).unwrap();
     let raw = std::fs::read_to_string(&cfg_path).unwrap();
-    assert!(!raw.contains("source_format"));
-    assert!(!raw.contains("source_locale"));
+    assert!(raw.contains(r#"source_format = "icu_v2""#));
     assert!(!raw.contains("[[targets]]"));
 
-    let mut draft = polyglot_core::PolyglotConfigDraft::load(&cfg_path).unwrap();
+    let expected_locale = polyglot_core::detect_host_locale();
+    let draft = polyglot_core::PolyglotConfigDraft::load(&cfg_path).unwrap();
     assert_eq!(draft.project.name, "Fresh App");
-    assert_eq!(draft.project.source_format, None);
-    assert_eq!(draft.project.source_locale, None);
-    assert!(draft.project.locales.is_empty());
+    assert_eq!(draft.project.source_format, Some(SourceFormat::IcuV2));
+    assert_eq!(
+        draft.project.source_locale.as_deref(),
+        Some(expected_locale)
+    );
+    assert_eq!(draft.project.locales, vec![expected_locale.to_string()]);
     assert!(draft.targets.is_empty());
-    assert!(!draft.is_complete());
-    assert!(draft.try_into_config().is_err());
+    assert!(draft.is_complete());
 
-    // Once user selects format & source locale, draft upgrades cleanly into a valid PolyglotConfig.
-    draft.project.source_format = Some(SourceFormat::IcuV2);
-    draft.project.source_locale = Some("fr".to_string());
     let cfg = draft.try_into_config().unwrap();
     assert_eq!(cfg.project.source_format, SourceFormat::IcuV2);
-    assert_eq!(cfg.project.source_locale, "fr");
-    assert_eq!(cfg.project.locales, vec!["fr".to_string()]);
+    assert_eq!(cfg.project.source_locale, expected_locale);
+    assert_eq!(cfg.project.locales, vec![expected_locale.to_string()]);
     assert!(cfg.targets.is_empty());
+
+    // Blank drafts still validate cleanly once format & locale are filled in.
+    let mut blank = polyglot_core::PolyglotConfigDraft::new_blank("Blank App");
+    assert!(!blank.is_complete());
+    assert!(blank.try_into_config().is_err());
+    blank.project.source_format = Some(SourceFormat::IcuV2);
+    blank.project.source_locale = Some("fr".to_string());
+    let upgraded = blank.try_into_config().unwrap();
+    assert_eq!(upgraded.project.source_locale, "fr");
+    assert_eq!(upgraded.project.locales, vec!["fr".to_string()]);
 }

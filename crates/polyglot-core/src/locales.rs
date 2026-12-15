@@ -287,6 +287,68 @@ pub fn find_supported_locale(tag: &str) -> Option<&'static SupportedLocale> {
         .find(|loc| loc.tag.eq_ignore_ascii_case(&needle))
 }
 
+/// Maps a raw OS locale string (such as `"en_US.UTF-8"`, `"en-GB"`, `"zh-Hans-CN"`, or `"es-PE"`)
+/// to the best matching tag in [`SUPPORTED_LOCALES`], preferring the regional variant when available.
+pub fn match_supported_locale(raw: &str) -> Option<&'static str> {
+    let stripped = raw
+        .trim()
+        .split(['.', '@'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .replace('_', "-");
+    if stripped.is_empty()
+        || stripped.eq_ignore_ascii_case("c")
+        || stripped.eq_ignore_ascii_case("posix")
+    {
+        return None;
+    }
+
+    // 1. Exact canonical match (preserves regional/script variants like `en-US`, `fr-CA`, `zh-CN`).
+    if let Some(found) = find_supported_locale(&stripped) {
+        return Some(found.tag);
+    }
+
+    // 2. Fallback ladder using parsed language / script / region subtags.
+    let langid = parse_langid(&stripped).ok()?;
+    let language = langid.language.as_str();
+
+    // Prefer `language-region` (e.g. `zh-Hans-CN` -> `zh-CN`) when the regional tag is supported.
+    if let Some(region) = langid.region {
+        let lang_region = format!("{language}-{}", region.as_str());
+        if let Some(found) = find_supported_locale(&lang_region) {
+            return Some(found.tag);
+        }
+    }
+
+    // Next try `language-script` (e.g. `zh-Hans-US` -> `zh-Hans`, `sr-Latn-RS` -> `sr-Latn`).
+    if let Some(script) = langid.script {
+        let lang_script = format!("{language}-{}", script.as_str());
+        if let Some(found) = find_supported_locale(&lang_script) {
+            return Some(found.tag);
+        }
+    }
+
+    // Finally fall back to the base language tag (e.g. `es-PE` -> `es`, `en-JP` -> `en`).
+    find_supported_locale(language).map(|entry| entry.tag)
+}
+
+/// Detects the host OS's current preferred locale and maps it to a canonical tag in
+/// [`SUPPORTED_LOCALES`], preferring regional variants when supported and falling back to `"en"`.
+pub fn detect_host_locale() -> &'static str {
+    if let Some(primary) = sys_locale::get_locale()
+        && let Some(matched) = match_supported_locale(&primary)
+    {
+        return matched;
+    }
+    for candidate in sys_locale::get_locales() {
+        if let Some(matched) = match_supported_locale(&candidate) {
+            return matched;
+        }
+    }
+    "en"
+}
+
 /// Returns supported BCP 47 locales, optionally filtered by a case-insensitive substring match
 /// against tag, English name, or native name.
 pub fn search_supported_locales(query: Option<&str>) -> Vec<&'static SupportedLocale> {
@@ -378,5 +440,27 @@ mod tests {
         let japanese = search_supported_locales(Some("日本語"));
         assert_eq!(japanese.len(), 1);
         assert_eq!(japanese[0].tag, "ja");
+    }
+
+    #[test]
+    fn matches_host_os_locale_preferring_regional_variants() {
+        assert_eq!(match_supported_locale("en-US"), Some("en-US"));
+        assert_eq!(match_supported_locale("en_GB.UTF-8"), Some("en-GB"));
+        assert_eq!(match_supported_locale("fr_CA@euro"), Some("fr-CA"));
+        assert_eq!(match_supported_locale("zh-Hans-CN"), Some("zh-CN"));
+        assert_eq!(match_supported_locale("zh-Hant-TW"), Some("zh-TW"));
+        assert_eq!(match_supported_locale("zh-Hans-US"), Some("zh-Hans"));
+        assert_eq!(match_supported_locale("sr-Latn-RS"), Some("sr-Latn"));
+        assert_eq!(match_supported_locale("es-PE"), Some("es"));
+        assert_eq!(match_supported_locale("en-JP"), Some("en"));
+        assert_eq!(match_supported_locale("C"), None);
+        assert_eq!(match_supported_locale("POSIX"), None);
+        assert_eq!(match_supported_locale(""), None);
+
+        let detected = detect_host_locale();
+        assert!(
+            find_supported_locale(detected).is_some(),
+            "detected host locale '{detected}' must exist in SUPPORTED_LOCALES"
+        );
     }
 }

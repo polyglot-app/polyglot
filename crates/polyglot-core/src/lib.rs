@@ -29,7 +29,7 @@ pub use ir::{
     ProjectCatalog, TermEntry,
 };
 pub use locales::{
-    SUPPORTED_LOCALES, SupportedLocale, find_supported_locale, parse_and_canonicalize_bcp47,
-    search_supported_locales,
+    SUPPORTED_LOCALES, SupportedLocale, detect_host_locale, find_supported_locale,
+    match_supported_locale, parse_and_canonicalize_bcp47, search_supported_locales,
 };
 pub use runtime::{FluentLocalizer, MessageArg};

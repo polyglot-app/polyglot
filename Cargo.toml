@@ -21,6 +21,7 @@ mf2-model = "3.0.0"
 mf2-syntax = "3.0.0"
 unic-langid = { version = "0.9.6", features = ["serde"] }
 fy-bcp47 = "0.1.0"
+sys-locale = "0.3.2"
 
 # Serialization & target formats
 serde = { version = "1.0.230", features = ["derive"] }

@@ -441,6 +441,29 @@ impl From<&PolyglotConfig> for PolyglotConfigDraft {
 }
 
 impl PolyglotConfigDraft {
+    /// Creates a starter draft pre-populated with a source format and source locale, with no
+    /// output targets assumed yet.
+    pub fn new_starter(
+        project_name: impl Into<String>,
+        source_format: SourceFormat,
+        source_locale: impl Into<String>,
+    ) -> Self {
+        let locale = source_locale.into();
+        Self {
+            version: 1,
+            project: ProjectConfigDraft {
+                name: project_name.into(),
+                source_format: Some(source_format),
+                source_locale: Some(locale.clone()),
+                locales: vec![locale],
+                source_dir: default_source_dir(),
+                include: Vec::new(),
+                strict: false,
+            },
+            targets: Vec::new(),
+        }
+    }
+
     /// Creates an unconfigured starter draft with no assumed source language, format, or targets.
     pub fn new_blank(project_name: impl Into<String>) -> Self {
         Self {
@@ -522,8 +545,9 @@ impl PolyglotConfigDraft {
     }
 }
 
-/// Scaffolds an unconfigured `polyglot.toml` inside `project_dir` without assuming a source
-/// language, source format, or output targets.
+/// Scaffolds a starter `polyglot.toml` inside `project_dir` defaulting to ICU MessageFormat v2
+/// (`.mf2`) and the host OS's current locale (preferring regional variants when supported), with
+/// no output targets pre-enabled.
 pub fn scaffold_empty_project(
     project_dir: &Path,
     project_name: Option<&str>,
@@ -547,7 +571,8 @@ pub fn scaffold_empty_project(
         })
         .unwrap_or_else(|| "My Project".to_string());
 
-    let draft = PolyglotConfigDraft::new_blank(resolved_name);
+    let host_locale = crate::locales::detect_host_locale();
+    let draft = PolyglotConfigDraft::new_starter(resolved_name, SourceFormat::IcuV2, host_locale);
     let toml_text = draft.to_toml_string()?;
     std::fs::write(&config_path, toml_text).map_err(|source| PolyglotError::Io {
         path: config_path.clone(),

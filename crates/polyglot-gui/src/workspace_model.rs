@@ -879,8 +879,8 @@ pub async fn compile_and_write_async(
     Ok((config, report))
 }
 
-/// Scaffolds an unconfigured starter `polyglot.toml` inside `dir` with no assumed source
-/// language, source format, or output targets.
+/// Scaffolds a starter `polyglot.toml` inside `dir` defaulting to ICU MessageFormat v2 (`.mf2`)
+/// and the host OS's current locale, with no output targets pre-enabled.
 pub fn create_empty_project(dir: &Path) -> Result<PathBuf> {
     Ok(scaffold_empty_project(dir, None)?)
 }
@@ -1021,11 +1021,15 @@ mod tests {
         let mut model = WorkspaceModel::new();
         let ix = model.open_project(&tmp.0).unwrap();
         let proj = &model.projects[ix];
-        assert!(!proj.is_configured);
-        assert_eq!(proj.status, CompileStatus::NeedsSetup);
-        assert_eq!(proj.draft.project.source_format, None);
-        assert_eq!(proj.draft.project.source_locale, None);
-        assert!(proj.draft.project.locales.is_empty());
+        let expected_locale = polyglot_core::detect_host_locale();
+        assert!(proj.is_configured);
+        assert_eq!(proj.status, CompileStatus::Dirty);
+        assert_eq!(proj.draft.project.source_format, Some(SourceFormat::IcuV2));
+        assert_eq!(
+            proj.draft.project.source_locale.as_deref(),
+            Some(expected_locale)
+        );
+        assert_eq!(proj.draft.project.locales, vec![expected_locale.to_string()]);
         assert!(proj.draft.targets.is_empty());
         assert_eq!(model.active_file(), Some(&cfg_path));
 
