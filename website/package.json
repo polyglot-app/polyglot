@@ -6,14 +6,10 @@
   "private": true,
   "scripts": {
     "i18n": "just --justfile ../justfile --working-directory .. build-website-i18n",
-    "predev": "npm run i18n",
-    "dev": "astro dev --host",
-    "prebuild": "npm run i18n",
-    "build": "astro build",
-    "prepreview": "npm run i18n",
-    "preview": "astro preview --host",
-    "precheck": "npm run i18n",
-    "check": "astro check"
+    "dev": "npm run i18n && astro dev --host",
+    "build": "npm run i18n && astro build",
+    "preview": "npm run i18n && astro preview --host",
+    "check": "npm run i18n && astro check"
   },
   "dependencies": {
     "astro": "^7.5.1"
