@@ -1,12 +1,12 @@
 use crate::i18n::{keys, t, tf};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use polyglot_core::{
     BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, PolyglotConfigDraft,
-    ProjectConfig, TargetCompileResult, TargetFormat, compile_project_async, discover_source_files,
-    resolve_config_path, scaffold_empty_project, write_build_outputs_async,
+    ProjectConfig, SourceFormat, TargetCompileResult, TargetFormat, compile_project_async,
+    discover_source_files, resolve_config_path, scaffold_empty_project, write_build_outputs_async,
 };
 #[cfg(test)]
-use polyglot_core::{SourceFormat, TargetConfig, scaffold_sample_project};
+use polyglot_core::{TargetConfig, scaffold_sample_project};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -429,6 +429,132 @@ impl WorkspaceModel {
         Ok(())
     }
 
+    /// Returns the primary source file extension (`"mf2"` or `"ftl"`) for `project_ix`.
+    pub fn project_source_extension(&self, project_ix: usize) -> Option<&'static str> {
+        self.projects
+            .get(project_ix)
+            .map(|p| source_file_extension(p.config.project.source_format))
+    }
+
+    /// Creates a new localization source file inside `<source_dir>/<locale>/` using the project's
+    /// configured source format extension, reloads the project, and returns the new file path.
+    pub fn create_locale_file(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        raw_name: &str,
+    ) -> Result<PathBuf> {
+        let Some(proj) = self.projects.get(project_ix) else {
+            bail!("project not found");
+        };
+        let ext = source_file_extension(proj.config.project.source_format);
+        let file_name = normalize_locale_file_name(raw_name, ext)?;
+        let locale_dir = proj
+            .root_dir
+            .join(&proj.config.project.source_dir)
+            .join(locale);
+        let target_path = locale_dir.join(&file_name);
+        if target_path.exists() {
+            bail!("file \"{file_name}\" already exists in locale \"{locale}\"");
+        }
+        std::fs::create_dir_all(&locale_dir)
+            .with_context(|| format!("failed to create {}", locale_dir.display()))?;
+        std::fs::write(&target_path, "")
+            .with_context(|| format!("failed to create {}", target_path.display()))?;
+        self.reload_project(project_ix)?;
+        Ok(target_path)
+    }
+
+    /// Renames a localization source file inside its locale folder while enforcing the project's
+    /// source format extension, updates active document state if needed, and reloads the project.
+    pub fn rename_locale_file(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        old_path: &Path,
+        new_raw_name: &str,
+    ) -> Result<PathBuf> {
+        let Some(proj) = self.projects.get(project_ix) else {
+            bail!("project not found");
+        };
+        if !old_path.exists() {
+            bail!("file no longer exists: {}", old_path.display());
+        }
+        let ext = source_file_extension(proj.config.project.source_format);
+        let file_name = normalize_locale_file_name(new_raw_name, ext)?;
+
+        let source_root = proj.root_dir.join(&proj.config.project.source_dir);
+        let target_dir = if old_path.parent() == Some(source_root.as_path()) {
+            // Flat `<source_dir>/<locale>.<ext>` file: move into `<source_dir>/<locale>/` so
+            // polyglot-core still discovers the renamed file under this locale.
+            let dir = source_root.join(locale);
+            std::fs::create_dir_all(&dir)
+                .with_context(|| format!("failed to create {}", dir.display()))?;
+            dir
+        } else {
+            old_path
+                .parent()
+                .context("cannot determine parent folder")?
+                .to_path_buf()
+        };
+
+        let new_path = target_dir.join(&file_name);
+        if new_path == old_path {
+            return Ok(new_path);
+        }
+
+        let is_case_only_rename = old_path.parent() == new_path.parent()
+            && old_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|old_name| old_name.eq_ignore_ascii_case(&file_name));
+        if new_path.exists() && !is_case_only_rename {
+            bail!("file \"{file_name}\" already exists");
+        }
+
+        std::fs::rename(old_path, &new_path).with_context(|| {
+            format!(
+                "failed to rename {} to {}",
+                old_path.display(),
+                new_path.display()
+            )
+        })?;
+
+        if let Some(proj) = self.projects.get_mut(project_ix)
+            && proj.active_file.as_deref() == Some(old_path)
+        {
+            proj.set_active_source(new_path.clone(), Some(locale.to_string()));
+        }
+        self.reload_project(project_ix)?;
+        Ok(new_path)
+    }
+
+    /// Deletes a localization source file from disk, reloads the project, and returns a fallback
+    /// active file path if the deleted file was currently open.
+    pub fn delete_locale_file(
+        &mut self,
+        project_ix: usize,
+        path: &Path,
+    ) -> Result<Option<PathBuf>> {
+        if self.projects.get(project_ix).is_none() {
+            bail!("project not found");
+        }
+        std::fs::remove_file(path)
+            .with_context(|| format!("failed to delete {}", path.display()))?;
+        self.reload_project(project_ix)?;
+
+        let mut replacement = None;
+        if let Some(proj) = self.projects.get_mut(project_ix)
+            && proj.active_file.as_deref() == Some(path)
+        {
+            let fallback = proj.default_open_file();
+            let loc = proj.locale_for_file(&fallback);
+            proj.set_active_source(fallback.clone(), loc);
+            replacement = Some(fallback);
+        }
+        Ok(replacement)
+    }
+
     /// Reloads a project's configuration and file list from disk.
     pub fn reload_project(&mut self, project_ix: usize) -> Result<()> {
         let Some(proj) = self.projects.get_mut(project_ix) else {
@@ -699,6 +825,45 @@ impl WorkspaceModel {
     }
 }
 
+/// Returns the canonical file extension (`"mf2"` or `"ftl"`) for a [`SourceFormat`].
+pub fn source_file_extension(format: SourceFormat) -> &'static str {
+    format.extensions().first().copied().unwrap_or("mf2")
+}
+
+/// Validates a user-entered file name for a locale folder and ensures it uses `.expected_ext`.
+pub fn normalize_locale_file_name(raw: &str, expected_ext: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!("file name cannot be empty");
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\0') {
+        bail!("file name cannot contain path separators");
+    }
+    if trimmed == "." || trimmed == ".." || trimmed.contains("..") {
+        bail!("invalid file name");
+    }
+
+    let suffix = format!(".{expected_ext}");
+    let stem = if trimmed.to_ascii_lowercase().ends_with(&suffix) {
+        &trimmed[..trimmed.len() - suffix.len()]
+    } else if let Some(stripped) = trimmed
+        .strip_suffix(".mf2")
+        .or_else(|| trimmed.strip_suffix(".MF2"))
+        .or_else(|| trimmed.strip_suffix(".ftl"))
+        .or_else(|| trimmed.strip_suffix(".FTL"))
+    {
+        stripped
+    } else {
+        trimmed
+    };
+
+    let stem = stem.trim_end_matches('.');
+    if stem.is_empty() || stem.starts_with('.') {
+        bail!("file name must include a non-empty name before .{expected_ext}");
+    }
+    Ok(format!("{stem}.{expected_ext}"))
+}
+
 /// Runs async `polyglot-core` compilation and writes generated targets on a Tokio runtime.
 pub async fn compile_and_write_async(
     config_path: PathBuf,
@@ -894,5 +1059,58 @@ mod tests {
             .unwrap();
         model.apply_compile_result(ix, cfg, report);
         assert_eq!(model.projects[ix].status, CompileStatus::UpToDate);
+    }
+
+    #[test]
+    fn creates_renames_and_deletes_locale_files_with_format_extension() {
+        // Test both MF2 (.mf2) and Fluent (.ftl) projects
+        for (format, expected_ext) in [(SourceFormat::IcuV2, "mf2"), (SourceFormat::Fluent, "ftl")]
+        {
+            let tmp = TempTestDir::new(&format!("file-ops-{expected_ext}"));
+            let cfg_path = create_sample_project_with_format(&tmp.0, format).unwrap();
+            let mut model = WorkspaceModel::new();
+            let ix = model.open_project(&cfg_path).unwrap();
+            assert_eq!(model.project_source_extension(ix), Some(expected_ext));
+
+            // Creating without extension appends the project's format extension
+            let created = model.create_locale_file(ix, "en", "errors").unwrap();
+            assert_eq!(
+                created.file_name().and_then(|n| n.to_str()),
+                Some(format!("errors.{expected_ext}").as_str())
+            );
+            assert!(created.is_file());
+
+            // Duplicate creation fails cleanly
+            assert!(model.create_locale_file(ix, "en", "errors").is_err());
+
+            // Path traversal and empty names are rejected
+            assert!(model.create_locale_file(ix, "en", "").is_err());
+            assert!(model.create_locale_file(ix, "en", "../escape").is_err());
+            assert!(model.create_locale_file(ix, "en", "sub/dir").is_err());
+
+            // Select created file, then rename it (even if user supplies wrong extension)
+            model
+                .projects
+                .get_mut(ix)
+                .unwrap()
+                .set_active_source(created.clone(), Some("en".into()));
+            let wrong_ext = if expected_ext == "mf2" { "ftl" } else { "mf2" };
+            let renamed = model
+                .rename_locale_file(ix, "en", &created, &format!("alerts.{wrong_ext}"))
+                .unwrap();
+            assert_eq!(
+                renamed.file_name().and_then(|n| n.to_str()),
+                Some(format!("alerts.{expected_ext}").as_str())
+            );
+            assert!(!created.exists());
+            assert!(renamed.is_file());
+            assert_eq!(model.active_file(), Some(&renamed));
+
+            // Deleting the active file removes it and switches to a fallback file
+            let fallback = model.delete_locale_file(ix, &renamed).unwrap();
+            assert!(!renamed.exists());
+            assert!(fallback.is_some());
+            assert_ne!(model.active_file(), Some(&renamed));
+        }
     }
 }

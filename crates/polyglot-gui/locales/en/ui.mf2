@@ -250,3 +250,20 @@ status-ai-editing = AI editing
 status-ai-readonly = AI Control · Read-only
 status-watcher-paused = Watcher paused
 banner-ai-control-message = AI Assistant is editing this project — source files are read-only and file watching is paused until the turn completes.
+
+# Tree File Actions & Context Menu
+tree-ctx-rename = Rename…
+tree-ctx-delete = Delete…
+dialog-new-file-title = New File in {$locale}
+dialog-new-file-label = File Name
+dialog-new-file-placeholder = messages.{$ext}
+dialog-new-file-hint = Uses the .{$ext} extension for this project's source format.
+dialog-new-file-btn = Create
+dialog-rename-file-title = Rename File
+dialog-rename-file-label = New File Name
+dialog-rename-file-hint = Extension .{$ext} will be applied automatically.
+dialog-rename-file-btn = Rename
+dialog-delete-file-title = Delete File
+dialog-delete-file-message = Permanently delete "{$name}" from locale {$locale}? This action cannot be undone.
+dialog-delete-file-btn = Delete
+dialog-cancel-btn = Cancel

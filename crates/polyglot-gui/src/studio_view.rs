@@ -26,6 +26,7 @@ use gpui_kit::component::input::{
     Editor, EditorState, Input, InputEvent, InputState, Textarea, TextareaState,
 };
 use gpui_kit::component::list::ListItem;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{
@@ -239,6 +240,8 @@ pub struct PolyglotStudio {
     settings_active_tab: usize,
     settings_key_inputs: HashMap<&'static str, Entity<InputState>>,
     settings_key_error: Option<String>,
+    file_dialog_error: Option<String>,
+    file_dialog_sub: Option<Subscription>,
     tokio_rt: Arc<tokio::runtime::Runtime>,
     compile_tasks: HashMap<PathBuf, Task<()>>,
     model_load_task: Option<Task<()>>,
@@ -339,6 +342,8 @@ impl PolyglotStudio {
             settings_active_tab: 0,
             settings_key_inputs: HashMap::new(),
             settings_key_error: None,
+            file_dialog_error: None,
+            file_dialog_sub: None,
             tokio_rt,
             compile_tasks: HashMap::new(),
             model_load_task: None,
@@ -1200,6 +1205,475 @@ impl PolyglotStudio {
 
     fn on_open_settings_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings_dialog(0, window, cx);
+    }
+
+    fn open_new_file_dialog(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .model
+            .projects
+            .get(project_ix)
+            .is_none_or(|p| self.is_project_ai_running(&p.config_path))
+        {
+            return;
+        }
+        let Some(ext) = self.model.project_source_extension(project_ix) else {
+            return;
+        };
+
+        self.file_dialog_error = None;
+        let placeholder = tf(keys::DIALOG_NEW_FILE_PLACEHOLDER, &[("ext", ext.into())]);
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        name_input.read(cx).focus_handle(cx).focus(window, cx);
+
+        let locale_for_enter = locale.clone();
+        self.file_dialog_sub = Some(cx.subscribe_in(
+            &name_input,
+            window,
+            move |this, state, event, window, cx| match event {
+                InputEvent::Change => {
+                    if this.file_dialog_error.is_some() {
+                        this.file_dialog_error = None;
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    let raw = state.read(cx).value().to_string();
+                    this.submit_new_locale_file(project_ix, &locale_for_enter, &raw, window, cx);
+                }
+                _ => {}
+            },
+        ));
+
+        let studio = cx.entity().clone();
+        let title = tf(
+            keys::DIALOG_NEW_FILE_TITLE,
+            &[("locale", locale.as_str().into())],
+        );
+        let hint = tf(keys::DIALOG_NEW_FILE_HINT, &[("ext", ext.into())]);
+        let locale_for_btn = locale;
+        let input_for_btn = name_input.clone();
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let err_msg = studio.read(cx).file_dialog_error.clone();
+            let studio_create = studio.clone();
+            let input_create = input_for_btn.clone();
+            let locale_create = locale_for_btn.clone();
+
+            dialog
+                .title(title.clone())
+                .w(px(420.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .py_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().foreground)
+                                .child(t(keys::DIALOG_NEW_FILE_LABEL)),
+                        )
+                        .child(Input::new(&name_input).small())
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(hint.clone()),
+                        )
+                        .when_some(err_msg, |col, err| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().danger)
+                                    .child(err),
+                            )
+                        }),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("new-file-cancel-btn")
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("new-file-create-btn")
+                                .small()
+                                .primary()
+                                .icon(IconName::FilePlus)
+                                .label(t(keys::DIALOG_NEW_FILE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    let raw = input_create.read(cx).value().to_string();
+                                    studio_create.update(cx, |s, cx| {
+                                        s.submit_new_locale_file(
+                                            project_ix,
+                                            &locale_create,
+                                            &raw,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    fn submit_new_locale_file(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        raw_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.model.create_locale_file(project_ix, locale, raw_name) {
+            Ok(new_path) => {
+                self.file_dialog_error = None;
+                self.file_dialog_sub = None;
+                window.close_dialog(cx);
+
+                if self.model.active_project_ix != Some(project_ix) {
+                    self.save_active_chat_draft(cx);
+                    self.model.select_project(project_ix);
+                    self.restore_active_chat_draft(window, cx);
+                }
+                self.load_file_into_editor(&new_path, window, cx);
+                self.refresh_tree(cx);
+                self.rebuild_watchers(window, cx);
+                self.schedule_compile(
+                    project_ix,
+                    Duration::from_millis(COMPILE_DEBOUNCE_MS),
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.file_dialog_error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    fn open_rename_file_dialog(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        old_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .model
+            .projects
+            .get(project_ix)
+            .is_none_or(|p| self.is_project_ai_running(&p.config_path))
+        {
+            return;
+        }
+        let Some(ext) = self.model.project_source_extension(project_ix) else {
+            return;
+        };
+
+        let current_name = old_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        self.file_dialog_error = None;
+        let name_input = cx.new(|cx| InputState::new(window, cx).default_value(current_name));
+        name_input.read(cx).focus_handle(cx).focus(window, cx);
+
+        let locale_for_enter = locale.clone();
+        let path_for_enter = old_path.clone();
+        self.file_dialog_sub = Some(cx.subscribe_in(
+            &name_input,
+            window,
+            move |this, state, event, window, cx| match event {
+                InputEvent::Change => {
+                    if this.file_dialog_error.is_some() {
+                        this.file_dialog_error = None;
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    let raw = state.read(cx).value().to_string();
+                    this.submit_rename_locale_file(
+                        project_ix,
+                        &locale_for_enter,
+                        &path_for_enter,
+                        &raw,
+                        window,
+                        cx,
+                    );
+                }
+                _ => {}
+            },
+        ));
+
+        let studio = cx.entity().clone();
+        let hint = tf(keys::DIALOG_RENAME_FILE_HINT, &[("ext", ext.into())]);
+        let input_for_btn = name_input.clone();
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let err_msg = studio.read(cx).file_dialog_error.clone();
+            let studio_rename = studio.clone();
+            let input_rename = input_for_btn.clone();
+            let locale_rename = locale.clone();
+            let path_rename = old_path.clone();
+
+            dialog
+                .title(t(keys::DIALOG_RENAME_FILE_TITLE))
+                .w(px(420.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .py_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().foreground)
+                                .child(t(keys::DIALOG_RENAME_FILE_LABEL)),
+                        )
+                        .child(Input::new(&name_input).small())
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(hint.clone()),
+                        )
+                        .when_some(err_msg, |col, err| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().danger)
+                                    .child(err),
+                            )
+                        }),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("rename-file-cancel-btn")
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("rename-file-confirm-btn")
+                                .small()
+                                .primary()
+                                .icon(IconName::Pencil)
+                                .label(t(keys::DIALOG_RENAME_FILE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    let raw = input_rename.read(cx).value().to_string();
+                                    studio_rename.update(cx, |s, cx| {
+                                        s.submit_rename_locale_file(
+                                            project_ix,
+                                            &locale_rename,
+                                            &path_rename,
+                                            &raw,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    fn submit_rename_locale_file(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        old_path: &Path,
+        new_raw_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_active_file = self.model.active_project_ix == Some(project_ix)
+            && !self.model.is_viewing_output()
+            && self.model.active_file().is_some_and(|p| p == old_path);
+
+        match self
+            .model
+            .rename_locale_file(project_ix, locale, old_path, new_raw_name)
+        {
+            Ok(new_path) => {
+                self.file_dialog_error = None;
+                self.file_dialog_sub = None;
+                window.close_dialog(cx);
+
+                if was_active_file {
+                    self.load_file_into_editor(&new_path, window, cx);
+                }
+                self.refresh_tree(cx);
+                self.rebuild_watchers(window, cx);
+                self.schedule_compile(
+                    project_ix,
+                    Duration::from_millis(COMPILE_DEBOUNCE_MS),
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.file_dialog_error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    fn open_delete_file_dialog(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .model
+            .projects
+            .get(project_ix)
+            .is_none_or(|p| self.is_project_ai_running(&p.config_path))
+        {
+            return;
+        }
+
+        self.file_dialog_error = None;
+        self.file_dialog_sub = None;
+
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let message = tf(
+            keys::DIALOG_DELETE_FILE_MESSAGE,
+            &[
+                ("name", file_name.into()),
+                ("locale", locale.as_str().into()),
+            ],
+        );
+        let studio = cx.entity().clone();
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let err_msg = studio.read(cx).file_dialog_error.clone();
+            let studio_delete = studio.clone();
+            let path_delete = path.clone();
+
+            dialog
+                .title(t(keys::DIALOG_DELETE_FILE_TITLE))
+                .w(px(420.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .py_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().foreground)
+                                .child(message.clone()),
+                        )
+                        .when_some(err_msg, |col, err| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().danger)
+                                    .child(err),
+                            )
+                        }),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("delete-file-cancel-btn")
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("delete-file-confirm-btn")
+                                .small()
+                                .danger()
+                                .icon(IconName::Trash)
+                                .label(t(keys::DIALOG_DELETE_FILE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    studio_delete.update(cx, |s, cx| {
+                                        s.confirm_delete_locale_file(
+                                            project_ix,
+                                            &path_delete,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    fn confirm_delete_locale_file(
+        &mut self,
+        project_ix: usize,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.model.delete_locale_file(project_ix, path) {
+            Ok(fallback) => {
+                self.file_dialog_error = None;
+                window.close_dialog(cx);
+
+                if let Some(next_path) = fallback
+                    && self.model.active_project_ix == Some(project_ix)
+                    && !self.model.is_viewing_output()
+                {
+                    self.load_file_into_editor(&next_path, window, cx);
+                }
+                self.refresh_tree(cx);
+                self.rebuild_watchers(window, cx);
+                self.schedule_compile(
+                    project_ix,
+                    Duration::from_millis(COMPILE_DEBOUNCE_MS),
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.file_dialog_error = Some(err.to_string());
+                cx.notify();
+            }
+        }
     }
 
     fn open_settings_dialog(
@@ -2498,7 +2972,17 @@ impl PolyglotStudio {
 
     fn render_left_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().clone();
+        let view_ctx = cx.entity().clone();
         let node_meta = self.node_meta.clone();
+        let node_meta_ctx = self.node_meta.clone();
+        let ai_locked_projects: HashSet<usize> = self
+            .model
+            .projects
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, p)| self.is_project_ai_running(&p.config_path).then_some(ix))
+            .collect();
+        let ai_locked_ctx = ai_locked_projects.clone();
         let watcher_paused = self
             .model
             .active_project()
@@ -2555,58 +3039,144 @@ impl PolyglotStudio {
                 div()
                     .flex_1()
                     .p_1()
-                    .child(tree(&self.tree_state, move |ix, entry, selected, _, cx| {
-                        let item_id = entry.item().id.to_string();
-                        let icon = match node_meta.get(&item_id) {
-                            Some(TreeNodeKind::ProjectRoot { .. }) => IconName::Languages,
-                            Some(TreeNodeKind::ConfigFile { .. }) => IconName::FileCog,
-                            Some(
-                                TreeNodeKind::LocaleFolder { .. }
-                                | TreeNodeKind::OutputRoot { .. }
-                                | TreeNodeKind::OutputGroup { .. },
-                            ) => {
-                                if entry.is_expanded() {
-                                    IconName::FolderOpen
-                                } else {
-                                    IconName::Folder
+                    .child(
+                        tree(&self.tree_state, move |ix, entry, selected, _, cx| {
+                            let item_id = entry.item().id.to_string();
+                            let kind = node_meta.get(&item_id);
+                            let icon = match kind {
+                                Some(TreeNodeKind::ProjectRoot { .. }) => IconName::Languages,
+                                Some(TreeNodeKind::ConfigFile { .. }) => IconName::FileCog,
+                                Some(
+                                    TreeNodeKind::LocaleFolder { .. }
+                                    | TreeNodeKind::OutputRoot { .. }
+                                    | TreeNodeKind::OutputGroup { .. },
+                                ) => {
+                                    if entry.is_expanded() {
+                                        IconName::FolderOpen
+                                    } else {
+                                        IconName::Folder
+                                    }
                                 }
-                            }
-                            Some(
-                                TreeNodeKind::SourceFile { .. } | TreeNodeKind::OutputFile { .. },
-                            )
-                            | None => IconName::FileCode,
-                        };
-                        let indent = px((entry.depth() as f32) * 14.0 + 6.0);
-                        let view_handle = view.clone();
-                        let clicked_id = item_id.clone();
+                                Some(
+                                    TreeNodeKind::SourceFile { .. }
+                                    | TreeNodeKind::OutputFile { .. },
+                                )
+                                | None => IconName::FileCode,
+                            };
+                            let locale_add_target = match kind {
+                                Some(TreeNodeKind::LocaleFolder { project_ix, locale }) => {
+                                    Some((*project_ix, locale.clone()))
+                                }
+                                _ => None,
+                            };
+                            let indent = px((entry.depth() as f32) * 14.0 + 6.0);
+                            let view_handle = view.clone();
+                            let view_for_add = view.clone();
+                            let clicked_id = item_id.clone();
 
-                        ListItem::new(ix)
-                            .h(px(26.))
-                            .pl(indent)
-                            .pr_2()
-                            .selected(selected)
-                            .on_click(move |_, window, cx| {
-                                view_handle.update(cx, |studio, cx| {
-                                    studio.on_tree_item_activated(&clicked_id, window, cx);
-                                });
-                            })
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        Icon::new(icon)
-                                            .size_3p5()
-                                            .text_color(cx.theme().muted_foreground),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .truncate()
-                                            .child(entry.item().label.clone()),
-                                    ),
+                            ListItem::new(ix)
+                                .h(px(26.))
+                                .pl(indent)
+                                .pr_1p5()
+                                .selected(selected)
+                                .on_click(move |_, window, cx| {
+                                    view_handle.update(cx, |studio, cx| {
+                                        studio.on_tree_item_activated(&clicked_id, window, cx);
+                                    });
+                                })
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_1()
+                                        .child(
+                                            h_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    Icon::new(icon).size_3p5().text_color(
+                                                        cx.theme().muted_foreground,
+                                                    ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .truncate()
+                                                        .child(entry.item().label.clone()),
+                                                ),
+                                        )
+                                        .when_some(locale_add_target, |row, (proj_ix, loc)| {
+                                            let locked = ai_locked_projects.contains(&proj_ix);
+                                            row.child(
+                                                Button::new(("locale-add-file-btn", ix))
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .disabled(locked)
+                                                    .icon(IconName::Plus)
+                                                    .on_click(move |_, window, cx| {
+                                                        cx.stop_propagation();
+                                                        let loc = loc.clone();
+                                                        view_for_add.update(cx, |studio, cx| {
+                                                            studio.open_new_file_dialog(
+                                                                proj_ix, loc, window, cx,
+                                                            );
+                                                        });
+                                                    }),
+                                            )
+                                        }),
+                                )
+                        })
+                        .context_menu(move |_, entry, menu, _window, _cx| {
+                            let item_id = entry.item().id.to_string();
+                            let Some(TreeNodeKind::SourceFile {
+                                project_ix,
+                                locale,
+                                path,
+                            }) = node_meta_ctx.get(&item_id).cloned()
+                            else {
+                                return menu;
+                            };
+                            let locked = ai_locked_ctx.contains(&project_ix);
+                            let view_rename = view_ctx.clone();
+                            let view_delete = view_ctx.clone();
+                            let locale_rename = locale.clone();
+                            let path_rename = path.clone();
+
+                            menu.item(
+                                PopupMenuItem::new(t(keys::TREE_CTX_RENAME))
+                                    .icon(IconName::Pencil)
+                                    .disabled(locked)
+                                    .on_click(move |_, window, cx| {
+                                        let locale = locale_rename.clone();
+                                        let path = path_rename.clone();
+                                        view_rename.update(cx, |studio, cx| {
+                                            studio.open_rename_file_dialog(
+                                                project_ix, locale, path, window, cx,
+                                            );
+                                        });
+                                    }),
                             )
-                    }))
+                            .separator()
+                            .item(
+                                PopupMenuItem::new(t(keys::TREE_CTX_DELETE))
+                                    .icon(IconName::Trash)
+                                    .danger()
+                                    .disabled(locked)
+                                    .on_click(move |_, window, cx| {
+                                        let locale = locale.clone();
+                                        let path = path.clone();
+                                        view_delete.update(cx, |studio, cx| {
+                                            studio.open_delete_file_dialog(
+                                                project_ix, locale, path, window, cx,
+                                            );
+                                        });
+                                    }),
+                            )
+                        }),
+                    )
                     .into_any_element()
             })
     }
