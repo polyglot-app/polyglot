@@ -73,11 +73,21 @@ if [[ ! -f "$MACOS_ICNS" || ! -d "$MACOS_ICONS_DIR/AppIcon.xcassets/AppIcon.appi
     "$ROOT_DIR/scripts/macos/generate-icons.sh"
 fi
 
-# 2. Resolve Apple Development Team ID (explicit DEVELOPMENT_TEAM or parsed from APPLE_SIGNING_IDENTITY).
+# 2. Resolve Apple Development Team ID (explicit DEVELOPMENT_TEAM, parsed from APPLE_SIGNING_IDENTITY,
+# or auto-detected if a single Apple Development signing identity exists in the login keychain).
 TEAM_ID="${DEVELOPMENT_TEAM:-}"
 if [[ -z "$TEAM_ID" && -n "${APPLE_SIGNING_IDENTITY:-}" && "${APPLE_SIGNING_IDENTITY}" != "-" ]]; then
     if [[ "$APPLE_SIGNING_IDENTITY" =~ \(([A-Z0-9]{10})\)$ ]]; then
         TEAM_ID="${BASH_REMATCH[1]}"
+    fi
+fi
+if [[ -z "$TEAM_ID" && "${CODE_SIGNING_ALLOWED:-}" != "NO" && "${APPLE_SIGNING_IDENTITY:-}" != "-" ]]; then
+    DETECTED_TEAMS="$(security find-identity -v -p codesigning 2>/dev/null \
+        | grep 'Apple Development:' \
+        | sed -nE 's/.*\(([A-Z0-9]{10})\)"$/\1/p' \
+        | sort -u || true)"
+    if [[ -n "$DETECTED_TEAMS" && "$(printf '%s\n' "$DETECTED_TEAMS" | wc -l | tr -d ' ')" -eq 1 ]]; then
+        TEAM_ID="$DETECTED_TEAMS"
     fi
 fi
 BUNDLE_ID="${PRODUCT_BUNDLE_IDENTIFIER:-app.polyglot}"
@@ -198,8 +208,10 @@ if [[ "$FORCE_UNSIGNED" -eq 1 ]]; then
     if [[ -z "$TEAM_ID" && "${APPLE_SIGNING_IDENTITY:-}" != "-" ]]; then
         echo "note: DEVELOPMENT_TEAM is not set; building ad-hoc signed Polyglot.app (Data Protection Keychain / Touch ID requires signing)." >&2
     fi
+    STAGED_APP="$DERIVED_DATA/Build/Products/$CONFIG/Polyglot.app"
+    rm -rf "$STAGED_APP/Contents/_CodeSignature" "$STAGED_APP/Contents/MacOS/Polyglot"
     xcodebuild "${COMMON_XCODE_ARGS[@]}" CODE_SIGNING_ALLOWED=NO build
-    BUILT_APP="$DERIVED_DATA/Build/Products/$CONFIG/Polyglot.app"
+    BUILT_APP="$STAGED_APP"
     codesign --force --deep --sign - "$BUILT_APP"
 elif [[ "$CONFIG" == "Release" ]]; then
     ARCHIVE_PATH="$XCODE_DIR/Polyglot.xcarchive"
@@ -251,17 +263,42 @@ elif [[ "$CONFIG" == "Release" ]]; then
 
     BUILT_APP="$EXPORT_DIR/Polyglot.app"
 else
+    # Always remove the prior executable and code signature before incremental Debug builds.
+    # Otherwise, Xcode skips Ld & CodeSign when only Rust sources changed, leaving the
+    # unsigned/ad-hoc Rust binary copied by "Install Rust Binary" without keychain entitlements.
+    STAGED_APP="$DERIVED_DATA/Build/Products/$CONFIG/Polyglot.app"
+    rm -rf "$STAGED_APP/Contents/_CodeSignature" "$STAGED_APP/Contents/MacOS/Polyglot"
+
     xcodebuild "${COMMON_XCODE_ARGS[@]}" \
         -allowProvisioningUpdates \
         "${AUTH_FLAGS[@]}" \
         "DEVELOPMENT_TEAM=$TEAM_ID" \
         build
-    BUILT_APP="$DERIVED_DATA/Build/Products/$CONFIG/Polyglot.app"
+    BUILT_APP="$STAGED_APP"
 fi
 
 if [[ ! -d "$BUILT_APP" ]]; then
     echo "error: expected built app bundle at $BUILT_APP" >&2
     exit 1
+fi
+
+# 5. Enforce signing, provisioning profile, and Data Protection Keychain entitlements on signed builds.
+if [[ "$FORCE_UNSIGNED" -eq 0 ]]; then
+    codesign --verify --deep --strict "$BUILT_APP"
+    CS_INFO="$(codesign -dvv "$BUILT_APP" 2>&1)"
+    if printf '%s\n' "$CS_INFO" | grep -q '^Signature=adhoc$'; then
+        echo "error: $BUILT_APP ended up ad-hoc signed instead of team-signed ($TEAM_ID)" >&2
+        exit 1
+    fi
+    ENTITLEMENTS_XML="$(codesign -d --entitlements - --xml "$BUILT_APP" 2>/dev/null || true)"
+    if ! printf '%s\n' "$ENTITLEMENTS_XML" | grep -q 'keychain-access-groups'; then
+        echo "error: $BUILT_APP is missing the keychain-access-groups entitlement (required for Data Protection Keychain / Touch ID)" >&2
+        exit 1
+    fi
+    if [[ ! -f "$BUILT_APP/Contents/embedded.provisionprofile" ]]; then
+        echo "error: $BUILT_APP is missing Contents/embedded.provisionprofile (required for Data Protection Keychain on macOS)" >&2
+        exit 1
+    fi
 fi
 
 if [[ -n "$OUT_APP" ]]; then
