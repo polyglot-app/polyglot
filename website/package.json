@@ -5,9 +5,14 @@
   "license": "AGPL-3.0-or-later",
   "private": true,
   "scripts": {
-    "dev": "astro dev",
+    "i18n": "just --justfile ../justfile --working-directory .. build-website-i18n",
+    "predev": "npm run i18n",
+    "dev": "astro dev --host",
+    "prebuild": "npm run i18n",
     "build": "astro build",
-    "preview": "astro preview",
+    "prepreview": "npm run i18n",
+    "preview": "astro preview --host",
+    "precheck": "npm run i18n",
     "check": "astro check"
   },
   "dependencies": {

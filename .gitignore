@@ -3,11 +3,12 @@
 /dist
 /certificates
 
-# Generated i18n outputs (rebuilt from locales/*.mf2 via `just build-i18n`)
+# Generated i18n outputs (rebuilt from locales/*.mf2 via `just build-i18n` / `just build-website-i18n`)
 /crates/polyglot-cli/src/i18n/fluent/
 /crates/polyglot-cli/src/i18n/keys.rs
 /crates/polyglot-gui/src/i18n/fluent/
 /crates/polyglot-gui/src/i18n/keys.rs
+/website/src/i18n/*.json
 
 # Website (Astro) build outputs & dependencies
 /website/node_modules

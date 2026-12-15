@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.astro/
+src/i18n/*.json
+.DS_Store

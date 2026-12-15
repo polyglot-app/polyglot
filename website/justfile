@@ -1,0 +1,31 @@
+# List all available website tasks
+default:
+    @just --list
+
+# Install npm dependencies
+install:
+    npm install
+
+# Compile website locales/*.mf2 into generated src/i18n/*.json
+i18n:
+    npm run i18n
+
+# Start Astro dev server exposed on the local network (--host) for phone/LAN testing
+dev *args:
+    npm run dev -- {{args}}
+
+# Build static production site (compiles Polyglot i18n strings first)
+build *args:
+    npm run build -- {{args}}
+
+# Preview the built static site on the local network (--host)
+preview *args:
+    npm run preview -- {{args}}
+
+# Run Astro type/template checks (compiles Polyglot i18n strings first)
+check *args:
+    npm run check -- {{args}}
+
+# Capture real light & dark desktop app screenshots for the website
+screenshots *args:
+    just --justfile ../justfile --working-directory .. capture-website-screenshots {{args}}

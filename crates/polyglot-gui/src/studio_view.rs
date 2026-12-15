@@ -780,24 +780,24 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         let groups = vec![
-            SelectGroup::new("Anthropic (Keyring)").items(vec![
+            SelectGroup::new("OpenRouter (Keyring)").items(vec![
                 ModelOption {
-                    provider_label: SharedString::new_static("Anthropic"),
-                    model: SharedString::new_static("claude-sonnet-4-5"),
-                    spec: SharedString::new_static("anthropic::claude-sonnet-4-5"),
+                    provider_label: SharedString::new_static("OpenRouter"),
+                    model: SharedString::new_static("deepseek/deepseek-v4.1-flash-1214"),
+                    spec: SharedString::new_static("openrouter::deepseek/deepseek-v4.1-flash-1214"),
                     disabled: false,
                 },
                 ModelOption {
-                    provider_label: SharedString::new_static("Anthropic"),
-                    model: SharedString::new_static("claude-haiku-4-5"),
-                    spec: SharedString::new_static("anthropic::claude-haiku-4-5"),
+                    provider_label: SharedString::new_static("OpenRouter"),
+                    model: SharedString::new_static("deepseek/deepseek-v4-pro-0813"),
+                    spec: SharedString::new_static("openrouter::deepseek/deepseek-v4-pro-0813"),
                     disabled: false,
                 },
             ]),
-            SelectGroup::new("OpenAI (Keyring)").items(vec![ModelOption {
-                provider_label: SharedString::new_static("OpenAI"),
-                model: SharedString::new_static("gpt-4.1"),
-                spec: SharedString::new_static("openai::gpt-4.1"),
+            SelectGroup::new("Anthropic (Keyring)").items(vec![ModelOption {
+                provider_label: SharedString::new_static("Anthropic"),
+                model: SharedString::new_static("claude-sonnet-4-5"),
+                spec: SharedString::new_static("anthropic::claude-sonnet-4-5"),
                 disabled: false,
             }]),
             SelectGroup::new("Ollama (Local)").items(vec![ModelOption {
@@ -808,7 +808,8 @@ impl PolyglotStudio {
             }]),
         ];
 
-        let default_spec = SharedString::new_static("anthropic::claude-sonnet-4-5");
+        let default_spec =
+            SharedString::new_static("openrouter::deepseek/deepseek-v4.1-flash-1214");
         self.model_select.update(cx, |select, cx| {
             select.set_items(ModelSelectDelegate::new(groups), window, cx);
             select.set_selected_value(&default_spec, window, cx);
@@ -851,7 +852,9 @@ impl PolyglotStudio {
                     detail: None,
                 },
                 ChatEntry::Assistant {
-                    provider_label: SharedString::new_static("Anthropic · claude-sonnet-4-5"),
+                    provider_label: SharedString::new_static(
+                        "OpenRouter · deepseek/deepseek-v4.1-flash-1214",
+                    ),
                     content: "Updated `locales/es/checkout.mf2` with the missing checkout strings:\n\n- Kept `{$customer}`, `{$count :number}`, and `{$limit}` placeholders matching `en-US`\n- Preserved `{#strong}` inline markup in `cart.promo`\n- Recompiled Apple, Android, next-intl, i18next, XLIFF, and gettext targets with 0 errors".to_string(),
                     streaming: false,
                     stopped: false,
@@ -883,7 +886,9 @@ impl PolyglotStudio {
                     detail: None,
                 },
                 ChatEntry::Assistant {
-                    provider_label: SharedString::new_static("Anthropic · claude-sonnet-4-5"),
+                    provider_label: SharedString::new_static(
+                        "OpenRouter · deepseek/deepseek-v4.1-flash-1214",
+                    ),
                     content: "Added Spanish translations to `locales/es/checkout.mf2`:\n\n- Kept `{$customer}`, `{$count}`, and `{$limit}` placeholders matching `en-US`\n- Preserved `{#strong}` markup in `cart.promo`\n- Recompiled all targets cleanly".to_string(),
                     streaming: false,
                     stopped: false,
