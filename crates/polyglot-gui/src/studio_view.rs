@@ -32,6 +32,7 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{
     ResizableState, h_resizable, resizable_panel, v_resizable,
 };
@@ -442,6 +443,8 @@ pub struct PolyglotStudio {
     model: WorkspaceModel,
     settings: GuiSettings,
     tree_state: Entity<TreeState>,
+    tree_locale_search: Entity<InputState>,
+    tree_locale_popover_project: Option<usize>,
     node_meta: HashMap<String, TreeNodeKind>,
     source_editor: Entity<EditorState>,
     output_editor: Entity<EditorState>,
@@ -541,6 +544,9 @@ impl PolyglotStudio {
         });
         let config_editor = cx.new(|cx| ConfigEditorView::new(window, cx));
         let project_summary = cx.new(|cx| ProjectSummaryView::new(window, cx));
+        let tree_locale_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(keys::TREE_ADD_LOCALE_SEARCH_PLACEHOLDER))
+        });
         let chat_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(t(keys::AI_CHAT_INPUT_PLACEHOLDER))
@@ -574,6 +580,15 @@ impl PolyglotStudio {
         let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
         let config_sub = cx.subscribe_in(&config_editor, window, Self::on_config_editor_event);
         let summary_sub = cx.subscribe_in(&project_summary, window, Self::on_project_summary_event);
+        let tree_locale_search_sub = cx.subscribe_in(
+            &tree_locale_search,
+            window,
+            |_, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
         let chat_sub = cx.subscribe_in(&chat_input, window, Self::on_chat_input_event);
         let model_sub = cx.subscribe_in(&model_select, window, Self::on_model_select_event);
         let weak = cx.entity().downgrade();
@@ -632,6 +647,8 @@ impl PolyglotStudio {
             model: WorkspaceModel::new(),
             settings,
             tree_state,
+            tree_locale_search,
+            tree_locale_popover_project: None,
             node_meta: HashMap::new(),
             source_editor,
             output_editor,
@@ -678,6 +695,7 @@ impl PolyglotStudio {
                 sub,
                 config_sub,
                 summary_sub,
+                tree_locale_search_sub,
                 chat_sub,
                 model_sub,
                 appearance_sub,
@@ -4585,6 +4603,8 @@ impl PolyglotStudio {
                 (p.is_configured, used)
             })
             .collect();
+        let tree_locale_search = self.tree_locale_search.clone();
+        let open_locale_popover_project = self.tree_locale_popover_project;
         let ai_locked_ctx = ai_locked_projects.clone();
         let watcher_paused = self
             .model
@@ -4684,13 +4704,16 @@ impl PolyglotStudio {
                                 _ => None,
                             };
                             let indent = px((entry.depth() as f32) * 14.0 + 6.0);
+                            let row_group = SharedString::from(format!("tree-row-{ix}"));
                             let view_handle = view.clone();
                             let view_for_locale_menu = view.clone();
                             let view_for_add = view.clone();
                             let view_for_output = view.clone();
+                            let locale_search_entity = tree_locale_search.clone();
                             let clicked_id = item_id.clone();
 
                             ListItem::new(ix)
+                                .group(row_group.clone())
                                 .h(px(26.))
                                 .pl(indent)
                                 .pr_1p5()
@@ -4751,10 +4774,19 @@ impl PolyglotStudio {
                                                     })
                                                     .unwrap_or((false, false));
                                             let disabled = locked || !configured || !has_available;
+                                            let is_popover_open =
+                                                open_locale_popover_project == Some(proj_ix);
+                                            let hover_group = row_group.clone();
 
                                             row.child(
                                                 div()
                                                     .id(("project-add-locale-wrap", ix))
+                                                    .when(!is_popover_open, |d| {
+                                                        d.opacity(0.).group_hover(
+                                                            hover_group,
+                                                            |s| s.opacity(1.),
+                                                        )
+                                                    })
                                                     .on_click(|_, _, cx| cx.stop_propagation())
                                                     .child(if disabled {
                                                         Button::new(("project-add-locale-btn", ix))
@@ -4767,140 +4799,292 @@ impl PolyglotStudio {
                                                             ))
                                                             .into_any_element()
                                                     } else {
-                                                        let view_for_menu =
+                                                        let view_for_open =
                                                             view_for_locale_menu.clone();
-                                                        Button::new(("project-add-locale-btn", ix))
+                                                        let view_for_content =
+                                                            view_for_locale_menu.clone();
+                                                        let search_for_open =
+                                                            locale_search_entity.clone();
+                                                        let search_for_content =
+                                                            locale_search_entity.clone();
+                                                        let search_focus =
+                                                            locale_search_entity.focus_handle(cx);
+
+                                                        Popover::new((
+                                                            "project-add-locale-popover",
+                                                            ix,
+                                                        ))
+                                                        .track_focus(&search_focus)
+                                                        .w(px(280.))
+                                                        .p_1p5()
+                                                        .trigger(
+                                                            Button::new((
+                                                                "project-add-locale-btn",
+                                                                ix,
+                                                            ))
                                                             .xsmall()
                                                             .ghost()
                                                             .icon(IconName::Plus)
                                                             .tooltip(t(
                                                                 keys::TREE_ADD_LOCALE_TOOLTIP,
-                                                            ))
-                                                            .dropdown_menu(
-                                                                move |mut menu, _window, cx| {
-                                                                    let used: HashSet<String> =
-                                                                        view_for_menu
-                                                                            .read(cx)
-                                                                            .model
-                                                                            .projects
-                                                                            .get(proj_ix)
-                                                                            .map(|p| {
-                                                                                let mut set: HashSet<
-                                                                                    String,
-                                                                                > = p
-                                                                                    .draft
-                                                                                    .project
-                                                                                    .locales
-                                                                                    .iter()
-                                                                                    .map(|l| {
-                                                                                        l.to_ascii_lowercase()
-                                                                                    })
-                                                                                    .collect();
-                                                                                if let Some(src) = &p
-                                                                                    .draft
-                                                                                    .project
-                                                                                    .source_locale
-                                                                                {
-                                                                                    set.insert(
-                                                                                        src.to_ascii_lowercase(),
-                                                                                    );
-                                                                                }
-                                                                                set
-                                                                            })
-                                                                            .unwrap_or_default();
+                                                            )),
+                                                        )
+                                                        .on_open_change(move |open, window, cx| {
+                                                            let is_open = *open;
+                                                            search_for_open.update(
+                                                                cx,
+                                                                |input, cx| {
+                                                                    input.set_value("", window, cx);
+                                                                },
+                                                            );
+                                                            view_for_open.update(cx, |studio, cx| {
+                                                                studio.tree_locale_popover_project =
+                                                                    is_open.then_some(proj_ix);
+                                                                cx.notify();
+                                                            });
+                                                        })
+                                                        .content(move |_, _window, cx| {
+                                                            let popover_entity = cx.entity();
+                                                            let raw_query = search_for_content
+                                                                .read(cx)
+                                                                .value()
+                                                                .to_string();
+                                                            let has_query = !raw_query.is_empty();
+                                                            let query_lower = raw_query
+                                                                .trim()
+                                                                .to_ascii_lowercase();
 
-                                                                    let remaining: Vec<_> =
-                                                                        SUPPORTED_LOCALES
+                                                            let used: HashSet<String> =
+                                                                view_for_content
+                                                                    .read(cx)
+                                                                    .model
+                                                                    .projects
+                                                                    .get(proj_ix)
+                                                                    .map(|p| {
+                                                                        let mut set: HashSet<
+                                                                            String,
+                                                                        > = p
+                                                                            .draft
+                                                                            .project
+                                                                            .locales
                                                                             .iter()
-                                                                            .filter(|loc| {
-                                                                                !used.contains(
-                                                                                    &loc.tag
-                                                                                        .to_ascii_lowercase(),
-                                                                                )
+                                                                            .map(|l| {
+                                                                                l.to_ascii_lowercase()
                                                                             })
                                                                             .collect();
-                                                                    if remaining.is_empty() {
-                                                                        return menu;
-                                                                    }
-                                                                    menu = menu
-                                                                        .scrollable(true)
-                                                                        .max_h(px(320.));
-                                                                    for loc in remaining {
-                                                                        let view_click =
-                                                                            view_for_menu.clone();
-                                                                        let tag =
-                                                                            loc.tag.to_string();
-                                                                        let label = if loc
-                                                                            .native_name
-                                                                            .eq_ignore_ascii_case(
-                                                                                loc.english_name,
-                                                                            )
+                                                                        if let Some(src) = &p
+                                                                            .draft
+                                                                            .project
+                                                                            .source_locale
                                                                         {
-                                                                            format!(
-                                                                                "{} — {}",
-                                                                                loc.tag,
-                                                                                loc.english_name
+                                                                            set.insert(
+                                                                                src.to_ascii_lowercase(),
+                                                                            );
+                                                                        }
+                                                                        set
+                                                                    })
+                                                                    .unwrap_or_default();
+
+                                                            let matches: Vec<_> = SUPPORTED_LOCALES
+                                                                .iter()
+                                                                .filter(|loc| {
+                                                                    !used.contains(
+                                                                        &loc.tag
+                                                                            .to_ascii_lowercase(),
+                                                                    )
+                                                                })
+                                                                .filter(|loc| {
+                                                                    query_lower.is_empty()
+                                                                        || loc
+                                                                            .tag
+                                                                            .to_ascii_lowercase()
+                                                                            .contains(&query_lower)
+                                                                        || loc
+                                                                            .english_name
+                                                                            .to_ascii_lowercase()
+                                                                            .contains(&query_lower)
+                                                                        || loc
+                                                                            .native_name
+                                                                            .to_ascii_lowercase()
+                                                                            .contains(&query_lower)
+                                                                })
+                                                                .collect();
+
+                                                            let search_for_clear =
+                                                                search_for_content.clone();
+
+                                                            v_flex()
+                                                                .w_full()
+                                                                .gap_1p5()
+                                                                .child(
+                                                                    Input::new(&search_for_content)
+                                                                        .small()
+                                                                        .suffix(if has_query {
+                                                                            Button::new(
+                                                                                "tree-locale-search-clear",
                                                                             )
-                                                                        } else {
-                                                                            format!(
-                                                                                "{} — {} ({})",
-                                                                                loc.tag,
-                                                                                loc.english_name,
-                                                                                loc.native_name
-                                                                            )
-                                                                        };
-                                                                        menu = menu.item(
-                                                                            PopupMenuItem::new(
-                                                                                label,
-                                                                            )
+                                                                            .xsmall()
+                                                                            .ghost()
+                                                                            .icon(IconName::X)
                                                                             .on_click(
                                                                                 move |_,
                                                                                       window,
                                                                                       cx| {
-                                                                                    let tag = tag
-                                                                                        .clone();
-                                                                                    view_click
+                                                                                    search_for_clear
                                                                                         .update(
                                                                                             cx,
-                                                                                            |studio,
+                                                                                            |input,
                                                                                              cx| {
-                                                                                                studio
-                                                                                                    .add_target_locale(
-                                                                                                        proj_ix,
-                                                                                                        tag,
+                                                                                                input
+                                                                                                    .set_value(
+                                                                                                        "",
                                                                                                         window,
                                                                                                         cx,
                                                                                                     );
                                                                                             },
                                                                                         );
                                                                                 },
-                                                                            ),
-                                                                        );
-                                                                    }
-                                                                    menu
-                                                                },
-                                                            )
-                                                            .into_any_element()
+                                                                            )
+                                                                            .into_any_element()
+                                                                        } else {
+                                                                            div().into_any_element()
+                                                                        }),
+                                                                )
+                                                                .child(if matches.is_empty() {
+                                                                    div()
+                                                                        .px_2()
+                                                                        .py_3()
+                                                                        .text_xs()
+                                                                        .text_color(
+                                                                            cx.theme()
+                                                                                .muted_foreground,
+                                                                        )
+                                                                        .child(t(
+                                                                            keys::TREE_ADD_LOCALE_SEARCH_EMPTY,
+                                                                        ))
+                                                                        .into_any_element()
+                                                                } else {
+                                                                    div()
+                                                                        .id((
+                                                                            "tree-locale-menu-scroll",
+                                                                            proj_ix,
+                                                                        ))
+                                                                        .w_full()
+                                                                        .max_h(px(260.))
+                                                                        .overflow_y_scrollbar()
+                                                                        .child(
+                                                                            v_flex()
+                                                                                .w_full()
+                                                                                .gap_0p5()
+                                                                                .children(
+                                                                                    matches
+                                                                                        .into_iter()
+                                                                                        .enumerate()
+                                                                                        .map(|(loc_ix, loc)| {
+                                                                                            let view_click = view_for_content.clone();
+                                                                                            let pop_close = popover_entity.clone();
+                                                                                            let tag = loc.tag.to_string();
+                                                                                            let show_native = !loc
+                                                                                                .native_name
+                                                                                                .eq_ignore_ascii_case(loc.english_name);
+
+                                                                                            h_flex()
+                                                                                                .id((
+                                                                                                    "tree-locale-option",
+                                                                                                    loc_ix,
+                                                                                                ))
+                                                                                                .w_full()
+                                                                                                .px_2()
+                                                                                                .py_1()
+                                                                                                .gap_2()
+                                                                                                .items_center()
+                                                                                                .rounded(cx.theme().radius * 0.75)
+                                                                                                .cursor_pointer()
+                                                                                                .hover(|s| s.bg(cx.theme().accent))
+                                                                                                .on_click(move |_, window, cx| {
+                                                                                                    let tag = tag.clone();
+                                                                                                    view_click.update(cx, |studio, cx| {
+                                                                                                        studio.add_target_locale(
+                                                                                                            proj_ix,
+                                                                                                            tag,
+                                                                                                            window,
+                                                                                                            cx,
+                                                                                                        );
+                                                                                                    });
+                                                                                                    pop_close.update(cx, |st, cx| {
+                                                                                                        st.dismiss(window, cx);
+                                                                                                    });
+                                                                                                })
+                                                                                                .child(
+                                                                                                    div()
+                                                                                                        .w(px(56.))
+                                                                                                        .flex_shrink_0()
+                                                                                                        .font_family(
+                                                                                                            cx.theme()
+                                                                                                                .mono_font_family
+                                                                                                                .clone(),
+                                                                                                        )
+                                                                                                        .text_xs()
+                                                                                                        .font_semibold()
+                                                                                                        .text_color(cx.theme().foreground)
+                                                                                                        .child(SharedString::from(loc.tag)),
+                                                                                                )
+                                                                                                .child(
+                                                                                                    div()
+                                                                                                        .flex_1()
+                                                                                                        .min_w_0()
+                                                                                                        .text_xs()
+                                                                                                        .text_color(cx.theme().foreground)
+                                                                                                        .truncate()
+                                                                                                        .child(if show_native {
+                                                                                                            SharedString::from(format!(
+                                                                                                                "{} ({})",
+                                                                                                                loc.english_name,
+                                                                                                                loc.native_name
+                                                                                                            ))
+                                                                                                        } else {
+                                                                                                            SharedString::from(loc.english_name)
+                                                                                                        }),
+                                                                                                )
+                                                                                        }),
+                                                                                ),
+                                                                        )
+                                                                        .into_any_element()
+                                                                })
+                                                        })
+                                                        .into_any_element()
                                                     }),
                                             )
                                         })
                                         .when_some(locale_add_target, |row, (proj_ix, loc)| {
                                             let locked = ai_locked_projects.contains(&proj_ix);
+                                            let hover_group = row_group.clone();
                                             row.child(
-                                                Button::new(("locale-add-file-btn", ix))
-                                                    .xsmall()
-                                                    .ghost()
-                                                    .disabled(locked)
-                                                    .icon(IconName::Plus)
-                                                    .on_click(move |_, window, cx| {
-                                                        cx.stop_propagation();
-                                                        let loc = loc.clone();
-                                                        view_for_add.update(cx, |studio, cx| {
-                                                            studio.open_new_file_dialog(
-                                                                proj_ix, loc, window, cx,
-                                                            );
-                                                        });
-                                                    }),
+                                                div()
+                                                    .id(("locale-add-file-wrap", ix))
+                                                    .opacity(0.)
+                                                    .group_hover(hover_group, |s| s.opacity(1.))
+                                                    .child(
+                                                        Button::new(("locale-add-file-btn", ix))
+                                                            .xsmall()
+                                                            .ghost()
+                                                            .disabled(locked)
+                                                            .icon(IconName::Plus)
+                                                            .on_click(move |_, window, cx| {
+                                                                cx.stop_propagation();
+                                                                let loc = loc.clone();
+                                                                view_for_add.update(
+                                                                    cx,
+                                                                    |studio, cx| {
+                                                                        studio
+                                                                            .open_new_file_dialog(
+                                                                                proj_ix, loc,
+                                                                                window, cx,
+                                                                            );
+                                                                    },
+                                                                );
+                                                            }),
+                                                    ),
                                             )
                                         })
                                         .when_some(output_add_project, |row, proj_ix| {
@@ -4913,10 +5097,13 @@ impl PolyglotStudio {
                                                         .any(|fmt| !used.contains(fmt))
                                                 });
                                             let disabled = locked || !has_available;
+                                            let hover_group = row_group.clone();
 
                                             row.child(
                                                 div()
                                                     .id(("output-add-target-wrap", ix))
+                                                    .opacity(0.)
+                                                    .group_hover(hover_group, |s| s.opacity(1.))
                                                     .on_click(|_, _, cx| cx.stop_propagation())
                                                     .child(if disabled {
                                                         Button::new(("output-add-target-btn", ix))
