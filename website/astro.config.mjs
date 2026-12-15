@@ -2,6 +2,6 @@
 import { defineConfig } from 'astro/config';
 
 export default defineConfig({
-  site: 'https://tmpfs.github.io/polyglot',
+  site: 'https://polyglot-app.github.io/polyglot',
   compressHTML: true,
 });

@@ -7,6 +7,7 @@ use crate::ai::tools::{
 use anyhow::Result;
 use futures::{Stream, StreamExt};
 use genai::Client;
+use genai::adapter::AdapterKind;
 use genai::chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ToolCall, ToolResponse};
 use std::collections::HashSet;
 use std::future::Future;
@@ -88,6 +89,30 @@ pub async fn run_turn(
     run_turn_with_streamer(client, model_spec, system, history, project, on_event).await;
 }
 
+const POLYGLOT_APP_NAME: &str = "Polyglot";
+const POLYGLOT_REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
+
+fn build_chat_options(model_spec: &str) -> ChatOptions {
+    let mut chat_options = ChatOptions::default()
+        .with_capture_content(true)
+        .with_capture_tool_calls(true)
+        .with_capture_reasoning_content(true);
+
+    let is_open_router = model_spec
+        .split_once("::")
+        .and_then(|(ns, _)| AdapterKind::from_lower_str(ns))
+        == Some(AdapterKind::OpenRouter);
+    if is_open_router {
+        chat_options = chat_options.with_extra_headers([
+            ("HTTP-Referer", POLYGLOT_REPO_URL),
+            ("X-OpenRouter-Title", POLYGLOT_APP_NAME),
+            ("X-Title", POLYGLOT_APP_NAME),
+        ]);
+    }
+
+    chat_options
+}
+
 /// Core streaming + tool-calling loop, generic over [`ChatStreamer`] for offline unit testing.
 pub async fn run_turn_with_streamer(
     streamer: &dyn ChatStreamer,
@@ -101,10 +126,7 @@ pub async fn run_turn_with_streamer(
 
     // Enable content, tool-call, and reasoning capture so `StreamEnd::into_assistant_message_for_tool_use`
     // preserves Gemini thought signatures and Anthropic signed thinking blocks across tool rounds.
-    let chat_options = ChatOptions::default()
-        .with_capture_content(true)
-        .with_capture_tool_calls(true)
-        .with_capture_reasoning_content(true);
+    let chat_options = build_chat_options(model_spec);
 
     for _round in 0..MAX_TOOL_ROUNDS {
         let mut req = ChatRequest::from_messages(history.clone()).with_system(system.clone());
@@ -429,5 +451,26 @@ mod tests {
         .await;
 
         assert!(hit_limit);
+    }
+
+    #[test]
+    fn openrouter_chat_options_include_polyglot_app_attribution_headers() {
+        let or_opts = build_chat_options("open_router::deepseek/deepseek-v4.1-flash-1214");
+        let headers: std::collections::HashMap<&str, &str> = or_opts
+            .extra_headers
+            .as_ref()
+            .expect("OpenRouter requests must include attribution headers")
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            headers.get("HTTP-Referer"),
+            Some(&"https://github.com/polyglot-app/polyglot")
+        );
+        assert_eq!(headers.get("X-OpenRouter-Title"), Some(&"Polyglot"));
+        assert_eq!(headers.get("X-Title"), Some(&"Polyglot"));
+
+        let anthropic_opts = build_chat_options("anthropic::claude-sonnet-4-5");
+        assert!(anthropic_opts.extra_headers.is_none());
     }
 }

@@ -1,4 +1,4 @@
-export const GITHUB_REPO = 'https://github.com/tmpfs/polyglot';
+export const GITHUB_REPO = 'https://github.com/polyglot-app/polyglot';
 export const RELEASE_VERSION = 'v0.1.0';
 const VERSION_NUM = RELEASE_VERSION.replace(/^v/, '');
 const BASE = `${GITHUB_REPO}/releases/download/${RELEASE_VERSION}`;

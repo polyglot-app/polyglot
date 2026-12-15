@@ -3,6 +3,7 @@ name = "polyglot-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "CLI localization compiler for ICU MessageFormat v2 and Project Fluent"
 
 [[bin]]

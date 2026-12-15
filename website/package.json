@@ -3,6 +3,8 @@
   "type": "module",
   "version": "0.1.0",
   "license": "AGPL-3.0-or-later",
+  "repository": "https://github.com/polyglot-app/polyglot",
+  "homepage": "https://github.com/polyglot-app/polyglot",
   "private": true,
   "scripts": {
     "i18n": "just --justfile ../justfile --working-directory .. build-website-i18n",
