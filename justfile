@@ -47,7 +47,7 @@ run-cli *args:
     cargo run --locked -p polyglot-cli -- {{args}}
 
 # Run the polyglot-gui desktop application with optional arguments
-run-gui *args:
+run-gui *args: build-gui-i18n
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ "$(uname -s)" == "Darwin" ]]; then
