@@ -12,7 +12,6 @@ set -euo pipefail
 #   --palette <slug>           Color palette slug (default: polyglot)
 #   --out-dir <path>           Output directory (default: website/public/screenshots)
 #   --scene <name>             Capture only one scene: overview|editor|config|ai|themes
-#   --release                  Build and capture using the release binary
 #   --remove-svg               Delete legacy placeholder .svg files after PNGs are captured
 #   -h, --help                 Show this help message
 
@@ -21,7 +20,6 @@ THEME="both"
 PALETTE="polyglot"
 OUT_DIR="${ROOT_DIR}/website/public/screenshots"
 ONLY_SCENE=""
-PROFILE="debug"
 REMOVE_SVG=0
 
 while [[ $# -gt 0 ]]; do
@@ -42,16 +40,12 @@ while [[ $# -gt 0 ]]; do
       ONLY_SCENE="${2:-}"
       shift 2
       ;;
-    --release)
-      PROFILE="release"
-      shift
-      ;;
     --remove-svg)
       REMOVE_SVG=1
       shift
       ;;
     -h|--help)
-      sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -75,15 +69,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 1. Build polyglot-gui
-echo "==> Building polyglot-gui (${PROFILE})..."
-if [[ "$PROFILE" == "release" ]]; then
-  (cd "$ROOT_DIR" && cargo build --locked --release -p polyglot-gui)
-  BIN="${ROOT_DIR}/target/release/polyglot-gui"
-else
-  (cd "$ROOT_DIR" && cargo build --locked -p polyglot-gui)
-  BIN="${ROOT_DIR}/target/debug/polyglot-gui"
-fi
+# 1. Build polyglot-gui (debug build — screenshot mode is compiled only with debug_assertions)
+echo "==> Building polyglot-gui (debug)..."
+(cd "$ROOT_DIR" && cargo build --locked -p polyglot-gui)
+BIN="${ROOT_DIR}/target/debug/polyglot-gui"
 
 if [[ ! -x "$BIN" ]]; then
   echo "Error: expected binary at ${BIN}" >&2

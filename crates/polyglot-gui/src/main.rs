@@ -10,18 +10,24 @@ mod workspace_model;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{AppContext as _, Bounds, Size, TaskExt as _, WindowBounds, WindowOptions, px};
+#[cfg(debug_assertions)]
 use settings::ThemePreference;
 use std::path::PathBuf;
-use studio_view::{PolyglotStudio, ScreenshotConfig, ScreenshotScene};
+use studio_view::PolyglotStudio;
+#[cfg(debug_assertions)]
+use studio_view::{ScreenshotConfig, ScreenshotScene};
+#[cfg(debug_assertions)]
 use themes::ThemePalette;
 use tracing_subscriber::EnvFilter;
 
+#[cfg(debug_assertions)]
 #[derive(Debug, Default, PartialEq)]
 struct LaunchArgs {
     paths: Vec<PathBuf>,
     screenshot: Option<ScreenshotConfig>,
 }
 
+#[cfg(debug_assertions)]
 fn parse_launch_args<I, S>(args: I) -> LaunchArgs
 where
     I: IntoIterator<Item = S>,
@@ -92,20 +98,61 @@ where
     LaunchArgs { paths, screenshot }
 }
 
+fn default_startup(
+    explicit_cli_paths: &[PathBuf],
+    cx: &gpui_kit::App,
+) -> (settings::GuiSettings, Vec<PathBuf>, WindowBounds) {
+    let saved = settings::GuiSettings::load();
+    let mut paths = explicit_cli_paths.to_vec();
+    // Only auto-open ./polyglot.toml when the user has no saved session projects or workspaces.
+    if paths.is_empty()
+        && saved.session.open_projects.is_empty()
+        && saved.session.open_workspaces.is_empty()
+    {
+        let cwd_toml = PathBuf::from("polyglot.toml");
+        if cwd_toml.exists() {
+            paths.push(cwd_toml);
+        }
+    }
+    let bounds = saved
+        .layout
+        .window_bounds
+        .and_then(|wb| wb.to_window_bounds())
+        .unwrap_or_else(|| {
+            let bounds = Bounds::centered(
+                None,
+                Size {
+                    width: px(1320.),
+                    height: px(840.),
+                },
+                cx,
+            );
+            WindowBounds::Windowed(bounds)
+        });
+    (saved, paths, bounds)
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .with_target(false)
         .init();
 
-    let launch = parse_launch_args(std::env::args().skip(1));
-    let explicit_cli_paths = launch.paths;
-    let screenshot = launch.screenshot;
+    #[cfg(debug_assertions)]
+    let (explicit_cli_paths, screenshot) = {
+        let launch = parse_launch_args(std::env::args().skip(1));
+        (launch.paths, launch.screenshot)
+    };
+    #[cfg(not(debug_assertions))]
+    let explicit_cli_paths: Vec<PathBuf> =
+        std::env::args_os().skip(1).map(PathBuf::from).collect();
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+
+            #[cfg(debug_assertions)]
             let (saved_settings, startup_paths, window_bounds) =
                 if let Some(ref shot) = screenshot {
                     let shot_settings = shot.build_settings();
@@ -123,35 +170,12 @@ fn main() {
                         WindowBounds::Windowed(bounds),
                     )
                 } else {
-                    let saved = settings::GuiSettings::load();
-                    let mut paths = explicit_cli_paths.clone();
-                    // Only auto-open ./polyglot.toml when the user has no saved session projects or workspaces.
-                    if paths.is_empty()
-                        && saved.session.open_projects.is_empty()
-                        && saved.session.open_workspaces.is_empty()
-                    {
-                        let cwd_toml = PathBuf::from("polyglot.toml");
-                        if cwd_toml.exists() {
-                            paths.push(cwd_toml);
-                        }
-                    }
-                    let bounds = saved
-                        .layout
-                        .window_bounds
-                        .and_then(|wb| wb.to_window_bounds())
-                        .unwrap_or_else(|| {
-                            let bounds = Bounds::centered(
-                                None,
-                                Size {
-                                    width: px(1320.),
-                                    height: px(840.),
-                                },
-                                cx,
-                            );
-                            WindowBounds::Windowed(bounds)
-                        });
-                    (saved, paths, bounds)
+                    default_startup(&explicit_cli_paths, cx)
                 };
+
+            #[cfg(not(debug_assertions))]
+            let (saved_settings, startup_paths, window_bounds) =
+                default_startup(&explicit_cli_paths, cx);
 
             app_menu::init_app_menu(
                 saved_settings.layout.show_diagnostics,
@@ -171,15 +195,21 @@ fn main() {
             };
 
             let initial = startup_paths;
+            #[cfg(debug_assertions)]
             let shot_cfg = screenshot.clone();
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| PolyglotStudio::new(initial, shot_cfg, window, cx))
+                #[cfg(debug_assertions)]
+                if let Some(shot) = shot_cfg {
+                    return cx
+                        .new(|cx| PolyglotStudio::new_for_screenshot(initial, shot, window, cx));
+                }
+                cx.new(|cx| PolyglotStudio::new(initial, window, cx))
             })
             .detach_and_log_err(cx);
         });
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
 

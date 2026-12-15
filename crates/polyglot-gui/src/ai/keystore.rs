@@ -67,7 +67,8 @@ impl KeyStore {
     }
 
     /// Creates an isolated in-memory [`KeyStore`] that never prompts the OS keychain or touches
-    /// persisted user credentials (used by automated `--screenshot-scene` capture runs).
+    /// persisted user credentials (used by automated `--screenshot-scene` capture runs in debug builds).
+    #[cfg(debug_assertions)]
     pub fn init_in_memory() -> Arc<Self> {
         let store: Option<Arc<CredentialStore>> = keyring_core::mock::Store::new()
             .ok()

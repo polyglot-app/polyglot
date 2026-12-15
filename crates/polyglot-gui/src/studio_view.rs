@@ -70,6 +70,7 @@ const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
 const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
 
 /// Deterministic GUI scene used by automated website screenshot capture (`--screenshot-scene`).
+#[cfg(debug_assertions)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenshotScene {
     Overview,
@@ -79,6 +80,7 @@ pub enum ScreenshotScene {
     Themes,
 }
 
+#[cfg(debug_assertions)]
 impl ScreenshotScene {
     pub fn from_arg(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -100,6 +102,7 @@ impl ScreenshotScene {
 }
 
 /// Isolated launch configuration for automated website screenshot capture.
+#[cfg(debug_assertions)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScreenshotConfig {
     pub scene: ScreenshotScene,
@@ -110,6 +113,7 @@ pub struct ScreenshotConfig {
     pub ready_file: Option<PathBuf>,
 }
 
+#[cfg(debug_assertions)]
 impl ScreenshotConfig {
     pub fn build_settings(&self) -> GuiSettings {
         let mut settings = GuiSettings {
@@ -440,7 +444,9 @@ pub struct PolyglotStudio {
     pending_output_restore: HashMap<PathBuf, (String, PathBuf)>,
     session_save_task: Option<Task<()>>,
     restoring_session: bool,
+    #[cfg(debug_assertions)]
     persist_disabled: bool,
+    #[cfg(debug_assertions)]
     screenshot_ready_task: Option<Task<()>>,
     chat_input: Entity<TextareaState>,
     ai_keystore: Arc<KeyStore>,
@@ -469,17 +475,33 @@ pub struct PolyglotStudio {
 }
 
 impl PolyglotStudio {
-    pub fn new(
+    pub fn new(initial_paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = GuiSettings::load();
+        let mut studio = Self::build_studio(settings, false, window, cx);
+        studio.refresh_ai_models(window, cx);
+        studio.restore_saved_session(initial_paths, window, cx);
+        studio
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn new_for_screenshot(
         initial_paths: Vec<PathBuf>,
-        screenshot: Option<ScreenshotConfig>,
+        screenshot: ScreenshotConfig,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let persist_disabled = screenshot.is_some();
-        let settings = screenshot
-            .as_ref()
-            .map(ScreenshotConfig::build_settings)
-            .unwrap_or_else(GuiSettings::load);
+        let settings = screenshot.build_settings();
+        let mut studio = Self::build_studio(settings, true, window, cx);
+        studio.setup_screenshot_scene(initial_paths, screenshot, window, cx);
+        studio
+    }
+
+    fn build_studio(
+        settings: GuiSettings,
+        #[cfg_attr(not(debug_assertions), allow(unused_variables))] persist_disabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         settings.theme.apply(settings.palette, Some(window), cx);
 
         let tokio_rt = Arc::new(
@@ -510,18 +532,24 @@ impl PolyglotStudio {
                 .placeholder(t(keys::AI_CHAT_INPUT_PLACEHOLDER))
                 .auto_grow(2, 5)
         });
+        #[cfg(debug_assertions)]
         let ai_keystore = if persist_disabled {
             KeyStore::init_in_memory()
         } else {
             KeyStore::init_platform()
         };
+        #[cfg(not(debug_assertions))]
+        let ai_keystore = KeyStore::init_platform();
         let ai_client =
             build_genai_client(ai_keystore.clone()).expect("failed to initialize genai client");
+        #[cfg(debug_assertions)]
         let ai_providers = if persist_disabled {
             Vec::new()
         } else {
             detect_available_providers(&ai_keystore, process_env)
         };
+        #[cfg(not(debug_assertions))]
+        let ai_providers = detect_available_providers(&ai_keystore, process_env);
         let selected_model = settings.ai_model.clone();
         let model_select = cx.new(|cx| {
             SelectState::new(ModelSelectDelegate::new(Vec::new()), None, window, cx)
@@ -583,7 +611,7 @@ impl PolyglotStudio {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
-        let mut studio = Self {
+        Self {
             focus_handle,
             model: WorkspaceModel::new(),
             settings,
@@ -602,7 +630,9 @@ impl PolyglotStudio {
             pending_output_restore: HashMap::new(),
             session_save_task: None,
             restoring_session: false,
+            #[cfg(debug_assertions)]
             persist_disabled,
+            #[cfg(debug_assertions)]
             screenshot_ready_task: None,
             chat_input,
             ai_keystore,
@@ -636,18 +666,20 @@ impl PolyglotStudio {
                 bounds_sub,
                 quit_sub,
             ],
-        };
-
-        if let Some(shot) = screenshot {
-            studio.setup_screenshot_scene(initial_paths, shot, window, cx);
-        } else {
-            studio.refresh_ai_models(window, cx);
-            studio.restore_saved_session(initial_paths, window, cx);
         }
-
-        studio
     }
 
+    #[cfg(debug_assertions)]
+    fn is_persist_disabled(&self) -> bool {
+        self.persist_disabled
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn is_persist_disabled(&self) -> bool {
+        false
+    }
+
+    #[cfg(debug_assertions)]
     fn setup_screenshot_scene(
         &mut self,
         initial_paths: Vec<PathBuf>,
@@ -773,6 +805,7 @@ impl PolyglotStudio {
         }
     }
 
+    #[cfg(debug_assertions)]
     fn seed_screenshot_ai_state(
         &mut self,
         scene: ScreenshotScene,
@@ -1060,7 +1093,7 @@ impl PolyglotStudio {
     }
 
     fn persist_session(&mut self, cx: &mut Context<Self>) {
-        if self.restoring_session || self.persist_disabled {
+        if self.restoring_session || self.is_persist_disabled() {
             return;
         }
         self.save_active_chat_draft(cx);
@@ -1132,7 +1165,7 @@ impl PolyglotStudio {
     }
 
     fn schedule_session_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.restoring_session || self.persist_disabled {
+        if self.restoring_session || self.is_persist_disabled() {
             return;
         }
         self.session_save_task = Some(cx.spawn_in(window, async move |this, cx| {
