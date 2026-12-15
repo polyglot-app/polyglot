@@ -46,7 +46,7 @@ notify = "9.0.0"
 jiff = "1.1.1"
 
 # GUI (Longbridge GPUI-KIT)
-gpui-kit = "0.13.0"
+gpui-kit = "1.0.0"
 
 # AI assistant & OS credential storage
 genai = "0.7.7"
