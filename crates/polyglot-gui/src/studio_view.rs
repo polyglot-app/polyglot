@@ -24,7 +24,7 @@ use crate::workspace_model::{
     compile_and_write_async, create_empty_project,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{
     Editor, EditorState, Input, InputEvent, InputState, Textarea, TextareaState,
 };
@@ -530,7 +530,8 @@ impl PolyglotStudio {
         let chat_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(t(keys::AI_CHAT_INPUT_PLACEHOLDER))
-                .auto_grow(2, 5)
+                .auto_grow(1, 5)
+                .submit_on_enter(true)
         });
         #[cfg(debug_assertions)]
         let ai_keystore = if persist_disabled {
@@ -5817,26 +5818,30 @@ impl PolyglotStudio {
             )
             .child({
                 let line_h = self.chat_input.read(cx).line_height().unwrap_or(px(20.));
-                let send_btn_size = line_h * 2.0 + px(6.);
+                // Medium Textarea height = rows * line_height + 2 * 8px (input_py) + 2px border.
+                let send_btn_size = line_h + px(18.);
+                let max_input_h = line_h * 5.0 + px(18.);
+                let circle_radius = ButtonRounded::Size(send_btn_size * 0.5);
                 h_flex()
                     .p_2p5()
                     .gap_2()
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .bg(cx.theme().background)
-                    .items_end()
+                    .items_center()
                     .when(!has_project, |footer| footer.opacity(0.55))
                     .child(
                         div().flex_1().min_w_0().child(
                             Textarea::new(&self.chat_input)
-                                .small()
+                                .max_h(max_input_h)
                                 .disabled(controls_disabled),
                         ),
                     )
                     .child(if is_streaming {
                         Button::new("chat-stop-btn")
-                            .large()
+                            .with_size(ComponentSize::Size(px(24.)))
                             .danger()
+                            .rounded(circle_radius)
                             .w(send_btn_size)
                             .h(send_btn_size)
                             .icon(IconName::Square)
@@ -5847,8 +5852,9 @@ impl PolyglotStudio {
                             .into_any_element()
                     } else {
                         Button::new("chat-send-btn")
-                            .large()
+                            .with_size(ComponentSize::Size(px(26.)))
                             .primary()
+                            .rounded(circle_radius)
                             .w(send_btn_size)
                             .h(send_btn_size)
                             .disabled(controls_disabled || self.selected_model.is_none())
