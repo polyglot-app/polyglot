@@ -245,7 +245,7 @@ impl GuiSettings {
         Self::config_path().map(|p| p.with_file_name("gui_settings.conf"))
     }
 
-    /// Loads saved GUI settings & session or returns defaults (`System` + `TokyoNight`).
+    /// Loads saved GUI settings & session or returns defaults (`System` + `Polyglot`).
     pub fn load() -> Self {
         let Some(path) = Self::config_path() else {
             return Self::default();
@@ -379,10 +379,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_to_system_and_tokyo_night_and_round_trips() {
+    fn defaults_to_system_and_polyglot_and_round_trips() {
         let settings = GuiSettings::default();
         assert_eq!(settings.theme, ThemePreference::System);
-        assert_eq!(settings.palette, ThemePalette::TokyoNight);
+        assert_eq!(settings.palette, ThemePalette::Polyglot);
         assert!(settings.layout.show_diagnostics);
         assert!(settings.layout.show_ai_chat);
         assert!(settings.session.open_projects.is_empty());

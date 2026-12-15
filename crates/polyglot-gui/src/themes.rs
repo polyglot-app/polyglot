@@ -5,11 +5,13 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
-/// Top 10 common editor/UI theme families, each providing non-black dark and balanced light modes.
+/// Brand-first Polyglot palette plus 10 classic editor/UI theme families,
+/// each providing non-black dark and balanced light modes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemePalette {
     #[default]
+    Polyglot,
     TokyoNight,
     Catppuccin,
     One,
@@ -23,7 +25,8 @@ pub enum ThemePalette {
 }
 
 impl ThemePalette {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
+        Self::Polyglot,
         Self::TokyoNight,
         Self::Catppuccin,
         Self::One,
@@ -38,6 +41,7 @@ impl ThemePalette {
 
     pub fn slug(self) -> &'static str {
         match self {
+            Self::Polyglot => "polyglot",
             Self::TokyoNight => "tokyo_night",
             Self::Catppuccin => "catppuccin",
             Self::One => "one",
@@ -61,6 +65,7 @@ impl ThemePalette {
 
     pub fn display_name(self) -> String {
         let key = match self {
+            Self::Polyglot => keys::PALETTE_POLYGLOT,
             Self::TokyoNight => keys::PALETTE_TOKYO_NIGHT,
             Self::Catppuccin => keys::PALETTE_CATPPUCCIN,
             Self::One => keys::PALETTE_ONE,
@@ -91,6 +96,7 @@ impl ThemePalette {
 
     const fn spec(self) -> &'static PalettePair {
         match self {
+            Self::Polyglot => &POLYGLOT,
             Self::TokyoNight => &TOKYO_NIGHT,
             Self::Catppuccin => &CATPPUCCIN,
             Self::One => &ONE,
@@ -101,6 +107,13 @@ impl ThemePalette {
             Self::Nord => &NORD,
             Self::Ayu => &AYU,
             Self::Everforest => &EVERFOREST,
+        }
+    }
+
+    const fn variant_overrides(self) -> Option<(&'static VariantOverrides, &'static VariantOverrides)> {
+        match self {
+            Self::Polyglot => Some((&POLYGLOT_LIGHT_OVERRIDES, &POLYGLOT_DARK_OVERRIDES)),
+            _ => None,
         }
     }
 }
@@ -140,6 +153,107 @@ struct PalettePair {
     dark: PaletteVariant,
     light: PaletteVariant,
 }
+
+/// Optional fine-grained surface and primary button tokens so brand palettes
+/// can pair luminous accents with deep rich primary button fills.
+struct VariantOverrides {
+    button_primary_bg: &'static str,
+    button_primary_hover: &'static str,
+    button_primary_active: &'static str,
+    button_primary_fg: &'static str,
+    title_bar_bg: &'static str,
+    segmented_bg: &'static str,
+    popover_bg: &'static str,
+    list_active_bg: &'static str,
+    input_border: &'static str,
+}
+
+const POLYGLOT_DARK_OVERRIDES: VariantOverrides = VariantOverrides {
+    button_primary_bg: "#0e7a5f",
+    button_primary_hover: "#159474",
+    button_primary_active: "#0a614b",
+    button_primary_fg: "#ffffff",
+    title_bar_bg: "#131d1c",
+    segmented_bg: "#101a19",
+    popover_bg: "#1a2826",
+    list_active_bg: "#1e3530",
+    input_border: "#2a403b",
+};
+
+const POLYGLOT_LIGHT_OVERRIDES: VariantOverrides = VariantOverrides {
+    button_primary_bg: "#0e7a5f",
+    button_primary_hover: "#0a614b",
+    button_primary_active: "#084d3c",
+    button_primary_fg: "#ffffff",
+    title_bar_bg: "#f2f7f4",
+    segmented_bg: "#e8f1ec",
+    popover_bg: "#ffffff",
+    list_active_bg: "#dcf4ea",
+    input_border: "#c2d7cd",
+};
+
+const POLYGLOT: PalettePair = PalettePair {
+    dark: PaletteVariant {
+        name: "Polyglot Dark",
+        mode: "dark",
+        bg: "#182322",
+        sidebar_bg: "#131d1c",
+        surface_bg: "#141e1d",
+        elevated_bg: "#1f2e2c",
+        border: "#243734",
+        fg: "#ecfdf5",
+        muted_fg: "#8faea5",
+        accent_hi: "#6ee7b7",
+        accent_fg: "#101c1b",
+        selection_bg: "#2f6f5b66",
+        active_line_bg: "#1f2e2c",
+        comment: "#5d7c73",
+        keyword: "#a78bfa",
+        function: "#7dd3fc",
+        string: "#6ee7b7",
+        number: "#fbbf24",
+        constant: "#fbbf24",
+        attribute: "#a78bfa",
+        property: "#6ee7b7",
+        variable: "#fbbf24",
+        tag: "#7dd3fc",
+        type_: "#7dd3fc",
+        red: "#f87171",
+        green: "#6ee7b7",
+        yellow: "#fbbf24",
+        blue: "#7dd3fc",
+    },
+    light: PaletteVariant {
+        name: "Polyglot Light",
+        mode: "light",
+        bg: "#ffffff",
+        sidebar_bg: "#f2f7f4",
+        surface_bg: "#f7faf8",
+        elevated_bg: "#e5f2ec",
+        border: "#d6e4dd",
+        fg: "#101c1b",
+        muted_fg: "#546e68",
+        accent_hi: "#0e7a5f",
+        accent_fg: "#ffffff",
+        selection_bg: "#6ee7b74d",
+        active_line_bg: "#f2f9f6",
+        comment: "#6b857d",
+        keyword: "#7c3aed",
+        function: "#0369a1",
+        string: "#0a614b",
+        number: "#b45309",
+        constant: "#b45309",
+        attribute: "#7c3aed",
+        property: "#0e7a5f",
+        variable: "#b45309",
+        tag: "#0369a1",
+        type_: "#0f766e",
+        red: "#dc2626",
+        green: "#0e7a5f",
+        yellow: "#b45309",
+        blue: "#0284c7",
+    },
+};
 
 const TOKYO_NIGHT: PalettePair = PalettePair {
     dark: PaletteVariant {
@@ -778,12 +892,17 @@ fn build_all_themes_json() -> &'static str {
         let mut first = true;
         for palette in ThemePalette::ALL {
             let spec = palette.spec();
-            for variant in [&spec.light, &spec.dark] {
+            let overrides = palette.variant_overrides();
+            let variants = [
+                (&spec.light, overrides.map(|(l, _)| l)),
+                (&spec.dark, overrides.map(|(_, d)| d)),
+            ];
+            for (variant, ov) in variants {
                 if !first {
                     buf.push(',');
                 }
                 first = false;
-                write_variant_json(&mut buf, variant);
+                write_variant_json(&mut buf, variant, ov);
             }
         }
         buf.push_str("]}");
@@ -791,7 +910,17 @@ fn build_all_themes_json() -> &'static str {
     })
 }
 
-fn write_variant_json(buf: &mut String, v: &PaletteVariant) {
+fn write_variant_json(buf: &mut String, v: &PaletteVariant, ov: Option<&VariantOverrides>) {
+    let button_primary_bg = ov.map_or(v.accent_hi, |o| o.button_primary_bg);
+    let button_primary_hover = ov.map_or(v.accent_hi, |o| o.button_primary_hover);
+    let button_primary_active = ov.map_or(v.accent_hi, |o| o.button_primary_active);
+    let button_primary_fg = ov.map_or(v.accent_fg, |o| o.button_primary_fg);
+    let title_bar_bg = ov.map_or(v.surface_bg, |o| o.title_bar_bg);
+    let segmented_bg = ov.map_or(v.surface_bg, |o| o.segmented_bg);
+    let popover_bg = ov.map_or(v.surface_bg, |o| o.popover_bg);
+    let list_active_bg = ov.map_or(v.selection_bg, |o| o.list_active_bg);
+    let input_border = ov.map_or(v.border, |o| o.input_border);
+
     let _ = write!(
         buf,
         r###"{{
@@ -803,6 +932,10 @@ fn write_variant_json(buf: &mut String, v: &PaletteVariant) {
     "accordion.background": "{bg}",
     "background": "{bg}",
     "border": "{border}",
+    "button.primary.background": "{button_primary_bg}",
+    "button.primary.hover.background": "{button_primary_hover}",
+    "button.primary.active.background": "{button_primary_active}",
+    "button.primary.foreground": "{button_primary_fg}",
     "group_box.background": "{surface_bg}",
     "group_box.foreground": "{fg}",
     "caret": "{accent_hi}",
@@ -813,12 +946,12 @@ fn write_variant_json(buf: &mut String, v: &PaletteVariant) {
     "foreground": "{fg}",
     "info.background": "{blue}",
     "info.foreground": "{accent_fg}",
-    "input.border": "{border}",
+    "input.border": "{input_border}",
     "link": "{accent_hi}",
     "link.active": "{accent_hi}",
     "link.hover": "{fg}",
     "list.background": "{sidebar_bg}",
-    "list.active.background": "{selection_bg}",
+    "list.active.background": "{list_active_bg}",
     "list.active.border": "{accent_hi}",
     "list.even.background": "{surface_bg}",
     "list.head.background": "{surface_bg}",
@@ -826,7 +959,7 @@ fn write_variant_json(buf: &mut String, v: &PaletteVariant) {
     "list.highlight.foreground": "{accent_hi}",
     "muted.background": "{surface_bg}",
     "muted.foreground": "{muted_fg}",
-    "popover.background": "{surface_bg}",
+    "popover.background": "{popover_bg}",
     "popover.foreground": "{fg}",
     "primary.background": "{accent_hi}",
     "primary.active.background": "{accent_hi}",
@@ -856,9 +989,9 @@ fn write_variant_json(buf: &mut String, v: &PaletteVariant) {
     "tab.active.background": "{bg}",
     "tab.active.foreground": "{fg}",
     "tab_bar.background": "{surface_bg}",
-    "tab_bar.segmented.background": "{surface_bg}",
+    "tab_bar.segmented.background": "{segmented_bg}",
     "tab.foreground": "{muted_fg}",
-    "title_bar.background": "{surface_bg}",
+    "title_bar.background": "{title_bar_bg}",
     "title_bar.border": "{border}",
     "status_bar.background": "{surface_bg}",
     "status_bar.border": "{border}",
@@ -886,11 +1019,12 @@ fn write_variant_json(buf: &mut String, v: &PaletteVariant) {
       "function": {{ "color": "{function}" }},
       "keyword": {{ "color": "{keyword}" }},
       "number": {{ "color": "{number}" }},
+      "operator": {{ "color": "{muted_fg}" }},
       "property": {{ "color": "{property}" }},
       "string": {{ "color": "{string}" }},
       "tag": {{ "color": "{tag}" }},
       "type": {{ "color": "{type_}" }},
-      "variable": {{ "color": "{fg}" }},
+      "variable": {{ "color": "{variable}" }},
       "variable.special": {{ "color": "{variable}" }}
     }}
   }}
@@ -902,6 +1036,15 @@ fn write_variant_json(buf: &mut String, v: &PaletteVariant) {
         surface_bg = v.surface_bg,
         elevated_bg = v.elevated_bg,
         border = v.border,
+        button_primary_bg = button_primary_bg,
+        button_primary_hover = button_primary_hover,
+        button_primary_active = button_primary_active,
+        button_primary_fg = button_primary_fg,
+        title_bar_bg = title_bar_bg,
+        segmented_bg = segmented_bg,
+        popover_bg = popover_bg,
+        list_active_bg = list_active_bg,
+        input_border = input_border,
         fg = v.fg,
         muted_fg = v.muted_fg,
         accent_hi = v.accent_hi,
@@ -926,7 +1069,7 @@ fn write_variant_json(buf: &mut String, v: &PaletteVariant) {
     );
 }
 
-/// Registers all 10 Polyglot dark/light theme palettes in `ThemeRegistry` (idempotent).
+/// Registers all 11 Polyglot dark/light theme palettes in `ThemeRegistry` (idempotent).
 pub fn register_palettes(cx: &mut App) {
     let json = build_all_themes_json();
     let _ = ThemeRegistry::global_mut(cx).load_themes_from_str(json);
@@ -966,10 +1109,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_ten_palettes_have_non_black_dark_backgrounds_and_unique_names() {
-        assert_eq!(ThemePalette::ALL.len(), 10);
+    fn all_eleven_palettes_have_non_black_dark_backgrounds_and_unique_names() {
+        assert_eq!(ThemePalette::ALL.len(), 11);
+        assert_eq!(ThemePalette::ALL[0], ThemePalette::Polyglot);
         assert!(ThemePalette::ALL.contains(&ThemePalette::TokyoNight));
-        assert_eq!(ThemePalette::default(), ThemePalette::TokyoNight);
+        assert_eq!(ThemePalette::default(), ThemePalette::Polyglot);
+        assert_eq!(ThemePalette::from_slug("polyglot"), ThemePalette::Polyglot);
+        assert_eq!(
+            ThemePalette::from_slug("tokyo_night"),
+            ThemePalette::TokyoNight
+        );
 
         let mut names = std::collections::HashSet::new();
         for p in ThemePalette::ALL {
@@ -980,12 +1129,14 @@ mod tests {
             assert!(names.insert(p.dark_theme_name()));
             assert!(names.insert(p.light_theme_name()));
         }
-        assert_eq!(names.len(), 20);
+        assert_eq!(names.len(), 22);
         // Ensure generated ThemeSet JSON parses cleanly with gpui-component's ThemeRegistry
         let json = build_all_themes_json();
         let mut reg = ThemeRegistry::default();
         reg.load_themes_from_str(json)
-            .expect("all 20 generated themes must parse cleanly");
-        assert_eq!(reg.themes().len(), 20);
+            .expect("all 22 generated themes must parse cleanly");
+        assert_eq!(reg.themes().len(), 22);
+        assert!(reg.themes().contains_key(&SharedString::from("Polyglot Dark")));
+        assert!(reg.themes().contains_key(&SharedString::from("Polyglot Light")));
     }
 }

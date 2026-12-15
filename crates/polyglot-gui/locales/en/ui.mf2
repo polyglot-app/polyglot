@@ -187,6 +187,7 @@ theme-dark-label = Dark
 theme-system-desc = Follow macOS / OS appearance automatically.
 theme-light-desc = Always use the light color theme.
 theme-dark-desc = Always use the dark color theme.
+palette-polyglot = Polyglot
 palette-tokyo-night = Tokyo Night
 palette-catppuccin = Catppuccin
 palette-one = One Dark / Light
