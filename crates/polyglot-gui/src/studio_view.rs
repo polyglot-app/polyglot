@@ -20,7 +20,7 @@ use crate::settings::{
 };
 use crate::themes::ThemePalette;
 use crate::workspace_model::{
-    ActiveDocument, CompileStatus, TreeDescriptor, TreeNodeKind, WorkspaceModel,
+    ActiveDocument, CompileStatus, OpenPathResult, TreeDescriptor, TreeNodeKind, WorkspaceModel,
     compile_and_write_async, create_empty_project,
 };
 use gpui_kit::assets::IconName;
@@ -658,27 +658,35 @@ impl PolyglotStudio {
         self.restoring_session = true;
 
         for path in initial_paths {
-            match self.model.open_project(&path) {
-                Ok(proj_ix) => {
-                    if let Some(proj) = self.model.projects.get(proj_ix) {
-                        let key = canonical_config_key(&proj.config_path);
-                        self.ai_sessions
-                            .entry(key)
-                            .or_insert_with(ProjectAiSession::new);
-                        if proj.is_configured {
-                            let cfg_path = proj.config_path.clone();
-                            match self
-                                .tokio_rt
-                                .block_on(compile_and_write_async(cfg_path, true))
-                            {
-                                Ok((cfg, report)) => {
-                                    self.model.apply_compile_result(proj_ix, cfg, report);
-                                }
-                                Err(err) => {
-                                    warn!(
-                                        error = %err,
-                                        "screenshot demo project failed to compile"
-                                    );
+            match self.model.open_path(&path) {
+                Ok(opened) => {
+                    let indices = match opened {
+                        OpenPathResult::Project(ix) => vec![ix],
+                        OpenPathResult::Workspace {
+                            project_indices, ..
+                        } => project_indices,
+                    };
+                    for proj_ix in indices {
+                        if let Some(proj) = self.model.projects.get(proj_ix) {
+                            let key = canonical_config_key(&proj.config_path);
+                            self.ai_sessions
+                                .entry(key)
+                                .or_insert_with(ProjectAiSession::new);
+                            if proj.is_configured {
+                                let cfg_path = proj.config_path.clone();
+                                match self
+                                    .tokio_rt
+                                    .block_on(compile_and_write_async(cfg_path, true))
+                                {
+                                    Ok((cfg, report)) => {
+                                        self.model.apply_compile_result(proj_ix, cfg, report);
+                                    }
+                                    Err(err) => {
+                                        warn!(
+                                            error = %err,
+                                            "screenshot demo project failed to compile"
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -900,6 +908,34 @@ impl PolyglotStudio {
         let saved_session = self.settings.session.clone();
         let mut projects_to_compile = Vec::new();
 
+        for saved_ws_root in saved_session.open_workspaces {
+            if !saved_ws_root.join("polyglot.toml").exists() {
+                continue;
+            }
+            match self.model.open_path(&saved_ws_root) {
+                Ok(OpenPathResult::Workspace {
+                    project_indices, ..
+                }) => {
+                    for proj_ix in project_indices {
+                        if let Some(proj) = self.model.projects.get(proj_ix) {
+                            let key = canonical_config_key(&proj.config_path);
+                            self.ai_sessions
+                                .entry(key)
+                                .or_insert_with(ProjectAiSession::new);
+                        }
+                    }
+                }
+                Ok(OpenPathResult::Project(_)) => {}
+                Err(err) => {
+                    warn!(
+                        error = %err,
+                        path = %saved_ws_root.display(),
+                        "skipping saved session workspace that failed to load"
+                    );
+                }
+            }
+        }
+
         for saved_proj in saved_session.open_projects {
             if !saved_proj.root_dir.join("polyglot.toml").exists() {
                 continue;
@@ -954,10 +990,10 @@ impl PolyglotStudio {
             }
         }
 
-        // Open any explicit startup paths on top of the restored session.
+        // Open any explicit startup paths (projects or workspaces) on top of the restored session.
         for path in initial_paths {
-            match self.model.open_project(&path) {
-                Ok(proj_ix) => {
+            match self.model.open_path(&path) {
+                Ok(OpenPathResult::Project(proj_ix)) => {
                     if let Some(proj) = self.model.projects.get(proj_ix) {
                         let key = canonical_config_key(&proj.config_path);
                         let root_dir = proj.root_dir.clone();
@@ -967,8 +1003,28 @@ impl PolyglotStudio {
                         self.settings.record_recent_project(&root_dir);
                     }
                 }
+                Ok(OpenPathResult::Workspace {
+                    workspace_ix,
+                    project_indices,
+                }) => {
+                    if let Some(ws) = self.model.workspaces.get(workspace_ix) {
+                        let ws_root = ws.root_dir.clone();
+                        self.settings.record_recent_project(&ws_root);
+                    }
+                    for proj_ix in project_indices {
+                        if let Some(proj) = self.model.projects.get(proj_ix) {
+                            let key = canonical_config_key(&proj.config_path);
+                            self.ai_sessions
+                                .entry(key)
+                                .or_insert_with(ProjectAiSession::new);
+                            if proj.is_configured && !projects_to_compile.contains(&proj_ix) {
+                                projects_to_compile.push(proj_ix);
+                            }
+                        }
+                    }
+                }
                 Err(err) => {
-                    warn!(error = %err, path = %path.display(), "failed to open startup project");
+                    warn!(error = %err, path = %path.display(), "failed to open startup path");
                 }
             }
         }
@@ -1052,6 +1108,12 @@ impl PolyglotStudio {
             });
         }
 
+        self.settings.session.open_workspaces = self
+            .model
+            .workspaces
+            .iter()
+            .map(|w| w.root_dir.clone())
+            .collect();
         self.settings.session.open_projects = open_projects;
         self.settings.session.active_project = self
             .model
@@ -1154,29 +1216,60 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         self.save_active_chat_draft(cx);
-        let proj_ix = self.model.open_project(path)?;
-        if let Some(proj) = self.model.projects.get(proj_ix) {
-            let key = canonical_config_key(&proj.config_path);
-            let root_dir = proj.root_dir.clone();
-            self.ai_sessions
-                .entry(key)
-                .or_insert_with(ProjectAiSession::new);
-            self.settings.record_recent_project(&root_dir);
-            if let Err(err) = self.settings.save() {
-                warn!(error = %err, "failed to persist recent projects");
+        let opened = self.model.open_path(path)?;
+        let (focus_ix, compile_indices) = match opened {
+            OpenPathResult::Project(proj_ix) => {
+                if let Some(proj) = self.model.projects.get(proj_ix) {
+                    let key = canonical_config_key(&proj.config_path);
+                    let root_dir = proj.root_dir.clone();
+                    self.ai_sessions
+                        .entry(key)
+                        .or_insert_with(ProjectAiSession::new);
+                    self.settings.record_recent_project(&root_dir);
+                }
+                (Some(proj_ix), vec![proj_ix])
             }
-            self.sync_app_menus(cx);
+            OpenPathResult::Workspace {
+                workspace_ix,
+                project_indices,
+            } => {
+                if let Some(ws) = self.model.workspaces.get(workspace_ix) {
+                    let ws_root = ws.root_dir.clone();
+                    self.settings.record_recent_project(&ws_root);
+                }
+                for &proj_ix in &project_indices {
+                    if let Some(proj) = self.model.projects.get(proj_ix) {
+                        let key = canonical_config_key(&proj.config_path);
+                        self.ai_sessions
+                            .entry(key)
+                            .or_insert_with(ProjectAiSession::new);
+                    }
+                }
+                (project_indices.first().copied(), project_indices)
+            }
+        };
+
+        if let Err(err) = self.settings.save() {
+            warn!(error = %err, "failed to persist recent projects");
         }
-        self.activate_project_ui(proj_ix, window, cx);
+        self.sync_app_menus(cx);
+
+        if let Some(proj_ix) = focus_ix {
+            self.activate_project_ui(proj_ix, window, cx);
+        } else {
+            self.refresh_tree(cx);
+        }
         self.restore_active_chat_draft(window, cx);
         self.persist_session(cx);
-        if self
-            .model
-            .projects
-            .get(proj_ix)
-            .is_some_and(|p| p.is_configured)
-        {
-            self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
+        for proj_ix in compile_indices {
+            if self
+                .model
+                .projects
+                .get(proj_ix)
+                .is_some_and(|p| p.is_configured)
+            {
+                self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
+            }
         }
         Ok(())
     }
@@ -1261,6 +1354,45 @@ impl PolyglotStudio {
             self.pending_output_restore.remove(&key);
         }
         let next_active = self.model.close_project(proj_ix);
+        if let Some(active_ix) = next_active {
+            self.activate_project_ui(active_ix, window, cx);
+        } else {
+            self.last_synced_source_text = None;
+            self.refresh_tree(cx);
+            self.source_editor.update(cx, |editor, cx| {
+                editor.set_value(t(keys::EDITOR_PLACEHOLDER_OPEN), window, cx);
+                editor.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+            });
+            self.output_editor.update(cx, |editor, cx| {
+                editor.set_value(t(keys::EDITOR_PLACEHOLDER_OUTPUT), window, cx);
+                editor.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+            });
+            self._watcher = None;
+            self.watch_task = None;
+        }
+        self.restore_active_chat_draft(window, cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    fn close_workspace(
+        &mut self,
+        workspace_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_active_chat_draft(cx);
+        let member_indices = self.model.workspace_member_project_indices(workspace_ix);
+        for proj_ix in member_indices {
+            if let Some(proj) = self.model.projects.get(proj_ix) {
+                let key = canonical_config_key(&proj.config_path);
+                self.ai_sessions.remove(&key);
+                self.compile_tasks.remove(&key);
+                self.force_gui_config_paths.remove(&key);
+                self.pending_output_restore.remove(&key);
+            }
+        }
+        let next_active = self.model.close_workspace(workspace_ix);
         if let Some(active_ix) = next_active {
             self.activate_project_ui(active_ix, window, cx);
         } else {
@@ -3207,6 +3339,7 @@ impl PolyglotStudio {
         };
         let mut stop_propagation = false;
         match kind {
+            TreeNodeKind::WorkspaceRoot { .. } => {}
             TreeNodeKind::ProjectRoot { project_ix } => {
                 if self.model.active_project_ix != Some(project_ix) {
                     self.switch_project_tab(project_ix, window, cx);
@@ -4169,7 +4302,10 @@ impl PolyglotStudio {
                         tree(&self.tree_state, move |ix, entry, selected, _, cx| {
                             let item_id = entry.item().id.to_string();
                             let kind = node_meta.get(&item_id);
+                            let is_workspace_root =
+                                matches!(kind, Some(TreeNodeKind::WorkspaceRoot { .. }));
                             let icon = match kind {
+                                Some(TreeNodeKind::WorkspaceRoot { .. }) => IconName::Boxes,
                                 Some(TreeNodeKind::ProjectRoot { .. }) => IconName::Languages,
                                 Some(TreeNodeKind::ConfigFile { .. }) => IconName::FileCog,
                                 Some(
@@ -4232,12 +4368,19 @@ impl PolyglotStudio {
                                                 .gap_1p5()
                                                 .child(
                                                     Icon::new(icon).size_3p5().text_color(
-                                                        cx.theme().muted_foreground,
+                                                        if is_workspace_root {
+                                                            cx.theme().primary
+                                                        } else {
+                                                            cx.theme().muted_foreground
+                                                        },
                                                     ),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_xs()
+                                                        .when(is_workspace_root, |d| {
+                                                            d.font_semibold()
+                                                        })
                                                         .truncate()
                                                         .child(entry.item().label.clone()),
                                                 ),
@@ -4367,6 +4510,20 @@ impl PolyglotStudio {
                             };
 
                             match kind {
+                                TreeNodeKind::WorkspaceRoot { workspace_ix } => {
+                                    let view_close = view_ctx.clone();
+                                    menu.item(
+                                        PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_WORKSPACE))
+                                            .icon(IconName::X)
+                                            .on_click(move |_, window, cx| {
+                                                view_close.update(cx, |studio, cx| {
+                                                    studio.close_workspace(
+                                                        workspace_ix, window, cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                                }
                                 TreeNodeKind::ProjectRoot { project_ix } => {
                                     let view_close = view_ctx.clone();
                                     menu.item(

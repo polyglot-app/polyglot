@@ -125,8 +125,11 @@ fn main() {
                 } else {
                     let saved = settings::GuiSettings::load();
                     let mut paths = explicit_cli_paths.clone();
-                    // Only auto-open ./polyglot.toml when the user has no saved session projects.
-                    if paths.is_empty() && saved.session.open_projects.is_empty() {
+                    // Only auto-open ./polyglot.toml when the user has no saved session projects or workspaces.
+                    if paths.is_empty()
+                        && saved.session.open_projects.is_empty()
+                        && saved.session.open_workspaces.is_empty()
+                    {
                         let cwd_toml = PathBuf::from("polyglot.toml");
                         if cwd_toml.exists() {
                             paths.push(cwd_toml);

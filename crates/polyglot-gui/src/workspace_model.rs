@@ -2,13 +2,14 @@ use crate::i18n::{keys, t, tf};
 use anyhow::{Context, Result, bail};
 use polyglot_core::{
     BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, PolyglotConfigDraft,
-    ProjectConfig, SourceFormat, TargetCompileResult, TargetFormat, compile_project_async,
-    discover_source_files, resolve_config_path, scaffold_empty_project, write_build_outputs_async,
+    PolyglotManifest, ProjectConfig, SourceFormat, TargetCompileResult, TargetFormat,
+    compile_project_async, discover_source_files, resolve_config_path, scaffold_empty_project,
+    write_build_outputs_async,
 };
 #[cfg(test)]
 use polyglot_core::{TargetConfig, scaffold_sample_project};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Toolbar and project compilation status indicator.
@@ -53,6 +54,9 @@ impl CompileStatus {
 /// Kind of node represented in the left-hand project tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeNodeKind {
+    WorkspaceRoot {
+        workspace_ix: usize,
+    },
     ProjectRoot {
         project_ix: usize,
     },
@@ -290,9 +294,30 @@ pub struct TreeDescriptor {
     pub children: Vec<TreeDescriptor>,
 }
 
-/// Pure application state model backing `PolyglotStudio` with multi-project tab support.
+/// Loaded workspace grouping multiple sub-projects under a parent node in the tree view.
+#[derive(Debug, Clone)]
+pub struct LoadedWorkspace {
+    pub name: String,
+    pub root_dir: PathBuf,
+    pub config_path: PathBuf,
+    /// Canonicalized `polyglot.toml` paths of member projects in declaration order.
+    pub member_config_paths: Vec<PathBuf>,
+}
+
+/// Result of opening a path (either a single project or a multi-project workspace).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenPathResult {
+    Project(usize),
+    Workspace {
+        workspace_ix: usize,
+        project_indices: Vec<usize>,
+    },
+}
+
+/// Pure application state model backing `PolyglotStudio` with multi-project and workspace support.
 #[derive(Debug, Default)]
 pub struct WorkspaceModel {
+    pub workspaces: Vec<LoadedWorkspace>,
     pub projects: Vec<LoadedProject>,
     pub active_project_ix: Option<usize>,
     pub node_lookup: HashMap<String, TreeNodeKind>,
@@ -301,6 +326,97 @@ pub struct WorkspaceModel {
 impl WorkspaceModel {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Opens either a single project or a workspace `polyglot.toml` (loading all member projects).
+    pub fn open_path(&mut self, input_path: &Path) -> Result<OpenPathResult> {
+        match PolyglotManifest::load(input_path)? {
+            PolyglotManifest::Project(_) => {
+                let ix = self.open_project(input_path)?;
+                Ok(OpenPathResult::Project(ix))
+            }
+            PolyglotManifest::Workspace(resolved) => {
+                let ws_canon = resolved
+                    .config_path
+                    .canonicalize()
+                    .unwrap_or_else(|_| resolved.config_path.clone());
+                let mut project_indices = Vec::with_capacity(resolved.member_configs.len());
+                let mut member_canon_paths = Vec::with_capacity(resolved.member_configs.len());
+
+                for member_cfg in &resolved.member_configs {
+                    let ix = self.open_project(member_cfg)?;
+                    project_indices.push(ix);
+                    let canon = self.projects[ix]
+                        .config_path
+                        .canonicalize()
+                        .unwrap_or_else(|_| self.projects[ix].config_path.clone());
+                    member_canon_paths.push(canon);
+                }
+
+                let loaded_ws = LoadedWorkspace {
+                    name: resolved.name,
+                    root_dir: resolved.root_dir,
+                    config_path: resolved.config_path,
+                    member_config_paths: member_canon_paths,
+                };
+
+                let workspace_ix = if let Some(existing_ix) = self.workspaces.iter().position(|w| {
+                    w.config_path
+                        .canonicalize()
+                        .unwrap_or_else(|_| w.config_path.clone())
+                        == ws_canon
+                }) {
+                    self.workspaces[existing_ix] = loaded_ws;
+                    existing_ix
+                } else {
+                    self.workspaces.push(loaded_ws);
+                    self.workspaces.len() - 1
+                };
+
+                if let Some(&first_ix) = project_indices.first() {
+                    self.active_project_ix = Some(first_ix);
+                }
+
+                Ok(OpenPathResult::Workspace {
+                    workspace_ix,
+                    project_indices,
+                })
+            }
+        }
+    }
+
+    /// Returns the open project indices belonging to `workspace_ix` in workspace member order.
+    pub fn workspace_member_project_indices(&self, workspace_ix: usize) -> Vec<usize> {
+        let Some(ws) = self.workspaces.get(workspace_ix) else {
+            return Vec::new();
+        };
+        let mut indices = Vec::new();
+        for member_canon in &ws.member_config_paths {
+            if let Some(proj_ix) = self.projects.iter().position(|p| {
+                p.config_path
+                    .canonicalize()
+                    .unwrap_or_else(|_| p.config_path.clone())
+                    == *member_canon
+            }) && !indices.contains(&proj_ix)
+            {
+                indices.push(proj_ix);
+            }
+        }
+        indices
+    }
+
+    /// Closes a workspace and all of its open member projects, returning the next active project.
+    pub fn close_workspace(&mut self, workspace_ix: usize) -> Option<usize> {
+        if workspace_ix >= self.workspaces.len() {
+            return self.active_project_ix;
+        }
+        let mut member_indices = self.workspace_member_project_indices(workspace_ix);
+        self.workspaces.remove(workspace_ix);
+        member_indices.sort_unstable_by(|a, b| b.cmp(a));
+        for proj_ix in member_indices {
+            self.close_project(proj_ix);
+        }
+        self.active_project_ix
     }
 
     /// Opens a project (or activates its existing tab) and returns its index.
@@ -359,7 +475,16 @@ impl WorkspaceModel {
         if ix >= self.projects.len() {
             return self.active_project_ix;
         }
+        let removed_canon = self.projects[ix]
+            .config_path
+            .canonicalize()
+            .unwrap_or_else(|_| self.projects[ix].config_path.clone());
         self.projects.remove(ix);
+        for ws in &mut self.workspaces {
+            ws.member_config_paths.retain(|p| p != &removed_canon);
+        }
+        self.workspaces
+            .retain(|ws| !ws.member_config_paths.is_empty());
         if self.projects.is_empty() {
             self.active_project_ix = None;
         } else if let Some(active) = self.active_project_ix {
@@ -755,195 +880,239 @@ impl WorkspaceModel {
         report.all_diagnostics().cloned().collect()
     }
 
-    /// Builds hierarchical tree descriptors across all open projects and refreshes `node_lookup`.
+    /// Builds hierarchical tree descriptors across open workspaces and standalone projects,
+    /// refreshing `node_lookup`.
     pub fn build_tree_descriptors(&mut self) -> Vec<TreeDescriptor> {
         self.node_lookup.clear();
-        let mut roots = Vec::with_capacity(self.projects.len());
+        let mut roots = Vec::new();
+        let mut claimed_projects = HashSet::new();
 
-        for (project_ix, proj) in self.projects.iter().enumerate() {
-            let is_active_proj = self.active_project_ix == Some(project_ix);
-            let proj_id = format!("proj:{project_ix}");
-            let proj_kind = TreeNodeKind::ProjectRoot { project_ix };
-            self.node_lookup.insert(proj_id.clone(), proj_kind);
+        let ws_entries: Vec<(usize, String, Vec<usize>)> = self
+            .workspaces
+            .iter()
+            .enumerate()
+            .map(|(ws_ix, ws)| {
+                (
+                    ws_ix,
+                    ws.name.clone(),
+                    self.workspace_member_project_indices(ws_ix),
+                )
+            })
+            .collect();
 
-            let cfg_id = format!("cfg:{project_ix}");
-            let cfg_kind = TreeNodeKind::ConfigFile {
-                project_ix,
-                path: proj.config_path.clone(),
-            };
-            self.node_lookup.insert(cfg_id.clone(), cfg_kind);
-
-            let mut children = vec![TreeDescriptor {
-                id: cfg_id,
-                label: "polyglot.toml".to_string(),
-                expanded: false,
-                children: Vec::new(),
-            }];
-
-            for (locale, files) in &proj.files_by_locale {
-                let loc_str = locale.clone();
-                let loc_id = format!("loc:{project_ix}:{loc_str}");
-                let loc_kind = TreeNodeKind::LocaleFolder {
-                    project_ix,
-                    locale: loc_str.clone(),
-                };
-                self.node_lookup.insert(loc_id.clone(), loc_kind);
-
-                let mut file_nodes = Vec::with_capacity(files.len());
-                for (f_ix, file_path) in files.iter().enumerate() {
-                    let file_id = format!("ftl:{project_ix}:{loc_str}:{f_ix}");
-                    let rel = file_path
-                        .strip_prefix(&proj.root_dir)
-                        .unwrap_or(file_path)
-                        .to_string_lossy()
-                        .into_owned();
-                    let label = file_path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or(rel);
-                    let f_kind = TreeNodeKind::SourceFile {
-                        project_ix,
-                        locale: loc_str.clone(),
-                        path: file_path.clone(),
-                    };
-                    self.node_lookup.insert(file_id.clone(), f_kind);
-                    file_nodes.push(TreeDescriptor {
-                        id: file_id,
-                        label,
-                        expanded: false,
-                        children: Vec::new(),
-                    });
-                }
-
-                let is_source = *loc_str == proj.config.project.source_locale;
-                let loc_label = if is_source {
-                    tf(keys::TREE_LOCALE_SOURCE, &[("locale", loc_str.into())])
-                } else {
-                    loc_str
-                };
-                children.push(TreeDescriptor {
-                    id: loc_id,
-                    label: loc_label,
-                    expanded: is_active_proj,
-                    children: file_nodes,
-                });
+        for (workspace_ix, ws_name, member_indices) in ws_entries {
+            let member_nodes: Vec<TreeDescriptor> = member_indices
+                .into_iter()
+                .filter(|&proj_ix| claimed_projects.insert(proj_ix))
+                .map(|proj_ix| self.build_project_tree_node(proj_ix))
+                .collect();
+            if member_nodes.is_empty() {
+                continue;
             }
-
-            let mut group_nodes = Vec::new();
-            if let Some(report) = &proj.report {
-                let mut grouped: Vec<(String, Vec<(usize, &TargetCompileResult)>)> = Vec::new();
-                for (target_ix, target) in report.targets.iter().enumerate() {
-                    if target.files.is_empty() {
-                        continue;
-                    }
-                    let group = output_group_name(target.format);
-                    if let Some((_, entries)) = grouped.iter_mut().find(|(g, _)| *g == group) {
-                        entries.push((target_ix, target));
-                    } else {
-                        grouped.push((group, vec![(target_ix, target)]));
-                    }
-                }
-
-                if !grouped.is_empty() {
-                    let active_out_target = match proj.active_doc {
-                        Some(ActiveDocument::Output { target_ix, .. }) if is_active_proj => {
-                            Some(target_ix)
-                        }
-                        _ => None,
-                    };
-
-                    group_nodes.reserve(grouped.len());
-                    for (group_name, group_targets) in grouped {
-                        let group_id = format!("out-group:{project_ix}:{group_name}");
-                        let target_ids: Vec<String> = group_targets
-                            .iter()
-                            .map(|(_, t)| t.target_id.clone())
-                            .collect();
-                        self.node_lookup.insert(
-                            group_id.clone(),
-                            TreeNodeKind::OutputGroup {
-                                project_ix,
-                                group: group_name.clone(),
-                                target_ids,
-                            },
-                        );
-
-                        // Detect colliding relative paths across targets in the same group (e.g. ICU v1 & v2).
-                        let mut path_counts: HashMap<String, usize> = HashMap::new();
-                        for (_, target) in &group_targets {
-                            for f in &target.files {
-                                *path_counts
-                                    .entry(f.relative_path.display().to_string())
-                                    .or_default() += 1;
-                            }
-                        }
-                        let disambiguate =
-                            group_targets.len() > 1 && path_counts.values().any(|&c| c > 1);
-
-                        let mut out_file_nodes = Vec::new();
-                        let mut group_has_active = false;
-                        for (target_ix, target) in group_targets {
-                            if active_out_target == Some(target_ix) {
-                                group_has_active = true;
-                            }
-                            for (file_ix, file) in target.files.iter().enumerate() {
-                                let out_file_id = format!("out:{project_ix}:{target_ix}:{file_ix}");
-                                let rel_str = file.relative_path.display().to_string();
-                                let label = if disambiguate {
-                                    format!("{}/{rel_str}", target.target_id)
-                                } else {
-                                    rel_str
-                                };
-                                self.node_lookup.insert(
-                                    out_file_id.clone(),
-                                    TreeNodeKind::OutputFile {
-                                        project_ix,
-                                        target_ix,
-                                        file_ix,
-                                    },
-                                );
-                                out_file_nodes.push(TreeDescriptor {
-                                    id: out_file_id,
-                                    label,
-                                    expanded: false,
-                                    children: Vec::new(),
-                                });
-                            }
-                        }
-
-                        group_nodes.push(TreeDescriptor {
-                            id: group_id,
-                            label: group_name,
-                            expanded: group_has_active,
-                            children: out_file_nodes,
-                        });
-                    }
-                }
-            }
-
-            if proj.is_configured || !group_nodes.is_empty() {
-                let out_root_id = format!("out-root:{project_ix}");
-                self.node_lookup.insert(
-                    out_root_id.clone(),
-                    TreeNodeKind::OutputRoot { project_ix },
-                );
-                children.push(TreeDescriptor {
-                    id: out_root_id,
-                    label: t(keys::TREE_OUTPUT_HEADING),
-                    expanded: is_active_proj && !group_nodes.is_empty(),
-                    children: group_nodes,
-                });
-            }
-
+            let ws_id = format!("ws:{workspace_ix}");
+            self.node_lookup.insert(
+                ws_id.clone(),
+                TreeNodeKind::WorkspaceRoot { workspace_ix },
+            );
             roots.push(TreeDescriptor {
-                id: proj_id,
-                label: proj.config.project.name.clone(),
-                expanded: is_active_proj,
-                children,
+                id: ws_id,
+                label: ws_name,
+                expanded: true,
+                children: member_nodes,
             });
         }
 
+        for project_ix in 0..self.projects.len() {
+            if !claimed_projects.contains(&project_ix) {
+                roots.push(self.build_project_tree_node(project_ix));
+            }
+        }
+
         roots
+    }
+
+    fn build_project_tree_node(&mut self, project_ix: usize) -> TreeDescriptor {
+        let proj = &self.projects[project_ix];
+        let is_active_proj = self.active_project_ix == Some(project_ix);
+        let proj_id = format!("proj:{project_ix}");
+        let proj_kind = TreeNodeKind::ProjectRoot { project_ix };
+        self.node_lookup.insert(proj_id.clone(), proj_kind);
+
+        let cfg_id = format!("cfg:{project_ix}");
+        let cfg_kind = TreeNodeKind::ConfigFile {
+            project_ix,
+            path: proj.config_path.clone(),
+        };
+        self.node_lookup.insert(cfg_id.clone(), cfg_kind);
+
+        let mut children = vec![TreeDescriptor {
+            id: cfg_id,
+            label: "polyglot.toml".to_string(),
+            expanded: false,
+            children: Vec::new(),
+        }];
+
+        for (locale, files) in &proj.files_by_locale {
+            let loc_str = locale.clone();
+            let loc_id = format!("loc:{project_ix}:{loc_str}");
+            let loc_kind = TreeNodeKind::LocaleFolder {
+                project_ix,
+                locale: loc_str.clone(),
+            };
+            self.node_lookup.insert(loc_id.clone(), loc_kind);
+
+            let mut file_nodes = Vec::with_capacity(files.len());
+            for (f_ix, file_path) in files.iter().enumerate() {
+                let file_id = format!("ftl:{project_ix}:{loc_str}:{f_ix}");
+                let rel = file_path
+                    .strip_prefix(&proj.root_dir)
+                    .unwrap_or(file_path)
+                    .to_string_lossy()
+                    .into_owned();
+                let label = file_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or(rel);
+                let f_kind = TreeNodeKind::SourceFile {
+                    project_ix,
+                    locale: loc_str.clone(),
+                    path: file_path.clone(),
+                };
+                self.node_lookup.insert(file_id.clone(), f_kind);
+                file_nodes.push(TreeDescriptor {
+                    id: file_id,
+                    label,
+                    expanded: false,
+                    children: Vec::new(),
+                });
+            }
+
+            let is_source = *loc_str == proj.config.project.source_locale;
+            let loc_label = if is_source {
+                tf(keys::TREE_LOCALE_SOURCE, &[("locale", loc_str.into())])
+            } else {
+                loc_str
+            };
+            children.push(TreeDescriptor {
+                id: loc_id,
+                label: loc_label,
+                expanded: is_active_proj,
+                children: file_nodes,
+            });
+        }
+
+        let mut group_nodes = Vec::new();
+        if let Some(report) = &proj.report {
+            let mut grouped: Vec<(String, Vec<(usize, &TargetCompileResult)>)> = Vec::new();
+            for (target_ix, target) in report.targets.iter().enumerate() {
+                if target.files.is_empty() {
+                    continue;
+                }
+                let group = output_group_name(target.format);
+                if let Some((_, entries)) = grouped.iter_mut().find(|(g, _)| *g == group) {
+                    entries.push((target_ix, target));
+                } else {
+                    grouped.push((group, vec![(target_ix, target)]));
+                }
+            }
+
+            if !grouped.is_empty() {
+                let active_out_target = match proj.active_doc {
+                    Some(ActiveDocument::Output { target_ix, .. }) if is_active_proj => {
+                        Some(target_ix)
+                    }
+                    _ => None,
+                };
+
+                group_nodes.reserve(grouped.len());
+                for (group_name, group_targets) in grouped {
+                    let group_id = format!("out-group:{project_ix}:{group_name}");
+                    let target_ids: Vec<String> = group_targets
+                        .iter()
+                        .map(|(_, t)| t.target_id.clone())
+                        .collect();
+                    self.node_lookup.insert(
+                        group_id.clone(),
+                        TreeNodeKind::OutputGroup {
+                            project_ix,
+                            group: group_name.clone(),
+                            target_ids,
+                        },
+                    );
+
+                    // Detect colliding relative paths across targets in the same group (e.g. ICU v1 & v2).
+                    let mut path_counts: HashMap<String, usize> = HashMap::new();
+                    for (_, target) in &group_targets {
+                        for f in &target.files {
+                            *path_counts
+                                .entry(f.relative_path.display().to_string())
+                                .or_default() += 1;
+                        }
+                    }
+                    let disambiguate =
+                        group_targets.len() > 1 && path_counts.values().any(|&c| c > 1);
+
+                    let mut out_file_nodes = Vec::new();
+                    let mut group_has_active = false;
+                    for (target_ix, target) in group_targets {
+                        if active_out_target == Some(target_ix) {
+                            group_has_active = true;
+                        }
+                        for (file_ix, file) in target.files.iter().enumerate() {
+                            let out_file_id = format!("out:{project_ix}:{target_ix}:{file_ix}");
+                            let rel_str = file.relative_path.display().to_string();
+                            let label = if disambiguate {
+                                format!("{}/{rel_str}", target.target_id)
+                            } else {
+                                rel_str
+                            };
+                            self.node_lookup.insert(
+                                out_file_id.clone(),
+                                TreeNodeKind::OutputFile {
+                                    project_ix,
+                                    target_ix,
+                                    file_ix,
+                                },
+                            );
+                            out_file_nodes.push(TreeDescriptor {
+                                id: out_file_id,
+                                label,
+                                expanded: false,
+                                children: Vec::new(),
+                            });
+                        }
+                    }
+
+                    group_nodes.push(TreeDescriptor {
+                        id: group_id,
+                        label: group_name,
+                        expanded: group_has_active,
+                        children: out_file_nodes,
+                    });
+                }
+            }
+        }
+
+        if proj.is_configured || !group_nodes.is_empty() {
+            let out_root_id = format!("out-root:{project_ix}");
+            self.node_lookup.insert(
+                out_root_id.clone(),
+                TreeNodeKind::OutputRoot { project_ix },
+            );
+            children.push(TreeDescriptor {
+                id: out_root_id,
+                label: t(keys::TREE_OUTPUT_HEADING),
+                expanded: is_active_proj && !group_nodes.is_empty(),
+                children: group_nodes,
+            });
+        }
+
+        TreeDescriptor {
+            id: proj_id,
+            label: proj.config.project.name.clone(),
+            expanded: is_active_proj,
+            children,
+        }
     }
 }
 
@@ -1311,5 +1480,71 @@ mod tests {
                 .iter()
                 .any(|t| t.id == "gettext")
         );
+    }
+
+    #[test]
+    fn opens_workspace_groups_tree_under_workspace_root_and_closes_cleanly() {
+        let tmp = TempTestDir::new("workspace-tree");
+        let ws_root = tmp.0.join("mono");
+        let app_dir = ws_root.join("app");
+        let web_dir = ws_root.join("web");
+        let standalone_dir = tmp.0.join("standalone");
+        scaffold_empty_project(&app_dir, Some("App")).unwrap();
+        scaffold_empty_project(&web_dir, Some("Web")).unwrap();
+        scaffold_empty_project(&standalone_dir, Some("Standalone")).unwrap();
+
+        std::fs::write(
+            ws_root.join("polyglot.toml"),
+            r#"
+version = 1
+
+[workspace]
+name = "Polyglot Mono"
+members = ["app", "web"]
+"#,
+        )
+        .unwrap();
+
+        let mut model = WorkspaceModel::new();
+        let res = model.open_path(&ws_root).unwrap();
+        let OpenPathResult::Workspace {
+            workspace_ix,
+            project_indices,
+        } = res
+        else {
+            panic!("expected OpenPathResult::Workspace");
+        };
+        assert_eq!(workspace_ix, 0);
+        assert_eq!(project_indices, vec![0, 1]);
+        assert_eq!(model.projects.len(), 2);
+        assert_eq!(model.workspaces.len(), 1);
+        assert_eq!(model.active_project_ix, Some(0));
+
+        // Also open a standalone project alongside the workspace.
+        let standalone_res = model.open_path(&standalone_dir).unwrap();
+        assert_eq!(standalone_res, OpenPathResult::Project(2));
+
+        let tree = model.build_tree_descriptors();
+        assert_eq!(tree.len(), 2);
+        assert_eq!(tree[0].label, "Polyglot Mono");
+        assert_eq!(
+            model.node_lookup.get(&tree[0].id),
+            Some(&TreeNodeKind::WorkspaceRoot { workspace_ix: 0 })
+        );
+        assert_eq!(tree[0].children.len(), 2);
+        assert_eq!(tree[0].children[0].label, "App");
+        assert_eq!(tree[0].children[1].label, "Web");
+        assert_eq!(tree[1].label, "Standalone");
+        assert_eq!(
+            model.node_lookup.get(&tree[1].id),
+            Some(&TreeNodeKind::ProjectRoot { project_ix: 2 })
+        );
+
+        // Closing the workspace closes its member projects but keeps standalone projects open.
+        model.close_workspace(0);
+        assert!(model.workspaces.is_empty());
+        assert_eq!(model.projects.len(), 1);
+        assert_eq!(model.projects[0].config.project.name, "Standalone");
+        assert_eq!(model.active_project_ix, Some(0));
     }
 }

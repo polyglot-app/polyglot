@@ -18,8 +18,9 @@ pub use compiler::{
     write_build_outputs_async,
 };
 pub use config::{
-    AndroidPluralStyle, PolyglotConfig, PolyglotConfigDraft, ProjectConfig, ProjectConfigDraft,
-    SourceFormat, TargetConfig, TargetFormat, resolve_config_path, scaffold_empty_project,
+    AndroidPluralStyle, PolyglotConfig, PolyglotConfigDraft, PolyglotManifest, ProjectConfig,
+    ProjectConfigDraft, ResolvedWorkspace, SourceFormat, TargetConfig, TargetFormat,
+    WorkspaceConfig, WorkspaceTable, resolve_config_path, scaffold_empty_project,
 };
 pub use diagnostics::{CompilerDiagnostic, Severity, WarningCode};
 pub use emitters::common::{CompiledFile, TargetCompileResult};

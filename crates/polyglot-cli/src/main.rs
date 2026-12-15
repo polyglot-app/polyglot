@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use i18n::{count, keys, source_format_label, t, target_format_label, tf};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    BuildReport, PolyglotConfig, Severity, SourceFormat, compile_project_async,
+    BuildReport, PolyglotConfig, PolyglotManifest, Severity, SourceFormat, compile_project_async,
     discover_source_files, load_catalog_async, resolve_config_path, scaffold_sample_project,
     write_build_outputs_async,
 };
@@ -166,6 +166,27 @@ async fn cmd_build(
     strict_flag: bool,
     dry_run: bool,
 ) -> Result<()> {
+    if let PolyglotManifest::Workspace(ws) = PolyglotManifest::load(config_input)? {
+        println!(
+            "Workspace: {} ({} members)",
+            ws.name,
+            ws.member_configs.len()
+        );
+        for member_cfg in &ws.member_configs {
+            println!("==> {}", member_cfg.display());
+            cmd_build_project(member_cfg, target_filter, strict_flag, dry_run).await?;
+        }
+        return Ok(());
+    }
+    cmd_build_project(config_input, target_filter, strict_flag, dry_run).await
+}
+
+async fn cmd_build_project(
+    config_input: &Path,
+    target_filter: Option<&str>,
+    strict_flag: bool,
+    dry_run: bool,
+) -> Result<()> {
     let (project_root, config, report) = compile_project_async(config_input, target_filter).await?;
     print_report(&report);
 
@@ -241,6 +262,23 @@ async fn cmd_build(
 }
 
 async fn cmd_inspect(config_input: &Path) -> Result<()> {
+    if let PolyglotManifest::Workspace(ws) = PolyglotManifest::load(config_input)? {
+        println!(
+            "Workspace: {} ({} members)",
+            ws.name,
+            ws.member_configs.len()
+        );
+        println!("Config: {}", ws.config_path.display());
+        for member_cfg in &ws.member_configs {
+            println!();
+            cmd_inspect_project(member_cfg).await?;
+        }
+        return Ok(());
+    }
+    cmd_inspect_project(config_input).await
+}
+
+async fn cmd_inspect_project(config_input: &Path) -> Result<()> {
     let (project_root, config_path) = resolve_config_path(config_input);
     let config = PolyglotConfig::load_async(&config_path).await?;
     let files = discover_source_files(&project_root, &config)?;

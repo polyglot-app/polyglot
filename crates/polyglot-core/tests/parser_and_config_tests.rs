@@ -241,3 +241,82 @@ fn empty_project_draft_defaults_to_mf2_and_host_locale_with_no_targets() {
     assert_eq!(upgraded.project.source_locale, "fr");
     assert_eq!(upgraded.project.locales, vec!["fr".to_string()]);
 }
+
+#[test]
+fn workspace_manifest_resolves_members_and_rejects_nested_workspaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let app_dir = dir.path().join("app");
+    let web_dir = dir.path().join("web");
+    polyglot_core::scaffold_empty_project(&app_dir, Some("App")).unwrap();
+    polyglot_core::scaffold_empty_project(&web_dir, Some("Web")).unwrap();
+
+    let ws_cfg = dir.path().join("polyglot.toml");
+    std::fs::write(
+        &ws_cfg,
+        r#"
+version = 1
+
+[workspace]
+name = "Mono"
+members = ["app", "web"]
+"#,
+    )
+    .unwrap();
+
+    let manifest = polyglot_core::PolyglotManifest::load(dir.path()).unwrap();
+    let polyglot_core::PolyglotManifest::Workspace(ws) = manifest else {
+        panic!("expected Workspace manifest");
+    };
+    assert_eq!(ws.name, "Mono");
+    assert_eq!(ws.member_configs.len(), 2);
+    assert_eq!(ws.member_configs[0], app_dir.join("polyglot.toml"));
+    assert_eq!(ws.member_configs[1], web_dir.join("polyglot.toml"));
+
+    // Nested workspace must be rejected explicitly.
+    let nested_dir = dir.path().join("nested");
+    std::fs::create_dir_all(&nested_dir).unwrap();
+    std::fs::write(
+        nested_dir.join("polyglot.toml"),
+        r#"
+[workspace]
+members = ["../app"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &ws_cfg,
+        r#"
+[workspace]
+members = ["app", "nested"]
+"#,
+    )
+    .unwrap();
+    let err = polyglot_core::PolyglotManifest::load(&ws_cfg)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("nested workspaces are not allowed"),
+        "unexpected error: {err}"
+    );
+
+    // Combining [workspace] and [project] in the same file must be rejected.
+    std::fs::write(
+        &ws_cfg,
+        r#"
+[workspace]
+members = ["app"]
+
+[project]
+name = "Both"
+source_locale = "en"
+"#,
+    )
+    .unwrap();
+    let both_err = polyglot_core::PolyglotManifest::load(&ws_cfg)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        both_err.contains("cannot define both [workspace] and [project]"),
+        "unexpected error: {both_err}"
+    );
+}

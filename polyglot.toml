@@ -1,0 +1,9 @@
+version = 1
+
+[workspace]
+name = "Polyglot"
+members = [
+    "crates/polyglot-gui",
+    "crates/polyglot-cli",
+    "website",
+]

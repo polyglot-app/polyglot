@@ -189,9 +189,12 @@ impl Default for SavedLayoutState {
     }
 }
 
-/// Persisted workspace session (open projects, focused documents, and unsent AI drafts).
+/// Persisted workspace session (open workspaces, projects, focused documents, and unsent AI drafts).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedWorkspaceSession {
+    /// Open workspace root directories in display order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_workspaces: Vec<PathBuf>,
     /// Open project tabs in display order.
     #[serde(default)]
     pub open_projects: Vec<SavedProjectSession>,
@@ -417,6 +420,7 @@ mod tests {
                 }),
             },
             session: SavedWorkspaceSession {
+                open_workspaces: vec![PathBuf::from("/tmp/mono")],
                 open_projects: vec![
                     SavedProjectSession {
                         root_dir: PathBuf::from("/tmp/alpha"),

@@ -602,6 +602,231 @@ pub fn parse_langid(raw: &str) -> Result<LanguageIdentifier, PolyglotError> {
         .map_err(|err| PolyglotError::InvalidLocale(raw.to_string(), err.to_string()))
 }
 
+/// Workspace configuration loaded from a workspace-style `polyglot.toml`.
+///
+/// A workspace groups multiple Polyglot sub-projects under a single root `polyglot.toml`.
+/// Nested workspaces are explicitly disallowed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceConfig {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    pub workspace: WorkspaceTable,
+}
+
+/// `[workspace]` table inside a workspace `polyglot.toml`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceTable {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub members: Vec<PathBuf>,
+}
+
+/// Validated, resolved Polyglot workspace ready to open or compile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedWorkspace {
+    pub name: String,
+    pub root_dir: PathBuf,
+    pub config_path: PathBuf,
+    pub config: WorkspaceConfig,
+    /// Resolved `polyglot.toml` paths for each member sub-project (guaranteed non-nested).
+    pub member_configs: Vec<PathBuf>,
+}
+
+/// Parsed top-level `polyglot.toml` manifest: either a single project or a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolyglotManifest {
+    Project(PolyglotConfigDraft),
+    Workspace(ResolvedWorkspace),
+}
+
+impl WorkspaceConfig {
+    /// Parses a workspace `polyglot.toml` string and validates basic schema invariants.
+    pub fn from_toml_str(content: &str, source_path: &Path) -> Result<Self, PolyglotError> {
+        let raw_table: toml::Table =
+            toml::from_str(content).map_err(|source| PolyglotError::ConfigParse {
+                path: source_path.to_path_buf(),
+                source,
+            })?;
+        if raw_table.contains_key("workspace") && raw_table.contains_key("project") {
+            return Err(PolyglotError::InvalidConfig(
+                "polyglot.toml cannot define both [workspace] and [project]".to_string(),
+            ));
+        }
+
+        let config: Self = toml::from_str(content).map_err(|source| PolyglotError::ConfigParse {
+            path: source_path.to_path_buf(),
+            source,
+        })?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Validates workspace version and member path declarations.
+    pub fn validate(&self) -> Result<(), PolyglotError> {
+        if self.version != 1 {
+            return Err(PolyglotError::InvalidConfig(format!(
+                "unsupported config version {}, expected 1",
+                self.version
+            )));
+        }
+        if self.workspace.members.is_empty() {
+            return Err(PolyglotError::InvalidConfig(
+                "workspace.members cannot be empty".to_string(),
+            ));
+        }
+        for member in &self.workspace.members {
+            if member.as_os_str().is_empty()
+                || member.to_str().is_some_and(|s| s.trim().is_empty())
+            {
+                return Err(PolyglotError::InvalidConfig(
+                    "workspace.members cannot contain empty paths".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads a workspace `polyglot.toml` from disk and resolves all member sub-projects,
+    /// rejecting missing members, duplicates, self-inclusion, and nested workspaces.
+    pub fn load_and_resolve(input_path: &Path) -> Result<ResolvedWorkspace, PolyglotError> {
+        let (root_dir, config_path) = resolve_config_path(input_path);
+        let content = std::fs::read_to_string(&config_path).map_err(|source| PolyglotError::Io {
+            path: config_path.clone(),
+            source,
+        })?;
+        let config = Self::from_toml_str(&content, &config_path)?;
+        resolve_workspace_members(root_dir, config_path, config)
+    }
+}
+
+impl PolyglotManifest {
+    /// Loads a directory or `polyglot.toml` path as either a single project or a workspace.
+    ///
+    /// Rejects manifests that define both `[workspace]` and `[project]`, as well as nested
+    /// workspaces.
+    pub fn load(input_path: &Path) -> Result<Self, PolyglotError> {
+        let (root_dir, config_path) = resolve_config_path(input_path);
+        let content = std::fs::read_to_string(&config_path).map_err(|source| PolyglotError::Io {
+            path: config_path.clone(),
+            source,
+        })?;
+        let raw_table: toml::Table =
+            toml::from_str(&content).map_err(|source| PolyglotError::ConfigParse {
+                path: config_path.clone(),
+                source,
+            })?;
+
+        let has_workspace = raw_table.contains_key("workspace");
+        let has_project = raw_table.contains_key("project");
+
+        if has_workspace && has_project {
+            return Err(PolyglotError::InvalidConfig(
+                "polyglot.toml cannot define both [workspace] and [project]".to_string(),
+            ));
+        }
+
+        if has_workspace {
+            let ws_cfg = WorkspaceConfig::from_toml_str(&content, &config_path)?;
+            let resolved = resolve_workspace_members(root_dir, config_path, ws_cfg)?;
+            Ok(Self::Workspace(resolved))
+        } else {
+            let draft = PolyglotConfigDraft::from_toml_str(&content, &config_path)?;
+            Ok(Self::Project(draft))
+        }
+    }
+}
+
+fn resolve_workspace_members(
+    root_dir: PathBuf,
+    config_path: PathBuf,
+    config: WorkspaceConfig,
+) -> Result<ResolvedWorkspace, PolyglotError> {
+    let ws_canon = config_path
+        .canonicalize()
+        .unwrap_or_else(|_| config_path.clone());
+    let mut seen = HashSet::new();
+    let mut member_configs = Vec::with_capacity(config.workspace.members.len());
+
+    for member in &config.workspace.members {
+        let joined = if member.is_absolute() {
+            member.clone()
+        } else {
+            root_dir.join(member)
+        };
+        let (_, member_cfg) = resolve_config_path(&joined);
+        if !member_cfg.is_file() {
+            return Err(PolyglotError::InvalidConfig(format!(
+                "workspace member '{}' does not contain a polyglot.toml (expected '{}')",
+                member.display(),
+                member_cfg.display()
+            )));
+        }
+        let member_canon = member_cfg
+            .canonicalize()
+            .unwrap_or_else(|_| member_cfg.clone());
+        if member_canon == ws_canon {
+            return Err(PolyglotError::InvalidConfig(format!(
+                "workspace member '{}' cannot reference the workspace itself",
+                member.display()
+            )));
+        }
+        if !seen.insert(member_canon.clone()) {
+            return Err(PolyglotError::InvalidConfig(format!(
+                "duplicate workspace member '{}'",
+                member.display()
+            )));
+        }
+
+        let member_content =
+            std::fs::read_to_string(&member_cfg).map_err(|source| PolyglotError::Io {
+                path: member_cfg.clone(),
+                source,
+            })?;
+        let member_table: toml::Table =
+            toml::from_str(&member_content).map_err(|source| PolyglotError::ConfigParse {
+                path: member_cfg.clone(),
+                source,
+            })?;
+        if member_table.contains_key("workspace") {
+            return Err(PolyglotError::InvalidConfig(format!(
+                "nested workspaces are not allowed: '{}' defines [workspace]",
+                member_cfg.display()
+            )));
+        }
+
+        member_configs.push(member_cfg);
+    }
+
+    let name = config
+        .workspace
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            root_dir
+                .canonicalize()
+                .ok()
+                .as_deref()
+                .unwrap_or(root_dir.as_path())
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "Workspace".to_string());
+
+    Ok(ResolvedWorkspace {
+        name,
+        root_dir,
+        config_path,
+        config,
+        member_configs,
+    })
+}
+
 /// Resolves a workspace root directory and `polyglot.toml` path from an input path.
 pub fn resolve_config_path(input: &Path) -> (PathBuf, PathBuf) {
     if input.is_dir() {

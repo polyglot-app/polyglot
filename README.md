@@ -41,3 +41,7 @@ just run-cli -- --help # Run the CLI
 ```
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the compiler pipeline, on-disk layouts, `polyglot.toml` schema, and target compatibility matrix.
+
+## License
+
+Polyglot is licensed under the [GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)](LICENSE).

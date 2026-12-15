@@ -88,8 +88,7 @@ builddate = $(date -u +%s)
 packager = Polyglot Release Builder
 size = ${SIZE_BYTES}
 arch = ${PKG_ARCH}
-license = MIT
-license = Apache-2.0
+license = AGPL-3.0-or-later
 PKGINFO
     tar --zstd -C "$STAGE" -cf "$OUT_DIR/polyglot-${VERSION}-1-${PKG_ARCH}.pkg.tar.zst" .PKGINFO usr
     rm -rf "$STAGE"
