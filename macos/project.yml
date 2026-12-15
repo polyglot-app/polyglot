@@ -28,17 +28,17 @@ targets:
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHighResolutionCapable: true
         NSSupportsAutomaticGraphicsSwitching: true
-    entitlements:
-      path: ../../macos/Polyglot.entitlements
     settings:
       base:
         PRODUCT_NAME: Polyglot
         PRODUCT_BUNDLE_IDENTIFIER: app.polyglot
+        CODE_SIGN_ENTITLEMENTS: ../../macos/Polyglot.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "0.1.0"
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_DEBUG_DYLIB: NO
         DEVELOPMENT_TEAM: "${DEVELOPMENT_TEAM}"
       configs:
         Release:
