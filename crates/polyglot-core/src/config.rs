@@ -103,6 +103,7 @@ pub enum TargetFormat {
     Tsv,
     IcuV1,
     IcuV2,
+    I18next,
     GettextPo,
     XliffV2,
 }
@@ -118,6 +119,7 @@ impl TargetFormat {
         Self::RustKeys,
         Self::IcuV2,
         Self::IcuV1,
+        Self::I18next,
         Self::GettextPo,
         Self::XliffV2,
         Self::Csv,
@@ -137,6 +139,7 @@ impl TargetFormat {
             Self::Tsv => "TSV (.tsv)",
             Self::IcuV1 => "ICU MessageFormat v1",
             Self::IcuV2 => "ICU MessageFormat v2",
+            Self::I18next => "i18next (.json)",
             Self::GettextPo => "GNU gettext (.po)",
             Self::XliffV2 => "XLIFF 2.0 (.xlf)",
         }
@@ -155,6 +158,7 @@ impl TargetFormat {
             Self::Tsv => "tsv",
             Self::IcuV1 => "icu_v1",
             Self::IcuV2 => "icu_v2",
+            Self::I18next => "i18next",
             Self::GettextPo => "gettext",
             Self::XliffV2 => "xliff",
         }
@@ -173,6 +177,7 @@ impl TargetFormat {
             Self::Tsv => "build/translations.tsv",
             Self::IcuV1 => "build/icu_v1",
             Self::IcuV2 => "build/icu_v2",
+            Self::I18next => "build/i18next",
             Self::GettextPo => "build/po",
             Self::XliffV2 => "build/xliff",
         })

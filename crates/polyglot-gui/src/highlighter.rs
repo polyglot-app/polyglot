@@ -31,7 +31,7 @@ impl PolyglotLanguage {
             "fluent" | "ftl" => Self::Fluent,
             "mf2" | "icu_mf2" => Self::IcuMf2,
             "toml" => Self::Toml,
-            "json" | "xcstrings" | "icu_v1" | "icu_v2" => Self::Json,
+            "json" | "xcstrings" | "icu_v1" | "icu_v2" | "i18next" => Self::Json,
             "xml" | "stringsdict" | "xlf" | "xliff" => Self::Xml,
             "apple_strings" | "strings" => Self::AppleStrings,
             "gettext_po" | "po" => Self::GettextPo,
@@ -98,7 +98,8 @@ impl PolyglotLanguage {
             TargetFormat::AppleXcstrings
             | TargetFormat::FlutterArb
             | TargetFormat::IcuV1
-            | TargetFormat::IcuV2 => Self::Json,
+            | TargetFormat::IcuV2
+            | TargetFormat::I18next => Self::Json,
             TargetFormat::AppleStrings => {
                 if relative_path
                     .extension()

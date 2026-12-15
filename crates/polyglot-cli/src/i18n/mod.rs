@@ -51,6 +51,7 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::Tsv => keys::TARGET_FORMAT_TSV,
         TargetFormat::IcuV1 => keys::TARGET_FORMAT_ICU_V1,
         TargetFormat::IcuV2 => keys::TARGET_FORMAT_ICU_V2,
+        TargetFormat::I18next => keys::TARGET_FORMAT_I18NEXT,
         TargetFormat::GettextPo => keys::TARGET_FORMAT_GETTEXT_PO,
         TargetFormat::XliffV2 => keys::TARGET_FORMAT_XLIFF_V2,
     };

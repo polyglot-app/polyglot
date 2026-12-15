@@ -4,6 +4,7 @@ pub mod common;
 pub mod fluent;
 pub mod flutter;
 pub mod gettext;
+pub mod i18next;
 pub mod icu;
 pub mod tabular;
 pub mod xliff;
@@ -29,6 +30,7 @@ pub fn compile_target(
         TargetFormat::Tsv => tabular::emit_tabular(catalog, target, b'\t'),
         TargetFormat::IcuV1 => icu::emit_icu_v1(catalog, target),
         TargetFormat::IcuV2 => icu::emit_icu_v2(catalog, target),
+        TargetFormat::I18next => i18next::emit_i18next(catalog, target),
         TargetFormat::GettextPo => gettext::emit_gettext_po(catalog, target),
         TargetFormat::XliffV2 => xliff::emit_xliff_v2(catalog, target),
     }

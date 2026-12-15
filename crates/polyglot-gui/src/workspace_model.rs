@@ -107,6 +107,7 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::Fluent => keys::OUTPUT_GROUP_FLUENT,
         TargetFormat::RustKeys => keys::OUTPUT_GROUP_RUST,
         TargetFormat::IcuV1 | TargetFormat::IcuV2 => keys::OUTPUT_GROUP_ICU,
+        TargetFormat::I18next => keys::OUTPUT_GROUP_I18NEXT,
         TargetFormat::Csv => keys::OUTPUT_GROUP_CSV,
         TargetFormat::Tsv => keys::OUTPUT_GROUP_TSV,
         TargetFormat::GettextPo => keys::OUTPUT_GROUP_GETTEXT,

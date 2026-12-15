@@ -414,6 +414,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("tsv", TargetFormat::Tsv),
         target("icu1", TargetFormat::IcuV1),
         target("icu2", TargetFormat::IcuV2),
+        target("i18next", TargetFormat::I18next),
         target("po", TargetFormat::GettextPo),
         target("xliff", TargetFormat::XliffV2),
     ];
@@ -744,5 +745,99 @@ fn emits_valid_xliff_v2_with_placeholders_groups_notes_and_untranslated_units() 
             .diagnostics
             .iter()
             .any(|d| d.code == WarningCode::MissingLocaleMessage)
+    );
+}
+
+#[test]
+fn emits_i18next_json_v4_with_plurals_context_formatting_and_combined_match() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![target("i18next", TargetFormat::I18next)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let i18n_res = &report.targets[0];
+    assert_eq!(i18n_res.format, TargetFormat::I18next);
+    assert_eq!(i18n_res.files.len(), 2);
+
+    let en_file = i18n_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en/translation.json"))
+        .expect("missing en/translation.json");
+    let es_file = i18n_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es/translation.json"))
+        .expect("missing es/translation.json");
+
+    let en: serde_json::Value = serde_json::from_str(&en_file.content).unwrap();
+    let es: serde_json::Value = serde_json::from_str(&es_file.content).unwrap();
+
+    assert_eq!(en["greeting"], "Welcome to Polyglot, {{user}}!");
+    assert_eq!(en["greeting.tooltip"], "Open Polyglot settings");
+    assert_eq!(en["inbox-count_zero"], "No messages");
+    assert_eq!(en["inbox-count_one"], "{{count, number}} message");
+    assert_eq!(en["inbox-count_other"], "{{count, number}} messages");
+    assert_eq!(en["liked_female"], "She liked your photo.");
+    assert_eq!(en["liked_male"], "He liked your photo.");
+    assert_eq!(en["liked"], "They liked your photo.");
+    assert_eq!(
+        en["special-chars"],
+        "It's \"@quoted\" on {{date, datetime(dateStyle: short)}}."
+    );
+
+    assert_eq!(es["greeting"], "¡Bienvenido a Polyglot, {{user}}!");
+    assert_eq!(es["inbox-count_zero"], "Sin mensajes");
+    assert_eq!(es["inbox-count_one"], "{{count, number}} mensaje");
+    assert_eq!(es["inbox-count_other"], "{{count, number}} mensajes");
+    assert_eq!(es["liked_female"], "A ella le gustó tu foto.");
+    assert_eq!(es["liked"], "Les gustó tu foto.");
+
+    assert!(
+        i18n_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedComment)
+    );
+    assert!(
+        i18n_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::FlattenedAttribute)
+    );
+
+    // Combined 2-axis MF2 `.match $count $gender` emits v4 `<key>_<context>_<plural>` keys.
+    let mut mf2_cfg = PolyglotConfig::default_sample_with_format("Mf2I18next", SourceFormat::IcuV2);
+    mf2_cfg.project.locales = vec!["en".to_string()];
+    mf2_cfg.targets = vec![target("i18next", TargetFormat::I18next)];
+    let mf2_src = r#"
+notify =
+    .input {$count :number}
+    .input {$gender :string}
+    .match $count $gender
+    one female {{{$count} message from her}}
+    *   female {{{$count} messages from her}}
+    *   *      {{{$count} messages}}
+"#;
+    let mut raw = BTreeMap::new();
+    raw.insert(
+        "en".to_string(),
+        vec![(PathBuf::from("locales/en/main.mf2"), mf2_src.to_string())],
+    );
+    let mf2_catalog = build_catalog_from_sources(&mf2_cfg, &raw).unwrap();
+    let mf2_report = compile_catalog(&mf2_cfg, &mf2_catalog, None).unwrap();
+    let mf2_json: serde_json::Value =
+        serde_json::from_str(&mf2_report.targets[0].files[0].content).unwrap();
+    assert_eq!(
+        mf2_json["notify_female_one"],
+        "{{count, number}} message from her"
+    );
+    assert_eq!(
+        mf2_json["notify_female_other"],
+        "{{count, number}} messages from her"
+    );
+    assert_eq!(mf2_json["notify_other"], "{{count, number}} messages");
+    assert!(
+        !mf2_report.targets[0]
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedMultiSelector)
     );
 }
