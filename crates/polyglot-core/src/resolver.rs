@@ -181,7 +181,7 @@ fn resolve_pattern_inner(
                 });
             }
             PatternElement::Markup { name, kind, options } => {
-                if !ctx.target_format.is_native_mf2() {
+                if !ctx.target_format.supports_inline_markup() {
                     if !warned_markup {
                         ctx.warn(
                             WarningCode::UnsupportedMarkup,

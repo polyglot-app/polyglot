@@ -415,6 +415,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("icu1", TargetFormat::IcuV1),
         target("icu2", TargetFormat::IcuV2),
         target("i18next", TargetFormat::I18next),
+        target("next_intl", TargetFormat::NextIntl),
         target("po", TargetFormat::GettextPo),
         target("xliff", TargetFormat::XliffV2),
     ];
@@ -839,5 +840,114 @@ notify =
             .diagnostics
             .iter()
             .any(|d| d.code == WarningCode::UnsupportedMultiSelector)
+    );
+}
+
+#[test]
+fn emits_next_intl_nested_json_with_icu_plurals_rich_text_and_dot_free_keys() {
+    fn assert_no_dotted_keys(val: &serde_json::Value) {
+        if let Some(obj) = val.as_object() {
+            for (k, v) in obj {
+                assert!(
+                    !k.contains('.'),
+                    "next-intl JSON key '{k}' must not contain literal '.'"
+                );
+                assert_no_dotted_keys(v);
+            }
+        }
+    }
+
+    // 1. MF2 catalog with nested namespaces, rich-text markup, plurals, and dashed variable.
+    let mut cfg = PolyglotConfig::default_sample_with_format("NextIntlApp", SourceFormat::IcuV2);
+    cfg.project.locales = vec!["en".to_string(), "es".to_string()];
+    cfg.targets = vec![target("next_intl", TargetFormat::NextIntl)];
+
+    let en_mf2 = r#"
+HomePage.title = Welcome to our app!
+HomePage.offer = Save {#bold}20%{/bold} today!
+Dashboard.welcomeBack = Hello, {$user-name}!
+cart.items =
+    .input {$count :number}
+    .match $count
+    0   {{No items}}
+    one {{{$count :number} item}}
+    *   {{{$count :number} items}}
+"#;
+    let es_mf2 = r#"
+HomePage.title = ¡Bienvenido a nuestra app!
+HomePage.offer = ¡Ahorra {#bold}20%{/bold} hoy!
+Dashboard.welcomeBack = ¡Hola, {$user-name}!
+cart.items =
+    .input {$count :number}
+    .match $count
+    0   {{Sin artículos}}
+    one {{{$count :number} artículo}}
+    *   {{{$count :number} artículos}}
+"#;
+
+    let mut raw = BTreeMap::new();
+    raw.insert(
+        "en".to_string(),
+        vec![(PathBuf::from("locales/en/main.mf2"), en_mf2.to_string())],
+    );
+    raw.insert(
+        "es".to_string(),
+        vec![(PathBuf::from("locales/es/main.mf2"), es_mf2.to_string())],
+    );
+
+    let catalog = build_catalog_from_sources(&cfg, &raw).unwrap();
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+    assert_eq!(res.format, TargetFormat::NextIntl);
+    assert_eq!(res.files.len(), 2);
+
+    let en_file = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.json"))
+        .expect("missing en.json");
+    let es_file = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es.json"))
+        .expect("missing es.json");
+
+    let en: serde_json::Value = serde_json::from_str(&en_file.content).unwrap();
+    let es: serde_json::Value = serde_json::from_str(&es_file.content).unwrap();
+    assert_no_dotted_keys(&en);
+    assert_no_dotted_keys(&es);
+
+    assert_eq!(en["HomePage"]["title"], "Welcome to our app!");
+    assert_eq!(en["HomePage"]["offer"], "Save <bold>20%</bold> today!");
+    assert_eq!(en["Dashboard"]["welcomeBack"], "Hello, {user_name}!");
+    assert_eq!(
+        en["cart"]["items"],
+        "{count, plural, =0 {No items} one {{count, number} item} other {{count, number} items}}"
+    );
+    assert_eq!(es["HomePage"]["offer"], "¡Ahorra <bold>20%</bold> hoy!");
+    assert!(
+        !res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedMarkup)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::LossyFunctionCall)
+    );
+
+    // 2. Fluent fixture with colliding value + attribute (`greeting` + `greeting.tooltip`)
+    // keeps `greeting` as a string and falls back to dot-free `greeting_tooltip`.
+    let (ftl_cfg, ftl_catalog) =
+        sample_catalog_and_config(vec![target("next_intl", TargetFormat::NextIntl)]);
+    let ftl_report = compile_catalog(&ftl_cfg, &ftl_catalog, None).unwrap();
+    let ftl_en: serde_json::Value =
+        serde_json::from_str(&ftl_report.targets[0].files[0].content).unwrap();
+    assert_no_dotted_keys(&ftl_en);
+    assert_eq!(ftl_en["greeting"], "Welcome to Polyglot, {user}!");
+    assert_eq!(ftl_en["greeting_tooltip"], "Open Polyglot settings");
+    assert_eq!(
+        ftl_en["liked"],
+        "{gender, select, female {She liked your photo.} male {He liked your photo.} other {They liked your photo.}}"
     );
 }

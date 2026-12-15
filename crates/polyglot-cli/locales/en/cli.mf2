@@ -37,6 +37,7 @@ target-format-tsv = TSV (.tsv)
 target-format-icu-v1 = ICU MessageFormat v1
 target-format-icu-v2 = ICU MessageFormat v2
 target-format-i18next = i18next (.json)
+target-format-next-intl = next-intl (.json)
 target-format-gettext-po = GNU gettext (.po)
 target-format-xliff-v2 = XLIFF 2.0 (.xlf)
 

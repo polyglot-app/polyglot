@@ -6,6 +6,7 @@ pub mod flutter;
 pub mod gettext;
 pub mod i18next;
 pub mod icu;
+pub mod next_intl;
 pub mod tabular;
 pub mod xliff;
 
@@ -31,6 +32,7 @@ pub fn compile_target(
         TargetFormat::IcuV1 => icu::emit_icu_v1(catalog, target),
         TargetFormat::IcuV2 => icu::emit_icu_v2(catalog, target),
         TargetFormat::I18next => i18next::emit_i18next(catalog, target),
+        TargetFormat::NextIntl => next_intl::emit_next_intl(catalog, target),
         TargetFormat::GettextPo => gettext::emit_gettext_po(catalog, target),
         TargetFormat::XliffV2 => xliff::emit_xliff_v2(catalog, target),
     }

@@ -104,6 +104,7 @@ pub enum TargetFormat {
     IcuV1,
     IcuV2,
     I18next,
+    NextIntl,
     GettextPo,
     XliffV2,
 }
@@ -120,6 +121,7 @@ impl TargetFormat {
         Self::IcuV2,
         Self::IcuV1,
         Self::I18next,
+        Self::NextIntl,
         Self::GettextPo,
         Self::XliffV2,
         Self::Csv,
@@ -140,6 +142,7 @@ impl TargetFormat {
             Self::IcuV1 => "ICU MessageFormat v1",
             Self::IcuV2 => "ICU MessageFormat v2",
             Self::I18next => "i18next (.json)",
+            Self::NextIntl => "next-intl (.json)",
             Self::GettextPo => "GNU gettext (.po)",
             Self::XliffV2 => "XLIFF 2.0 (.xlf)",
         }
@@ -159,6 +162,7 @@ impl TargetFormat {
             Self::IcuV1 => "icu_v1",
             Self::IcuV2 => "icu_v2",
             Self::I18next => "i18next",
+            Self::NextIntl => "next_intl",
             Self::GettextPo => "gettext",
             Self::XliffV2 => "xliff",
         }
@@ -178,6 +182,7 @@ impl TargetFormat {
             Self::IcuV1 => "build/icu_v1",
             Self::IcuV2 => "build/icu_v2",
             Self::I18next => "build/i18next",
+            Self::NextIntl => "build/next_intl",
             Self::GettextPo => "build/po",
             Self::XliffV2 => "build/xliff",
         })
@@ -191,6 +196,11 @@ impl TargetFormat {
     /// Whether the target preserves ICU MessageFormat v2 constructs (multi-selectors, markup) natively.
     pub fn is_native_mf2(self) -> bool {
         matches!(self, Self::IcuV2)
+    }
+
+    /// Whether the target preserves inline MF2 markup (`{#tag}...{/tag}`).
+    pub fn supports_inline_markup(self) -> bool {
+        matches!(self, Self::IcuV2 | Self::NextIntl)
     }
 }
 

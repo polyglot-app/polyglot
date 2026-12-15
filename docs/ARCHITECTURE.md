@@ -83,6 +83,9 @@ my-app/
     ├── i18next/                         # format = "i18next"
     │   ├── en/translation.json
     │   └── es/translation.json
+    ├── next_intl/                       # format = "next_intl"
+    │   ├── en.json
+    │   └── es.json
     ├── po/                              # format = "gettext_po"
     │   ├── en.po
     │   └── es.po
@@ -140,6 +143,11 @@ format = "i18next"
 output = "build/i18next"
 
 [[targets]]
+id = "next_intl"
+format = "next_intl"
+output = "build/next_intl"
+
+[[targets]]
 id = "gettext"
 format = "gettext_po"
 output = "build/po"
@@ -177,7 +185,7 @@ output = "build/rust/rust_keys.rs"
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `id` | `string` | *(required)* | Unique target identifier (used with `--target <id>` and GUI target tabs). |
-| `format` | `enum` | *(required)* | Target format: `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings`, `android_xml`, `flutter_arb`, `csv`, `tsv`, `icu_v1`, `icu_v2`, `i18next`, `gettext_po`, or `xliff_v2`. |
+| `format` | `enum` | *(required)* | Target format: `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings`, `android_xml`, `flutter_arb`, `csv`, `tsv`, `icu_v1`, `icu_v2`, `i18next`, `next_intl`, `gettext_po`, or `xliff_v2`. |
 | `output` | `path` | *(required)* | Output path. For single-file formats (`apple_xcstrings`, `csv`, `tsv`, `rust_keys`), a path with a file extension writes directly to that file; otherwise it is treated as an output directory. |
 | `plural_style` | `enum` | `"icu"` | `android_xml` only: `"icu"` embeds ICU `MessageFormat` in `<string>`; `"plurals_xml"` emits `<plurals><item>` tags. |
 | `include_comments` | `bool` | `true` | Emit Fluent `#` comments into target comments/metadata where supported (or warn if unsupported). |
@@ -234,7 +242,7 @@ This table summarizes every major Project Fluent feature and how it maps to each
 1. **Configuration (`polyglot.toml`)**: Parse project name, source locale, target locales, Fluent source directory/globs, strictness, and per-target output settings.
 2. **Parser & IR**: Parse `.ftl` files via `fluent-syntax`, capture spans for diagnostics, validate bundles via `fluent-bundle`, and build `ProjectCatalog`.
 3. **Resolver & Diagnostics**: Inline static `-term` and message references with cycle detection; generate structured `CompilerDiagnostic` warnings for every lossy/unsupported feature.
-4. **Target Emitters**: Implement emitters for `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings` (`.strings` + `.stringsdict`), `android_xml` (ICU & `<plurals>`), `csv`, `tsv`, `icu_v1`, `icu_v2`, `i18next`, `gettext_po`, and `xliff_v2`.
+4. **Target Emitters**: Implement emitters for `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings` (`.strings` + `.stringsdict`), `android_xml` (ICU & `<plurals>`), `csv`, `tsv`, `icu_v1`, `icu_v2`, `i18next`, `next_intl`, `gettext_po`, and `xliff_v2`.
 5. **CLI (`polyglot`)**: Implement `init`, `build`, `check`, `watch`, and `inspect` subcommands using `clap` and `tokio`.
 6. **Tests**: Unit tests for parser/IR/warnings, `insta` snapshot tests for all output formats, and `assert_cmd` integration tests for CLI workflows.
 
