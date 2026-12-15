@@ -107,6 +107,8 @@ pub enum TargetFormat {
     NextIntl,
     GettextPo,
     XliffV2,
+    QtTsId,
+    QtTsContext,
 }
 
 impl TargetFormat {
@@ -124,6 +126,8 @@ impl TargetFormat {
         Self::NextIntl,
         Self::GettextPo,
         Self::XliffV2,
+        Self::QtTsId,
+        Self::QtTsContext,
         Self::Csv,
         Self::Tsv,
     ];
@@ -145,6 +149,8 @@ impl TargetFormat {
             Self::NextIntl => "next-intl (.json)",
             Self::GettextPo => "GNU gettext (.po)",
             Self::XliffV2 => "XLIFF 2.0 (.xlf)",
+            Self::QtTsId => "Qt Linguist ID-based (.ts)",
+            Self::QtTsContext => "Qt Linguist Context-based (.ts)",
         }
     }
 
@@ -165,6 +171,8 @@ impl TargetFormat {
             Self::NextIntl => "next_intl",
             Self::GettextPo => "gettext",
             Self::XliffV2 => "xliff",
+            Self::QtTsId => "qt_ts_id",
+            Self::QtTsContext => "qt_ts_context",
         }
     }
 
@@ -185,6 +193,8 @@ impl TargetFormat {
             Self::NextIntl => "build/next_intl",
             Self::GettextPo => "build/po",
             Self::XliffV2 => "build/xliff",
+            Self::QtTsId => "build/qt_id",
+            Self::QtTsContext => "build/qt_context",
         })
     }
 

@@ -7,6 +7,7 @@ pub mod gettext;
 pub mod i18next;
 pub mod icu;
 pub mod next_intl;
+pub mod qt_ts;
 pub mod tabular;
 pub mod xliff;
 
@@ -35,5 +36,7 @@ pub fn compile_target(
         TargetFormat::NextIntl => next_intl::emit_next_intl(catalog, target),
         TargetFormat::GettextPo => gettext::emit_gettext_po(catalog, target),
         TargetFormat::XliffV2 => xliff::emit_xliff_v2(catalog, target),
+        TargetFormat::QtTsId => qt_ts::emit_qt_ts_id(catalog, target),
+        TargetFormat::QtTsContext => qt_ts::emit_qt_ts_context(catalog, target),
     }
 }

@@ -39,7 +39,7 @@ downloads.checksums = SHA256SUMS
 downloads.all_releases = All releases on GitHub
 
 # Supported output targets strip
-targets.eyebrow = One source, fourteen outputs
+targets.eyebrow = One source, sixteen outputs
 targets.heading = Compiles to the formats your apps already use
 targets.subtitle = Pick the targets you need in polyglot.toml. Polyglot writes ready-to-ship files for each platform and warns you when a feature is lossy.
 targets.apple_xcstrings = Apple String Catalogs (.xcstrings)
@@ -54,6 +54,8 @@ targets.i18next = i18next JSON v4
 targets.next_intl = next-intl JSON
 targets.gettext_po = GNU gettext (.po)
 targets.xliff_v2 = XLIFF 2.0 (.xlf)
+targets.qt_ts_id = Qt Linguist ID-based (.ts)
+targets.qt_ts_context = Qt Linguist Context-based (.ts)
 targets.csv = CSV (.csv)
 targets.tsv = TSV (.tsv)
 

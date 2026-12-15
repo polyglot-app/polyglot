@@ -418,6 +418,8 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("next_intl", TargetFormat::NextIntl),
         target("po", TargetFormat::GettextPo),
         target("xliff", TargetFormat::XliffV2),
+        target("qt_ts_id", TargetFormat::QtTsId),
+        target("qt_ts_context", TargetFormat::QtTsContext),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -950,4 +952,308 @@ cart.items =
         ftl_en["liked"],
         "{gender, select, female {She liked your photo.} male {He liked your photo.} other {They liked your photo.}}"
     );
+}
+
+fn assert_valid_xml(xml: &str) {
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(quick_xml::events::Event::Eof) => break,
+            Ok(_) => {}
+            Err(err) => panic!("invalid XML emitted: {err}\n{xml}"),
+        }
+        buf.clear();
+    }
+}
+
+#[test]
+fn emits_valid_qt_ts_id_based_with_placeholders_plurals_comments_and_unfinished() {
+    let mut cfg = PolyglotConfig::default_sample_with_format("QtIdDemo", SourceFormat::IcuV2);
+    cfg.project.source_locale = "en-US".to_string();
+    cfg.project.locales = vec![
+        "en-US".to_string(),
+        "es-MX".to_string(),
+        "ru".to_string(),
+        "ja".to_string(),
+    ];
+    cfg.targets = vec![target("qt_id", TargetFormat::QtTsId)];
+
+    let en_mf2 = r#"
+# Checkout greeting
+cart.greeting = Ready to check out, {$user}?
+
+# Plural item count with extra user variable and exact zero
+cart.items =
+    .input {$count :number}
+    .match $count
+    0   {{{$user} has no items}}
+    one {{{$user} has {$count :number} item}}
+    *   {{{$user} has {$count :number} items}}
+
+# Missing in es-MX (singular)
+help.contact = Contact support
+
+# Missing in es-MX (plural)
+notifications =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} notification}}
+    *   {{{$count :number} notifications}}
+
+# Non-plural selector
+role.badge =
+    .match $role
+    admin {{Admin}}
+    *     {{Member}}
+"#;
+
+    let es_mf2 = r#"
+cart.greeting = ¿Listo para pagar, {$user}?
+
+cart.items =
+    .input {$count :number}
+    .match $count
+    one {{{$user} tiene {$count :number} artículo}}
+    *   {{{$user} tiene {$count :number} artículos}}
+
+role.badge =
+    .match $role
+    admin {{Administrador}}
+    *     {{Miembro}}
+"#;
+
+    let ru_mf2 = r#"
+cart.greeting = Готовы оформить заказ, {$user}?
+
+cart.items =
+    .input {$count :number}
+    .match $count
+    one  {{{$user}: {$count :number} товар}}
+    few  {{{$user}: {$count :number} товара}}
+    many {{{$user}: {$count :number} товаров}}
+    *    {{{$user}: {$count :number} товаров}}
+
+help.contact = Связаться с поддержкой
+
+notifications =
+    .input {$count :number}
+    .match $count
+    one  {{{$count :number} уведомление}}
+    few  {{{$count :number} уведомления}}
+    many {{{$count :number} уведомлений}}
+    *    {{{$count :number} уведомлений}}
+
+role.badge = Участник
+"#;
+
+    let ja_mf2 = r#"
+cart.greeting = {$user}さん、会計の準備はできましたか？
+cart.items = {$user}さんのカートに{$count}個の商品があります
+help.contact = サポートに連絡
+notifications = {$count}件の通知
+role.badge = メンバー
+"#;
+
+    let mut raw = BTreeMap::new();
+    raw.insert(
+        "en-US".to_string(),
+        vec![(PathBuf::from("locales/en-US/main.mf2"), en_mf2.to_string())],
+    );
+    raw.insert(
+        "es-MX".to_string(),
+        vec![(PathBuf::from("locales/es-MX/main.mf2"), es_mf2.to_string())],
+    );
+    raw.insert(
+        "ru".to_string(),
+        vec![(PathBuf::from("locales/ru/main.mf2"), ru_mf2.to_string())],
+    );
+    raw.insert(
+        "ja".to_string(),
+        vec![(PathBuf::from("locales/ja/main.mf2"), ja_mf2.to_string())],
+    );
+
+    let catalog = build_catalog_from_sources(&cfg, &raw).unwrap();
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+    assert_eq!(res.format, TargetFormat::QtTsId);
+    assert_eq!(res.files.len(), 4);
+
+    for f in &res.files {
+        assert_valid_xml(&f.content);
+        assert!(f.content.contains("<!DOCTYPE TS>"));
+    }
+
+    let en_ts = &res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en_US.ts"))
+        .expect("missing en_US.ts")
+        .content;
+    assert!(en_ts.contains(r#"<TS version="2.1" language="en_US" sourcelanguage="en_US">"#));
+    assert!(en_ts.contains("<name></name>"));
+    assert!(en_ts.contains(r#"<message id="cart.greeting">"#));
+    assert!(en_ts.contains("<source>Ready to check out, %1?</source>"));
+    assert!(en_ts.contains("<extracomment>Checkout greeting</extracomment>"));
+    assert!(en_ts.contains("<translation>Ready to check out, %1?</translation>"));
+    assert!(en_ts.contains(r#"<message id="cart.items" numerus="yes">"#));
+    assert!(en_ts.contains("<source>%1 has %n items</source>"));
+    assert!(en_ts.contains("<numerusform>%1 has %n item</numerusform>"));
+    assert!(en_ts.contains("<numerusform>%1 has %n items</numerusform>"));
+
+    let es_ts = &res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es_MX.ts"))
+        .expect("missing es_MX.ts")
+        .content;
+    assert!(es_ts.contains(r#"<TS version="2.1" language="es_MX" sourcelanguage="en_US">"#));
+    assert!(es_ts.contains("<translation>¿Listo para pagar, %1?</translation>"));
+    assert!(es_ts.contains("<numerusform>%1 tiene %n artículo</numerusform>"));
+    assert!(es_ts.contains("<numerusform>%1 tiene %n artículos</numerusform>"));
+    // Unfinished singular and plural entries for keys missing in es-MX
+    assert!(es_ts.contains(
+        "<message id=\"help.contact\">\n      <source>Contact support</source>\n      <extracomment>Missing in es-MX (singular)</extracomment>\n      <translation type=\"unfinished\"></translation>"
+    ));
+    assert!(es_ts.contains(
+        "<message id=\"notifications\" numerus=\"yes\">\n      <source>%n notifications</source>\n      <extracomment>Missing in es-MX (plural)</extracomment>\n      <translation type=\"unfinished\">\n        <numerusform></numerusform>\n        <numerusform></numerusform>\n      </translation>"
+    ));
+
+    // Russian has 3 `<numerusform>` slots (one / few / many)
+    let ru_ts = &res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("ru.ts"))
+        .expect("missing ru.ts")
+        .content;
+    assert!(ru_ts.contains("<numerusform>%1: %n товар</numerusform>"));
+    assert!(ru_ts.contains("<numerusform>%1: %n товара</numerusform>"));
+    assert!(ru_ts.contains("<numerusform>%1: %n товаров</numerusform>"));
+
+    // Japanese has 1 `<numerusform>` slot, even when authored as a flat non-plural pattern
+    let ja_ts = &res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("ja.ts"))
+        .expect("missing ja.ts")
+        .content;
+    assert!(ja_ts.contains(
+        "<message id=\"cart.items\" numerus=\"yes\">\n      <source>%1 has %n items</source>\n      <extracomment>Plural item count with extra user variable and exact zero</extracomment>\n      <translation>\n        <numerusform>%1さんのカートに%n個の商品があります</numerusform>\n      </translation>"
+    ));
+
+    // Expected diagnostics: missing locale messages, exact numeric variant, non-plural selector
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::MissingLocaleMessage)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
+    );
+}
+
+#[test]
+fn emits_valid_qt_ts_context_based_with_contexts_and_disambiguation() {
+    let mut cfg = PolyglotConfig::default_sample_with_format("QtContextDemo", SourceFormat::IcuV2);
+    cfg.project.locales = vec!["en".to_string(), "es".to_string()];
+    cfg.targets = vec![target("qt_context", TargetFormat::QtTsContext)];
+
+    let en_main = r#"
+# Window title
+title = Main Window
+# Open action button
+action.open = Open
+# Open status badge
+status.open = Open
+"#;
+    let en_settings = r#"
+heading = Settings
+save = Save changes
+"#;
+    let es_main = r#"
+title = Ventana principal
+action.open = Abrir
+status.open = Abierto
+"#;
+    let es_settings = r#"
+heading = Configuración
+save = Guardar cambios
+"#;
+
+    let mut raw = BTreeMap::new();
+    raw.insert(
+        "en".to_string(),
+        vec![
+            (PathBuf::from("locales/en/MainWindow.mf2"), en_main.to_string()),
+            (
+                PathBuf::from("locales/en/SettingsDialog.mf2"),
+                en_settings.to_string(),
+            ),
+        ],
+    );
+    raw.insert(
+        "es".to_string(),
+        vec![
+            (PathBuf::from("locales/es/MainWindow.mf2"), es_main.to_string()),
+            (
+                PathBuf::from("locales/es/SettingsDialog.mf2"),
+                es_settings.to_string(),
+            ),
+        ],
+    );
+
+    let catalog = build_catalog_from_sources(&cfg, &raw).unwrap();
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+    assert_eq!(res.format, TargetFormat::QtTsContext);
+    assert_eq!(res.files.len(), 2);
+
+    let es_ts = &res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es.ts"))
+        .expect("missing es.ts")
+        .content;
+    assert_valid_xml(es_ts);
+
+    // Contexts come from source file stems and messages have no `id="..."` attribute
+    assert!(es_ts.contains("<name>MainWindow</name>"));
+    assert!(es_ts.contains("<name>SettingsDialog</name>"));
+    assert!(!es_ts.contains(r#"<message id="#));
+
+    // Unique `<source>` strings do NOT get `<comment>` disambiguators
+    assert!(es_ts.contains(
+        "<message>\n      <source>Main Window</source>\n      <extracomment>Window title</extracomment>\n      <translation>Ventana principal</translation>"
+    ));
+    // Colliding `<source>Open</source>` entries in the same context get `<comment>` disambiguators
+    assert!(es_ts.contains(
+        "<message>\n      <source>Open</source>\n      <comment>action.open</comment>\n      <extracomment>Open action button</extracomment>\n      <translation>Abrir</translation>"
+    ));
+    assert!(es_ts.contains(
+        "<message>\n      <source>Open</source>\n      <comment>status.open</comment>\n      <extracomment>Open status badge</extracomment>\n      <translation>Abierto</translation>"
+    ));
+
+    // Single-file locale layout (`locales/en.mf2`, `locales/es.mf2`) uses neutral `messages` context
+    let mut single_raw = BTreeMap::new();
+    single_raw.insert(
+        "en".to_string(),
+        vec![(PathBuf::from("locales/en.mf2"), "hello = Hello\n".to_string())],
+    );
+    single_raw.insert(
+        "es".to_string(),
+        vec![(PathBuf::from("locales/es.mf2"), "hello = Hola\n".to_string())],
+    );
+    let single_catalog = build_catalog_from_sources(&cfg, &single_raw).unwrap();
+    let single_report = compile_catalog(&cfg, &single_catalog, None).unwrap();
+    for file in &single_report.targets[0].files {
+        assert_valid_xml(&file.content);
+        assert!(file.content.contains("<name>messages</name>"));
+    }
 }

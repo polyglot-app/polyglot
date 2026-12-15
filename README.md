@@ -18,7 +18,9 @@ Built with Longbridge [gpui-kit](https://github.com/longbridge/gpui-component) f
 - **Android**: `strings.xml` (ICU / plurals XML modes)
 - **Flutter**: ARB (`.arb`) with placeholder metadata and descriptions
 - **ICU**: MessageFormat v1 and v2 JSON
-- **Tabular & GNU gettext**: `.csv`, `.tsv`, and `.po`
+- **Web**: i18next JSON v4 and next-intl JSON
+- **Qt**: Qt 6 Linguist `.ts` (ID-based and context-based)
+- **Exchange & Tabular**: XLIFF 2.0 (`.xlf`), GNU gettext (`.po`), `.csv`, and `.tsv`
 
 ## CLI
 

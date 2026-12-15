@@ -40,6 +40,8 @@ target-format-i18next = i18next (.json)
 target-format-next-intl = next-intl (.json)
 target-format-gettext-po = GNU gettext (.po)
 target-format-xliff-v2 = XLIFF 2.0 (.xlf)
+target-format-qt-ts-id = Qt Linguist ID-based (.ts)
+target-format-qt-ts-context = Qt Linguist Context-based (.ts)
 
 # Init Command Output
 init-already-exists = {$path} already exists (pass --force to overwrite)
