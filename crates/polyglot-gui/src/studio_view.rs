@@ -69,6 +69,90 @@ const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
 const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
 const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
 
+/// Deterministic GUI scene used by automated website screenshot capture (`--screenshot-scene`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenshotScene {
+    Overview,
+    Editor,
+    Config,
+    Ai,
+    Themes,
+}
+
+impl ScreenshotScene {
+    pub fn from_arg(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "overview" | "studio-overview" => Some(Self::Overview),
+            "editor" | "feature-editor" => Some(Self::Editor),
+            "config" | "feature-config" => Some(Self::Config),
+            "ai" | "feature-ai" => Some(Self::Ai),
+            "themes" | "settings" | "feature-themes" => Some(Self::Themes),
+            _ => None,
+        }
+    }
+
+    pub fn default_window_size(self) -> (f32, f32) {
+        match self {
+            Self::Overview => (1280.0, 780.0),
+            Self::Editor | Self::Config | Self::Ai | Self::Themes => (1160.0, 740.0),
+        }
+    }
+}
+
+/// Isolated launch configuration for automated website screenshot capture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenshotConfig {
+    pub scene: ScreenshotScene,
+    pub theme: ThemePreference,
+    pub palette: ThemePalette,
+    pub width: f32,
+    pub height: f32,
+    pub ready_file: Option<PathBuf>,
+}
+
+impl ScreenshotConfig {
+    pub fn build_settings(&self) -> GuiSettings {
+        let mut settings = GuiSettings {
+            theme: self.theme,
+            palette: self.palette,
+            config_editor_mode: ConfigEditorMode::Gui,
+            ..GuiSettings::default()
+        };
+        match self.scene {
+            ScreenshotScene::Overview => {
+                settings.layout.show_diagnostics = true;
+                settings.layout.show_ai_chat = true;
+                settings.layout.left_sidebar_width = Some(236.0);
+                settings.layout.ai_panel_width = Some(350.0);
+                settings.layout.diagnostics_height = Some(185.0);
+            }
+            ScreenshotScene::Editor => {
+                settings.layout.show_diagnostics = true;
+                settings.layout.show_ai_chat = false;
+                settings.layout.left_sidebar_width = Some(228.0);
+                settings.layout.diagnostics_height = Some(250.0);
+            }
+            ScreenshotScene::Config => {
+                settings.layout.show_diagnostics = false;
+                settings.layout.show_ai_chat = false;
+                settings.layout.left_sidebar_width = Some(232.0);
+            }
+            ScreenshotScene::Ai => {
+                settings.layout.show_diagnostics = false;
+                settings.layout.show_ai_chat = true;
+                settings.layout.left_sidebar_width = Some(220.0);
+                settings.layout.ai_panel_width = Some(460.0);
+            }
+            ScreenshotScene::Themes => {
+                settings.layout.show_diagnostics = false;
+                settings.layout.show_ai_chat = false;
+                settings.layout.left_sidebar_width = Some(228.0);
+            }
+        }
+        settings
+    }
+}
+
 /// Aborts a spawned Tokio task immediately when the owning GPUI task is dropped (e.g. on Stop).
 struct AbortOnDrop(tokio::task::AbortHandle);
 
@@ -356,6 +440,8 @@ pub struct PolyglotStudio {
     pending_output_restore: HashMap<PathBuf, (String, PathBuf)>,
     session_save_task: Option<Task<()>>,
     restoring_session: bool,
+    persist_disabled: bool,
+    screenshot_ready_task: Option<Task<()>>,
     chat_input: Entity<TextareaState>,
     ai_keystore: Arc<KeyStore>,
     ai_client: genai::Client,
@@ -383,8 +469,17 @@ pub struct PolyglotStudio {
 }
 
 impl PolyglotStudio {
-    pub fn new(initial_paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = GuiSettings::load();
+    pub fn new(
+        initial_paths: Vec<PathBuf>,
+        screenshot: Option<ScreenshotConfig>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let persist_disabled = screenshot.is_some();
+        let settings = screenshot
+            .as_ref()
+            .map(ScreenshotConfig::build_settings)
+            .unwrap_or_else(GuiSettings::load);
         settings.theme.apply(settings.palette, Some(window), cx);
 
         let tokio_rt = Arc::new(
@@ -415,10 +510,18 @@ impl PolyglotStudio {
                 .placeholder(t(keys::AI_CHAT_INPUT_PLACEHOLDER))
                 .auto_grow(2, 5)
         });
-        let ai_keystore = KeyStore::init_platform();
+        let ai_keystore = if persist_disabled {
+            KeyStore::init_in_memory()
+        } else {
+            KeyStore::init_platform()
+        };
         let ai_client =
             build_genai_client(ai_keystore.clone()).expect("failed to initialize genai client");
-        let ai_providers = detect_available_providers(&ai_keystore, process_env);
+        let ai_providers = if persist_disabled {
+            Vec::new()
+        } else {
+            detect_available_providers(&ai_keystore, process_env)
+        };
         let selected_model = settings.ai_model.clone();
         let model_select = cx.new(|cx| {
             SelectState::new(ModelSelectDelegate::new(Vec::new()), None, window, cx)
@@ -499,6 +602,8 @@ impl PolyglotStudio {
             pending_output_restore: HashMap::new(),
             session_save_task: None,
             restoring_session: false,
+            persist_disabled,
+            screenshot_ready_task: None,
             chat_input,
             ai_keystore,
             ai_client,
@@ -533,10 +638,240 @@ impl PolyglotStudio {
             ],
         };
 
-        studio.refresh_ai_models(window, cx);
-        studio.restore_saved_session(initial_paths, window, cx);
+        if let Some(shot) = screenshot {
+            studio.setup_screenshot_scene(initial_paths, shot, window, cx);
+        } else {
+            studio.refresh_ai_models(window, cx);
+            studio.restore_saved_session(initial_paths, window, cx);
+        }
 
         studio
+    }
+
+    fn setup_screenshot_scene(
+        &mut self,
+        initial_paths: Vec<PathBuf>,
+        shot: ScreenshotConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.restoring_session = true;
+
+        for path in initial_paths {
+            match self.model.open_project(&path) {
+                Ok(proj_ix) => {
+                    if let Some(proj) = self.model.projects.get(proj_ix) {
+                        let key = canonical_config_key(&proj.config_path);
+                        self.ai_sessions
+                            .entry(key)
+                            .or_insert_with(ProjectAiSession::new);
+                        if proj.is_configured {
+                            let cfg_path = proj.config_path.clone();
+                            match self
+                                .tokio_rt
+                                .block_on(compile_and_write_async(cfg_path, true))
+                            {
+                                Ok((cfg, report)) => {
+                                    self.model.apply_compile_result(proj_ix, cfg, report);
+                                }
+                                Err(err) => {
+                                    warn!(
+                                        error = %err,
+                                        "screenshot demo project failed to compile"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, path = %path.display(), "failed to open screenshot project");
+                }
+            }
+        }
+
+        if !self.model.projects.is_empty() {
+            self.model.select_project(0);
+            self.activate_project_ui(0, window, cx);
+
+            let active_config = self.model.projects[0].config_path.clone();
+            let preferred_source = self.model.projects[0]
+                .root_dir
+                .join("locales")
+                .join("en-US")
+                .join("checkout.mf2");
+
+            match shot.scene {
+                ScreenshotScene::Config => {
+                    self.settings.config_editor_mode = ConfigEditorMode::Gui;
+                    self.load_file_into_editor(&active_config, window, cx);
+                }
+                ScreenshotScene::Overview
+                | ScreenshotScene::Editor
+                | ScreenshotScene::Ai
+                | ScreenshotScene::Themes => {
+                    if preferred_source.is_file() {
+                        self.load_file_into_editor(&preferred_source, window, cx);
+                    }
+                }
+            }
+
+            if matches!(shot.scene, ScreenshotScene::Overview | ScreenshotScene::Ai) {
+                self.seed_screenshot_ai_state(shot.scene, window, cx);
+            }
+        }
+
+        self.refresh_tree(cx);
+        self.sync_app_menus(cx);
+        self.restoring_session = false;
+
+        if shot.scene == ScreenshotScene::Themes {
+            self.open_settings_dialog(0, window, cx);
+        }
+
+        window.activate_window();
+        cx.notify();
+
+        if let Some(ready_path) = shot.ready_file {
+            self.screenshot_ready_task = Some(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(550))
+                    .await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                if let Some(parent) = ready_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&ready_path, "ready\n");
+            }));
+        }
+    }
+
+    fn seed_screenshot_ai_state(
+        &mut self,
+        scene: ScreenshotScene,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let groups = vec![
+            SelectGroup::new("Anthropic (Keyring)").items(vec![
+                ModelOption {
+                    provider_label: SharedString::new_static("Anthropic"),
+                    model: SharedString::new_static("claude-sonnet-4-5"),
+                    spec: SharedString::new_static("anthropic::claude-sonnet-4-5"),
+                    disabled: false,
+                },
+                ModelOption {
+                    provider_label: SharedString::new_static("Anthropic"),
+                    model: SharedString::new_static("claude-haiku-4-5"),
+                    spec: SharedString::new_static("anthropic::claude-haiku-4-5"),
+                    disabled: false,
+                },
+            ]),
+            SelectGroup::new("OpenAI (Keyring)").items(vec![ModelOption {
+                provider_label: SharedString::new_static("OpenAI"),
+                model: SharedString::new_static("gpt-4.1"),
+                spec: SharedString::new_static("openai::gpt-4.1"),
+                disabled: false,
+            }]),
+            SelectGroup::new("Ollama (Local)").items(vec![ModelOption {
+                provider_label: SharedString::new_static("Ollama"),
+                model: SharedString::new_static("qwen2.5:14b"),
+                spec: SharedString::new_static("ollama::qwen2.5:14b"),
+                disabled: false,
+            }]),
+        ];
+
+        let default_spec = SharedString::new_static("anthropic::claude-sonnet-4-5");
+        self.model_select.update(cx, |select, cx| {
+            select.set_items(ModelSelectDelegate::new(groups), window, cx);
+            select.set_selected_value(&default_spec, window, cx);
+        });
+        self.selected_model = Some(default_spec.to_string());
+        self.ai_has_models = true;
+        self.ai_models_loading = false;
+
+        let entries = match scene {
+            ScreenshotScene::Ai => vec![
+                ChatEntry::User {
+                    content: "Translate the missing checkout keys into Spanish and verify that all targets compile cleanly.".to_string(),
+                },
+                ChatEntry::ToolCall {
+                    call_id: "shot-1".to_string(),
+                    name: "list_project_files".to_string(),
+                    summary: "Listed source files (3 locales, 6 files)".to_string(),
+                    status: ToolCallStatus::Done,
+                    detail: None,
+                },
+                ChatEntry::ToolCall {
+                    call_id: "shot-2".to_string(),
+                    name: "read_locale_file".to_string(),
+                    summary: "Read locales/en-US/checkout.mf2".to_string(),
+                    status: ToolCallStatus::Done,
+                    detail: None,
+                },
+                ChatEntry::ToolCall {
+                    call_id: "shot-3".to_string(),
+                    name: "write_locale_file".to_string(),
+                    summary: "Wrote locales/es/checkout.mf2".to_string(),
+                    status: ToolCallStatus::Done,
+                    detail: None,
+                },
+                ChatEntry::ToolCall {
+                    call_id: "shot-4".to_string(),
+                    name: "compile_project".to_string(),
+                    summary: "Compiled (0 errors, 2 warnings)".to_string(),
+                    status: ToolCallStatus::Done,
+                    detail: None,
+                },
+                ChatEntry::Assistant {
+                    provider_label: SharedString::new_static("Anthropic · claude-sonnet-4-5"),
+                    content: "Updated `locales/es/checkout.mf2` with the missing checkout strings:\n\n- Kept `{$customer}`, `{$count :number}`, and `{$limit}` placeholders matching `en-US`\n- Preserved `{#strong}` inline markup in `cart.promo`\n- Recompiled Apple, Android, next-intl, i18next, XLIFF, and gettext targets with 0 errors".to_string(),
+                    streaming: false,
+                    stopped: false,
+                },
+            ],
+            _ => vec![
+                ChatEntry::User {
+                    content: "Translate the new checkout keys into Spanish and check that everything builds.".to_string(),
+                },
+                ChatEntry::ToolCall {
+                    call_id: "shot-1".to_string(),
+                    name: "read_locale_file".to_string(),
+                    summary: "Read locales/es/checkout.mf2".to_string(),
+                    status: ToolCallStatus::Done,
+                    detail: None,
+                },
+                ChatEntry::ToolCall {
+                    call_id: "shot-2".to_string(),
+                    name: "write_locale_file".to_string(),
+                    summary: "Wrote locales/es/checkout.mf2".to_string(),
+                    status: ToolCallStatus::Done,
+                    detail: None,
+                },
+                ChatEntry::ToolCall {
+                    call_id: "shot-3".to_string(),
+                    name: "compile_project".to_string(),
+                    summary: "Compiled (0 errors, 2 warnings)".to_string(),
+                    status: ToolCallStatus::Done,
+                    detail: None,
+                },
+                ChatEntry::Assistant {
+                    provider_label: SharedString::new_static("Anthropic · claude-sonnet-4-5"),
+                    content: "Added Spanish translations to `locales/es/checkout.mf2`:\n\n- Kept `{$customer}`, `{$count}`, and `{$limit}` placeholders matching `en-US`\n- Preserved `{#strong}` markup in `cart.promo`\n- Recompiled all targets cleanly".to_string(),
+                    streaming: false,
+                    stopped: false,
+                },
+            ],
+        };
+
+        if let Some(key) = self.active_project_key()
+            && let Some(session) = self.ai_sessions.get_mut(&key)
+        {
+            session.entries = entries;
+        }
     }
 
     fn restore_saved_session(
@@ -648,7 +983,7 @@ impl PolyglotStudio {
     }
 
     fn persist_session(&mut self, cx: &mut Context<Self>) {
-        if self.restoring_session {
+        if self.restoring_session || self.persist_disabled {
             return;
         }
         self.save_active_chat_draft(cx);
@@ -714,7 +1049,7 @@ impl PolyglotStudio {
     }
 
     fn schedule_session_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.restoring_session {
+        if self.restoring_session || self.persist_disabled {
             return;
         }
         self.session_save_task = Some(cx.spawn_in(window, async move |this, cx| {

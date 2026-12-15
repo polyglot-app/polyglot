@@ -1,7 +1,16 @@
 ---
+import fs from 'node:fs';
+import path from 'node:path';
 import Layout from '../layouts/Layout.astro';
 import { t } from '../i18n';
 import { GITHUB_REPO, RELEASE_URLS, RELEASE_VERSION } from '../data/releases';
+
+function screenshotSrc(name: string): string {
+  const pngPath = path.resolve(process.cwd(), 'public/screenshots', `${name}.png`);
+  return fs.existsSync(pngPath) ? `/screenshots/${name}.png` : `/screenshots/${name}.svg`;
+}
+
+const heroScreenshot = screenshotSrc('studio-overview');
 
 const targetKeys = [
   'targets.apple_xcstrings',
@@ -23,22 +32,22 @@ const targetKeys = [
 const features = [
   {
     key: 'editor',
-    image: '/screenshots/feature-editor.svg',
+    image: screenshotSrc('feature-editor'),
     reverse: false,
   },
   {
     key: 'config',
-    image: '/screenshots/feature-config.svg',
+    image: screenshotSrc('feature-config'),
     reverse: true,
   },
   {
     key: 'ai',
-    image: '/screenshots/feature-ai.svg',
+    image: screenshotSrc('feature-ai'),
     reverse: false,
   },
   {
     key: 'themes',
-    image: '/screenshots/feature-themes.svg',
+    image: screenshotSrc('feature-themes'),
     reverse: true,
   },
 ] as const;
@@ -134,10 +143,10 @@ const features = [
 
         <figure class="hero-shot">
           <img
-            src="/screenshots/studio-overview.svg"
+            src={heroScreenshot}
             alt={t('hero.screenshot_alt')}
-            width="1200"
-            height="720"
+            width="1280"
+            height="780"
             loading="eager"
           />
         </figure>
@@ -186,8 +195,8 @@ const features = [
                   <img
                     src={feat.image}
                     alt={t(`features.${feat.key}.image_alt`)}
-                    width="960"
-                    height="600"
+                    width="1160"
+                    height="740"
                     loading="lazy"
                   />
                 </div>
