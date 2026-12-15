@@ -26,7 +26,8 @@ use crate::workspace_model::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{
-    Editor, EditorState, Input, InputEvent, InputState, Textarea, TextareaState,
+    Editor, EditorState, Escape as InputEscape, Input, InputEvent, InputState, Textarea,
+    TextareaState,
 };
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -5831,11 +5832,17 @@ impl PolyglotStudio {
                     .items_center()
                     .when(!has_project, |footer| footer.opacity(0.55))
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Textarea::new(&self.chat_input)
-                                .max_h(max_input_h)
-                                .disabled(controls_disabled),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .on_action(cx.listener(|this, _: &InputEscape, window, cx| {
+                                this.focus_handle.focus(window, cx);
+                            }))
+                            .child(
+                                Textarea::new(&self.chat_input)
+                                    .max_h(max_input_h)
+                                    .disabled(controls_disabled),
+                            ),
                     )
                     .child(if is_streaming {
                         Button::new("chat-stop-btn")
