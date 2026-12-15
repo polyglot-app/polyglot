@@ -1,6 +1,7 @@
 .DS_Store
 /target
 /dist
+/certificates
 
 # Generated i18n outputs (rebuilt from locales/*.mf2 via `just build-i18n`)
 /crates/polyglot-cli/src/i18n/fluent/
