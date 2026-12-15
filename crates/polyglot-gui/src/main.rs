@@ -1,3 +1,4 @@
+mod ai;
 mod app_menu;
 mod highlighter;
 mod i18n;

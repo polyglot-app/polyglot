@@ -7,13 +7,26 @@ description = "Desktop localization studio for ICU MessageFormat v2 and Project 
 
 [dependencies]
 anyhow.workspace = true
+futures.workspace = true
+genai.workspace = true
 gpui-kit.workspace = true
+keyring-core.workspace = true
 notify.workspace = true
 polyglot-core.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store.workspace = true
 
 [package.metadata.generate-rpm]
 assets = [

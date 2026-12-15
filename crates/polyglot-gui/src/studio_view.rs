@@ -1,3 +1,11 @@
+use crate::ai::agent::{AgentEvent, run_turn};
+use crate::ai::keystore::{KeySource, KeyStore, build_genai_client};
+use crate::ai::prompt::{ProjectContext, system_prompt};
+use crate::ai::providers::{
+    ProviderInfo, ProviderModels, all_configurable_providers, detect_available_providers,
+    load_model_catalog, process_env, provider_label_from_spec,
+};
+use crate::ai::tools::{ProjectHandle, ToolUiEffect};
 use crate::app_menu::{
     BuildProject, CloseProjectTab, MinimizeWindow, NewSampleProject, NextProjectTab, OpenProject,
     OpenSettings, PrevProjectTab, ToggleAiChatPanel, ToggleDiagnosticsPanel, ZoomWindow,
@@ -13,17 +21,23 @@ use crate::workspace_model::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{
+    Editor, EditorState, Input, InputEvent, InputState, Textarea, TextareaState,
+};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{
+    SearchableVec, Select, SelectEvent, SelectGroup, SelectItem, SelectState,
+};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IndexPath, Sizable as _, StyledExt as _, TitleBar, WindowExt as _,
-    h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar,
+    WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -41,35 +55,160 @@ use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
 const COMPILE_DEBOUNCE_MS: u64 = 250;
+const AI_WATCH_GRACE_MS: u64 = 600;
 
-const AI_PROVIDER_KEYS: &[&str] = &[
-    keys::AI_PROVIDER_CODEX,
-    keys::AI_PROVIDER_CLAUDE,
-    keys::AI_PROVIDER_ANTIGRAVITY,
-    keys::AI_PROVIDER_OPENROUTER,
-    keys::AI_PROVIDER_GEMINI,
-    keys::AI_PROVIDER_OLLAMA,
-];
+/// Aborts a spawned Tokio task immediately when the owning GPUI task is dropped (e.g. on Stop).
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Selectable `provider::model` item inside the grouped model dropdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModelOption {
+    provider_label: SharedString,
+    model: SharedString,
+    /// Full `genai` namespaced model specification (`"provider::model"`), or empty if disabled.
+    spec: SharedString,
+    disabled: bool,
+}
+
+impl SelectItem for ModelOption {
+    type Value = SharedString;
+
+    fn title(&self) -> SharedString {
+        if self.disabled {
+            self.model.clone()
+        } else {
+            SharedString::from(format!("{} · {}", self.provider_label, self.model))
+        }
+    }
+
+    fn render(&self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .text_xs()
+            .truncate()
+            .text_color(if self.disabled {
+                cx.theme().muted_foreground
+            } else {
+                cx.theme().foreground
+            })
+            .child(self.model.clone())
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.spec
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return true;
+        }
+        self.model.to_lowercase().contains(&q)
+            || self.provider_label.to_lowercase().contains(&q)
+            || self.spec.to_lowercase().contains(&q)
+    }
+
+    fn disabled(&self) -> bool {
+        self.disabled
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ChatRole {
-    User,
-    Assistant,
+enum ToolCallStatus {
+    Preparing,
+    Running,
+    Done,
+    Error,
 }
 
 #[derive(Debug, Clone)]
-struct ChatMessage {
-    role: ChatRole,
-    provider: Option<SharedString>,
-    content: String,
+enum ChatEntry {
+    Welcome,
+    User {
+        content: String,
+    },
+    Assistant {
+        provider_label: SharedString,
+        content: String,
+        streaming: bool,
+        stopped: bool,
+    },
+    ToolCall {
+        call_id: String,
+        name: String,
+        summary: String,
+        status: ToolCallStatus,
+        detail: Option<String>,
+    },
+    Notice {
+        is_error: bool,
+        content: String,
+    },
 }
 
-fn initial_chat_messages(provider: &SharedString) -> Vec<ChatMessage> {
-    vec![ChatMessage {
-        role: ChatRole::Assistant,
-        provider: Some(provider.clone()),
-        content: t(keys::AI_CHAT_WELCOME),
-    }]
+/// Independent AI conversation & background turn state scoped to a single project.
+struct ProjectAiSession {
+    entries: Vec<ChatEntry>,
+    history: Vec<genai::chat::ChatMessage>,
+    draft_input: String,
+    streaming: bool,
+    dirty_uncompiled: bool,
+    task: Option<Task<()>>,
+    watch_mute_until: Option<Instant>,
+}
+
+impl ProjectAiSession {
+    fn new() -> Self {
+        Self {
+            entries: vec![ChatEntry::Welcome],
+            history: Vec::new(),
+            draft_input: String::new(),
+            streaming: false,
+            dirty_uncompiled: false,
+            task: None,
+            watch_mute_until: None,
+        }
+    }
+
+    fn is_empty_conversation(&self) -> bool {
+        self.entries.len() <= 1 && matches!(self.entries.first(), Some(ChatEntry::Welcome))
+    }
+
+    fn is_watch_muted(&self) -> bool {
+        self.streaming
+            || self
+                .watch_mute_until
+                .is_some_and(|until| Instant::now() < until)
+    }
+
+    fn finish_open_assistant_stream(&mut self, stopped: bool) {
+        if let Some(ChatEntry::Assistant {
+            streaming,
+            stopped: entry_stopped,
+            ..
+        }) = self.entries.last_mut()
+            && *streaming
+        {
+            *streaming = false;
+            if stopped {
+                *entry_stopped = true;
+            }
+        }
+    }
+}
+
+enum TurnChannelMsg {
+    Event(AgentEvent),
+    History(Vec<genai::chat::ChatMessage>),
+}
+
+fn canonical_config_key(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Main Polyglot localization studio window view supporting multiple open project tabs.
@@ -83,12 +222,22 @@ pub struct PolyglotStudio {
     output_editor: Entity<EditorState>,
     show_diagnostics: bool,
     show_ai_chat: bool,
-    chat_messages: Vec<ChatMessage>,
     chat_input: Entity<TextareaState>,
-    provider_select: Entity<SelectState<SearchableVec<SharedString>>>,
-    selected_provider: SharedString,
+    ai_keystore: Arc<KeyStore>,
+    ai_client: genai::Client,
+    ai_providers: Vec<ProviderInfo>,
+    ai_models_loading: bool,
+    ai_has_models: bool,
+    model_select: Entity<SelectState<SearchableVec<SelectGroup<ModelOption>>>>,
+    selected_model: Option<String>,
+    ai_sessions: HashMap<PathBuf, ProjectAiSession>,
+    no_project_ai_session: ProjectAiSession,
+    settings_active_tab: usize,
+    settings_key_inputs: HashMap<&'static str, Entity<InputState>>,
+    settings_key_error: Option<String>,
     tokio_rt: Arc<tokio::runtime::Runtime>,
-    compile_task: Option<Task<()>>,
+    compile_tasks: HashMap<PathBuf, Task<()>>,
+    model_load_task: Option<Task<()>>,
     watch_task: Option<Task<()>>,
     _watcher: Option<RecommendedWatcher>,
     last_self_save: Option<(PathBuf, Instant)>,
@@ -96,11 +245,7 @@ pub struct PolyglotStudio {
 }
 
 impl PolyglotStudio {
-    pub fn new(
-        initial_paths: Vec<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(initial_paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = GuiSettings::load();
         settings.theme.apply(settings.palette, Some(window), cx);
 
@@ -113,15 +258,15 @@ impl PolyglotStudio {
 
         let tree_state = cx.new(|cx| TreeState::new(cx));
         let source_editor = cx.new(|cx| {
-            let mut state = EditorState::new(window, cx)
-                .default_value(t(keys::EDITOR_PLACEHOLDER_OPEN));
+            let mut state =
+                EditorState::new(window, cx).default_value(t(keys::EDITOR_PLACEHOLDER_OPEN));
             state.set_highlighter_factory(polyglot_highlighter_factory(), cx);
             state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
             state
         });
         let output_editor = cx.new(|cx| {
-            let mut state = EditorState::new(window, cx)
-                .default_value(t(keys::EDITOR_PLACEHOLDER_OUTPUT));
+            let mut state =
+                EditorState::new(window, cx).default_value(t(keys::EDITOR_PLACEHOLDER_OUTPUT));
             state.set_highlighter_factory(polyglot_highlighter_factory(), cx);
             state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
             state
@@ -131,27 +276,24 @@ impl PolyglotStudio {
                 .placeholder(t(keys::AI_CHAT_INPUT_PLACEHOLDER))
                 .auto_grow(2, 5)
         });
-        let provider_items: Vec<SharedString> = AI_PROVIDER_KEYS
-            .iter()
-            .map(|&k| SharedString::from(t(k)))
-            .collect();
-        let selected_provider = provider_items
-            .first()
-            .cloned()
-            .unwrap_or_else(|| SharedString::from(t(keys::AI_PROVIDER_CODEX)));
-        let provider_select = cx.new(|cx| {
+        let ai_keystore = KeyStore::init_platform();
+        let ai_client =
+            build_genai_client(ai_keystore.clone()).expect("failed to initialize genai client");
+        let ai_providers = detect_available_providers(&ai_keystore, process_env);
+        let selected_model = settings.ai_model.clone();
+        let model_select = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(provider_items),
-                Some(IndexPath::default()),
+                SearchableVec::<SelectGroup<ModelOption>>::new(Vec::new()),
+                None,
                 window,
                 cx,
             )
+            .searchable(true)
         });
 
         let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
         let chat_sub = cx.subscribe_in(&chat_input, window, Self::on_chat_input_event);
-        let provider_sub =
-            cx.subscribe_in(&provider_select, window, Self::on_provider_select_event);
+        let model_sub = cx.subscribe_in(&model_select, window, Self::on_model_select_event);
         let weak = cx.entity().downgrade();
         let appearance_sub = window.observe_window_appearance(move |window, cx| {
             let _ = weak.update(cx, |studio, cx| {
@@ -165,8 +307,6 @@ impl PolyglotStudio {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
-        let chat_messages = initial_chat_messages(&selected_provider);
-
         let mut studio = Self {
             focus_handle,
             model: WorkspaceModel::new(),
@@ -177,17 +317,29 @@ impl PolyglotStudio {
             output_editor,
             show_diagnostics: true,
             show_ai_chat: true,
-            chat_messages,
             chat_input,
-            provider_select,
-            selected_provider,
+            ai_keystore,
+            ai_client,
+            ai_providers,
+            ai_models_loading: false,
+            ai_has_models: false,
+            model_select,
+            selected_model,
+            ai_sessions: HashMap::new(),
+            no_project_ai_session: ProjectAiSession::new(),
+            settings_active_tab: 0,
+            settings_key_inputs: HashMap::new(),
+            settings_key_error: None,
             tokio_rt,
-            compile_task: None,
+            compile_tasks: HashMap::new(),
+            model_load_task: None,
             watch_task: None,
             _watcher: None,
             last_self_save: None,
-            _subscriptions: vec![sub, chat_sub, provider_sub, appearance_sub],
+            _subscriptions: vec![sub, chat_sub, model_sub, appearance_sub],
         };
+
+        studio.refresh_ai_models(window, cx);
 
         for path in initial_paths {
             if let Err(err) = studio.open_project_path(&path, window, cx) {
@@ -198,45 +350,121 @@ impl PolyglotStudio {
         studio
     }
 
+    fn active_project_key(&self) -> Option<PathBuf> {
+        self.model
+            .active_project()
+            .map(|p| canonical_config_key(&p.config_path))
+    }
+
+    fn project_index_by_key(&self, key: &Path) -> Option<usize> {
+        self.model
+            .projects
+            .iter()
+            .position(|p| canonical_config_key(&p.config_path) == key)
+    }
+
+    fn ai_session_for(&self, key: Option<&Path>) -> Option<&ProjectAiSession> {
+        match key {
+            Some(k) => self.ai_sessions.get(k),
+            None => Some(&self.no_project_ai_session),
+        }
+    }
+
+    fn active_ai_session(&self) -> &ProjectAiSession {
+        if let Some(key) = self.active_project_key()
+            && let Some(session) = self.ai_sessions.get(&key)
+        {
+            return session;
+        }
+        &self.no_project_ai_session
+    }
+
+    fn ai_session_mut(&mut self, key: Option<&Path>) -> &mut ProjectAiSession {
+        match key {
+            Some(k) => self
+                .ai_sessions
+                .entry(k.to_path_buf())
+                .or_insert_with(ProjectAiSession::new),
+            None => &mut self.no_project_ai_session,
+        }
+    }
+
+    fn is_project_ai_running(&self, config_path: &Path) -> bool {
+        let key = canonical_config_key(config_path);
+        self.ai_sessions.get(&key).is_some_and(|s| s.streaming)
+    }
+
+    fn is_active_project_ai_locked(&self) -> bool {
+        self.active_project_key()
+            .is_some_and(|key| self.ai_sessions.get(&key).is_some_and(|s| s.streaming))
+    }
+
+    fn is_project_watch_muted(&self, config_path: &Path) -> bool {
+        let key = canonical_config_key(config_path);
+        self.ai_sessions
+            .get(&key)
+            .is_some_and(ProjectAiSession::is_watch_muted)
+    }
+
+    fn save_active_chat_draft(&mut self, cx: &mut Context<Self>) {
+        let draft = self.chat_input.read(cx).value().to_string();
+        let key = self.active_project_key();
+        self.ai_session_mut(key.as_deref()).draft_input = draft;
+    }
+
+    fn restore_active_chat_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self.active_ai_session().draft_input.clone();
+        self.chat_input.update(cx, |input, cx| {
+            input.set_value(draft, window, cx);
+        });
+    }
+
     fn open_project_path(
         &mut self,
         path: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
+        self.save_active_chat_draft(cx);
         let proj_ix = self.model.open_project(path)?;
+        if let Some(proj) = self.model.projects.get(proj_ix) {
+            let key = canonical_config_key(&proj.config_path);
+            self.ai_sessions
+                .entry(key)
+                .or_insert_with(ProjectAiSession::new);
+        }
         self.activate_project_ui(proj_ix, window, cx);
+        self.restore_active_chat_draft(window, cx);
         self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
         Ok(())
     }
 
-    fn switch_project_tab(
-        &mut self,
-        proj_ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn switch_project_tab(&mut self, proj_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.active_project_ix == Some(proj_ix) {
             return;
         }
+        self.save_active_chat_draft(cx);
         if self.model.select_project(proj_ix).is_some() {
             self.activate_project_ui(proj_ix, window, cx);
+            self.restore_active_chat_draft(window, cx);
             if self
                 .model
                 .active_project()
-                .is_some_and(|p| p.report.is_none())
+                .is_some_and(|p| p.report.is_none() && !self.is_project_ai_running(&p.config_path))
             {
                 self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
             }
         }
     }
 
-    fn close_project_tab(
-        &mut self,
-        proj_ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn close_project_tab(&mut self, proj_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_active_chat_draft(cx);
+        if let Some(proj) = self.model.projects.get(proj_ix) {
+            let key = canonical_config_key(&proj.config_path);
+            // Dropping the closed project's session cancels only its in-flight AI stream & compile task.
+            self.ai_sessions.remove(&key);
+            self.compile_tasks.remove(&key);
+        }
         let next_active = self.model.close_project(proj_ix);
         if let Some(active_ix) = next_active {
             self.activate_project_ui(active_ix, window, cx);
@@ -253,15 +481,11 @@ impl PolyglotStudio {
             self._watcher = None;
             self.watch_task = None;
         }
+        self.restore_active_chat_draft(window, cx);
         cx.notify();
     }
 
-    fn activate_project_ui(
-        &mut self,
-        proj_ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn activate_project_ui(&mut self, proj_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let active_doc = self
             .model
             .projects
@@ -299,19 +523,19 @@ impl PolyglotStudio {
     fn find_tree_id_for_active_doc(&self) -> Option<String> {
         let active_proj_ix = self.model.active_project_ix?;
         match self.model.active_doc()? {
-            ActiveDocument::Source { path: active_file, .. } => {
-                self.node_meta.iter().find_map(|(id, kind)| match kind {
-                    TreeNodeKind::SourceFile {
-                        project_ix, path, ..
-                    }
-                    | TreeNodeKind::ConfigFile { project_ix, path }
-                        if *project_ix == active_proj_ix && path == active_file =>
-                    {
-                        Some(id.clone())
-                    }
-                    _ => None,
-                })
-            }
+            ActiveDocument::Source {
+                path: active_file, ..
+            } => self.node_meta.iter().find_map(|(id, kind)| match kind {
+                TreeNodeKind::SourceFile {
+                    project_ix, path, ..
+                }
+                | TreeNodeKind::ConfigFile { project_ix, path }
+                    if *project_ix == active_proj_ix && path == active_file =>
+                {
+                    Some(id.clone())
+                }
+                _ => None,
+            }),
             ActiveDocument::Output {
                 target_ix: active_target_ix,
                 file_ix: active_file_ix,
@@ -331,12 +555,7 @@ impl PolyglotStudio {
         }
     }
 
-    fn load_file_into_editor(
-        &mut self,
-        path: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn load_file_into_editor(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let content = std::fs::read_to_string(path).unwrap_or_else(|err| {
             tf(
                 keys::EDITOR_READ_ERROR,
@@ -401,6 +620,11 @@ impl PolyglotStudio {
         if !matches!(event, InputEvent::Change) {
             return;
         }
+        // Prevent user or programmatic editor updates from overwriting disk while the AI agent
+        // holds write control of the active project.
+        if self.is_active_project_ai_locked() {
+            return;
+        }
         let Some(project_ix) = self.model.active_project_ix else {
             return;
         };
@@ -420,7 +644,10 @@ impl PolyglotStudio {
             return;
         }
 
-        if active_file.file_name().is_some_and(|n| n == "polyglot.toml") {
+        if active_file
+            .file_name()
+            .is_some_and(|n| n == "polyglot.toml")
+        {
             let _ = self.model.reload_project(project_ix);
             self.refresh_tree(cx);
         }
@@ -447,40 +674,50 @@ impl PolyglotStudio {
         let Some(proj) = self.model.projects.get(project_ix) else {
             return;
         };
+        if self.is_project_ai_running(&proj.config_path) {
+            return;
+        }
         let config_path = proj.config_path.clone();
+        let project_key = canonical_config_key(&config_path);
+        let project_key_for_task = project_key.clone();
         let rt = self.tokio_rt.clone();
 
-        self.compile_task = Some(cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             if !debounce.is_zero() {
                 cx.background_executor().timer(debounce).await;
             }
 
             let _ = this.update(cx, |studio, cx| {
-                if let Some(proj) = studio.model.projects.get_mut(project_ix) {
+                if let Some(ix) = studio.project_index_by_key(&project_key_for_task)
+                    && let Some(proj) = studio.model.projects.get_mut(ix)
+                {
                     proj.status = CompileStatus::Compiling;
                     cx.notify();
                 }
             });
 
             let result = cx
-                .background_spawn(async move {
-                    rt.block_on(compile_and_write_async(config_path, true))
-                })
+                .background_spawn(
+                    async move { rt.block_on(compile_and_write_async(config_path, true)) },
+                )
                 .await;
 
             let _ = this.update_in(cx, |studio, window, cx| {
+                let Some(ix) = studio.project_index_by_key(&project_key_for_task) else {
+                    return;
+                };
                 match result {
                     Ok((cfg, report)) => {
-                        studio.model.apply_compile_result(project_ix, cfg, report);
+                        studio.model.apply_compile_result(ix, cfg, report);
                         studio.refresh_tree(cx);
-                        if studio.model.active_project_ix == Some(project_ix)
+                        if studio.model.active_project_ix == Some(ix)
                             && studio.model.is_viewing_output()
                         {
                             studio.sync_active_output_editor(window, cx);
                         }
                     }
                     Err(err) => {
-                        if let Some(proj) = studio.model.projects.get_mut(project_ix) {
+                        if let Some(proj) = studio.model.projects.get_mut(ix) {
                             proj.last_compile_error = Some(err.to_string());
                             proj.status = CompileStatus::Errors(1);
                         }
@@ -488,7 +725,9 @@ impl PolyglotStudio {
                 }
                 cx.notify();
             });
-        }));
+        });
+
+        self.compile_tasks.insert(project_key, task);
     }
 
     fn rebuild_watchers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -532,39 +771,65 @@ impl PolyglotStudio {
         }
 
         self.watch_task = Some(cx.spawn_in(window, async move |this, cx| {
-            while let Some(changed_path) = rx.recv().await {
+            while let Some(first_path) = rx.recv().await {
                 cx.background_executor()
                     .timer(Duration::from_millis(120))
                     .await;
-                while rx.try_recv().is_ok() {}
+                let mut batch = vec![first_path];
+                while let Ok(p) = rx.try_recv() {
+                    if !batch.contains(&p) {
+                        batch.push(p);
+                    }
+                }
 
                 let _ = this.update_in(cx, |studio, window, cx| {
-                    if let Some((saved_path, saved_at)) = &studio.last_self_save
-                        && saved_path == &changed_path
-                        && saved_at.elapsed() < Duration::from_millis(600)
-                    {
-                        return;
-                    }
-                    let affected_ix = studio
-                        .model
-                        .projects
-                        .iter()
-                        .position(|p| changed_path.starts_with(&p.root_dir));
-                    if let Some(proj_ix) = affected_ix {
-                        let is_active_file = studio
+                    let mut projects_to_compile = Vec::new();
+                    for changed_path in batch {
+                        if let Some((saved_path, saved_at)) = &studio.last_self_save
+                            && saved_path == &changed_path
+                            && saved_at.elapsed() < Duration::from_millis(600)
+                        {
+                            continue;
+                        }
+                        let affected_ix = studio
                             .model
                             .projects
-                            .get(proj_ix)
-                            .and_then(|p| p.active_file.as_ref())
-                            == Some(&changed_path);
-                        if is_active_file
-                            && studio.model.active_project_ix == Some(proj_ix)
-                            && !studio.model.is_viewing_output()
-                        {
-                            studio.load_file_into_editor(&changed_path, window, cx);
+                            .iter()
+                            .position(|p| changed_path.starts_with(&p.root_dir));
+                        if let Some(proj_ix) = affected_ix {
+                            let Some(cfg_path) = studio
+                                .model
+                                .projects
+                                .get(proj_ix)
+                                .map(|p| p.config_path.clone())
+                            else {
+                                continue;
+                            };
+                            // Ignore events belonging to any project currently under AI control
+                            // (or inside its short post-turn FSEvents grace window).
+                            if studio.is_project_watch_muted(&cfg_path) {
+                                continue;
+                            }
+                            let is_active_file = studio
+                                .model
+                                .projects
+                                .get(proj_ix)
+                                .and_then(|p| p.active_file.as_ref())
+                                == Some(&changed_path);
+                            if is_active_file
+                                && studio.model.active_project_ix == Some(proj_ix)
+                                && !studio.model.is_viewing_output()
+                            {
+                                studio.load_file_into_editor(&changed_path, window, cx);
+                            }
+                            let _ = studio.model.reload_project(proj_ix);
+                            studio.refresh_tree(cx);
+                            if !projects_to_compile.contains(&proj_ix) {
+                                projects_to_compile.push(proj_ix);
+                            }
                         }
-                        let _ = studio.model.reload_project(proj_ix);
-                        studio.refresh_tree(cx);
+                    }
+                    for proj_ix in projects_to_compile {
                         studio.schedule_compile(proj_ix, Duration::from_millis(20), window, cx);
                     }
                 });
@@ -653,9 +918,9 @@ impl PolyglotStudio {
                                                         .child(t(keys::DIALOG_SAMPLE_MF2_TITLE)),
                                                 )
                                                 .child(
-                                                    Tag::primary()
-                                                        .small()
-                                                        .child(t(keys::DIALOG_SAMPLE_DEFAULT_BADGE)),
+                                                    Tag::primary().small().child(t(
+                                                        keys::DIALOG_SAMPLE_DEFAULT_BADGE,
+                                                    )),
                                                 ),
                                         )
                                         .child(
@@ -773,182 +1038,461 @@ impl PolyglotStudio {
     }
 
     fn on_open_settings_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_dialog(0, window, cx);
+    }
+
+    fn open_settings_dialog(
+        &mut self,
+        initial_tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_active_tab = initial_tab.min(1);
+        self.settings_key_error = None;
+
+        // Pre-create masked InputState entities for every configurable AI provider.
+        let configurable = all_configurable_providers();
+        for provider in &configurable {
+            let Some(env_name) = provider.key_env else {
+                continue;
+            };
+            let source = self.ai_keystore.key_source(env_name, process_env);
+            let placeholder = match source {
+                KeySource::Keyring => t(keys::SETTINGS_AI_KEY_PLACEHOLDER_SAVED),
+                KeySource::Env => t(keys::SETTINGS_AI_KEY_PLACEHOLDER_ENV),
+                KeySource::None => t(keys::SETTINGS_AI_KEY_PLACEHOLDER),
+            };
+            if let Some(existing) = self.settings_key_inputs.get(env_name).cloned() {
+                existing.update(cx, |input, cx| {
+                    input.set_placeholder(placeholder, window, cx);
+                });
+            } else {
+                let state = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .masked(true)
+                        .placeholder(placeholder)
+                });
+                self.settings_key_inputs.insert(env_name, state);
+            }
+        }
+
         let studio = cx.entity().clone();
         window.open_dialog(cx, move |dialog, _window, cx| {
+            let active_tab = studio.read(cx).settings_active_tab;
             let current_pref = studio.read(cx).settings.theme;
             let current_palette = studio.read(cx).settings.palette;
-            let studio_for_mode = studio.clone();
+            let studio_for_tabs = studio.clone();
+
+            let tab_body = if active_tab == 0 {
+                let studio_for_mode = studio.clone();
+                v_flex()
+                    .gap_4()
+                    .child(
+                        v_flex()
+                            .gap_1p5()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .child(t(keys::SETTINGS_APPEARANCE_HEADING)),
+                                    )
+                                    .child(Tag::secondary().small().child(current_pref.label())),
+                            )
+                            .child(
+                                TabBar::new("settings-theme-tabs")
+                                    .segmented()
+                                    .selected_index(current_pref.index())
+                                    .children(
+                                        ThemePreference::ALL
+                                            .iter()
+                                            .map(|pref| Tab::new().label(pref.label())),
+                                    )
+                                    .on_click(move |ix, window, cx| {
+                                        let chosen = ThemePreference::from_index(*ix);
+                                        studio_for_mode.update(cx, |studio, cx| {
+                                            studio.settings.theme = chosen;
+                                            chosen.apply(
+                                                studio.settings.palette,
+                                                Some(window),
+                                                cx,
+                                            );
+                                            if let Err(err) = studio.settings.save() {
+                                                warn!(error = %err, "failed to save GUI settings");
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(current_pref.description()),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .gap_1p5()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .child(t(keys::SETTINGS_PALETTE_HEADING)),
+                                    )
+                                    .child(
+                                        Tag::secondary()
+                                            .small()
+                                            .child(current_palette.display_name()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("palette-list-scroll")
+                                    .h(px(280.))
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .rounded(cx.theme().radius)
+                                    .overflow_y_scrollbar()
+                                    .p_1()
+                                    .child(v_flex().gap_0p5().children(
+                                        ThemePalette::ALL.iter().enumerate().map(
+                                            |(ix, &palette)| {
+                                                let is_selected = palette == current_palette;
+                                                let (dark_bg, dark_acc, light_bg, light_acc) =
+                                                    palette.preview_swatches();
+                                                let studio_for_palette = studio.clone();
+
+                                                ListItem::new(("palette-opt", ix))
+                                                    .h(px(36.))
+                                                    .px_2()
+                                                    .rounded(cx.theme().radius)
+                                                    .selected(is_selected)
+                                                    .on_click(move |_, window, cx| {
+                                                        studio_for_palette.update(
+                                                            cx,
+                                                            |studio, cx| {
+                                                                studio.settings.palette = palette;
+                                                                studio.settings.theme.apply(
+                                                                    palette,
+                                                                    Some(window),
+                                                                    cx,
+                                                                );
+                                                                if let Err(err) =
+                                                                    studio.settings.save()
+                                                                {
+                                                                    warn!(error = %err, "failed to save GUI settings");
+                                                                }
+                                                                cx.notify();
+                                                            },
+                                                        );
+                                                    })
+                                                    .child(
+                                                        h_flex()
+                                                            .w_full()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .child(
+                                                                h_flex()
+                                                                    .items_center()
+                                                                    .gap_2()
+                                                                    .child(
+                                                                        h_flex()
+                                                                            .items_center()
+                                                                            .gap_1()
+                                                                            .child(swatch_dot(dark_bg, cx))
+                                                                            .child(swatch_dot(dark_acc, cx))
+                                                                            .child(swatch_dot(light_bg, cx))
+                                                                            .child(swatch_dot(light_acc, cx)),
+                                                                    )
+                                                                    .child(
+                                                                        v_flex()
+                                                                            .child(
+                                                                                div()
+                                                                                    .text_xs()
+                                                                                    .font_semibold()
+                                                                                    .child(palette.display_name()),
+                                                                            )
+                                                                            .child(
+                                                                                div()
+                                                                                    .text_xs()
+                                                                                    .text_color(cx.theme().muted_foreground)
+                                                                                    .child(tf(
+                                                                                        keys::SETTINGS_PALETTE_VARIANTS,
+                                                                                        &[
+                                                                                            ("dark", palette.dark_theme_name().into()),
+                                                                                            ("light", palette.light_theme_name().into()),
+                                                                                        ],
+                                                                                    )),
+                                                                            ),
+                                                                    ),
+                                                            )
+                                                            .when(is_selected, |row| {
+                                                                row.child(
+                                                                    Icon::new(IconName::Check)
+                                                                        .size_4()
+                                                                        .text_color(cx.theme().primary),
+                                                                )
+                                                            }),
+                                                    )
+                                            },
+                                        ),
+                                    )),
+                            ),
+                    )
+                    .into_any_element()
+            } else {
+                let backend_err = studio
+                    .read(cx)
+                    .ai_keystore
+                    .backend_error()
+                    .map(str::to_owned);
+                let save_err = studio.read(cx).settings_key_error.clone();
+                let keystore_writable = studio.read(cx).ai_keystore.is_available();
+                let providers = all_configurable_providers();
+
+                v_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::SETTINGS_AI_KEYS_DESC)),
+                    )
+                    .when_some(backend_err, |col, err| {
+                        col.child(
+                            div()
+                                .px_2p5()
+                                .py_2()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().warning.opacity(0.45))
+                                .bg(cx.theme().warning.opacity(0.10))
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(tf(
+                                    keys::SETTINGS_AI_KEYRING_UNAVAILABLE,
+                                    &[("error", err.into())],
+                                )),
+                        )
+                    })
+                    .when_some(save_err, |col, err| {
+                        col.child(
+                            div()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().danger.opacity(0.45))
+                                .bg(cx.theme().danger.opacity(0.10))
+                                .text_xs()
+                                .text_color(cx.theme().danger)
+                                .child(tf(keys::SETTINGS_AI_SAVE_ERROR, &[("error", err.into())])),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("ai-provider-keys-scroll")
+                            .h(px(340.))
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .rounded(cx.theme().radius)
+                            .overflow_y_scrollbar()
+                            .p_2()
+                            .child(v_flex().gap_2p5().children(
+                                providers.into_iter().enumerate().filter_map(|(ix, provider)| {
+                                    let env_name = provider.key_env?;
+                                    let input_entity = studio
+                                        .read(cx)
+                                        .settings_key_inputs
+                                        .get(env_name)
+                                        .cloned()?;
+                                    let source = studio
+                                        .read(cx)
+                                        .ai_keystore
+                                        .key_source(env_name, process_env);
+                                    let badge = match source {
+                                        KeySource::Keyring => Tag::primary()
+                                            .small()
+                                            .child(t(keys::SETTINGS_AI_SOURCE_KEYRING)),
+                                        KeySource::Env => Tag::secondary()
+                                            .small()
+                                            .outline()
+                                            .child(t(keys::SETTINGS_AI_SOURCE_ENV)),
+                                        KeySource::None => Tag::secondary()
+                                            .small()
+                                            .child(t(keys::SETTINGS_AI_SOURCE_NONE)),
+                                    };
+                                    let studio_save = studio.clone();
+                                    let input_save = input_entity.clone();
+                                    let studio_remove = studio.clone();
+                                    let input_remove = input_entity.clone();
+
+                                    Some(
+                                        v_flex()
+                                            .id(("ai-provider-key-row", ix))
+                                            .gap_1p5()
+                                            .p_2()
+                                            .rounded(cx.theme().radius)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .bg(cx.theme().background)
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_2()
+                                                    .child(
+                                                        h_flex()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_semibold()
+                                                                    .child(provider.label),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(
+                                                                        cx.theme().muted_foreground,
+                                                                    )
+                                                                    .child(env_name),
+                                                            ),
+                                                    )
+                                                    .child(badge),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div().flex_1().min_w_0().child(
+                                                            Input::new(&input_entity)
+                                                                .small()
+                                                                .mask_toggle()
+                                                                .disabled(!keystore_writable),
+                                                        ),
+                                                    )
+                                                    .child(
+                                                        Button::new(("save-key-btn", ix))
+                                                            .small()
+                                                            .primary()
+                                                            .disabled(!keystore_writable)
+                                                            .label(t(keys::SETTINGS_AI_KEY_SAVE))
+                                                            .on_click(move |_, window, cx| {
+                                                                let raw = input_save
+                                                                    .read(cx)
+                                                                    .value()
+                                                                    .to_string();
+                                                                if raw.trim().is_empty() {
+                                                                    return;
+                                                                }
+                                                                studio_save.update(
+                                                                    cx,
+                                                                    |studio, cx| {
+                                                                        match studio
+                                                                            .ai_keystore
+                                                                            .set_key(env_name, &raw)
+                                                                        {
+                                                                            Ok(()) => {
+                                                                                studio.settings_key_error = None;
+                                                                                input_save.update(cx, |inp, cx| {
+                                                                                    inp.set_value("", window, cx);
+                                                                                    inp.set_placeholder(
+                                                                                        t(keys::SETTINGS_AI_KEY_PLACEHOLDER_SAVED),
+                                                                                        window,
+                                                                                        cx,
+                                                                                    );
+                                                                                });
+                                                                                studio.refresh_ai_models(window, cx);
+                                                                            }
+                                                                            Err(err) => {
+                                                                                studio.settings_key_error = Some(err.to_string());
+                                                                            }
+                                                                        }
+                                                                        cx.notify();
+                                                                    },
+                                                                );
+                                                            }),
+                                                    )
+                                                    .when(source == KeySource::Keyring, |row| {
+                                                        row.child(
+                                                            Button::new(("remove-key-btn", ix))
+                                                                .small()
+                                                                .ghost()
+                                                                .icon(IconName::Trash)
+                                                                .label(t(keys::SETTINGS_AI_KEY_REMOVE))
+                                                                .on_click(move |_, window, cx| {
+                                                                    studio_remove.update(
+                                                                        cx,
+                                                                        |studio, cx| {
+                                                                            match studio
+                                                                                .ai_keystore
+                                                                                .remove_key(env_name)
+                                                                            {
+                                                                                Ok(()) => {
+                                                                                    studio.settings_key_error = None;
+                                                                                    let next_src = studio
+                                                                                        .ai_keystore
+                                                                                        .key_source(env_name, process_env);
+                                                                                    let next_ph = match next_src {
+                                                                                        KeySource::Env => t(keys::SETTINGS_AI_KEY_PLACEHOLDER_ENV),
+                                                                                        _ => t(keys::SETTINGS_AI_KEY_PLACEHOLDER),
+                                                                                    };
+                                                                                    input_remove.update(cx, |inp, cx| {
+                                                                                        inp.set_placeholder(next_ph, window, cx);
+                                                                                    });
+                                                                                    studio.refresh_ai_models(window, cx);
+                                                                                }
+                                                                                Err(err) => {
+                                                                                    studio.settings_key_error = Some(err.to_string());
+                                                                                }
+                                                                            }
+                                                                            cx.notify();
+                                                                        },
+                                                                    );
+                                                                }),
+                                                        )
+                                                    }),
+                                            ),
+                                    )
+                                }),
+                            )),
+                    )
+                    .into_any_element()
+            };
 
             dialog
                 .title(t(keys::DIALOG_SETTINGS_TITLE))
-                .w(px(520.))
+                .w(px(600.))
                 .child(
                     v_flex()
-                        .gap_4()
+                        .gap_3()
                         .py_1()
                         .child(
-                            v_flex()
-                                .gap_1p5()
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_semibold()
-                                                .child(t(keys::SETTINGS_APPEARANCE_HEADING)),
-                                        )
-                                        .child(
-                                            Tag::secondary().small().child(current_pref.label()),
-                                        ),
-                                )
-                                .child(
-                                    TabBar::new("settings-theme-tabs")
-                                        .segmented()
-                                        .selected_index(current_pref.index())
-                                        .children(
-                                            ThemePreference::ALL
-                                                .iter()
-                                                .map(|pref| Tab::new().label(pref.label())),
-                                        )
-                                        .on_click(move |ix, window, cx| {
-                                            let chosen = ThemePreference::from_index(*ix);
-                                            studio_for_mode.update(cx, |studio, cx| {
-                                                studio.settings.theme = chosen;
-                                                chosen.apply(
-                                                    studio.settings.palette,
-                                                    Some(window),
-                                                    cx,
-                                                );
-                                                if let Err(err) = studio.settings.save() {
-                                                    warn!(error = %err, "failed to save GUI settings");
-                                                }
-                                                cx.notify();
-                                            });
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(current_pref.description()),
-                                ),
+                            TabBar::new("settings-section-tabs")
+                                .segmented()
+                                .selected_index(active_tab)
+                                .child(Tab::new().label(t(keys::SETTINGS_TAB_APPEARANCE)))
+                                .child(Tab::new().label(t(keys::SETTINGS_TAB_AI_PROVIDERS)))
+                                .on_click(move |ix, _, cx| {
+                                    let chosen = *ix;
+                                    studio_for_tabs.update(cx, |studio, cx| {
+                                        studio.settings_active_tab = chosen;
+                                        cx.notify();
+                                    });
+                                }),
                         )
-                        .child(
-                            v_flex()
-                                .gap_1p5()
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_semibold()
-                                                .child(t(keys::SETTINGS_PALETTE_HEADING)),
-                                        )
-                                        .child(
-                                            Tag::secondary()
-                                                .small()
-                                                .child(current_palette.display_name()),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .id("palette-list-scroll")
-                                        .h(px(280.))
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .rounded(cx.theme().radius)
-                                        .overflow_y_scrollbar()
-                                        .p_1()
-                                        .child(v_flex().gap_0p5().children(
-                                            ThemePalette::ALL.iter().enumerate().map(
-                                                |(ix, &palette)| {
-                                                    let is_selected = palette == current_palette;
-                                                    let (dark_bg, dark_acc, light_bg, light_acc) =
-                                                        palette.preview_swatches();
-                                                    let studio_for_palette = studio.clone();
-
-                                                    ListItem::new(("palette-opt", ix))
-                                                        .h(px(36.))
-                                                        .px_2()
-                                                        .rounded(cx.theme().radius)
-                                                        .selected(is_selected)
-                                                        .on_click(move |_, window, cx| {
-                                                            studio_for_palette.update(
-                                                                cx,
-                                                                |studio, cx| {
-                                                                    studio.settings.palette =
-                                                                        palette;
-                                                                    studio.settings.theme.apply(
-                                                                        palette,
-                                                                        Some(window),
-                                                                        cx,
-                                                                    );
-                                                                    if let Err(err) =
-                                                                        studio.settings.save()
-                                                                    {
-                                                                        warn!(error = %err, "failed to save GUI settings");
-                                                                    }
-                                                                    cx.notify();
-                                                                },
-                                                            );
-                                                        })
-                                                        .child(
-                                                            h_flex()
-                                                                .w_full()
-                                                                .items_center()
-                                                                .justify_between()
-                                                                .child(
-                                                                    h_flex()
-                                                                        .items_center()
-                                                                        .gap_2()
-                                                                        .child(
-                                                                            h_flex()
-                                                                                .items_center()
-                                                                                .gap_1()
-                                                                                .child(swatch_dot(dark_bg, cx))
-                                                                                .child(swatch_dot(dark_acc, cx))
-                                                                                .child(swatch_dot(light_bg, cx))
-                                                                                .child(swatch_dot(light_acc, cx)),
-                                                                        )
-                                                                        .child(
-                                                                            v_flex()
-                                                                                .child(
-                                                                                    div()
-                                                                                        .text_xs()
-                                                                                        .font_semibold()
-                                                                                        .child(palette.display_name()),
-                                                                                )
-                                                                                .child(
-                                                                                    div()
-                                                                                        .text_xs()
-                                                                                        .text_color(cx.theme().muted_foreground)
-                                                                                        .child(tf(
-                                                                                            keys::SETTINGS_PALETTE_VARIANTS,
-                                                                                            &[
-                                                                                                ("dark", palette.dark_theme_name().into()),
-                                                                                                ("light", palette.light_theme_name().into()),
-                                                                                            ],
-                                                                                        )),
-                                                                                ),
-                                                                        ),
-                                                                )
-                                                                .when(is_selected, |row| {
-                                                                    row.child(
-                                                                        Icon::new(IconName::Check)
-                                                                            .size_4()
-                                                                            .text_color(cx.theme().primary),
-                                                                    )
-                                                                }),
-                                                        )
-                                                },
-                                            ),
-                                        )),
-                                ),
-                        ),
+                        .child(tab_body),
                 )
         });
     }
@@ -968,7 +1512,9 @@ impl PolyglotStudio {
             }
             TreeNodeKind::ConfigFile { project_ix, path } => {
                 if self.model.active_project_ix != Some(project_ix) {
+                    self.save_active_chat_draft(cx);
                     self.model.select_project(project_ix);
+                    self.restore_active_chat_draft(window, cx);
                 }
                 self.load_file_into_editor(&path, window, cx);
             }
@@ -978,7 +1524,9 @@ impl PolyglotStudio {
                 path,
             } => {
                 if self.model.active_project_ix != Some(project_ix) {
+                    self.save_active_chat_draft(cx);
                     self.model.select_project(project_ix);
+                    self.restore_active_chat_draft(window, cx);
                 }
                 if let Some(proj) = self.model.active_project_mut() {
                     proj.set_active_source(path.clone(), Some(locale));
@@ -991,7 +1539,9 @@ impl PolyglotStudio {
                 file_ix,
             } => {
                 if self.model.active_project_ix != Some(project_ix) {
+                    self.save_active_chat_draft(cx);
                     self.model.select_project(project_ix);
+                    self.restore_active_chat_draft(window, cx);
                 }
                 self.load_output_into_editor(target_ix, file_ix, window, cx);
             }
@@ -1018,15 +1568,130 @@ impl PolyglotStudio {
         cx.notify();
     }
 
-    fn on_provider_select_event(
+    fn refresh_ai_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ai_providers = detect_available_providers(&self.ai_keystore, process_env);
+        self.ai_models_loading = true;
+        let providers = self.ai_providers.clone();
+        let client = self.ai_client.clone();
+        let rt = self.tokio_rt.clone();
+        cx.notify();
+
+        self.model_load_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let catalog: Vec<ProviderModels> = cx
+                .background_spawn(
+                    async move { rt.block_on(load_model_catalog(&client, &providers)) },
+                )
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.apply_model_catalog(catalog, window, cx);
+            });
+        }));
+    }
+
+    fn apply_model_catalog(
         &mut self,
-        _state: &Entity<SelectState<SearchableVec<SharedString>>>,
-        event: &SelectEvent<SearchableVec<SharedString>>,
+        catalog: Vec<ProviderModels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ai_models_loading = false;
+        let mut groups = Vec::with_capacity(catalog.len());
+        let mut available_specs: Vec<String> = Vec::new();
+
+        for group in catalog {
+            let group_title = match group.provider.key_env {
+                Some(env_name) => {
+                    let src = self.ai_keystore.key_source(env_name, process_env);
+                    let src_tag = match src {
+                        KeySource::Keyring => t(keys::SETTINGS_AI_SOURCE_KEYRING),
+                        KeySource::Env => t(keys::SETTINGS_AI_SOURCE_ENV),
+                        KeySource::None => env_name.to_string(),
+                    };
+                    format!("{} ({src_tag})", group.provider.label)
+                }
+                None => group.provider.label.clone(),
+            };
+
+            let items: Vec<ModelOption> = if let Some(err) = group.error {
+                vec![ModelOption {
+                    provider_label: SharedString::from(group.provider.label),
+                    model: SharedString::from(tf(
+                        keys::AI_CHAT_MODELS_ERROR,
+                        &[("error", err.into())],
+                    )),
+                    spec: SharedString::new_static(""),
+                    disabled: true,
+                }]
+            } else if group.models.is_empty() {
+                vec![ModelOption {
+                    provider_label: SharedString::from(group.provider.label),
+                    model: SharedString::from(t(keys::AI_CHAT_MODELS_EMPTY)),
+                    spec: SharedString::new_static(""),
+                    disabled: true,
+                }]
+            } else {
+                group
+                    .models
+                    .into_iter()
+                    .map(|choice| {
+                        available_specs.push(choice.spec.clone());
+                        ModelOption {
+                            provider_label: SharedString::from(choice.provider_label),
+                            model: SharedString::from(choice.model),
+                            spec: SharedString::from(choice.spec),
+                            disabled: false,
+                        }
+                    })
+                    .collect()
+            };
+
+            groups.push(SelectGroup::new(group_title).items(items));
+        }
+
+        self.ai_has_models = !available_specs.is_empty();
+
+        // Preserve saved/selected model if still available; otherwise pick the first valid model.
+        let chosen = self
+            .selected_model
+            .as_ref()
+            .filter(|s| available_specs.iter().any(|a| a == *s))
+            .cloned()
+            .or_else(|| available_specs.first().cloned());
+
+        self.selected_model = chosen.clone();
+        self.model_select.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(groups), window, cx);
+            if let Some(ref spec) = chosen {
+                select.set_selected_value(&SharedString::from(spec.clone()), window, cx);
+            } else {
+                select.set_selected_index(None, window, cx);
+            }
+        });
+
+        if self.settings.ai_model != chosen {
+            self.settings.ai_model = chosen;
+            let _ = self.settings.save();
+        }
+        cx.notify();
+    }
+
+    fn on_model_select_event(
+        &mut self,
+        _state: &Entity<SelectState<SearchableVec<SelectGroup<ModelOption>>>>,
+        event: &SelectEvent<SearchableVec<SelectGroup<ModelOption>>>,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let SelectEvent::Confirm(Some(provider)) = event {
-            self.selected_provider = provider.clone();
+        if let SelectEvent::Confirm(Some(spec)) = event {
+            if spec.is_empty() {
+                return;
+            }
+            self.selected_model = Some(spec.to_string());
+            self.settings.ai_model = Some(spec.to_string());
+            if let Err(err) = self.settings.save() {
+                warn!(error = %err, "failed to save selected AI model");
+            }
             cx.notify();
         }
     }
@@ -1044,6 +1709,9 @@ impl PolyglotStudio {
     }
 
     fn submit_chat_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_ai_session().streaming || !self.ai_has_models {
+            return;
+        }
         let raw = self.chat_input.read(cx).value().to_string();
         let prompt = raw.trim().to_string();
         if prompt.is_empty() {
@@ -1052,66 +1720,394 @@ impl PolyglotStudio {
         self.chat_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
-        self.send_mock_chat_prompt(prompt, cx);
+        let key = self.active_project_key();
+        self.ai_session_mut(key.as_deref()).draft_input.clear();
+        self.start_ai_turn(prompt, window, cx);
     }
 
-    fn send_mock_chat_prompt(&mut self, prompt: String, cx: &mut Context<Self>) {
-        let provider = self.selected_provider.clone();
-        self.chat_messages.push(ChatMessage {
-            role: ChatRole::User,
-            provider: None,
-            content: prompt.clone(),
-        });
-
-        let context_hint = if let Some(proj) = self.model.active_project() {
-            let file_hint = self
-                .model
-                .active_file()
-                .and_then(|p| p.strip_prefix(&proj.root_dir).ok())
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| proj.config.project.name.clone());
-            let locales: Vec<&str> = proj
-                .files_by_locale
+    fn build_active_project_context(&self) -> (Option<ProjectContext>, Option<ProjectHandle>) {
+        let Some(proj) = self.model.active_project() else {
+            return (None, None);
+        };
+        let active_file = self
+            .model
+            .active_file()
+            .and_then(|p| p.strip_prefix(&proj.root_dir).ok())
+            .map(|p| p.to_string_lossy().replace('\\', "/"));
+        let active_locale = self.model.active_file_locale().map(str::to_owned);
+        let ctx = ProjectContext {
+            project_name: proj.config.project.name.clone(),
+            source_format: proj.config.project.source_format,
+            source_locale: proj.config.project.source_locale.clone(),
+            locales: proj.config.project.locales.clone(),
+            source_dir: proj
+                .config
+                .project
+                .source_dir
+                .to_string_lossy()
+                .into_owned(),
+            targets: proj
+                .config
+                .targets
                 .iter()
-                .map(|(l, _)| l.as_str())
-                .collect();
-            let locales_text = if locales.is_empty() {
-                t(keys::AI_CHAT_CONTEXT_NO_LOCALES)
-            } else {
-                locales.join(", ")
-            };
-            tf(
-                keys::AI_CHAT_CONTEXT_PROJECT,
-                &[
-                    ("file", file_hint.into()),
-                    (
-                        "format",
-                        source_format_label(proj.config.project.source_format).into(),
-                    ),
-                    ("locales", locales_text.into()),
-                ],
-            )
-        } else {
-            t(keys::AI_CHAT_CONTEXT_NO_PROJECT)
+                .map(|t| (t.id.clone(), t.format))
+                .collect(),
+            active_file,
+            active_locale,
+        };
+        let handle = ProjectHandle::new(
+            proj.root_dir.clone(),
+            proj.config_path.clone(),
+            proj.config.project.source_format,
+        );
+        (Some(ctx), Some(handle))
+    }
+
+    fn start_ai_turn(&mut self, prompt: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(model_spec) = self.selected_model.clone() else {
+            return;
+        };
+        let target_key = self.active_project_key();
+        if self
+            .ai_session_for(target_key.as_deref())
+            .is_some_and(|s| s.streaming)
+        {
+            return;
+        }
+
+        // Cancel any pending auto-compile for the targeted project so build outputs never race.
+        if let Some(ref key) = target_key {
+            self.compile_tasks.remove(key);
+        }
+
+        let (project_ctx, project_handle) = self.build_active_project_context();
+        let system = system_prompt(project_ctx.as_ref());
+        let provider_label = SharedString::from(
+            provider_label_from_spec(&model_spec).unwrap_or_else(|| model_spec.clone()),
+        );
+
+        let history_snapshot = {
+            let session = self.ai_session_mut(target_key.as_deref());
+            session.entries.push(ChatEntry::User {
+                content: prompt.clone(),
+            });
+            session.history.push(genai::chat::ChatMessage::user(prompt));
+            session.streaming = true;
+            session.dirty_uncompiled = false;
+            session.history.clone()
         };
 
-        self.chat_messages.push(ChatMessage {
-            role: ChatRole::Assistant,
-            provider: Some(provider.clone()),
-            content: tf(
-                keys::AI_CHAT_MOCK_REPLY,
-                &[
-                    ("provider", provider.as_ref().into()),
-                    ("prompt", prompt.into()),
-                    ("context", context_hint.into()),
-                ],
-            ),
+        let (tx, mut rx) = mpsc::unbounded_channel::<TurnChannelMsg>();
+        let client = self.ai_client.clone();
+        let model_for_task = model_spec.clone();
+        let tokio_handle = self.tokio_rt.spawn(async move {
+            let mut history = history_snapshot;
+            let tx_events = tx.clone();
+            run_turn(
+                &client,
+                &model_for_task,
+                system,
+                &mut history,
+                project_handle,
+                move |event| {
+                    let _ = tx_events.send(TurnChannelMsg::Event(event));
+                },
+            )
+            .await;
+            let _ = tx.send(TurnChannelMsg::History(history));
         });
+        let abort_guard = AbortOnDrop(tokio_handle.abort_handle());
+
+        let key_for_loop = target_key.clone();
+        let ui_task = cx.spawn_in(window, async move |this, cx| {
+            let _abort_guard = abort_guard;
+            while let Some(msg) = rx.recv().await {
+                let _ = this.update_in(cx, |studio, window, cx| {
+                    studio.handle_ai_turn_msg(
+                        key_for_loop.as_deref(),
+                        &provider_label,
+                        msg,
+                        window,
+                        cx,
+                    );
+                });
+            }
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_ai_session(key_for_loop.as_deref(), false, window, cx);
+            });
+        });
+
+        self.ai_session_mut(target_key.as_deref()).task = Some(ui_task);
         cx.notify();
     }
 
-    fn clear_chat(&mut self, cx: &mut Context<Self>) {
-        self.chat_messages = initial_chat_messages(&self.selected_provider);
+    fn handle_ai_turn_msg(
+        &mut self,
+        target_key: Option<&Path>,
+        provider_label: &SharedString,
+        msg: TurnChannelMsg,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut pending_effect: Option<ToolUiEffect> = None;
+
+        {
+            let session = self.ai_session_mut(target_key);
+            match msg {
+                TurnChannelMsg::History(history) => {
+                    session.history = history;
+                }
+                TurnChannelMsg::Event(AgentEvent::StreamStarted) => {
+                    let needs_new = !matches!(
+                        session.entries.last(),
+                        Some(ChatEntry::Assistant {
+                            streaming: true,
+                            content,
+                            ..
+                        }) if content.is_empty()
+                    );
+                    if needs_new {
+                        session.entries.push(ChatEntry::Assistant {
+                            provider_label: provider_label.clone(),
+                            content: String::new(),
+                            streaming: true,
+                            stopped: false,
+                        });
+                    }
+                }
+                TurnChannelMsg::Event(AgentEvent::TextDelta(delta)) => {
+                    if let Some(ChatEntry::Assistant {
+                        content,
+                        streaming: true,
+                        ..
+                    }) = session.entries.last_mut()
+                    {
+                        content.push_str(&delta);
+                    } else {
+                        session.entries.push(ChatEntry::Assistant {
+                            provider_label: provider_label.clone(),
+                            content: delta,
+                            streaming: true,
+                            stopped: false,
+                        });
+                    }
+                }
+                TurnChannelMsg::Event(AgentEvent::ToolCallDetected { call_id, name }) => {
+                    session.finish_open_assistant_stream(false);
+                    let exists = session.entries.iter().any(
+                        |e| matches!(e, ChatEntry::ToolCall { call_id: id, .. } if id == &call_id),
+                    );
+                    if !exists {
+                        let summary = tf(
+                            keys::AI_CHAT_TOOL_PREPARING,
+                            &[("tool", name.as_str().into())],
+                        );
+                        session.entries.push(ChatEntry::ToolCall {
+                            call_id,
+                            name,
+                            summary,
+                            status: ToolCallStatus::Preparing,
+                            detail: None,
+                        });
+                    }
+                }
+                TurnChannelMsg::Event(AgentEvent::ToolStarted {
+                    call_id,
+                    name,
+                    summary,
+                }) => {
+                    session.finish_open_assistant_stream(false);
+                    if let Some(ChatEntry::ToolCall {
+                        summary: s, status, ..
+                    }) = session.entries.iter_mut().rev().find(
+                        |e| matches!(e, ChatEntry::ToolCall { call_id: id, .. } if id == &call_id),
+                    ) {
+                        *s = summary;
+                        *status = ToolCallStatus::Running;
+                    } else {
+                        session.entries.push(ChatEntry::ToolCall {
+                            call_id,
+                            name,
+                            summary,
+                            status: ToolCallStatus::Running,
+                            detail: None,
+                        });
+                    }
+                }
+                TurnChannelMsg::Event(AgentEvent::ToolFinished {
+                    call_id,
+                    name,
+                    summary,
+                    ok,
+                    detail,
+                    ui_effect,
+                }) => {
+                    if let Some(ChatEntry::ToolCall {
+                        summary: s,
+                        status,
+                        detail: d,
+                        ..
+                    }) = session.entries.iter_mut().rev().find(
+                        |e| matches!(e, ChatEntry::ToolCall { call_id: id, .. } if id == &call_id),
+                    ) {
+                        *s = summary;
+                        *status = if ok {
+                            ToolCallStatus::Done
+                        } else {
+                            ToolCallStatus::Error
+                        };
+                        *d = detail;
+                    } else {
+                        session.entries.push(ChatEntry::ToolCall {
+                            call_id,
+                            name,
+                            summary,
+                            status: if ok {
+                                ToolCallStatus::Done
+                            } else {
+                                ToolCallStatus::Error
+                            },
+                            detail,
+                        });
+                    }
+                    match &ui_effect {
+                        Some(ToolUiEffect::ProjectFilesChanged { .. }) => {
+                            session.dirty_uncompiled = true;
+                        }
+                        Some(ToolUiEffect::CompileFinished { .. }) => {
+                            session.dirty_uncompiled = false;
+                        }
+                        None => {}
+                    }
+                    pending_effect = ui_effect;
+                }
+                TurnChannelMsg::Event(AgentEvent::RoundLimitReached) => {
+                    session.finish_open_assistant_stream(false);
+                    session.entries.push(ChatEntry::Notice {
+                        is_error: false,
+                        content: t(keys::AI_CHAT_ROUND_LIMIT),
+                    });
+                }
+                TurnChannelMsg::Event(AgentEvent::Failed(err)) => {
+                    session.finish_open_assistant_stream(false);
+                    session.entries.push(ChatEntry::Notice {
+                        is_error: true,
+                        content: tf(keys::AI_CHAT_ERROR, &[("error", err.into())]),
+                    });
+                }
+                TurnChannelMsg::Event(AgentEvent::TurnFinished) => {
+                    session.finish_open_assistant_stream(false);
+                }
+            }
+        }
+
+        // Apply deterministic project synchronization for the targeted project (even if another tab is active).
+        if let (Some(key), Some(effect)) = (target_key, pending_effect)
+            && let Some(proj_ix) = self.project_index_by_key(key)
+        {
+            match effect {
+                ToolUiEffect::ProjectFilesChanged { modified_path } => {
+                    let _ = self.model.reload_project(proj_ix);
+                    self.refresh_tree(cx);
+                    if self.model.active_project_ix == Some(proj_ix)
+                        && !self.model.is_viewing_output()
+                        && let Some(mod_path) = modified_path
+                        && self.model.active_file().is_some_and(|active| {
+                            active == &mod_path
+                                || canonical_config_key(active) == canonical_config_key(&mod_path)
+                        })
+                    {
+                        self.load_file_into_editor(&mod_path, window, cx);
+                    }
+                }
+                ToolUiEffect::CompileFinished { config, report } => {
+                    self.model.apply_compile_result(proj_ix, *config, *report);
+                    self.refresh_tree(cx);
+                    if self.model.active_project_ix == Some(proj_ix)
+                        && self.model.is_viewing_output()
+                    {
+                        self.sync_active_output_editor(window, cx);
+                    }
+                }
+            }
+        }
+
+        cx.notify();
+    }
+
+    fn stop_active_ai_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.active_project_key();
+        self.finish_ai_session(key.as_deref(), true, window, cx);
+    }
+
+    fn finish_ai_session(
+        &mut self,
+        target_key: Option<&Path>,
+        stopped_by_user: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let needs_reconcile_compile = {
+            let Some(session) = (match target_key {
+                Some(k) => self.ai_sessions.get_mut(k),
+                None => Some(&mut self.no_project_ai_session),
+            }) else {
+                return;
+            };
+            if !session.streaming && session.task.is_none() {
+                return;
+            }
+            session.finish_open_assistant_stream(stopped_by_user);
+            if stopped_by_user {
+                // Mark any still-running tool row as aborted cleanly.
+                for entry in &mut session.entries {
+                    if let ChatEntry::ToolCall { status, detail, .. } = entry
+                        && matches!(status, ToolCallStatus::Preparing | ToolCallStatus::Running)
+                    {
+                        *status = ToolCallStatus::Error;
+                        *detail = Some(t(keys::AI_CHAT_STOPPED_NOTE));
+                    }
+                }
+                session.entries.push(ChatEntry::Notice {
+                    is_error: false,
+                    content: t(keys::AI_CHAT_STOPPED_NOTE),
+                });
+            }
+            session.streaming = false;
+            session.task = None;
+            session.watch_mute_until =
+                Some(Instant::now() + Duration::from_millis(AI_WATCH_GRACE_MS));
+            let dirty = session.dirty_uncompiled;
+            session.dirty_uncompiled = false;
+            dirty
+        };
+
+        // Rebuild watchers so newly created locale directories are watched once unlocked.
+        self.rebuild_watchers(window, cx);
+
+        // If files were modified without a subsequent compile_project (e.g. user clicked Stop),
+        // schedule one clean compile for that project to reconcile diagnostics and outputs.
+        if needs_reconcile_compile
+            && let Some(key) = target_key
+            && let Some(proj_ix) = self.project_index_by_key(key)
+        {
+            self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
+        }
+
+        cx.notify();
+    }
+
+    fn clear_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.active_project_key();
+        if self
+            .ai_session_for(key.as_deref())
+            .is_some_and(|s| s.streaming)
+        {
+            self.finish_ai_session(key.as_deref(), true, window, cx);
+        }
+        let session = self.ai_session_mut(key.as_deref());
+        session.entries = vec![ChatEntry::Welcome];
+        session.history.clear();
         cx.notify();
     }
 
@@ -1130,6 +2126,7 @@ impl PolyglotStudio {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (status_icon, status_tag) = self.build_status_badge(cx);
+        let is_ai_locked = self.is_active_project_ai_locked();
 
         TitleBar::new().child(
             h_flex()
@@ -1145,8 +2142,22 @@ impl PolyglotStudio {
                         .flex_none()
                         .h_full()
                         .items_center()
-                        .gap_1()
+                        .gap_1p5()
                         .pl_2()
+                        .when(is_ai_locked, |row| {
+                            row.child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(Spinner::new().xsmall().color(cx.theme().primary))
+                                    .child(
+                                        Tag::primary()
+                                            .small()
+                                            .outline()
+                                            .child(t(keys::STATUS_AI_EDITING)),
+                                    ),
+                            )
+                        })
                         .child(status_icon)
                         .child(status_tag),
                 ),
@@ -1191,6 +2202,7 @@ impl PolyglotStudio {
                     .overflow_x_scroll()
                     .children(self.model.projects.iter().enumerate().map(|(ix, proj)| {
                         let is_active = active_ix == Some(ix);
+                        let is_ai_running = self.is_project_ai_running(&proj.config_path);
                         let status_icon = status_icon_for(proj.status, cx);
                         let tab_bg = if is_active {
                             cx.theme().tab_active
@@ -1224,7 +2236,14 @@ impl PolyglotStudio {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.switch_project_tab(ix, window, cx);
                             }))
-                            .child(status_icon)
+                            .child(if is_ai_running {
+                                Spinner::new()
+                                    .xsmall()
+                                    .color(cx.theme().primary)
+                                    .into_any_element()
+                            } else {
+                                status_icon.into_any_element()
+                            })
                             .child(
                                 div()
                                     .text_xs()
@@ -1241,6 +2260,13 @@ impl PolyglotStudio {
                                         ],
                                     )),
                             )
+                            .when(is_ai_running, |tab| {
+                                tab.child(
+                                    Icon::new(IconName::Bot)
+                                        .size_3()
+                                        .text_color(cx.theme().primary),
+                                )
+                            })
                             .child(
                                 Button::new(("close-proj-tab", ix))
                                     .xsmall()
@@ -1289,10 +2315,44 @@ impl PolyglotStudio {
     fn render_left_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().clone();
         let node_meta = self.node_meta.clone();
+        let watcher_paused = self
+            .model
+            .active_project()
+            .is_some_and(|p| self.is_project_watch_muted(&p.config_path));
 
         v_flex()
             .size_full()
             .bg(cx.theme().sidebar)
+            .when(watcher_paused, |col| {
+                col.child(
+                    h_flex()
+                        .px_2p5()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(cx.theme().warning.opacity(0.35))
+                        .bg(cx.theme().warning.opacity(0.08))
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Icon::new(IconName::Lock)
+                                        .size_3()
+                                        .text_color(cx.theme().warning),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().warning)
+                                        .child(t(keys::STATUS_WATCHER_PAUSED)),
+                                ),
+                        )
+                        .child(Spinner::new().xsmall().color(cx.theme().warning)),
+                )
+            })
             .child(if self.model.projects.is_empty() {
                 v_flex()
                     .flex_1()
@@ -1369,6 +2429,7 @@ impl PolyglotStudio {
 
     fn render_center_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_output = self.model.is_viewing_output();
+        let is_ai_locked = self.is_active_project_ai_locked();
 
         let (status_path, status_locale, status_language, output_format_label) =
             if let Some((target, file)) = self.model.active_output_file() {
@@ -1417,6 +2478,50 @@ impl PolyglotStudio {
         v_flex()
             .size_full()
             .bg(cx.theme().background)
+            .when(is_ai_locked, |col| {
+                col.child(
+                    h_flex()
+                        .px_3()
+                        .py_1p5()
+                        .border_b_1()
+                        .border_color(cx.theme().primary.opacity(0.35))
+                        .bg(cx.theme().primary.opacity(0.10))
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_2()
+                                .child(Spinner::new().xsmall().color(cx.theme().primary))
+                                .child(
+                                    Icon::new(IconName::Bot)
+                                        .size_3p5()
+                                        .text_color(cx.theme().primary),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(cx.theme().foreground)
+                                        .truncate()
+                                        .child(t(keys::BANNER_AI_CONTROL_MESSAGE)),
+                                ),
+                        )
+                        .child(
+                            Button::new("ai-control-banner-stop-btn")
+                                .xsmall()
+                                .danger()
+                                .icon(IconName::Square)
+                                .label(t(keys::AI_CHAT_STOP_BTN))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.stop_active_ai_turn(window, cx);
+                                })),
+                        ),
+                )
+            })
             .child(if is_output {
                 div()
                     .flex_1()
@@ -1434,6 +2539,7 @@ impl PolyglotStudio {
                     .min_h_0()
                     .child(
                         Editor::new(&self.source_editor)
+                            .readonly(is_ai_locked)
                             .bordered(false)
                             .size_full(),
                     )
@@ -1514,6 +2620,14 @@ impl PolyglotStudio {
                             .flex_none()
                             .items_center()
                             .gap_1p5()
+                            .when(is_ai_locked && !is_output, |row| {
+                                row.child(
+                                    Tag::warning()
+                                        .small()
+                                        .outline()
+                                        .child(t(keys::STATUS_AI_READONLY)),
+                                )
+                            })
                             .when(is_output, |row| {
                                 row.child(
                                     Tag::warning()
@@ -1563,18 +2677,14 @@ impl PolyglotStudio {
                         h_flex()
                             .items_center()
                             .gap_1p5()
-                            .child(
-                                Tag::danger().small().outline().child(tf(
-                                    keys::DIAGNOSTICS_ERROR_COUNT,
-                                    &[("count", err_count.into())],
-                                )),
-                            )
-                            .child(
-                                Tag::warning().small().outline().child(tf(
-                                    keys::DIAGNOSTICS_WARNING_COUNT,
-                                    &[("count", warn_count.into())],
-                                )),
-                            )
+                            .child(Tag::danger().small().outline().child(tf(
+                                keys::DIAGNOSTICS_ERROR_COUNT,
+                                &[("count", err_count.into())],
+                            )))
+                            .child(Tag::warning().small().outline().child(tf(
+                                keys::DIAGNOSTICS_WARNING_COUNT,
+                                &[("count", warn_count.into())],
+                            )))
                             .child(self.panel_close_button(
                                 "close-diagnostics-btn",
                                 |this, cx| this.set_diagnostics_visible(false, cx),
@@ -1668,7 +2778,18 @@ impl PolyglotStudio {
     }
 
     fn render_ai_chat_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_empty_conversation = self.chat_messages.len() <= 1;
+        let session = self.active_ai_session();
+        let is_streaming = session.streaming;
+        let is_empty_conversation = session.is_empty_conversation();
+        let show_no_keys = !self.ai_models_loading && !self.ai_has_models;
+        let active_provider_badge = self
+            .selected_model
+            .as_deref()
+            .and_then(provider_label_from_spec);
+        let active_project_format = self
+            .model
+            .active_project()
+            .map(|p| source_format_label(p.config.project.source_format));
         let quick_prompts = [
             t(keys::AI_CHAT_QUICK_PROMPT_1),
             t(keys::AI_CHAT_QUICK_PROMPT_2),
@@ -1686,10 +2807,12 @@ impl PolyglotStudio {
                     .border_color(cx.theme().border)
                     .items_center()
                     .justify_between()
+                    .gap_1()
                     .child(
                         h_flex()
                             .items_center()
                             .gap_1p5()
+                            .min_w_0()
                             .child(
                                 Icon::new(IconName::Bot)
                                     .size_3p5()
@@ -1702,25 +2825,40 @@ impl PolyglotStudio {
                                     .text_color(cx.theme().muted_foreground)
                                     .child(t(keys::AI_CHAT_HEADING)),
                             )
-                            .child(
-                                Tag::secondary()
-                                    .small()
-                                    .outline()
-                                    .child(t(keys::AI_CHAT_MOCK_BADGE)),
-                            ),
+                            .when_some(active_provider_badge, |row, label| {
+                                row.child(Tag::secondary().small().outline().child(label))
+                            }),
                     )
                     .child(
                         h_flex()
                             .items_center()
-                            .gap_1()
+                            .gap_0p5()
+                            .child(
+                                Button::new("ai-open-keys-btn")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::KeyRound)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_settings_dialog(1, window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("ai-refresh-models-btn")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::RefreshCw)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.refresh_ai_models(window, cx);
+                                    })),
+                            )
                             .when(!is_empty_conversation, |row| {
                                 row.child(
                                     Button::new("clear-ai-chat-btn")
                                         .xsmall()
                                         .ghost()
                                         .label(t(keys::AI_CHAT_CLEAR_BTN))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.clear_chat(cx);
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.clear_chat(window, cx);
                                         })),
                                 )
                             })
@@ -1738,98 +2876,388 @@ impl PolyglotStudio {
                     .min_h_0()
                     .overflow_y_scrollbar()
                     .p_3()
-                    .child(
+                    .child(if show_no_keys {
                         v_flex()
-                            .gap_2p5()
-                            .children(self.chat_messages.iter().enumerate().map(|(ix, msg)| {
-                                let is_user = msg.role == ChatRole::User;
-                                let bubble_bg = if is_user {
-                                    cx.theme().primary.opacity(0.14)
-                                } else {
-                                    cx.theme().background
-                                };
-                                let border_color = if is_user {
-                                    cx.theme().primary.opacity(0.35)
-                                } else {
-                                    cx.theme().border
-                                };
-                                let author = if is_user {
-                                    SharedString::from(t(keys::AI_CHAT_AUTHOR_YOU))
-                                } else {
-                                    msg.provider
-                                        .clone()
-                                        .unwrap_or_else(|| self.selected_provider.clone())
-                                };
-
-                                v_flex()
-                                    .id(("chat-msg", ix))
-                                    .gap_1()
-                                    .p_2p5()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(border_color)
-                                    .bg(bubble_bg)
+                            .gap_3()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().background)
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
                                     .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .when(!is_user, |hdr| {
-                                                hdr.child(
-                                                    Icon::new(IconName::Bot)
-                                                        .size_3()
-                                                        .text_color(cx.theme().primary),
-                                                )
-                                            })
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_semibold()
-                                                    .text_color(if is_user {
-                                                        cx.theme().primary
-                                                    } else {
-                                                        cx.theme().foreground
-                                                    })
-                                                    .child(author),
-                                            ),
+                                        Icon::new(IconName::KeyRound)
+                                            .size_4()
+                                            .text_color(cx.theme().primary),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(cx.theme().foreground)
-                                            .child(msg.content.clone()),
+                                            .font_semibold()
+                                            .child(t(keys::AI_CHAT_NO_KEYS_TITLE)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().foreground)
+                                    .child(t(keys::AI_CHAT_NO_KEYS_INTRO)),
+                            )
+                            .child(
+                                div()
+                                    .p_2()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().secondary.opacity(0.45))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_xs()
+                                    .text_color(cx.theme().foreground)
+                                    .child(
+                                        "export ANTHROPIC_API_KEY=\"...\"\nexport OPENAI_API_KEY=\"...\"\nexport GEMINI_API_KEY=\"...\"\nexport OPEN_ROUTER_API_KEY=\"...\"",
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t(keys::AI_CHAT_NO_KEYS_MACOS)),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .pt_1()
+                                    .child(
+                                        Button::new("no-keys-configure-btn")
+                                            .xsmall()
+                                            .primary()
+                                            .icon(IconName::KeyRound)
+                                            .label(t(keys::AI_CHAT_CONFIGURE_KEYS_BTN))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.open_settings_dialog(1, window, cx);
+                                            })),
                                     )
-                            }))
-                            .when(is_empty_conversation, |col| {
-                                col.child(
-                                    v_flex()
-                                        .pt_1()
+                                    .child(
+                                        Button::new("no-keys-refresh-btn")
+                                            .xsmall()
+                                            .outline()
+                                            .icon(IconName::RefreshCw)
+                                            .label(t(keys::AI_CHAT_REFRESH_MODELS_BTN))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.refresh_ai_models(window, cx);
+                                            })),
+                                    ),
+                            )
+                            .into_any_element()
+                    } else {
+                        v_flex()
+                            .gap_2()
+                            .children(session.entries.iter().enumerate().map(|(ix, entry)| {
+                                match entry {
+                                    ChatEntry::Welcome => v_flex()
+                                        .id(("chat-welcome", ix))
                                         .gap_1p5()
+                                        .p_2p5()
+                                        .rounded(cx.theme().radius)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .bg(cx.theme().background)
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_1p5()
+                                                .child(
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(
+                                                            Icon::new(IconName::Bot)
+                                                                .size_3()
+                                                                .text_color(cx.theme().primary),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_semibold()
+                                                                .child(t(keys::AI_CHAT_HEADING)),
+                                                        ),
+                                                )
+                                                .when_some(
+                                                    active_project_format.clone(),
+                                                    |hdr, fmt| {
+                                                        hdr.child(
+                                                            Tag::secondary()
+                                                                .small()
+                                                                .outline()
+                                                                .child(fmt),
+                                                        )
+                                                    },
+                                                ),
+                                        )
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(t(keys::AI_CHAT_QUICK_PROMPTS_LABEL)),
+                                                .text_color(cx.theme().foreground)
+                                                .child(t(keys::AI_CHAT_WELCOME)),
                                         )
-                                        .children(quick_prompts.into_iter().enumerate().map(
-                                            |(ix, prompt)| {
-                                                let prompt_owned = prompt.clone();
-                                                Button::new(("chat-quick-prompt", ix))
+                                        .when(self.model.active_project().is_none(), |card| {
+                                            card.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(t(keys::AI_CHAT_NO_PROJECT_HINT)),
+                                            )
+                                        })
+                                        .into_any_element(),
+                                    ChatEntry::User { content } => v_flex()
+                                        .id(("chat-user", ix))
+                                        .gap_1()
+                                        .p_2p5()
+                                        .rounded(cx.theme().radius)
+                                        .border_1()
+                                        .border_color(cx.theme().primary.opacity(0.35))
+                                        .bg(cx.theme().primary.opacity(0.14))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().primary)
+                                                .child(t(keys::AI_CHAT_AUTHOR_YOU)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().foreground)
+                                                .child(content.clone()),
+                                        )
+                                        .into_any_element(),
+                                    ChatEntry::Assistant {
+                                        provider_label,
+                                        content,
+                                        streaming,
+                                        ..
+                                    } => v_flex()
+                                        .id(("chat-asst", ix))
+                                        .gap_1()
+                                        .p_2p5()
+                                        .rounded(cx.theme().radius)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .bg(cx.theme().background)
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_1p5()
+                                                .child(
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(
+                                                            Icon::new(IconName::Bot)
+                                                                .size_3()
+                                                                .text_color(cx.theme().primary),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_semibold()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child(provider_label.clone()),
+                                                        ),
+                                                )
+                                                .when(*streaming, |hdr| {
+                                                    hdr.child(
+                                                        h_flex()
+                                                            .items_center()
+                                                            .gap_1()
+                                                            .child(
+                                                                Spinner::new()
+                                                                    .xsmall()
+                                                                    .color(cx.theme().primary),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(
+                                                                        cx.theme().muted_foreground,
+                                                                    )
+                                                                    .child(t(
+                                                                        keys::AI_CHAT_STREAMING_STATUS,
+                                                                    )),
+                                                            ),
+                                                    )
+                                                }),
+                                        )
+                                        .child(if *streaming {
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().foreground)
+                                                .child(content.clone())
+                                                .into_any_element()
+                                        } else {
+                                            div()
+                                                .text_xs()
+                                                .child(TextView::markdown(
+                                                    ("chat-asst-md", ix),
+                                                    content.clone(),
+                                                ))
+                                                .into_any_element()
+                                        })
+                                        .into_any_element(),
+                                    ChatEntry::ToolCall {
+                                        name,
+                                        summary,
+                                        status,
+                                        detail,
+                                        ..
+                                    } => {
+                                        let status_elem = match status {
+                                            ToolCallStatus::Preparing | ToolCallStatus::Running => {
+                                                Spinner::new()
                                                     .xsmall()
-                                                    .outline()
-                                                    .label(prompt)
-                                                    .on_click(cx.listener(
-                                                        move |this, _, _, cx| {
-                                                            this.send_mock_chat_prompt(
-                                                                prompt_owned.clone(),
-                                                                cx,
-                                                            );
-                                                        },
-                                                    ))
-                                            },
-                                        )),
-                                )
-                            }),
-                    ),
+                                                    .color(cx.theme().primary)
+                                                    .into_any_element()
+                                            }
+                                            ToolCallStatus::Done => Icon::new(IconName::CircleCheck)
+                                                .size_3p5()
+                                                .text_color(cx.theme().success)
+                                                .into_any_element(),
+                                            ToolCallStatus::Error => Icon::new(IconName::CircleX)
+                                                .size_3p5()
+                                                .text_color(cx.theme().danger)
+                                                .into_any_element(),
+                                        };
+                                        let border_col = match status {
+                                            ToolCallStatus::Error => {
+                                                cx.theme().danger.opacity(0.4)
+                                            }
+                                            ToolCallStatus::Preparing | ToolCallStatus::Running => {
+                                                cx.theme().primary.opacity(0.35)
+                                            }
+                                            ToolCallStatus::Done => cx.theme().border,
+                                        };
+
+                                        v_flex()
+                                            .id(("chat-tool", ix))
+                                            .gap_1()
+                                            .px_2p5()
+                                            .py_1p5()
+                                            .rounded(cx.theme().radius)
+                                            .border_1()
+                                            .border_color(border_col)
+                                            .bg(cx.theme().secondary.opacity(0.35))
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        h_flex()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .child(status_elem)
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(
+                                                                        cx.theme().foreground,
+                                                                    )
+                                                                    .truncate()
+                                                                    .child(summary.clone()),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(
+                                                                cx.theme().muted_foreground,
+                                                            )
+                                                            .child(name.clone()),
+                                                    ),
+                                            )
+                                            .when_some(detail.clone(), |card, d| {
+                                                card.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(if *status == ToolCallStatus::Error {
+                                                            cx.theme().danger
+                                                        } else {
+                                                            cx.theme().muted_foreground
+                                                        })
+                                                        .child(d),
+                                                )
+                                            })
+                                            .into_any_element()
+                                    }
+                                    ChatEntry::Notice { is_error, content } => div()
+                                        .id(("chat-notice", ix))
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded(cx.theme().radius)
+                                        .border_1()
+                                        .border_color(if *is_error {
+                                            cx.theme().danger.opacity(0.45)
+                                        } else {
+                                            cx.theme().border
+                                        })
+                                        .bg(if *is_error {
+                                            cx.theme().danger.opacity(0.10)
+                                        } else {
+                                            cx.theme().secondary.opacity(0.35)
+                                        })
+                                        .text_xs()
+                                        .text_color(if *is_error {
+                                            cx.theme().danger
+                                        } else {
+                                            cx.theme().muted_foreground
+                                        })
+                                        .child(content.clone())
+                                        .into_any_element(),
+                                }
+                            }))
+                            .when(
+                                is_empty_conversation && self.ai_has_models && !is_streaming,
+                                |col| {
+                                    col.child(
+                                        v_flex()
+                                            .pt_1()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(t(keys::AI_CHAT_QUICK_PROMPTS_LABEL)),
+                                            )
+                                            .children(quick_prompts.into_iter().enumerate().map(
+                                                |(ix, prompt)| {
+                                                    let prompt_owned = prompt.clone();
+                                                    Button::new(("chat-quick-prompt", ix))
+                                                        .xsmall()
+                                                        .outline()
+                                                        .label(prompt)
+                                                        .on_click(cx.listener(
+                                                            move |this, _, window, cx| {
+                                                                this.start_ai_turn(
+                                                                    prompt_owned.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                },
+                                            )),
+                                    )
+                                },
+                            )
+                            .into_any_element()
+                    }),
             )
             .child(
                 v_flex()
@@ -1838,31 +3266,64 @@ impl PolyglotStudio {
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .bg(cx.theme().background)
-                    .child(Textarea::new(&self.chat_input).small())
+                    .child(
+                        Textarea::new(&self.chat_input)
+                            .small()
+                            .disabled(show_no_keys),
+                    )
                     .child(
                         h_flex()
                             .w_full()
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Select::new(&self.provider_select)
+                            .child(div().flex_1().min_w_0().child(
+                                if self.ai_models_loading {
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .px_2()
+                                        .child(Spinner::new().xsmall())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(t(keys::AI_CHAT_MODELS_LOADING)),
+                                        )
+                                        .into_any_element()
+                                } else {
+                                    Select::new(&self.model_select)
                                         .xsmall()
-                                        .placeholder(t(keys::AI_CHAT_PROVIDER_PLACEHOLDER))
-                                        .w_full(),
-                                ),
-                            )
-                            .child(
+                                        .disabled(show_no_keys || is_streaming)
+                                        .placeholder(t(keys::AI_CHAT_MODEL_PLACEHOLDER))
+                                        .search_placeholder(t(keys::AI_CHAT_MODEL_SEARCH))
+                                        .menu_max_h(px(320.))
+                                        .w_full()
+                                        .into_any_element()
+                                },
+                            ))
+                            .child(if is_streaming {
+                                Button::new("chat-stop-btn")
+                                    .xsmall()
+                                    .danger()
+                                    .icon(IconName::Square)
+                                    .label(t(keys::AI_CHAT_STOP_BTN))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.stop_active_ai_turn(window, cx);
+                                    }))
+                                    .into_any_element()
+                            } else {
                                 Button::new("chat-send-btn")
                                     .xsmall()
                                     .primary()
+                                    .disabled(show_no_keys || self.selected_model.is_none())
                                     .icon(IconName::ArrowUp)
                                     .label(t(keys::AI_CHAT_SEND_BTN))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_chat_input(window, cx);
-                                    })),
-                            ),
+                                    }))
+                                    .into_any_element()
+                            }),
                     ),
             )
     }
@@ -1891,7 +3352,9 @@ impl Render for PolyglotStudio {
                 }
             }))
             .on_action(cx.listener(|this, _: &BuildProject, window, cx| {
-                if let Some(ix) = this.model.active_project_ix {
+                if let Some(ix) = this.model.active_project_ix
+                    && !this.is_active_project_ai_locked()
+                {
                     this.schedule_compile(ix, Duration::ZERO, window, cx);
                 }
             }))

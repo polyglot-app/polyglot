@@ -1,0 +1,1007 @@
+//! Sandboxed localization tools exposed to the AI assistant via `genai` tool calling.
+
+use crate::i18n::{keys, t, tf};
+use crate::workspace_model::compile_and_write_async;
+use genai::chat::{Tool, ToolCall};
+use polyglot_core::{
+    BuildReport, PolyglotConfig, Severity, SourceFormat, discover_source_files,
+    find_supported_locale, parse_and_canonicalize_bcp47, search_supported_locales,
+};
+use serde_json::{Value, json};
+use std::path::{Component, Path, PathBuf};
+
+/// Maximum allowed file size written by `write_source_file` (1 MiB).
+const MAX_WRITE_BYTES: usize = 1024 * 1024;
+/// Maximum number of diagnostics returned to the LLM in a single `compile_project` payload.
+const MAX_DIAGNOSTICS_RETURNED: usize = 60;
+
+/// Immutable project coordinates captured when an AI turn begins.
+#[derive(Debug, Clone)]
+pub struct ProjectHandle {
+    pub root_dir: PathBuf,
+    pub config_path: PathBuf,
+    pub source_format: SourceFormat,
+}
+
+impl ProjectHandle {
+    pub fn new(root_dir: PathBuf, config_path: PathBuf, source_format: SourceFormat) -> Self {
+        Self {
+            root_dir,
+            config_path,
+            source_format,
+        }
+    }
+}
+
+/// Side effect produced by a tool call that the GUI should apply deterministically to the
+/// targeted project's state on the GPUI thread.
+#[derive(Debug, Clone)]
+pub enum ToolUiEffect {
+    /// Configuration or source files changed on disk.
+    ProjectFilesChanged { modified_path: Option<PathBuf> },
+    /// Project compiled via `compile_project`.
+    CompileFinished {
+        config: Box<PolyglotConfig>,
+        report: Box<BuildReport>,
+    },
+}
+
+/// Result returned from executing a single tool call.
+#[derive(Debug, Clone)]
+pub struct ToolOutcome {
+    /// JSON payload sent back to the LLM in a `ToolResponse`.
+    pub content: String,
+    /// Whether the tool succeeded cleanly.
+    pub ok: bool,
+    /// Short localized summary displayed on the live tool-call card in the chat timeline.
+    pub summary: String,
+    /// Optional concise secondary detail line (e.g., error message or diagnostic summary).
+    pub detail: Option<String>,
+    /// Optional state synchronization effect for the GUI.
+    pub ui_effect: Option<ToolUiEffect>,
+}
+
+/// Returns the 7 `genai::chat::Tool` definitions exposed when a project is open.
+pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
+    let ext = format.extensions().first().copied().unwrap_or("mf2");
+    vec![
+        Tool::new("list_existing_locales")
+            .with_description(
+                "List the source locale, all locales currently configured in polyglot.toml, \
+                 display names, and how many source files exist for each locale.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            })),
+        Tool::new("list_supported_locales")
+            .with_description(
+                "List the curated catalog of standard BCP 47 locales supported by Polyglot \
+                 (tag, English name, native name, RTL flag). Pass an optional substring `query` \
+                 to filter by tag or name.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Optional case-insensitive filter on BCP 47 tag, English name, or native name (e.g. 'french', 'zh', 'arabic')."
+                    }
+                },
+                "additionalProperties": false
+            })),
+        Tool::new("add_locale")
+            .with_description(
+                "Add a new canonical BCP 47 locale to polyglot.toml and scaffold its directory \
+                 matching the project's source layout. Validated against the IANA Language Subtag Registry.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "locale": {
+                        "type": "string",
+                        "description": "BCP 47 locale tag to add (e.g. 'fr', 'es-MX', 'ja', 'zh-Hans')."
+                    }
+                },
+                "required": ["locale"],
+                "additionalProperties": false
+            })),
+        Tool::new("list_source_files")
+            .with_description(
+                "List the project's source format, source_dir, configured build targets, and \
+                 relative paths of localization source files grouped by locale.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "locale": {
+                        "type": "string",
+                        "description": "Optional BCP 47 locale tag to filter files to a single locale."
+                    }
+                },
+                "additionalProperties": false
+            })),
+        Tool::new("read_source_file")
+            .with_description(
+                "Read the UTF-8 contents of a localization source file or polyglot.toml using a \
+                 path relative to the project root.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": format!("Path relative to project root (e.g. 'locales/en/app.{ext}' or 'polyglot.toml').")
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            })),
+        Tool::new("write_source_file")
+            .with_description(format!(
+                "Create or overwrite a localization source file (.{ext} inside source_dir) or \
+                 polyglot.toml using a path relative to the project root. Writes are auto-applied \
+                 immediately; always follow up with compile_project to verify there are no errors."
+            ))
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": format!("Path relative to project root (e.g. 'locales/fr/app.{ext}').")
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Complete UTF-8 contents to write to the file."
+                    }
+                },
+                "required": ["path", "content"],
+                "additionalProperties": false
+            })),
+        Tool::new("compile_project")
+            .with_description(
+                "Compile the Polyglot project from its source files, write build outputs when \
+                 there are zero errors, and return structured compiler errors and warnings so you \
+                 can fix any issues and re-verify.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            })),
+    ]
+}
+
+/// Formats a concise, human-friendly summary of an in-flight tool call before execution finishes.
+pub fn describe_tool_call(name: &str, args: &Value) -> String {
+    match name {
+        "list_existing_locales" => t(keys::AI_CHAT_TOOL_LISTED_LOCALES),
+        "list_supported_locales" => match args.get("query").and_then(Value::as_str) {
+            Some(q) if !q.trim().is_empty() => {
+                format!("{} ({})", t(keys::AI_CHAT_TOOL_LISTED_SUPPORTED), q.trim())
+            }
+            _ => t(keys::AI_CHAT_TOOL_LISTED_SUPPORTED),
+        },
+        "add_locale" => {
+            let loc = args.get("locale").and_then(Value::as_str).unwrap_or("…");
+            tf(keys::AI_CHAT_TOOL_ADDED_LOCALE, &[("locale", loc.into())])
+        }
+        "list_source_files" => t(keys::AI_CHAT_TOOL_LISTED_FILES),
+        "read_source_file" => {
+            let path = args.get("path").and_then(Value::as_str).unwrap_or("…");
+            tf(keys::AI_CHAT_TOOL_READ, &[("path", path.into())])
+        }
+        "write_source_file" => {
+            let path = args.get("path").and_then(Value::as_str).unwrap_or("…");
+            tf(keys::AI_CHAT_TOOL_WROTE, &[("path", path.into())])
+        }
+        "compile_project" => t(keys::AI_CHAT_TOOL_COMPILING),
+        other => format!("Tool `{other}`"),
+    }
+}
+
+/// Executes a single `genai::chat::ToolCall` within `handle`'s sandbox.
+pub async fn execute_tool(handle: &ProjectHandle, call: &ToolCall) -> ToolOutcome {
+    match call.fn_name.as_str() {
+        "list_existing_locales" => tool_list_existing_locales(handle),
+        "list_supported_locales" => tool_list_supported_locales(&call.fn_arguments),
+        "add_locale" => tool_add_locale(handle, &call.fn_arguments),
+        "list_source_files" => tool_list_source_files(handle, &call.fn_arguments),
+        "read_source_file" => tool_read_source_file(handle, &call.fn_arguments),
+        "write_source_file" => tool_write_source_file(handle, &call.fn_arguments),
+        "compile_project" => tool_compile_project(handle).await,
+        other => error_outcome(
+            format!("Unknown tool `{other}`"),
+            format!("Unknown tool '{other}'"),
+        ),
+    }
+}
+
+fn error_outcome(summary: impl Into<String>, err: impl Into<String>) -> ToolOutcome {
+    let err_str = err.into();
+    ToolOutcome {
+        content: json!({ "error": err_str }).to_string(),
+        ok: false,
+        summary: summary.into(),
+        detail: Some(err_str),
+        ui_effect: None,
+    }
+}
+
+fn tool_list_existing_locales(handle: &ProjectHandle) -> ToolOutcome {
+    let summary = t(keys::AI_CHAT_TOOL_LISTED_LOCALES);
+    let config = match PolyglotConfig::load(&handle.config_path) {
+        Ok(c) => c,
+        Err(err) => return error_outcome(summary, format!("Failed to load polyglot.toml: {err}")),
+    };
+    let discovered = match discover_source_files(&handle.root_dir, &config) {
+        Ok(d) => d,
+        Err(err) => {
+            return error_outcome(summary, format!("Failed to discover source files: {err}"));
+        }
+    };
+
+    let locales_json: Vec<Value> = discovered
+        .iter()
+        .map(|(lang_id, files)| {
+            let tag = lang_id.to_string();
+            let meta = find_supported_locale(&tag);
+            json!({
+                "locale": tag,
+                "is_source_locale": tag.eq_ignore_ascii_case(&config.project.source_locale),
+                "english_name": meta.map(|m| m.english_name),
+                "native_name": meta.map(|m| m.native_name),
+                "rtl": meta.map(|m| m.rtl),
+                "file_count": files.len(),
+            })
+        })
+        .collect();
+
+    let count = locales_json.len();
+    let payload = json!({
+        "project": config.project.name,
+        "source_format": format!("{:?}", config.project.source_format),
+        "source_locale": config.project.source_locale,
+        "locales": locales_json,
+    });
+
+    ToolOutcome {
+        content: payload.to_string(),
+        ok: true,
+        summary: format!("{summary} ({count})"),
+        detail: None,
+        ui_effect: None,
+    }
+}
+
+fn tool_list_supported_locales(args: &Value) -> ToolOutcome {
+    let query = args.get("query").and_then(Value::as_str);
+    let matches = search_supported_locales(query);
+    let count = matches.len();
+    let payload = json!({
+        "standard": "BCP 47 (IANA Language Subtag Registry via fy-bcp47)",
+        "query": query,
+        "count": count,
+        "note": "Any valid IANA-registered BCP 47 tag is accepted by add_locale, including regional or script variants beyond this curated list.",
+        "locales": matches,
+    });
+
+    let base = t(keys::AI_CHAT_TOOL_LISTED_SUPPORTED);
+    let summary = match query.map(str::trim).filter(|q| !q.is_empty()) {
+        Some(q) => format!("{base} ({q}: {count})"),
+        None => format!("{base} ({count})"),
+    };
+
+    ToolOutcome {
+        content: payload.to_string(),
+        ok: true,
+        summary,
+        detail: None,
+        ui_effect: None,
+    }
+}
+
+fn tool_add_locale(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let Some(raw_locale) = args.get("locale").and_then(Value::as_str) else {
+        return error_outcome(
+            "Add locale failed",
+            "Missing required string argument 'locale'",
+        );
+    };
+
+    let canonical = match parse_and_canonicalize_bcp47(raw_locale) {
+        Ok(tag) => tag,
+        Err(err) => {
+            return error_outcome(
+                tf(
+                    keys::AI_CHAT_TOOL_ADDED_LOCALE,
+                    &[("locale", raw_locale.into())],
+                ),
+                err.to_string(),
+            );
+        }
+    };
+
+    let summary = tf(
+        keys::AI_CHAT_TOOL_ADDED_LOCALE,
+        &[("locale", canonical.as_str().into())],
+    );
+
+    let mut config = match PolyglotConfig::load(&handle.config_path) {
+        Ok(c) => c,
+        Err(err) => return error_outcome(summary, format!("Failed to load polyglot.toml: {err}")),
+    };
+
+    let already_present = config
+        .project
+        .locales
+        .iter()
+        .any(|l| l.eq_ignore_ascii_case(&canonical));
+
+    if !already_present {
+        config.project.locales.push(canonical.clone());
+        if let Err(err) = config.normalize_and_validate() {
+            return error_outcome(
+                summary,
+                format!("Invalid configuration after adding locale: {err}"),
+            );
+        }
+        let serialized = match config.to_toml_string() {
+            Ok(s) => s,
+            Err(err) => {
+                return error_outcome(summary, format!("Failed to serialize polyglot.toml: {err}"));
+            }
+        };
+        if let Err(err) = std::fs::write(&handle.config_path, serialized) {
+            return error_outcome(summary, format!("Failed to write polyglot.toml: {err}"));
+        }
+    }
+
+    // Mirror the source locale's file layout so the agent knows exact target paths to write.
+    let expected_files = compute_expected_locale_files(handle, &config, &canonical);
+
+    // Ensure directory exists when the project uses directory-per-locale layout.
+    let source_root = handle.root_dir.join(&config.project.source_dir);
+    let uses_single_file = expected_files.iter().all(|rel| {
+        Path::new(rel)
+            .parent()
+            .is_some_and(|p| handle.root_dir.join(p) == source_root)
+    });
+    if !uses_single_file {
+        let loc_dir = source_root.join(&canonical);
+        if let Err(err) = std::fs::create_dir_all(&loc_dir) {
+            return error_outcome(summary, format!("Failed to create locale directory: {err}"));
+        }
+    }
+
+    let meta = find_supported_locale(&canonical);
+    let payload = json!({
+        "ok": true,
+        "locale": canonical,
+        "already_present": already_present,
+        "english_name": meta.map(|m| m.english_name),
+        "native_name": meta.map(|m| m.native_name),
+        "rtl": meta.map(|m| m.rtl),
+        "expected_files": expected_files,
+    });
+
+    ToolOutcome {
+        content: payload.to_string(),
+        ok: true,
+        summary,
+        detail: if already_present {
+            Some("Already configured in polyglot.toml".to_string())
+        } else {
+            None
+        },
+        ui_effect: Some(ToolUiEffect::ProjectFilesChanged {
+            modified_path: Some(handle.config_path.clone()),
+        }),
+    }
+}
+
+fn compute_expected_locale_files(
+    handle: &ProjectHandle,
+    config: &PolyglotConfig,
+    new_locale: &str,
+) -> Vec<String> {
+    let ext = config
+        .project
+        .source_format
+        .extensions()
+        .first()
+        .copied()
+        .unwrap_or("mf2");
+    let source_root = handle.root_dir.join(&config.project.source_dir);
+    let source_loc = &config.project.source_locale;
+
+    if let Ok(discovered) = discover_source_files(&handle.root_dir, config)
+        && let Some((_, src_files)) = discovered
+            .iter()
+            .find(|(loc, _)| loc.to_string().eq_ignore_ascii_case(source_loc))
+        && !src_files.is_empty()
+    {
+        let mut expected = Vec::with_capacity(src_files.len());
+        let src_loc_dir = source_root.join(source_loc);
+        for file in src_files {
+            if let Ok(under_loc) = file.strip_prefix(&src_loc_dir) {
+                let target = config.project.source_dir.join(new_locale).join(under_loc);
+                expected.push(display_rel_path(&target));
+            } else {
+                let target = config
+                    .project
+                    .source_dir
+                    .join(format!("{new_locale}.{ext}"));
+                expected.push(display_rel_path(&target));
+            }
+        }
+        return expected;
+    }
+
+    vec![display_rel_path(
+        &config
+            .project
+            .source_dir
+            .join(new_locale)
+            .join(format!("messages.{ext}")),
+    )]
+}
+
+fn tool_list_source_files(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = t(keys::AI_CHAT_TOOL_LISTED_FILES);
+    let filter_locale = args
+        .get("locale")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let config = match PolyglotConfig::load(&handle.config_path) {
+        Ok(c) => c,
+        Err(err) => return error_outcome(summary, format!("Failed to load polyglot.toml: {err}")),
+    };
+    let discovered = match discover_source_files(&handle.root_dir, &config) {
+        Ok(d) => d,
+        Err(err) => {
+            return error_outcome(summary, format!("Failed to discover source files: {err}"));
+        }
+    };
+
+    let mut total_files = 0usize;
+    let mut by_locale = serde_json::Map::new();
+    for (lang_id, files) in discovered {
+        let loc_str = lang_id.to_string();
+        if let Some(filter) = filter_locale
+            && !loc_str.eq_ignore_ascii_case(filter)
+        {
+            continue;
+        }
+        let rels: Vec<String> = files
+            .iter()
+            .map(|p| {
+                let rel = p.strip_prefix(&handle.root_dir).unwrap_or(p);
+                display_rel_path(rel)
+            })
+            .collect();
+        total_files += rels.len();
+        by_locale.insert(loc_str, json!(rels));
+    }
+
+    let targets: Vec<Value> = config
+        .targets
+        .iter()
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "format": t.format.display_name(),
+                "output": display_rel_path(&t.output),
+            })
+        })
+        .collect();
+
+    let payload = json!({
+        "project": config.project.name,
+        "source_format": format!("{:?}", config.project.source_format),
+        "extensions": config.project.source_format.extensions(),
+        "source_locale": config.project.source_locale,
+        "source_dir": display_rel_path(&config.project.source_dir),
+        "targets": targets,
+        "files_by_locale": by_locale,
+    });
+
+    ToolOutcome {
+        content: payload.to_string(),
+        ok: true,
+        summary: format!("{summary} ({total_files})"),
+        detail: None,
+        ui_effect: None,
+    }
+}
+
+fn tool_read_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let Some(raw_path) = args.get("path").and_then(Value::as_str) else {
+        return error_outcome(
+            "Read file failed",
+            "Missing required string argument 'path'",
+        );
+    };
+    let summary = tf(keys::AI_CHAT_TOOL_READ, &[("path", raw_path.into())]);
+
+    let full_path = match resolve_sandboxed_read_path(handle, raw_path) {
+        Ok(p) => p,
+        Err(err) => return error_outcome(summary, err),
+    };
+
+    match std::fs::read_to_string(&full_path) {
+        Ok(content) => {
+            let lines = content.lines().count();
+            let payload = json!({
+                "path": raw_path,
+                "lines": lines,
+                "content": content,
+            });
+            ToolOutcome {
+                content: payload.to_string(),
+                ok: true,
+                summary,
+                detail: None,
+                ui_effect: None,
+            }
+        }
+        Err(err) => error_outcome(summary, format!("Failed to read '{raw_path}': {err}")),
+    }
+}
+
+fn tool_write_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let Some(raw_path) = args.get("path").and_then(Value::as_str) else {
+        return error_outcome(
+            "Write file failed",
+            "Missing required string argument 'path'",
+        );
+    };
+    let Some(content) = args.get("content").and_then(Value::as_str) else {
+        return error_outcome(
+            tf(keys::AI_CHAT_TOOL_WROTE, &[("path", raw_path.into())]),
+            "Missing required string argument 'content'",
+        );
+    };
+    let summary = tf(keys::AI_CHAT_TOOL_WROTE, &[("path", raw_path.into())]);
+
+    if content.len() > MAX_WRITE_BYTES {
+        return error_outcome(
+            summary,
+            format!(
+                "Content exceeds maximum allowed size of {} bytes",
+                MAX_WRITE_BYTES
+            ),
+        );
+    }
+
+    let config = match PolyglotConfig::load(&handle.config_path) {
+        Ok(c) => c,
+        Err(err) => return error_outcome(summary, format!("Failed to load polyglot.toml: {err}")),
+    };
+
+    let (full_path, is_config) = match resolve_sandboxed_write_path(handle, &config, raw_path) {
+        Ok(res) => res,
+        Err(err) => return error_outcome(summary, err),
+    };
+
+    // Validate polyglot.toml syntax and semantics before writing to disk.
+    if is_config && let Err(err) = PolyglotConfig::from_toml_str(content, &full_path) {
+        return error_outcome(
+            summary,
+            format!("Refused to write invalid polyglot.toml: {err}"),
+        );
+    }
+
+    if let Some(parent) = full_path.parent()
+        && let Err(err) = std::fs::create_dir_all(parent)
+    {
+        return error_outcome(summary, format!("Failed to create parent directory: {err}"));
+    }
+
+    if let Err(err) = std::fs::write(&full_path, content) {
+        return error_outcome(summary, format!("Failed to write '{raw_path}': {err}"));
+    }
+
+    let payload = json!({
+        "ok": true,
+        "path": raw_path,
+        "bytes": content.len(),
+        "lines": content.lines().count(),
+    });
+
+    ToolOutcome {
+        content: payload.to_string(),
+        ok: true,
+        summary,
+        detail: None,
+        ui_effect: Some(ToolUiEffect::ProjectFilesChanged {
+            modified_path: Some(full_path),
+        }),
+    }
+}
+
+async fn tool_compile_project(handle: &ProjectHandle) -> ToolOutcome {
+    match compile_and_write_async(handle.config_path.clone(), true).await {
+        Ok((config, report)) => {
+            let errors = report.error_count();
+            let warnings = report.warning_count();
+            let mut diags: Vec<_> = report.all_diagnostics().collect();
+            // Sort errors before warnings so truncation never hides compile errors.
+            diags.sort_by_key(|d| match d.severity {
+                Severity::Error => 0u8,
+                Severity::Warning => 1u8,
+            });
+            let total_diags = diags.len();
+            let truncated = total_diags.saturating_sub(MAX_DIAGNOSTICS_RETURNED);
+
+            let diag_json: Vec<Value> = diags
+                .into_iter()
+                .take(MAX_DIAGNOSTICS_RETURNED)
+                .map(|d| {
+                    let rel_file = d.file.as_ref().map(|f| {
+                        let stripped = f.strip_prefix(&handle.root_dir).unwrap_or(f);
+                        display_rel_path(stripped)
+                    });
+                    json!({
+                        "severity": match d.severity {
+                            Severity::Error => "error",
+                            Severity::Warning => "warning",
+                        },
+                        "code": d.code.as_str(),
+                        "target_id": d.target_id,
+                        "locale": d.locale,
+                        "message_id": d.message_id,
+                        "file": rel_file,
+                        "line": d.line,
+                        "column": d.column,
+                        "message": d.message,
+                    })
+                })
+                .collect();
+
+            let payload = json!({
+                "ok": errors == 0,
+                "errors": errors,
+                "warnings": warnings,
+                "diagnostics": diag_json,
+                "truncated": truncated,
+            });
+
+            let summary = if errors == 0 && warnings == 0 {
+                t(keys::AI_CHAT_TOOL_COMPILED_CLEAN)
+            } else {
+                let err_label = tf(keys::DIAGNOSTICS_ERROR_COUNT, &[("count", errors.into())]);
+                let warn_label = tf(
+                    keys::DIAGNOSTICS_WARNING_COUNT,
+                    &[("count", warnings.into())],
+                );
+                let key = if errors == 0 {
+                    keys::AI_CHAT_TOOL_COMPILED
+                } else {
+                    keys::AI_CHAT_TOOL_COMPILE_FAILED
+                };
+                tf(
+                    key,
+                    &[
+                        ("errors", err_label.into()),
+                        ("warnings", warn_label.into()),
+                    ],
+                )
+            };
+
+            ToolOutcome {
+                content: payload.to_string(),
+                ok: errors == 0,
+                summary,
+                detail: None,
+                ui_effect: Some(ToolUiEffect::CompileFinished {
+                    config: Box::new(config),
+                    report: Box::new(report),
+                }),
+            }
+        }
+        Err(err) => error_outcome(
+            t(keys::AI_CHAT_TOOL_COMPILING),
+            format!("Compilation failed: {err}"),
+        ),
+    }
+}
+
+fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Path cannot be empty".to_string());
+    }
+    let rel = Path::new(trimmed);
+    if rel.is_absolute() {
+        return Err(format!(
+            "Absolute path '{trimmed}' is not allowed; pass a path relative to the project root"
+        ));
+    }
+    let mut clean = PathBuf::new();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(part) => clean.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!(
+                    "Path '{trimmed}' escapes the project root and is not allowed"
+                ));
+            }
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err("Path cannot refer to the project root directory itself".to_string());
+    }
+    Ok(clean)
+}
+
+fn ensure_within_canonical_root(root_dir: &Path, target: &Path) -> Result<(), String> {
+    let canonical_root = std::fs::canonicalize(root_dir)
+        .map_err(|err| format!("Failed to resolve project root: {err}"))?;
+
+    // Walk up until we find an existing ancestor and verify it stays inside canonical_root.
+    let mut probe = target.to_path_buf();
+    while !probe.exists() {
+        let Some(parent) = probe.parent() else {
+            return Err("Path escapes project root".to_string());
+        };
+        probe = parent.to_path_buf();
+    }
+    let canonical_probe = std::fs::canonicalize(&probe)
+        .map_err(|err| format!("Failed to resolve path ancestor: {err}"))?;
+    if !canonical_probe.starts_with(&canonical_root) {
+        return Err("Path resolves outside the project root via symlink".to_string());
+    }
+    Ok(())
+}
+
+fn resolve_sandboxed_read_path(handle: &ProjectHandle, raw: &str) -> Result<PathBuf, String> {
+    let rel = validate_relative_path(raw)?;
+    let full = handle.root_dir.join(&rel);
+    ensure_within_canonical_root(&handle.root_dir, &full)?;
+    if !full.is_file() {
+        return Err(format!("File '{raw}' does not exist"));
+    }
+    Ok(full)
+}
+
+fn resolve_sandboxed_write_path(
+    handle: &ProjectHandle,
+    config: &PolyglotConfig,
+    raw: &str,
+) -> Result<(PathBuf, bool), String> {
+    let rel = validate_relative_path(raw)?;
+    let full = handle.root_dir.join(&rel);
+    ensure_within_canonical_root(&handle.root_dir, &full)?;
+
+    // Allow editing polyglot.toml directly (validated before write).
+    if rel == Path::new("polyglot.toml")
+        || handle
+            .config_path
+            .strip_prefix(&handle.root_dir)
+            .is_ok_and(|cfg_rel| cfg_rel == rel)
+    {
+        return Ok((full, true));
+    }
+
+    // Otherwise, must live inside source_dir and match the project's source format extension.
+    let source_dir_rel = validate_relative_path(&display_rel_path(&config.project.source_dir))
+        .unwrap_or_else(|_| config.project.source_dir.clone());
+    if !rel.starts_with(&source_dir_rel) {
+        return Err(format!(
+            "Writes are restricted to '{}' or 'polyglot.toml' (got '{raw}')",
+            display_rel_path(&source_dir_rel)
+        ));
+    }
+
+    let allowed_exts = config.project.source_format.extensions();
+    let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if !allowed_exts
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(ext))
+    {
+        return Err(format!(
+            "File '{raw}' does not match this project's source extension (.{})",
+            allowed_exts.join(", .")
+        ));
+    }
+
+    Ok((full, false))
+}
+
+fn display_rel_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace_model::create_sample_project_with_format;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "polyglot-ai-tools-{tag}-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn make_call(name: &str, args: Value) -> ToolCall {
+        ToolCall {
+            call_id: "call_1".to_string(),
+            fn_name: name.to_string(),
+            fn_arguments: args,
+            thought_signatures: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn locale_tools_and_write_sandbox() {
+        let tmp = TempDir::new("sandbox");
+        let cfg_path = create_sample_project_with_format(&tmp.0, SourceFormat::IcuV2).unwrap();
+        let handle = ProjectHandle::new(tmp.0.clone(), cfg_path, SourceFormat::IcuV2);
+
+        // 1. list_existing_locales
+        let existing = execute_tool(&handle, &make_call("list_existing_locales", json!({}))).await;
+        assert!(existing.ok);
+        let parsed: Value = serde_json::from_str(&existing.content).unwrap();
+        assert_eq!(parsed["source_locale"], "en");
+
+        // 2. list_supported_locales with and without query
+        let all_supported =
+            execute_tool(&handle, &make_call("list_supported_locales", json!({}))).await;
+        assert!(all_supported.ok);
+        let all_v: Value = serde_json::from_str(&all_supported.content).unwrap();
+        assert!(all_v["count"].as_u64().unwrap() > 100);
+
+        let filtered = execute_tool(
+            &handle,
+            &make_call("list_supported_locales", json!({ "query": "french" })),
+        )
+        .await;
+        assert!(filtered.ok);
+        assert!(filtered.content.contains("fr-CA"));
+
+        // 3. add_locale rejects invalid BCP 47 and canonicalizes valid tags
+        let bad_loc = execute_tool(
+            &handle,
+            &make_call("add_locale", json!({ "locale": "xx-ZZ" })),
+        )
+        .await;
+        assert!(!bad_loc.ok);
+
+        let added = execute_tool(
+            &handle,
+            &make_call("add_locale", json!({ "locale": "fr-ca" })),
+        )
+        .await;
+        assert!(added.ok, "add_locale failed: {}", added.content);
+        let added_v: Value = serde_json::from_str(&added.content).unwrap();
+        assert_eq!(added_v["locale"], "fr-CA");
+        assert!(tmp.0.join("locales/fr-CA").is_dir());
+
+        // 4. Sandbox rejects traversal, absolute paths, wrong extensions, outside source_dir, invalid TOML
+        for (path, content) in [
+            ("../escape.mf2", "hi = Hello"),
+            ("/tmp/abs.mf2", "hi = Hello"),
+            ("locales/fr-CA/bad.ftl", "hi = Hello"),
+            ("README.md", "# nope"),
+            ("polyglot.toml", "not valid [ toml"),
+        ] {
+            let res = execute_tool(
+                &handle,
+                &make_call(
+                    "write_source_file",
+                    json!({ "path": path, "content": content }),
+                ),
+            )
+            .await;
+            assert!(!res.ok, "expected sandbox rejection for '{path}'");
+        }
+
+        // 5. Valid write inside source_dir succeeds and can be read back
+        let ok_write = execute_tool(
+            &handle,
+            &make_call(
+                "write_source_file",
+                json!({
+                    "path": "locales/fr-CA/app.mf2",
+                    "content": "app-title = Bonjour\n"
+                }),
+            ),
+        )
+        .await;
+        assert!(ok_write.ok, "valid write failed: {}", ok_write.content);
+
+        let read_back = execute_tool(
+            &handle,
+            &make_call(
+                "read_source_file",
+                json!({ "path": "locales/fr-CA/app.mf2" }),
+            ),
+        )
+        .await;
+        assert!(read_back.ok);
+        assert!(read_back.content.contains("app-title = Bonjour"));
+    }
+
+    #[tokio::test]
+    async fn compile_tool_reports_diagnostics_for_mf2_and_fluent() {
+        for (format, bad_file, bad_content, good_content) in [
+            (
+                SourceFormat::IcuV2,
+                "locales/en/broken.mf2",
+                "bad-key = {{ unclosed\n",
+                "good-key = Hello {$name}\n",
+            ),
+            (
+                SourceFormat::Fluent,
+                "locales/en/broken.ftl",
+                "bad-key = { $unclosed\n",
+                "good-key = Hello { $name }\n",
+            ),
+        ] {
+            let tmp = TempDir::new(&format!("{format:?}"));
+            let cfg_path = create_sample_project_with_format(&tmp.0, format).unwrap();
+            let handle = ProjectHandle::new(tmp.0.clone(), cfg_path, format);
+
+            let w_bad = execute_tool(
+                &handle,
+                &make_call(
+                    "write_source_file",
+                    json!({ "path": bad_file, "content": bad_content }),
+                ),
+            )
+            .await;
+            assert!(w_bad.ok);
+
+            let c_bad = execute_tool(&handle, &make_call("compile_project", json!({}))).await;
+            assert!(!c_bad.ok, "expected compile error for {format:?}");
+            let v: Value = serde_json::from_str(&c_bad.content).unwrap();
+            assert_eq!(v["ok"], false);
+            assert!(v["errors"].as_u64().unwrap() >= 1);
+            assert_eq!(v["diagnostics"][0]["severity"], "error");
+            assert_eq!(v["diagnostics"][0]["code"], "E001");
+            assert_eq!(v["diagnostics"][0]["file"], bad_file);
+
+            let w_good = execute_tool(
+                &handle,
+                &make_call(
+                    "write_source_file",
+                    json!({ "path": bad_file, "content": good_content }),
+                ),
+            )
+            .await;
+            assert!(w_good.ok);
+
+            let c_good = execute_tool(&handle, &make_call("compile_project", json!({}))).await;
+            assert!(
+                c_good.ok,
+                "expected clean compile after fix: {}",
+                c_good.content
+            );
+            assert!(matches!(
+                c_good.ui_effect,
+                Some(ToolUiEffect::CompileFinished { .. })
+            ));
+        }
+    }
+}

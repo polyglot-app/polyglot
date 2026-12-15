@@ -8,6 +8,7 @@ license.workspace = true
 csv.workspace = true
 fluent-bundle.workspace = true
 fluent-syntax.workspace = true
+fy-bcp47.workspace = true
 globset.workspace = true
 indexmap.workspace = true
 jiff.workspace = true

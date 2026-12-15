@@ -1,0 +1,433 @@
+//! Streaming AI localization agent loop built on `genai::Client::exec_chat_stream`.
+
+use crate::ai::MAX_TOOL_ROUNDS;
+use crate::ai::tools::{
+    ProjectHandle, ToolUiEffect, describe_tool_call, execute_tool, tool_definitions,
+};
+use anyhow::Result;
+use futures::{Stream, StreamExt};
+use genai::Client;
+use genai::chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ToolCall, ToolResponse};
+use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
+
+/// Live events emitted by [`run_turn_with_streamer`] back to the GUI thread.
+#[derive(Debug, Clone)]
+pub enum AgentEvent {
+    /// A new assistant streaming segment has started.
+    StreamStarted,
+    /// Incremental text token chunk from the model.
+    TextDelta(String),
+    /// Model began emitting a tool call while still streaming.
+    ToolCallDetected { call_id: String, name: String },
+    /// Local tool execution is starting.
+    ToolStarted {
+        call_id: String,
+        name: String,
+        summary: String,
+    },
+    /// Local tool execution finished (with optional deterministic UI state sync).
+    ToolFinished {
+        call_id: String,
+        name: String,
+        summary: String,
+        ok: bool,
+        detail: Option<String>,
+        ui_effect: Option<ToolUiEffect>,
+    },
+    /// The agent hit [`MAX_TOOL_ROUNDS`] before reaching a text-only reply.
+    RoundLimitReached,
+    /// Turn completed cleanly.
+    TurnFinished,
+    /// Unrecoverable transport/API error.
+    Failed(String),
+}
+
+/// Boxed stream of `genai` chat stream events.
+pub type AgentStream = Pin<Box<dyn Stream<Item = Result<ChatStreamEvent>> + Send>>;
+
+/// Abstraction over `genai::Client::exec_chat_stream` enabling deterministic unit tests.
+pub trait ChatStreamer: Send + Sync {
+    fn stream_chat<'a>(
+        &'a self,
+        model_spec: &'a str,
+        chat_req: ChatRequest,
+        options: &'a ChatOptions,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentStream>> + Send + 'a>>;
+}
+
+impl ChatStreamer for Client {
+    fn stream_chat<'a>(
+        &'a self,
+        model_spec: &'a str,
+        chat_req: ChatRequest,
+        options: &'a ChatOptions,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let response = self
+                .exec_chat_stream(model_spec, chat_req, Some(options))
+                .await?;
+            let mapped = response
+                .stream
+                .map(|item| item.map_err(anyhow::Error::from));
+            Ok(Box::pin(mapped) as AgentStream)
+        })
+    }
+}
+
+/// Runs a full streaming assistant turn using a real `genai::Client`.
+pub async fn run_turn(
+    client: &Client,
+    model_spec: &str,
+    system: String,
+    history: &mut Vec<ChatMessage>,
+    project: Option<ProjectHandle>,
+    on_event: impl FnMut(AgentEvent),
+) {
+    run_turn_with_streamer(client, model_spec, system, history, project, on_event).await;
+}
+
+/// Core streaming + tool-calling loop, generic over [`ChatStreamer`] for offline unit testing.
+pub async fn run_turn_with_streamer(
+    streamer: &dyn ChatStreamer,
+    model_spec: &str,
+    system: String,
+    history: &mut Vec<ChatMessage>,
+    project: Option<ProjectHandle>,
+    mut on_event: impl FnMut(AgentEvent),
+) {
+    let tools = project.as_ref().map(|h| tool_definitions(h.source_format));
+
+    // Enable content, tool-call, and reasoning capture so `StreamEnd::into_assistant_message_for_tool_use`
+    // preserves Gemini thought signatures and Anthropic signed thinking blocks across tool rounds.
+    let chat_options = ChatOptions::default()
+        .with_capture_content(true)
+        .with_capture_tool_calls(true)
+        .with_capture_reasoning_content(true);
+
+    for _round in 0..MAX_TOOL_ROUNDS {
+        let mut req = ChatRequest::from_messages(history.clone()).with_system(system.clone());
+        if let Some(ref defs) = tools {
+            req = req.with_tools(defs.clone());
+        }
+
+        let mut stream = match streamer.stream_chat(model_spec, req, &chat_options).await {
+            Ok(s) => s,
+            Err(err) => {
+                on_event(AgentEvent::Failed(err.to_string()));
+                return;
+            }
+        };
+
+        let mut stream_started = false;
+        let mut streamed_text = String::new();
+        let mut detected_calls: HashSet<String> = HashSet::new();
+        let mut stream_end = None;
+
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(ChatStreamEvent::Start) => {
+                    if !stream_started {
+                        stream_started = true;
+                        on_event(AgentEvent::StreamStarted);
+                    }
+                }
+                Ok(ChatStreamEvent::Chunk(chunk)) => {
+                    if !stream_started {
+                        stream_started = true;
+                        on_event(AgentEvent::StreamStarted);
+                    }
+                    if !chunk.content.is_empty() {
+                        streamed_text.push_str(&chunk.content);
+                        on_event(AgentEvent::TextDelta(chunk.content));
+                    }
+                }
+                Ok(ChatStreamEvent::ToolCallChunk(chunk)) => {
+                    let tc = &chunk.tool_call;
+                    if !tc.fn_name.is_empty() && detected_calls.insert(tc.call_id.clone()) {
+                        on_event(AgentEvent::ToolCallDetected {
+                            call_id: tc.call_id.clone(),
+                            name: tc.fn_name.clone(),
+                        });
+                    }
+                }
+                Ok(
+                    ChatStreamEvent::ReasoningChunk(_)
+                    | ChatStreamEvent::ThoughtSignatureChunk(_)
+                    | ChatStreamEvent::Heartbeat,
+                ) => {}
+                Ok(ChatStreamEvent::End(end)) => {
+                    stream_end = Some(end);
+                }
+                Err(err) => {
+                    on_event(AgentEvent::Failed(err.to_string()));
+                    return;
+                }
+            }
+        }
+
+        let Some(end) = stream_end else {
+            if !streamed_text.is_empty() {
+                history.push(ChatMessage::assistant(streamed_text));
+            }
+            on_event(AgentEvent::TurnFinished);
+            return;
+        };
+
+        let tool_calls: Vec<ToolCall> = end
+            .captured_tool_calls()
+            .map(|calls| calls.into_iter().cloned().collect())
+            .unwrap_or_default();
+
+        if !tool_calls.is_empty() {
+            // Preserve thought signatures, reasoning, any preamble text, and tool calls together.
+            let assistant_msg = end
+                .into_assistant_message_for_tool_use()
+                .unwrap_or_else(|| ChatMessage::from(tool_calls.clone()));
+            history.push(assistant_msg);
+
+            for tc in tool_calls {
+                let start_summary = describe_tool_call(&tc.fn_name, &tc.fn_arguments);
+                on_event(AgentEvent::ToolStarted {
+                    call_id: tc.call_id.clone(),
+                    name: tc.fn_name.clone(),
+                    summary: start_summary,
+                });
+
+                let outcome = match &project {
+                    Some(handle) => execute_tool(handle, &tc).await,
+                    None => crate::ai::tools::ToolOutcome {
+                        content: serde_json::json!({
+                            "error": "No Polyglot project is open."
+                        })
+                        .to_string(),
+                        ok: false,
+                        summary: tc.fn_name.clone(),
+                        detail: Some("No Polyglot project is open.".to_string()),
+                        ui_effect: None,
+                    },
+                };
+
+                on_event(AgentEvent::ToolFinished {
+                    call_id: tc.call_id.clone(),
+                    name: tc.fn_name.clone(),
+                    summary: outcome.summary.clone(),
+                    ok: outcome.ok,
+                    detail: outcome.detail.clone(),
+                    ui_effect: outcome.ui_effect,
+                });
+
+                let response = ToolResponse::from_tool_call(&tc, outcome.content);
+                history.push(ChatMessage::from(response));
+            }
+
+            // Continue into the next streaming round with tool results appended.
+            continue;
+        }
+
+        let final_text = if !streamed_text.is_empty() {
+            streamed_text
+        } else {
+            let captured = end.captured_into_first_text().unwrap_or_default();
+            if !captured.is_empty() {
+                if !stream_started {
+                    on_event(AgentEvent::StreamStarted);
+                }
+                on_event(AgentEvent::TextDelta(captured.clone()));
+            }
+            captured
+        };
+
+        if !final_text.is_empty() {
+            history.push(ChatMessage::assistant(final_text));
+        }
+        on_event(AgentEvent::TurnFinished);
+        return;
+    }
+
+    on_event(AgentEvent::RoundLimitReached);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace_model::create_sample_project_with_format;
+    use genai::chat::{MessageContent, StreamChunk, StreamEnd, ToolChunk};
+    use polyglot_core::SourceFormat;
+    use serde_json::json;
+    use std::collections::VecDeque;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    struct ScriptedStreamer {
+        rounds: Mutex<VecDeque<Vec<ChatStreamEvent>>>,
+    }
+
+    impl ScriptedStreamer {
+        fn new(rounds: Vec<Vec<ChatStreamEvent>>) -> Self {
+            Self {
+                rounds: Mutex::new(rounds.into()),
+            }
+        }
+    }
+
+    impl ChatStreamer for ScriptedStreamer {
+        fn stream_chat<'a>(
+            &'a self,
+            _model_spec: &'a str,
+            _chat_req: ChatRequest,
+            _options: &'a ChatOptions,
+        ) -> Pin<Box<dyn Future<Output = Result<AgentStream>> + Send + 'a>> {
+            let events = self.rounds.lock().unwrap().pop_front().unwrap_or_default();
+            Box::pin(async move {
+                let s = futures::stream::iter(events.into_iter().map(Ok));
+                Ok(Box::pin(s) as AgentStream)
+            })
+        }
+    }
+
+    fn end_with_content(content: MessageContent) -> ChatStreamEvent {
+        ChatStreamEvent::End(StreamEnd {
+            captured_usage: None,
+            captured_stop_reason: None,
+            captured_content: Some(content),
+            captured_reasoning_content: None,
+            captured_response_id: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn streaming_agent_loop_with_scripted_chunks() {
+        let dir = std::env::temp_dir().join(format!(
+            "polyglot-agent-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = create_sample_project_with_format(&dir, SourceFormat::IcuV2).unwrap();
+        let handle = ProjectHandle::new(dir.clone(), cfg, SourceFormat::IcuV2);
+
+        let compile_call = ToolCall {
+            call_id: "tc_1".to_string(),
+            fn_name: "compile_project".to_string(),
+            fn_arguments: json!({}),
+            thought_signatures: None,
+        };
+
+        let streamer = ScriptedStreamer::new(vec![
+            // Round 1: preamble text + compile_project tool call
+            vec![
+                ChatStreamEvent::Start,
+                ChatStreamEvent::Chunk(StreamChunk {
+                    content: "Checking ".to_string(),
+                }),
+                ChatStreamEvent::Chunk(StreamChunk {
+                    content: "build...".to_string(),
+                }),
+                ChatStreamEvent::ToolCallChunk(ToolChunk {
+                    tool_call: compile_call.clone(),
+                }),
+                end_with_content(MessageContent::from_parts(vec![
+                    genai::chat::ContentPart::from_text("Checking build..."),
+                    genai::chat::ContentPart::ToolCall(compile_call),
+                ])),
+            ],
+            // Round 2: final streamed answer
+            vec![
+                ChatStreamEvent::Start,
+                ChatStreamEvent::Chunk(StreamChunk {
+                    content: "Compiled ".to_string(),
+                }),
+                ChatStreamEvent::Chunk(StreamChunk {
+                    content: "cleanly!".to_string(),
+                }),
+                end_with_content(MessageContent::from_text("Compiled cleanly!")),
+            ],
+        ]);
+
+        let mut history = vec![ChatMessage::user("Check my project")];
+        let mut events = Vec::new();
+
+        run_turn_with_streamer(
+            &streamer,
+            "anthropic::claude-sonnet-4-5",
+            "system".to_string(),
+            &mut history,
+            Some(handle),
+            |ev| events.push(ev),
+        )
+        .await;
+
+        // Verify live event ordering: deltas -> tool detected -> tool started -> tool finished -> final deltas -> done.
+        let text_deltas: String = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::TextDelta(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text_deltas, "Checking build...Compiled cleanly!");
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AgentEvent::ToolCallDetected { name, .. } if name == "compile_project"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AgentEvent::ToolFinished {
+                name,
+                ok: true,
+                ui_effect: Some(ToolUiEffect::CompileFinished { .. }),
+                ..
+            } if name == "compile_project"
+        )));
+        assert!(matches!(events.last(), Some(AgentEvent::TurnFinished)));
+        // History should hold: user, assistant(tool_use), tool(response), assistant(final).
+        assert_eq!(history.len(), 4);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn enforces_max_tool_rounds() {
+        let mut rounds = Vec::new();
+        for i in 0..(MAX_TOOL_ROUNDS + 2) {
+            let tc = ToolCall {
+                call_id: format!("c_{i}"),
+                fn_name: "list_supported_locales".to_string(),
+                fn_arguments: json!({ "query": "en" }),
+                thought_signatures: None,
+            };
+            rounds.push(vec![
+                ChatStreamEvent::Start,
+                end_with_content(MessageContent::from_tool_calls(vec![tc])),
+            ]);
+        }
+
+        let streamer = ScriptedStreamer::new(rounds);
+        let mut history = vec![ChatMessage::user("loop forever")];
+        let mut hit_limit = false;
+
+        run_turn_with_streamer(
+            &streamer,
+            "openai::gpt-4o-mini",
+            "system".to_string(),
+            &mut history,
+            Some(ProjectHandle::new(
+                PathBuf::from("."),
+                PathBuf::from("./polyglot.toml"),
+                SourceFormat::IcuV2,
+            )),
+            |ev| {
+                if matches!(ev, AgentEvent::RoundLimitReached) {
+                    hit_limit = true;
+                }
+            },
+        )
+        .await;
+
+        assert!(hit_limit);
+    }
+}

@@ -6,6 +6,7 @@ pub mod diagnostics;
 pub mod emitters;
 pub mod error;
 pub mod ir;
+pub mod locales;
 pub mod parser;
 pub mod resolver;
 pub mod runtime;
@@ -26,5 +27,9 @@ pub use error::PolyglotError;
 pub use ir::{
     LocaleResource, MarkupKind, MatchVariant, MessageEntry, Pattern, PatternElement,
     ProjectCatalog, TermEntry,
+};
+pub use locales::{
+    SUPPORTED_LOCALES, SupportedLocale, find_supported_locale, parse_and_canonicalize_bcp47,
+    search_supported_locales,
 };
 pub use runtime::{FluentLocalizer, MessageArg};

@@ -63,13 +63,16 @@ impl ThemePreference {
     }
 }
 
-/// Persistent desktop GUI preferences stored locally.
+/// Persistent desktop GUI preferences stored locally (never stores secrets or API keys).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuiSettings {
     #[serde(default)]
     pub theme: ThemePreference,
     #[serde(default)]
     pub palette: ThemePalette,
+    /// Last selected `genai` namespaced model specification (`"provider::model"`).
+    #[serde(default)]
+    pub ai_model: Option<String>,
 }
 
 impl GuiSettings {
@@ -78,7 +81,11 @@ impl GuiSettings {
         let home = std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from)?;
-        Some(home.join(".config").join("polyglot").join("gui_settings.conf"))
+        Some(
+            home.join(".config")
+                .join("polyglot")
+                .join("gui_settings.conf"),
+        )
     }
 
     /// Loads saved GUI settings or returns defaults (`System` + `TokyoNight`).
@@ -108,6 +115,10 @@ impl GuiSettings {
                     "palette" => {
                         settings.palette = ThemePalette::from_slug(v);
                     }
+                    "ai_model" => {
+                        let trimmed = v.trim();
+                        settings.ai_model = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                    }
                     _ => {}
                 }
             }
@@ -133,10 +144,11 @@ impl GuiSettings {
             ThemePreference::Light => "light",
             ThemePreference::Dark => "dark",
         };
-        std::fs::write(
-            path,
-            format!("theme={mode_val}\npalette={}\n", self.palette.slug()),
-        )
+        let mut out = format!("theme={mode_val}\npalette={}\n", self.palette.slug());
+        if let Some(model) = self.ai_model.as_deref().filter(|m| !m.trim().is_empty()) {
+            out.push_str(&format!("ai_model={}\n", model.trim()));
+        }
+        std::fs::write(path, out)
     }
 }
 
@@ -162,6 +174,7 @@ mod tests {
         let custom = GuiSettings {
             theme: ThemePreference::Dark,
             palette: ThemePalette::Catppuccin,
+            ai_model: Some("anthropic::claude-sonnet-4-5".to_string()),
         };
         custom.save_to(&path).unwrap();
         let loaded = GuiSettings::load_from(&path);

@@ -20,6 +20,7 @@ fluent-bundle = "0.16.0"
 mf2-model = "3.0.0"
 mf2-syntax = "3.0.0"
 unic-langid = { version = "0.9.6", features = ["serde"] }
+fy-bcp47 = "0.1.0"
 
 # Serialization & target formats
 serde = { version = "1.0.230", features = ["derive"] }
@@ -37,6 +38,7 @@ anyhow = "1.0.105"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "fs", "sync", "time", "io-util"] }
+futures = "0.3.34"
 clap = { version = "4.6.10", features = ["derive"] }
 walkdir = "3.1.1"
 globset = "0.4.22"
@@ -45,6 +47,13 @@ jiff = "1.1.1"
 
 # GUI (Longbridge GPUI-KIT)
 gpui-kit = "0.13.0"
+
+# AI assistant & OS credential storage
+genai = "0.7.7"
+keyring-core = "1.1.0"
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
 
 # Testing & dev dependencies
 tempfile = "3.27.0"
