@@ -835,8 +835,8 @@ impl Render for ConfigEditorView {
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(780.))
-                    .gap_4()
+                    .max_w(px(760.))
+                    .gap_6()
                     // Header
                     .child(
                         v_flex()
@@ -905,15 +905,10 @@ impl Render for ConfigEditorView {
                                 ),
                         )
                     })
-                    // Project Metadata Card
+                    // Project Metadata section
                     .child(
                         v_flex()
                             .gap_3()
-                            .p_4()
-                            .rounded(cx.theme().radius)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().sidebar)
                             .child(
                                 div()
                                     .text_sm()
@@ -1150,15 +1145,13 @@ impl Render for ConfigEditorView {
                                     ),
                             ),
                     )
-                    // Build Targets Card
+                    // Build Targets section
                     .child(
                         v_flex()
                             .gap_3()
-                            .p_4()
-                            .rounded(cx.theme().radius)
-                            .border_1()
+                            .pt_5()
+                            .border_t_1()
                             .border_color(cx.theme().border)
-                            .bg(cx.theme().sidebar)
                             .child(
                                 h_flex()
                                     .items_center()
@@ -1195,18 +1188,14 @@ impl Render for ConfigEditorView {
                             )
                             .child(if targets.is_empty() {
                                 div()
-                                    .p_3()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(cx.theme().background)
+                                    .py_2()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(t(keys::CONFIG_EDITOR_TARGETS_EMPTY))
                                     .into_any_element()
                             } else {
                                 v_flex()
-                                    .gap_2p5()
+                                    .gap_4()
                                     .children(
                                         targets.iter().zip(self.target_rows.iter()).enumerate().map(
                                             |(ix, (target, row))| {
@@ -1222,11 +1211,11 @@ impl Render for ConfigEditorView {
                                                 v_flex()
                                                     .id(("cfg-target-card", ix))
                                                     .gap_2()
-                                                    .p_3()
-                                                    .rounded(cx.theme().radius)
-                                                    .border_1()
-                                                    .border_color(cx.theme().border)
-                                                    .bg(cx.theme().background)
+                                                    .when(ix > 0, |row| {
+                                                        row.pt_4()
+                                                            .border_t_1()
+                                                            .border_color(cx.theme().border)
+                                                    })
                                                     .child(
                                                         h_flex()
                                                             .items_end()
