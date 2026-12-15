@@ -243,23 +243,3 @@ This table summarizes every major Project Fluent feature and how it maps to each
 | **BiDi Isolation Marks** | Automatic `\u{2068}` / `\u{2069}` around placeables | **Full** (native in Fluent runtime) | **Unsupported (Warn)**: not emitted into target strings | **Unsupported (Warn)**: not emitted into target strings | **Unsupported (Warn)**: not emitted | **Unsupported (Warn)**: not emitted | **Partial**: `:bidi` / isolation differs; **Warn** on explicit FSI/PDI chars | **Unsupported (Warn)**: not emitted |
 | **Comments** | `#`, `##`, `###` | **Full** | **Partial**: entry `#` comments emitted to `comment` | **Partial**: XML `<!-- ... -->` comments | **Partial**: `comment` column | **Unsupported (Warn)** in plain JSON map | **Unsupported (Warn)** in plain JSON map | **Full**: translator/extracted comments `#.` |
 | **Multiline & Syntax Junk** | Indented blocks / `Entry::Junk` | **Full**; `Junk` emits error diagnostic | Multiline preserved; `Junk` skipped with error | Multiline escaped (`\n`); `Junk` skipped with error | Multiline preserved; `Junk` skipped with error | Multiline preserved; `Junk` skipped with error | Multiline preserved; `Junk` skipped with error | Multiline wrapped; `Junk` skipped with error |
-
----
-
-## Implementation Plan
-
-### Stage 1: Core Library (`polyglot-core`) & CLI (`polyglot-cli`)
-1. **Configuration (`polyglot.toml`)**: Parse project name, source locale, target locales, Fluent source directory/globs, strictness, and per-target output settings.
-2. **Parser & IR**: Parse `.ftl` files via `fluent-syntax`, capture spans for diagnostics, validate bundles via `fluent-bundle`, and build `ProjectCatalog`.
-3. **Resolver & Diagnostics**: Inline static `-term` and message references with cycle detection; generate structured `CompilerDiagnostic` warnings for every lossy/unsupported feature.
-4. **Target Emitters**: Implement emitters for `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings` (`.strings` + `.stringsdict`), `android_xml` (ICU & `<plurals>`), `csv`, `tsv`, `icu_v1`, `icu_v2`, `i18next`, `next_intl`, `gettext_po`, and `xliff_v2`.
-5. **CLI (`polyglot`)**: Implement `init`, `build`, `check`, `watch`, and `inspect` subcommands using `clap` and `tokio`.
-6. **Tests**: Unit tests for parser/IR/warnings, `insta` snapshot tests for all output formats, and `assert_cmd` integration tests for CLI workflows.
-
-### Stage 2: Desktop GUI (`polyglot-gui` with Longbridge `gpui-kit`)
-1. **Workspace Shell**: Resizable 3-pane layout (`h_resizable` / `v_resizable`):
-   - **Toolbar**: Open project folder, active project badge, manual compile button, and status indicator icon (`UpToDate`, `Dirty`, `Compiling`, `Warnings`, `Error`).
-   - **Left Pane**: Project & locale tree listing `polyglot.toml` and `.ftl` source files.
-   - **Center Pane**: Fluent source editor with auto-save on edit and debounced automatic compilation (`tokio`).
-   - **Right Pane**: Target/locale selector + live compiled output preview and diagnostics/warnings list.
-2. **Verification**: Manual verification on macOS first, followed by automated GPUI tests (`#[gpui::test]`) in a subsequent phase.

@@ -1,26 +1,33 @@
 # Polyglot
 
-Polyglot is a cross-platform localization compiler and desktop studio written in Rust, inspired by [langcodec](https://github.com/oops-rs/langcodec). It compiles **ICU MessageFormat v2** (`.mf2`, default) or **Project Fluent** (`.ftl`) source catalogs configured via `polyglot.toml` into native localization formats, emitting explicit compiler diagnostics whenever a source feature cannot be represented losslessly by a target.
+Polyglot is a cross-platform localization studio and CLI inspired by [langcodec](https://github.com/oops-rs/langcodec). Keep your translations in **ICU MessageFormat v2** (`.mf2`, default) or **Project Fluent** (`.ftl`), then compile them into native formats for Apple, Android, web, desktop, and backend apps—with clear compiler warnings whenever a feature cannot convert cleanly.
 
-## Desktop App
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/public/screenshots/studio-overview-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="website/public/screenshots/studio-overview-light.png" />
+  <img alt="Polyglot desktop app showing the workspace project tree, syntax-highlighted .mf2 editor, live diagnostics panel, and AI translation sidebar." src="website/public/screenshots/studio-overview-dark.png" />
+</picture>
 
-Built with Longbridge [gpui-kit](https://github.com/longbridge/gpui-component) for **macOS**, **Windows**, and **Linux**, the Polyglot desktop app provides a live localization workspace:
+## Features
 
-- **Multi-project tabs**: Keep multiple localization projects open side by side in the window toolbar, open existing project folders, or spin up starter MF2 / Fluent sample projects.
-- **Live three-pane studio**: Browse project files and locales on the left, edit `.mf2` or `.ftl` sources in a syntax-highlighted editor with automatic debounced saving and live recompilation, and inspect syntax-highlighted compiled output on the right.
-- **Diagnostics & native menus**: Review per-target compiler warnings and errors in a toggleable diagnostics panel, toggle output/diagnostics panes via the native `View` menu, and customize appearance (`System` / `Light` / `Dark`) across 10 built-in color palettes (including Tokyo Night).
+- **Live editor & diagnostics**: Edit `.mf2` or `.ftl` files with syntax highlighting, multi-project tabs, and live recompilation as you type. Whenever a plural rule, term, or formatting option cannot map cleanly to one of your targets, the diagnostics panel points straight to the line.
+- **Workspaces & visual config**: Group multiple apps under a single workspace `polyglot.toml` to open and compile them together. Manage source formats, BCP 47 locales, and output targets in the visual config editor or directly from the sidebar tree.
+- **Built-in AI assistant**: Connect Anthropic, OpenAI, Gemini, OpenRouter, or a local Ollama server to draft missing translations or review wording while Polyglot keeps your files in sync. API keys stay in your operating system keyring and are never written to disk.
+- **Native desktop & themes**: Fast native app for **macOS**, **Windows**, and **Linux** built with [gpui-kit](https://github.com/longbridge/gpui-component), featuring native menus, keyboard shortcuts, and system/light/dark appearance across 11 built-in color palettes (Polyglot, Tokyo Night, Catppuccin, Nord, Everforest, and more).
+- **Same engine in the CLI**: Validate translations on pull requests with `--strict`, inspect catalogs, watch folders during local development, or run builds in CI using the exact same compiler library.
 
-## Supported Output Targets
+## Supported Output Formats
 
-- **Rust**: Typed message key modules + normalized catalog
-- **Fluent**: `.ftl` files (can be generated from `.mf2` sources)
-- **Apple (macOS / iOS)**: String Catalogs (`.xcstrings`) and legacy `.strings` / `.stringsdict`
-- **Android**: `strings.xml` (ICU / plurals XML modes)
+One source catalog compiles to 16 native output formats:
+
+- **Apple (macOS / iOS)**: String Catalogs (`.xcstrings`) and `.strings` / `.stringsdict`
+- **Android**: `strings.xml` (ICU `MessageFormat` or `<plurals>` XML)
 - **Flutter**: ARB (`.arb`) with placeholder metadata and descriptions
-- **ICU**: MessageFormat v1 and v2 JSON
-- **Web**: i18next JSON v4 and next-intl JSON
-- **Qt**: Qt 6 Linguist `.ts` (ID-based and context-based)
-- **Exchange & Tabular**: XLIFF 2.0 (`.xlf`), GNU gettext (`.po`), `.csv`, and `.tsv`
+- **Web**: i18next JSON v4 (`.json`) and next-intl JSON (`.json`)
+- **Qt**: Qt 6 Linguist `.ts` — both ID-based (`qt_ts_id`) and context-based (`qt_ts_context`)
+- **ICU & Fluent**: ICU MessageFormat v2, ICU MessageFormat v1, and Project Fluent (`.ftl`)
+- **Rust**: Typed message key modules (`.rs`)
+- **Exchange & Tabular**: XLIFF 2.0 (`.xlf`), GNU gettext (`.po`), CSV (`.csv`), and TSV (`.tsv`)
 
 ## CLI
 
