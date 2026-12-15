@@ -9,7 +9,7 @@ use crate::ai::tools::{ProjectHandle, ToolUiEffect};
 use crate::app_menu::{
     BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow, NewProject,
     NextProjectTab, OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab,
-    ToggleAiChatPanel, ToggleDiagnosticsPanel, ZoomWindow, set_app_menus,
+    ToggleAiChatPanel, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
 };
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
@@ -3344,6 +3344,80 @@ impl PolyglotStudio {
                                     })),
                             ),
                     )
+                    .when(!self.settings.recent_projects.is_empty(), |col| {
+                        let recents: Vec<PathBuf> = self
+                            .settings
+                            .recent_projects
+                            .iter()
+                            .take(5)
+                            .cloned()
+                            .collect();
+                        col.child(
+                            v_flex()
+                                .w(px(360.))
+                                .max_w_full()
+                                .pt_4()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .pb_0p5()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(t(keys::EDITOR_EMPTY_RECENT_HEADING)),
+                                )
+                                .children(recents.into_iter().enumerate().map(|(ix, path)| {
+                                    let display_path = abbreviate_home(&path);
+                                    let name = path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .filter(|n| !n.is_empty())
+                                        .map(str::to_owned)
+                                        .unwrap_or_else(|| display_path.clone());
+                                    let show_path = name != display_path;
+
+                                    h_flex()
+                                        .id(("empty-recent-proj", ix))
+                                        .w_full()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded(cx.theme().radius)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(cx.theme().accent))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.on_open_recent_project(&path, window, cx);
+                                        }))
+                                        .child(
+                                            Icon::new(IconName::Folder)
+                                                .size_3()
+                                                .flex_none()
+                                                .text_color(cx.theme().muted_foreground),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_medium()
+                                                .flex_none()
+                                                .text_color(cx.theme().foreground)
+                                                .child(name),
+                                        )
+                                        .when(show_path, |row| {
+                                            row.child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .truncate()
+                                                    .child(display_path),
+                                            )
+                                        })
+                                })),
+                        )
+                    })
                     .into_any_element()
             })
             .child(

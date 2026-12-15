@@ -145,7 +145,7 @@ fn format_recent_project_label(path: &Path) -> String {
     }
 }
 
-fn abbreviate_home(path: &Path) -> String {
+pub(crate) fn abbreviate_home(path: &Path) -> String {
     if let Some(home) = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)

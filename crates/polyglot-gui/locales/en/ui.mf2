@@ -75,6 +75,7 @@ editor-no-file = No file selected
 editor-empty-heading = Open a Polyglot project or create a new one
 editor-empty-open-btn = Open Project…
 editor-empty-new-btn = New Project…
+editor-empty-recent-heading = Recent projects
 status-read-only = Read-only
 status-output-summary = {$targets} targets · {$files} outputs
 config-mode-gui = GUI
