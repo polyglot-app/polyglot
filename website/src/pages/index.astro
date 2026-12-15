@@ -219,22 +219,24 @@ const features = [
         </div>
 
         <figure class="hero-shot">
-          <img
-            class="shot-img-light"
-            src={heroShot.light}
-            alt={t('hero.screenshot_alt')}
-            width="1280"
-            height="780"
-            loading="eager"
-          />
-          <img
-            class="shot-img-dark"
-            src={heroShot.dark}
-            alt={t('hero.screenshot_alt')}
-            width="1280"
-            height="780"
-            loading="eager"
-          />
+          <button type="button" class="shot-trigger" data-shot-trigger>
+            <img
+              class="shot-img-light"
+              src={heroShot.light}
+              alt={t('hero.screenshot_alt')}
+              width="1280"
+              height="780"
+              loading="eager"
+            />
+            <img
+              class="shot-img-dark"
+              src={heroShot.dark}
+              alt={t('hero.screenshot_alt')}
+              width="1280"
+              height="780"
+              loading="eager"
+            />
+          </button>
         </figure>
       </div>
     </section>
@@ -278,22 +280,24 @@ const features = [
                   <p>{t(`features.${feat.key}.body`)}</p>
                 </div>
                 <div class="feature-media">
-                  <img
-                    class="shot-img-light"
-                    src={feat.shot.light}
-                    alt={t(`features.${feat.key}.image_alt`)}
-                    width="1160"
-                    height="740"
-                    loading="lazy"
-                  />
-                  <img
-                    class="shot-img-dark"
-                    src={feat.shot.dark}
-                    alt={t(`features.${feat.key}.image_alt`)}
-                    width="1160"
-                    height="740"
-                    loading="lazy"
-                  />
+                  <button type="button" class="shot-trigger" data-shot-trigger>
+                    <img
+                      class="shot-img-light"
+                      src={feat.shot.light}
+                      alt={t(`features.${feat.key}.image_alt`)}
+                      width="1160"
+                      height="740"
+                      loading="lazy"
+                    />
+                    <img
+                      class="shot-img-dark"
+                      src={feat.shot.dark}
+                      alt={t(`features.${feat.key}.image_alt`)}
+                      width="1160"
+                      height="740"
+                      loading="lazy"
+                    />
+                  </button>
                 </div>
               </article>
             ))
@@ -350,4 +354,94 @@ const features = [
       </div>
     </div>
   </footer>
+
+  <div
+    id="screenshot-lightbox"
+    class="lightbox-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-label={t('lightbox.title')}
+    hidden
+  >
+    <button
+      type="button"
+      class="lightbox-close"
+      id="lightbox-close-btn"
+      aria-label={t('lightbox.close')}
+      title={t('lightbox.close')}
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </svg>
+    </button>
+    <img id="lightbox-img" class="lightbox-img" src="" alt="" />
+  </div>
+
+  <script is:inline>
+    (() => {
+      const overlay = document.getElementById('screenshot-lightbox');
+      const closeBtn = document.getElementById('lightbox-close-btn');
+      const modalImg = document.getElementById('lightbox-img');
+      if (!overlay || !closeBtn || !modalImg) return;
+
+      let lastTrigger = null;
+
+      const openLightbox = (trigger) => {
+        const isDark = document.documentElement.dataset.theme === 'dark';
+        const activeImg =
+          trigger.querySelector(isDark ? '.shot-img-dark' : '.shot-img-light') ||
+          trigger.querySelector('img');
+        if (!activeImg) return;
+
+        lastTrigger = trigger;
+        modalImg.src = activeImg.currentSrc || activeImg.getAttribute('src') || '';
+        modalImg.alt = activeImg.alt || '';
+
+        const logicalWidth = Number(activeImg.getAttribute('width'));
+        if (logicalWidth > 0) {
+          modalImg.style.width = `${logicalWidth}px`;
+          modalImg.style.height = 'auto';
+        } else {
+          modalImg.style.width = '';
+          modalImg.style.height = '';
+        }
+
+        overlay.hidden = false;
+        overlay.scrollTop = 0;
+        overlay.scrollLeft = 0;
+        document.body.style.overflow = 'hidden';
+        closeBtn.focus();
+      };
+
+      const closeLightbox = () => {
+        if (overlay.hidden) return;
+        overlay.hidden = true;
+        modalImg.src = '';
+        document.body.style.overflow = '';
+        if (lastTrigger && typeof lastTrigger.focus === 'function') {
+          lastTrigger.focus();
+        }
+        lastTrigger = null;
+      };
+
+      document.querySelectorAll('[data-shot-trigger]').forEach((trigger) => {
+        trigger.addEventListener('click', () => openLightbox(trigger));
+      });
+
+      closeBtn.addEventListener('click', closeLightbox);
+
+      overlay.addEventListener('click', (event) => {
+        if (event.target === overlay) {
+          closeLightbox();
+        }
+      });
+
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !overlay.hidden) {
+          closeLightbox();
+        }
+      });
+    })();
+  </script>
 </Layout>

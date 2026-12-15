@@ -98,3 +98,7 @@ footer.github = GitHub
 footer.releases = Releases
 footer.license = AGPL-3.0-or-later
 footer.built_with = Strings compiled with Polyglot
+
+# Screenshot Lightbox Modal
+lightbox.title = Screenshot preview
+lightbox.close = Close screenshot preview

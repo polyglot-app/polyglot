@@ -5822,7 +5822,7 @@ impl PolyglotStudio {
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .bg(cx.theme().background)
-                    .items_end()
+                    .items_stretch()
                     .when(!has_project, |footer| footer.opacity(0.55))
                     .child(
                         div().flex_1().min_w_0().child(
@@ -5835,8 +5835,10 @@ impl PolyglotStudio {
                         Button::new("chat-stop-btn")
                             .small()
                             .danger()
+                            .h_full()
+                            .w(px(34.))
                             .icon(IconName::Square)
-                            .label(t(keys::AI_CHAT_STOP_BTN))
+                            .tooltip(t(keys::AI_CHAT_STOP_BTN))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.stop_active_ai_turn(window, cx);
                             }))
@@ -5845,9 +5847,11 @@ impl PolyglotStudio {
                         Button::new("chat-send-btn")
                             .small()
                             .primary()
+                            .h_full()
+                            .w(px(34.))
                             .disabled(controls_disabled || self.selected_model.is_none())
                             .icon(IconName::ArrowUp)
-                            .label(t(keys::AI_CHAT_SEND_BTN))
+                            .tooltip(t(keys::AI_CHAT_SEND_BTN))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.submit_chat_input(window, cx);
                             }))

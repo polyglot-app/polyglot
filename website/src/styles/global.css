@@ -512,6 +512,21 @@ button:focus-visible {
   border-radius: 12px;
 }
 
+.shot-trigger {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  border-radius: 12px;
+}
+
+.shot-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
 /* Section Shared */
 .section {
   padding: 84px 0;
@@ -757,6 +772,66 @@ button:focus-visible {
 .footer-note {
   color: var(--accent-strong);
   font-weight: 500;
+}
+
+/* Screenshot Lightbox Modal */
+.lightbox-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(8, 14, 13, 0.84);
+  backdrop-filter: blur(6px);
+  overflow: auto;
+  display: flex;
+  padding: 48px 32px;
+}
+
+.lightbox-overlay[hidden] {
+  display: none;
+}
+
+.lightbox-close {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 101;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(236, 253, 245, 0.22);
+  background: rgba(16, 28, 27, 0.9);
+  color: #ecfdf5;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.lightbox-close:hover {
+  background: #0e7a5f;
+  border-color: #6ee7b7;
+  transform: scale(1.04);
+}
+
+.lightbox-close svg {
+  width: 18px;
+  height: 18px;
+}
+
+.lightbox-img {
+  display: block;
+  margin: auto;
+  flex-shrink: 0;
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto;
+  border-radius: 12px;
+  box-shadow: 0 32px 90px rgba(0, 0, 0, 0.6);
+  cursor: default;
 }
 
 /* Responsive */
