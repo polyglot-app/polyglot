@@ -56,7 +56,10 @@ use gpui_kit::{
     px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
-use polyglot_core::{AndroidPluralStyle, Severity, SpanInfo, TargetConfig, TargetFormat};
+use polyglot_core::{
+    AndroidPluralStyle, SUPPORTED_LOCALES, Severity, SpanInfo, TargetConfig, TargetFormat,
+    seed_target_locale_from_source,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1736,6 +1739,24 @@ impl PolyglotStudio {
                 else {
                     return;
                 };
+                let (project_root, prev_locales): (PathBuf, HashSet<String>) = self
+                    .model
+                    .projects
+                    .get(project_ix)
+                    .map(|p| {
+                        let mut set: HashSet<String> = p
+                            .draft
+                            .project
+                            .locales
+                            .iter()
+                            .map(|l| l.to_ascii_lowercase())
+                            .collect();
+                        if let Some(src) = &p.draft.project.source_locale {
+                            set.insert(src.to_ascii_lowercase());
+                        }
+                        (p.root_dir.clone(), set)
+                    })
+                    .unwrap_or_default();
                 let toml_text = match draft.to_toml_string() {
                     Ok(text) => text,
                     Err(err) => {
@@ -1768,6 +1789,24 @@ impl PolyglotStudio {
                     });
                 }
 
+                // Seed newly added target locales with source-locale files & messages so they
+                // immediately show as untranslated in the project summary.
+                if let Ok(validated_cfg) = draft.try_into_config() {
+                    for loc in &validated_cfg.project.locales {
+                        if !prev_locales.contains(&loc.to_ascii_lowercase())
+                            && !loc.eq_ignore_ascii_case(&validated_cfg.project.source_locale)
+                            && let Err(err) =
+                                seed_target_locale_from_source(&project_root, &validated_cfg, loc)
+                        {
+                            warn!(
+                                error = %err,
+                                locale = %loc,
+                                "failed to seed target locale files from source"
+                            );
+                        }
+                    }
+                }
+
                 let _ = self.model.reload_project(project_ix);
                 self.refresh_tree(cx);
                 self.rebuild_watchers(window, cx);
@@ -1792,6 +1831,111 @@ impl PolyglotStudio {
                     cx.notify();
                 }
             }
+        }
+    }
+
+    fn add_target_locale(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((project_root, config_path, mut draft)) = self
+            .model
+            .projects
+            .get(project_ix)
+            .map(|p| (p.root_dir.clone(), p.config_path.clone(), p.draft.clone()))
+        else {
+            return;
+        };
+
+        if self.is_project_ai_running(&config_path) {
+            return;
+        }
+        let already_exists = draft
+            .project
+            .locales
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case(&locale))
+            || draft
+                .project
+                .source_locale
+                .as_deref()
+                .is_some_and(|src| src.eq_ignore_ascii_case(&locale));
+        if already_exists {
+            return;
+        }
+
+        draft.project.locales.push(locale.clone());
+
+        let toml_text = match draft.to_toml_string() {
+            Ok(text) => text,
+            Err(err) => {
+                error!(error = %err, file = %config_path.display(), "failed to serialize polyglot.toml");
+                if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                    proj.last_compile_error = Some(err.to_string());
+                    proj.status = CompileStatus::Errors(1);
+                }
+                cx.notify();
+                return;
+            }
+        };
+
+        self.last_self_save = Some((config_path.clone(), Instant::now()));
+        if let Err(err) = self.model.save_file(&config_path, &toml_text) {
+            error!(error = %err, file = %config_path.display(), "failed to save polyglot.toml");
+            if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                proj.last_compile_error = Some(err.to_string());
+                proj.status = CompileStatus::Errors(1);
+            }
+            cx.notify();
+            return;
+        }
+
+        if let Ok(validated_cfg) = draft.try_into_config()
+            && let Err(err) =
+                seed_target_locale_from_source(&project_root, &validated_cfg, &locale)
+        {
+            warn!(
+                error = %err,
+                locale = %locale,
+                "failed to seed target locale files from source"
+            );
+        }
+
+        if self.model.active_file().is_some_and(|p| p == &config_path) {
+            self.last_synced_source_text = Some((config_path.clone(), toml_text.clone()));
+            self.source_editor.update(cx, |editor, cx| {
+                editor.set_highlighter(PolyglotLanguage::Toml.as_str(), cx);
+                editor.set_value(toml_text, window, cx);
+            });
+            self.config_editor.update(cx, |cfg, cx| {
+                cfg.load_from_path(&config_path, window, cx);
+            });
+            self.sync_config_editor_readonly(cx);
+        }
+
+        let _ = self.model.reload_project(project_ix);
+        self.refresh_tree(cx);
+        self.rebuild_watchers(window, cx);
+
+        if self
+            .model
+            .projects
+            .get(project_ix)
+            .is_some_and(|p| p.is_configured)
+        {
+            if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                proj.status = CompileStatus::Dirty;
+            }
+            if self.model.active_project_ix == Some(project_ix) {
+                self.sync_project_summary_view(false, window, cx);
+            }
+            cx.notify();
+            self.schedule_compile(project_ix, Duration::ZERO, window, cx);
+        } else {
+            cx.notify();
         }
     }
 
@@ -4412,6 +4556,24 @@ impl PolyglotStudio {
             .iter()
             .map(|p| p.draft.targets.iter().map(|t| t.format).collect())
             .collect();
+        let configured_locales_by_project: Vec<(bool, HashSet<String>)> = self
+            .model
+            .projects
+            .iter()
+            .map(|p| {
+                let mut used: HashSet<String> = p
+                    .draft
+                    .project
+                    .locales
+                    .iter()
+                    .map(|l| l.to_ascii_lowercase())
+                    .collect();
+                if let Some(src) = &p.draft.project.source_locale {
+                    used.insert(src.to_ascii_lowercase());
+                }
+                (p.is_configured, used)
+            })
+            .collect();
         let ai_locked_ctx = ai_locked_projects.clone();
         let watcher_paused = self
             .model
@@ -4496,6 +4658,10 @@ impl PolyglotStudio {
                                 )
                                 | None => IconName::FileCode,
                             };
+                            let project_add_locale = match kind {
+                                Some(TreeNodeKind::ProjectRoot { project_ix }) => Some(*project_ix),
+                                _ => None,
+                            };
                             let locale_add_target = match kind {
                                 Some(TreeNodeKind::LocaleFolder { project_ix, locale }) => {
                                     Some((*project_ix, locale.clone()))
@@ -4508,6 +4674,7 @@ impl PolyglotStudio {
                             };
                             let indent = px((entry.depth() as f32) * 14.0 + 6.0);
                             let view_handle = view.clone();
+                            let view_for_locale_menu = view.clone();
                             let view_for_add = view.clone();
                             let view_for_output = view.clone();
                             let clicked_id = item_id.clone();
@@ -4556,6 +4723,156 @@ impl PolyglotStudio {
                                                         .child(entry.item().label.clone()),
                                                 ),
                                         )
+                                        .when_some(project_add_locale, |row, proj_ix| {
+                                            let locked = ai_locked_projects.contains(&proj_ix);
+                                            let (configured, has_available) =
+                                                configured_locales_by_project
+                                                    .get(proj_ix)
+                                                    .map(|(cfg, used)| {
+                                                        (
+                                                            *cfg,
+                                                            SUPPORTED_LOCALES.iter().any(|loc| {
+                                                                !used.contains(
+                                                                    &loc.tag.to_ascii_lowercase(),
+                                                                )
+                                                            }),
+                                                        )
+                                                    })
+                                                    .unwrap_or((false, false));
+                                            let disabled = locked || !configured || !has_available;
+
+                                            row.child(
+                                                div()
+                                                    .id(("project-add-locale-wrap", ix))
+                                                    .on_click(|_, _, cx| cx.stop_propagation())
+                                                    .child(if disabled {
+                                                        Button::new(("project-add-locale-btn", ix))
+                                                            .xsmall()
+                                                            .ghost()
+                                                            .disabled(true)
+                                                            .icon(IconName::Plus)
+                                                            .tooltip(t(
+                                                                keys::TREE_ADD_LOCALE_TOOLTIP,
+                                                            ))
+                                                            .into_any_element()
+                                                    } else {
+                                                        let view_for_menu =
+                                                            view_for_locale_menu.clone();
+                                                        Button::new(("project-add-locale-btn", ix))
+                                                            .xsmall()
+                                                            .ghost()
+                                                            .icon(IconName::Plus)
+                                                            .tooltip(t(
+                                                                keys::TREE_ADD_LOCALE_TOOLTIP,
+                                                            ))
+                                                            .dropdown_menu(
+                                                                move |mut menu, _window, cx| {
+                                                                    let used: HashSet<String> =
+                                                                        view_for_menu
+                                                                            .read(cx)
+                                                                            .model
+                                                                            .projects
+                                                                            .get(proj_ix)
+                                                                            .map(|p| {
+                                                                                let mut set: HashSet<
+                                                                                    String,
+                                                                                > = p
+                                                                                    .draft
+                                                                                    .project
+                                                                                    .locales
+                                                                                    .iter()
+                                                                                    .map(|l| {
+                                                                                        l.to_ascii_lowercase()
+                                                                                    })
+                                                                                    .collect();
+                                                                                if let Some(src) = &p
+                                                                                    .draft
+                                                                                    .project
+                                                                                    .source_locale
+                                                                                {
+                                                                                    set.insert(
+                                                                                        src.to_ascii_lowercase(),
+                                                                                    );
+                                                                                }
+                                                                                set
+                                                                            })
+                                                                            .unwrap_or_default();
+
+                                                                    let remaining: Vec<_> =
+                                                                        SUPPORTED_LOCALES
+                                                                            .iter()
+                                                                            .filter(|loc| {
+                                                                                !used.contains(
+                                                                                    &loc.tag
+                                                                                        .to_ascii_lowercase(),
+                                                                                )
+                                                                            })
+                                                                            .collect();
+                                                                    if remaining.is_empty() {
+                                                                        return menu;
+                                                                    }
+                                                                    menu = menu
+                                                                        .scrollable(true)
+                                                                        .max_h(px(320.));
+                                                                    for loc in remaining {
+                                                                        let view_click =
+                                                                            view_for_menu.clone();
+                                                                        let tag =
+                                                                            loc.tag.to_string();
+                                                                        let label = if loc
+                                                                            .native_name
+                                                                            .eq_ignore_ascii_case(
+                                                                                loc.english_name,
+                                                                            )
+                                                                        {
+                                                                            format!(
+                                                                                "{} — {}",
+                                                                                loc.tag,
+                                                                                loc.english_name
+                                                                            )
+                                                                        } else {
+                                                                            format!(
+                                                                                "{} — {} ({})",
+                                                                                loc.tag,
+                                                                                loc.english_name,
+                                                                                loc.native_name
+                                                                            )
+                                                                        };
+                                                                        menu = menu.item(
+                                                                            PopupMenuItem::new(
+                                                                                label,
+                                                                            )
+                                                                            .on_click(
+                                                                                move |_,
+                                                                                      window,
+                                                                                      cx| {
+                                                                                    let tag = tag
+                                                                                        .clone();
+                                                                                    view_click
+                                                                                        .update(
+                                                                                            cx,
+                                                                                            |studio,
+                                                                                             cx| {
+                                                                                                studio
+                                                                                                    .add_target_locale(
+                                                                                                        proj_ix,
+                                                                                                        tag,
+                                                                                                        window,
+                                                                                                        cx,
+                                                                                                    );
+                                                                                            },
+                                                                                        );
+                                                                                },
+                                                                            ),
+                                                                        );
+                                                                    }
+                                                                    menu
+                                                                },
+                                                            )
+                                                            .into_any_element()
+                                                    }),
+                                            )
+                                        })
                                         .when_some(locale_add_target, |row, (proj_ix, loc)| {
                                             let locked = ai_locked_projects.contains(&proj_ix);
                                             row.child(

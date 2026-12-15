@@ -560,6 +560,87 @@ pub fn scaffold_sample_project(
     Ok(config_path)
 }
 
+/// Copies all source-locale files and messages into a newly added `target_locale` so every
+/// message starts out present and marked as untranslated in the project status summary.
+///
+/// Existing files in `target_locale` are never overwritten. If the source locale has no files
+/// yet, the empty `<source_dir>/<target_locale>` directory is created.
+pub fn seed_target_locale_from_source(
+    project_root: &Path,
+    config: &PolyglotConfig,
+    target_locale: &str,
+) -> Result<Vec<PathBuf>, PolyglotError> {
+    let target_trimmed = target_locale.trim();
+    if target_trimmed.is_empty()
+        || target_trimmed.eq_ignore_ascii_case(&config.project.source_locale)
+    {
+        return Ok(Vec::new());
+    }
+
+    let source_lang = config.parsed_source_locale()?;
+    let files_by_locale = discover_source_files(project_root, config)?;
+    let source_files = files_by_locale
+        .get(&source_lang)
+        .cloned()
+        .unwrap_or_default();
+
+    let source_root = project_root.join(&config.project.source_dir);
+    let src_locale_dir = source_root.join(source_lang.to_string());
+    let trg_locale_dir = source_root.join(target_trimmed);
+
+    if source_files.is_empty() {
+        std::fs::create_dir_all(&trg_locale_dir).map_err(|source| PolyglotError::Io {
+            path: trg_locale_dir.clone(),
+            source,
+        })?;
+        return Ok(Vec::new());
+    }
+
+    let default_ext = config
+        .project
+        .source_format
+        .extensions()
+        .first()
+        .copied()
+        .unwrap_or("mf2");
+
+    let mut created = Vec::new();
+    for src_file in &source_files {
+        let dest = if let Ok(rel) = src_file.strip_prefix(&src_locale_dir) {
+            trg_locale_dir.join(rel)
+        } else {
+            let ext = src_file
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or(default_ext);
+            source_root.join(format!("{target_trimmed}.{ext}"))
+        };
+
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| PolyglotError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+
+        if dest.exists() {
+            continue;
+        }
+
+        let content = std::fs::read_to_string(src_file).map_err(|source| PolyglotError::Io {
+            path: src_file.clone(),
+            source,
+        })?;
+        std::fs::write(&dest, content).map_err(|source| PolyglotError::Io {
+            path: dest.clone(),
+            source,
+        })?;
+        created.push(dest);
+    }
+
+    Ok(created)
+}
+
 fn build_glob_set(patterns: &[String]) -> Result<GlobSet, PolyglotError> {
     let mut builder = GlobSetBuilder::new();
     for pat in patterns {

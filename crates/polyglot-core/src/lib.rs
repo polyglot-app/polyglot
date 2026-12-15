@@ -15,8 +15,8 @@ pub mod status;
 pub use compiler::{
     BuildReport, build_catalog_from_sources, compile_catalog, compile_project,
     compile_project_async, discover_source_files, load_catalog, load_catalog_async,
-    resolve_output_file_path, scaffold_sample_project, write_build_outputs,
-    write_build_outputs_async,
+    resolve_output_file_path, scaffold_sample_project, seed_target_locale_from_source,
+    write_build_outputs, write_build_outputs_async,
 };
 pub use config::{
     AndroidPluralStyle, PolyglotConfig, PolyglotConfigDraft, PolyglotManifest, ProjectConfig,

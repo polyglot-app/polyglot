@@ -218,3 +218,57 @@ orphan = Nur auf Deutsch
     assert_eq!(status.extra_items[0].key, "orphan");
     assert_eq!(status.extra_items[0].span.line, Some(4));
 }
+
+#[test]
+fn seed_target_locale_from_source_copies_files_and_marks_all_keys_untranslated() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let mut cfg = PolyglotConfig::default_sample_with_format("SeedDemo", SourceFormat::IcuV2);
+    cfg.project.source_locale = "en".to_string();
+    cfg.project.locales = vec!["en".to_string(), "fr".to_string()];
+    cfg.targets.clear();
+
+    let en_dir = root.join("locales/en/nested");
+    std::fs::create_dir_all(&en_dir).unwrap();
+    std::fs::write(
+        root.join("locales/en/main.mf2"),
+        "welcome = Welcome, {$user}!\nbye = Goodbye!\n",
+    )
+    .unwrap();
+    std::fs::write(en_dir.join("checkout.mf2"), "pay = Pay now\n").unwrap();
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+
+    // Pre-existing file in `fr` must NOT be overwritten when seeding.
+    std::fs::create_dir_all(root.join("locales/fr")).unwrap();
+    std::fs::write(
+        root.join("locales/fr/main.mf2"),
+        "welcome = Bienvenue, {$user}!\nbye = Goodbye!\n",
+    )
+    .unwrap();
+
+    let created = polyglot_core::seed_target_locale_from_source(root, &cfg, "fr").unwrap();
+    assert_eq!(created, vec![root.join("locales/fr/nested/checkout.mf2")]);
+    assert!(root.join("locales/fr/nested/checkout.mf2").is_file());
+
+    // Now seed a completely fresh locale `ja` — all source files are copied.
+    cfg.project.locales.push("ja".to_string());
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+    let created_ja = polyglot_core::seed_target_locale_from_source(root, &cfg, "ja").unwrap();
+    assert_eq!(created_ja.len(), 2);
+
+    let (_, _, report) = polyglot_core::compile_project(&root.join("polyglot.toml"), None).unwrap();
+    assert_eq!(report.error_count(), 0);
+    let status = &report.status;
+    assert_eq!(status.total_messages, 3);
+
+    let ja = status.locales.iter().find(|l| l.locale == "ja").unwrap();
+    assert_eq!(ja.translated_count, 0);
+    assert_eq!(ja.missing_count, 0);
+    assert_eq!(ja.untranslated_count, 3);
+
+    let fr = status.locales.iter().find(|l| l.locale == "fr").unwrap();
+    assert_eq!(fr.translated_count, 1); // welcome preserved
+    assert_eq!(fr.untranslated_count, 2); // bye + newly seeded pay
+    assert_eq!(fr.missing_count, 0);
+}
