@@ -368,6 +368,8 @@ pub struct PolyglotStudio {
     no_project_ai_session: ProjectAiSession,
     settings_active_tab: usize,
     settings_key_inputs: HashMap<&'static str, Entity<InputState>>,
+    settings_provider_search: Option<Entity<InputState>>,
+    settings_provider_search_sub: Option<Subscription>,
     settings_key_error: Option<String>,
     file_dialog_error: Option<String>,
     file_dialog_sub: Option<Subscription>,
@@ -509,6 +511,8 @@ impl PolyglotStudio {
             no_project_ai_session,
             settings_active_tab: 0,
             settings_key_inputs: HashMap::new(),
+            settings_provider_search: None,
+            settings_provider_search_sub: None,
             settings_key_error: None,
             file_dialog_error: None,
             file_dialog_sub: None,
@@ -2333,6 +2337,32 @@ impl PolyglotStudio {
         self.settings_active_tab = initial_tab.min(1);
         self.settings_key_error = None;
 
+        // Create (or clear) the AI providers search filter input so reopening starts unfiltered.
+        let search_input = if let Some(existing) = self.settings_provider_search.clone() {
+            existing.update(cx, |inp, cx| {
+                inp.set_value("", window, cx);
+                inp.set_placeholder(t(keys::SETTINGS_AI_SEARCH_PLACEHOLDER), window, cx);
+            });
+            existing
+        } else {
+            let state = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(t(keys::SETTINGS_AI_SEARCH_PLACEHOLDER))
+                    .clean_on_escape()
+            });
+            self.settings_provider_search = Some(state.clone());
+            state
+        };
+        self.settings_provider_search_sub = Some(cx.subscribe_in(
+            &search_input,
+            window,
+            |_this, _state, event, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ));
+
         // Pre-create masked InputState entities for every configurable AI provider.
         let configurable = all_configurable_providers();
         for provider in &configurable {
@@ -2539,10 +2569,188 @@ impl PolyglotStudio {
                     .map(str::to_owned);
                 let save_err = studio.read(cx).settings_key_error.clone();
                 let keystore_writable = studio.read(cx).ai_keystore.is_available();
+                let search_entity = search_input.clone();
+                let search_query = search_entity.read(cx).value().trim().to_lowercase();
                 let providers = all_configurable_providers();
+                let filtered_rows: Vec<_> = providers
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(ix, provider)| {
+                        let env_name = provider.key_env?;
+                        if !search_query.is_empty()
+                            && !provider.label.to_lowercase().contains(&search_query)
+                            && !provider.kind.as_str().to_lowercase().contains(&search_query)
+                            && !env_name.to_lowercase().contains(&search_query)
+                        {
+                            return None;
+                        }
+                        let input_entity = studio
+                            .read(cx)
+                            .settings_key_inputs
+                            .get(env_name)
+                            .cloned()?;
+                        let source = studio
+                            .read(cx)
+                            .ai_keystore
+                            .key_source(env_name, process_env);
+                        let badge = match source {
+                            KeySource::Keyring => Tag::primary()
+                                .small()
+                                .child(t(keys::SETTINGS_AI_SOURCE_KEYRING)),
+                            KeySource::Env => Tag::secondary()
+                                .small()
+                                .outline()
+                                .child(t(keys::SETTINGS_AI_SOURCE_ENV)),
+                            KeySource::None => Tag::secondary()
+                                .small()
+                                .child(t(keys::SETTINGS_AI_SOURCE_NONE)),
+                        };
+                        let studio_save = studio.clone();
+                        let input_save = input_entity.clone();
+                        let studio_remove = studio.clone();
+                        let input_remove = input_entity.clone();
+
+                        Some(
+                            v_flex()
+                                .id(("ai-provider-key-row", ix))
+                                .gap_1p5()
+                                .p_2()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().background)
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_semibold()
+                                                        .child(provider.label),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(env_name),
+                                                ),
+                                        )
+                                        .child(badge),
+                                )
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div().flex_1().min_w_0().child(
+                                                Input::new(&input_entity)
+                                                    .small()
+                                                    .mask_toggle()
+                                                    .disabled(!keystore_writable),
+                                            ),
+                                        )
+                                        .child(
+                                            Button::new(("save-key-btn", ix))
+                                                .small()
+                                                .primary()
+                                                .disabled(!keystore_writable)
+                                                .label(t(keys::SETTINGS_AI_KEY_SAVE))
+                                                .on_click(move |_, window, cx| {
+                                                    let raw =
+                                                        input_save.read(cx).value().to_string();
+                                                    if raw.trim().is_empty() {
+                                                        return;
+                                                    }
+                                                    studio_save.update(cx, |studio, cx| {
+                                                        match studio
+                                                            .ai_keystore
+                                                            .set_key(env_name, &raw)
+                                                        {
+                                                            Ok(()) => {
+                                                                studio.settings_key_error = None;
+                                                                input_save.update(cx, |inp, cx| {
+                                                                    inp.set_value("", window, cx);
+                                                                    inp.set_placeholder(
+                                                                        t(keys::SETTINGS_AI_KEY_PLACEHOLDER_SAVED),
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                                studio.refresh_ai_models(
+                                                                    window, cx,
+                                                                );
+                                                            }
+                                                            Err(err) => {
+                                                                studio.settings_key_error =
+                                                                    Some(err.to_string());
+                                                            }
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        )
+                                        .when(source == KeySource::Keyring, |row| {
+                                            row.child(
+                                                Button::new(("remove-key-btn", ix))
+                                                    .small()
+                                                    .ghost()
+                                                    .icon(IconName::Trash)
+                                                    .label(t(keys::SETTINGS_AI_KEY_REMOVE))
+                                                    .on_click(move |_, window, cx| {
+                                                        studio_remove.update(cx, |studio, cx| {
+                                                            match studio
+                                                                .ai_keystore
+                                                                .remove_key(env_name)
+                                                            {
+                                                                Ok(()) => {
+                                                                    studio.settings_key_error =
+                                                                        None;
+                                                                    let next_src = studio
+                                                                        .ai_keystore
+                                                                        .key_source(
+                                                                            env_name,
+                                                                            process_env,
+                                                                        );
+                                                                    let next_ph = match next_src {
+                                                                        KeySource::Env => t(keys::SETTINGS_AI_KEY_PLACEHOLDER_ENV),
+                                                                        _ => t(keys::SETTINGS_AI_KEY_PLACEHOLDER),
+                                                                    };
+                                                                    input_remove.update(
+                                                                        cx,
+                                                                        |inp, cx| {
+                                                                            inp.set_placeholder(
+                                                                                next_ph, window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    );
+                                                                    studio.refresh_ai_models(
+                                                                        window, cx,
+                                                                    );
+                                                                }
+                                                                Err(err) => {
+                                                                    studio.settings_key_error =
+                                                                        Some(err.to_string());
+                                                                }
+                                                            }
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                            )
+                                        }),
+                                ),
+                        )
+                    })
+                    .collect();
 
                 v_flex()
-                    .gap_3()
+                    .gap_2p5()
                     .child(
                         div()
                             .text_xs()
@@ -2581,175 +2789,42 @@ impl PolyglotStudio {
                         )
                     })
                     .child(
+                        Input::new(&search_entity)
+                            .small()
+                            .prefix(
+                                Icon::new(IconName::Search)
+                                    .size_3p5()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .cleanable(true),
+                    )
+                    .child(
                         div()
                             .id("ai-provider-keys-scroll")
-                            .h(px(340.))
+                            .h(px(304.))
                             .border_1()
                             .border_color(cx.theme().border)
                             .rounded(cx.theme().radius)
                             .overflow_y_scrollbar()
                             .p_2()
-                            .child(v_flex().gap_2p5().children(
-                                providers.into_iter().enumerate().filter_map(|(ix, provider)| {
-                                    let env_name = provider.key_env?;
-                                    let input_entity = studio
-                                        .read(cx)
-                                        .settings_key_inputs
-                                        .get(env_name)
-                                        .cloned()?;
-                                    let source = studio
-                                        .read(cx)
-                                        .ai_keystore
-                                        .key_source(env_name, process_env);
-                                    let badge = match source {
-                                        KeySource::Keyring => Tag::primary()
-                                            .small()
-                                            .child(t(keys::SETTINGS_AI_SOURCE_KEYRING)),
-                                        KeySource::Env => Tag::secondary()
-                                            .small()
-                                            .outline()
-                                            .child(t(keys::SETTINGS_AI_SOURCE_ENV)),
-                                        KeySource::None => Tag::secondary()
-                                            .small()
-                                            .child(t(keys::SETTINGS_AI_SOURCE_NONE)),
-                                    };
-                                    let studio_save = studio.clone();
-                                    let input_save = input_entity.clone();
-                                    let studio_remove = studio.clone();
-                                    let input_remove = input_entity.clone();
-
-                                    Some(
-                                        v_flex()
-                                            .id(("ai-provider-key-row", ix))
-                                            .gap_1p5()
-                                            .p_2()
-                                            .rounded(cx.theme().radius)
-                                            .border_1()
-                                            .border_color(cx.theme().border)
-                                            .bg(cx.theme().background)
-                                            .child(
-                                                h_flex()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .gap_2()
-                                                    .child(
-                                                        h_flex()
-                                                            .items_center()
-                                                            .gap_2()
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .font_semibold()
-                                                                    .child(provider.label),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .text_color(
-                                                                        cx.theme().muted_foreground,
-                                                                    )
-                                                                    .child(env_name),
-                                                            ),
-                                                    )
-                                                    .child(badge),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .child(
-                                                        div().flex_1().min_w_0().child(
-                                                            Input::new(&input_entity)
-                                                                .small()
-                                                                .mask_toggle()
-                                                                .disabled(!keystore_writable),
-                                                        ),
-                                                    )
-                                                    .child(
-                                                        Button::new(("save-key-btn", ix))
-                                                            .small()
-                                                            .primary()
-                                                            .disabled(!keystore_writable)
-                                                            .label(t(keys::SETTINGS_AI_KEY_SAVE))
-                                                            .on_click(move |_, window, cx| {
-                                                                let raw = input_save
-                                                                    .read(cx)
-                                                                    .value()
-                                                                    .to_string();
-                                                                if raw.trim().is_empty() {
-                                                                    return;
-                                                                }
-                                                                studio_save.update(
-                                                                    cx,
-                                                                    |studio, cx| {
-                                                                        match studio
-                                                                            .ai_keystore
-                                                                            .set_key(env_name, &raw)
-                                                                        {
-                                                                            Ok(()) => {
-                                                                                studio.settings_key_error = None;
-                                                                                input_save.update(cx, |inp, cx| {
-                                                                                    inp.set_value("", window, cx);
-                                                                                    inp.set_placeholder(
-                                                                                        t(keys::SETTINGS_AI_KEY_PLACEHOLDER_SAVED),
-                                                                                        window,
-                                                                                        cx,
-                                                                                    );
-                                                                                });
-                                                                                studio.refresh_ai_models(window, cx);
-                                                                            }
-                                                                            Err(err) => {
-                                                                                studio.settings_key_error = Some(err.to_string());
-                                                                            }
-                                                                        }
-                                                                        cx.notify();
-                                                                    },
-                                                                );
-                                                            }),
-                                                    )
-                                                    .when(source == KeySource::Keyring, |row| {
-                                                        row.child(
-                                                            Button::new(("remove-key-btn", ix))
-                                                                .small()
-                                                                .ghost()
-                                                                .icon(IconName::Trash)
-                                                                .label(t(keys::SETTINGS_AI_KEY_REMOVE))
-                                                                .on_click(move |_, window, cx| {
-                                                                    studio_remove.update(
-                                                                        cx,
-                                                                        |studio, cx| {
-                                                                            match studio
-                                                                                .ai_keystore
-                                                                                .remove_key(env_name)
-                                                                            {
-                                                                                Ok(()) => {
-                                                                                    studio.settings_key_error = None;
-                                                                                    let next_src = studio
-                                                                                        .ai_keystore
-                                                                                        .key_source(env_name, process_env);
-                                                                                    let next_ph = match next_src {
-                                                                                        KeySource::Env => t(keys::SETTINGS_AI_KEY_PLACEHOLDER_ENV),
-                                                                                        _ => t(keys::SETTINGS_AI_KEY_PLACEHOLDER),
-                                                                                    };
-                                                                                    input_remove.update(cx, |inp, cx| {
-                                                                                        inp.set_placeholder(next_ph, window, cx);
-                                                                                    });
-                                                                                    studio.refresh_ai_models(window, cx);
-                                                                                }
-                                                                                Err(err) => {
-                                                                                    studio.settings_key_error = Some(err.to_string());
-                                                                                }
-                                                                            }
-                                                                            cx.notify();
-                                                                        },
-                                                                    );
-                                                                }),
-                                                        )
-                                                    }),
-                                            ),
+                            .child(if filtered_rows.is_empty() {
+                                v_flex()
+                                    .py_8()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(t(keys::SETTINGS_AI_SEARCH_EMPTY)),
                                     )
-                                }),
-                            )),
+                                    .into_any_element()
+                            } else {
+                                v_flex()
+                                    .gap_2p5()
+                                    .children(filtered_rows)
+                                    .into_any_element()
+                            }),
                     )
                     .into_any_element()
             };
