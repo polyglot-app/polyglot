@@ -26,13 +26,11 @@ function screenshotPair(name: string): ScreenshotPair {
       `/screenshots/${name}-light.png`,
       `/screenshots/${name}.png`,
       `/screenshots/${name}-dark.png`,
-      `/screenshots/${name}.svg`,
     ]),
     dark: resolveShot([
       `/screenshots/${name}-dark.png`,
       `/screenshots/${name}.png`,
       `/screenshots/${name}-light.png`,
-      `/screenshots/${name}.svg`,
     ]),
   };
 }
@@ -60,24 +58,29 @@ const targetKeys = [
 
 const features = [
   {
+    key: 'summary',
+    shot: screenshotPair('feature-summary'),
+    reverse: false,
+  },
+  {
     key: 'editor',
     shot: screenshotPair('feature-editor'),
-    reverse: false,
+    reverse: true,
   },
   {
     key: 'config',
     shot: screenshotPair('feature-config'),
-    reverse: true,
+    reverse: false,
   },
   {
     key: 'ai',
     shot: screenshotPair('feature-ai'),
-    reverse: false,
+    reverse: true,
   },
   {
     key: 'themes',
     shot: screenshotPair('feature-themes'),
-    reverse: true,
+    reverse: false,
   },
 ] as const;
 ---

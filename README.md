@@ -10,6 +10,7 @@ Polyglot is a cross-platform localization studio and CLI inspired by [langcodec]
 
 ## Features
 
+- **Project status overview**: See message counts, overall translation coverage, and per-locale progress bars as soon as you open a project. Value hashing surfaces untranslated copies right next to missing, duplicate, and extraneous keys, with click-to-jump directly to the definition line.
 - **Live editor & diagnostics**: Edit `.mf2` or `.ftl` files with syntax highlighting, multi-project tabs, and live recompilation as you type. Whenever a plural rule, term, or formatting option cannot map cleanly to one of your targets, the diagnostics panel points straight to the line.
 - **Workspaces & visual config**: Group multiple apps under a single workspace `polyglot.toml` to open and compile them together. Manage source formats, BCP 47 locales, and output targets in the visual config editor or directly from the sidebar tree.
 - **Built-in AI assistant**: Connect Anthropic, OpenAI, Gemini, OpenRouter, or a local Ollama server to draft missing translations or review wording while Polyglot keeps your files in sync. API keys stay in your operating system keyring and are never written to disk.

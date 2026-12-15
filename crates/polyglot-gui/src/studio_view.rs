@@ -79,6 +79,7 @@ const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenshotScene {
     Overview,
+    Summary,
     Editor,
     Config,
     Ai,
@@ -90,6 +91,7 @@ impl ScreenshotScene {
     pub fn from_arg(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "overview" | "studio-overview" => Some(Self::Overview),
+            "summary" | "feature-summary" => Some(Self::Summary),
             "editor" | "feature-editor" => Some(Self::Editor),
             "config" | "feature-config" => Some(Self::Config),
             "ai" | "feature-ai" => Some(Self::Ai),
@@ -101,7 +103,7 @@ impl ScreenshotScene {
     pub fn default_window_size(self) -> (f32, f32) {
         match self {
             Self::Overview => (1280.0, 780.0),
-            Self::Editor | Self::Config | Self::Ai | Self::Themes => (1160.0, 740.0),
+            Self::Summary | Self::Editor | Self::Config | Self::Ai | Self::Themes => (1160.0, 740.0),
         }
     }
 }
@@ -134,6 +136,11 @@ impl ScreenshotConfig {
                 settings.layout.left_sidebar_width = Some(236.0);
                 settings.layout.ai_panel_width = Some(350.0);
                 settings.layout.diagnostics_height = Some(185.0);
+            }
+            ScreenshotScene::Summary => {
+                settings.layout.show_diagnostics = false;
+                settings.layout.show_ai_chat = false;
+                settings.layout.left_sidebar_width = Some(232.0);
             }
             ScreenshotScene::Editor => {
                 settings.layout.show_diagnostics = true;
@@ -753,6 +760,10 @@ impl PolyglotStudio {
                 .join("checkout.mf2");
 
             match shot.scene {
+                ScreenshotScene::Summary => {
+                    self.model.projects[0].set_active_project_summary();
+                    self.sync_project_summary_view(true, window, cx);
+                }
                 ScreenshotScene::Config => {
                     self.settings.config_editor_mode = ConfigEditorMode::Gui;
                     self.load_file_into_editor(&active_config, window, cx);

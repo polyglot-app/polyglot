@@ -11,8 +11,7 @@ set -euo pipefail
 #   --theme <both|dark|light>  Appearance mode(s) to capture (default: both)
 #   --palette <slug>           Color palette slug (default: polyglot)
 #   --out-dir <path>           Output directory (default: website/public/screenshots)
-#   --scene <name>             Capture only one scene: overview|editor|config|ai|themes
-#   --remove-svg               Delete legacy placeholder .svg files after PNGs are captured
+#   --scene <name>             Capture only one scene: overview|summary|editor|config|ai|themes
 #   -h, --help                 Show this help message
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,7 +19,6 @@ THEME="both"
 PALETTE="polyglot"
 OUT_DIR="${ROOT_DIR}/website/public/screenshots"
 ONLY_SCENE=""
-REMOVE_SVG=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -40,12 +38,8 @@ while [[ $# -gt 0 ]]; do
       ONLY_SCENE="${2:-}"
       shift 2
       ;;
-    --remove-svg)
-      REMOVE_SVG=1
-      shift
-      ;;
     -h|--help)
-      sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -180,7 +174,7 @@ DEMO_DIR="${TMP_DIR}/demo"
 SHOP_DIR="${DEMO_DIR}/ShopApp"
 SITE_DIR="${DEMO_DIR}/Website"
 
-mkdir -p "${SHOP_DIR}/locales/en-US" "${SHOP_DIR}/locales/es" "${SHOP_DIR}/locales/fr" "${SITE_DIR}/locales/en"
+mkdir -p "${SHOP_DIR}/locales/en-US" "${SHOP_DIR}/locales/es" "${SHOP_DIR}/locales/fr" "${SHOP_DIR}/locales/de" "${SITE_DIR}/locales/en"
 
 cat >"${DEMO_DIR}/polyglot.toml" <<'TOML'
 version = 1
@@ -198,7 +192,7 @@ cat >"${SHOP_DIR}/polyglot.toml" <<'TOML'
 name = "ShopApp"
 source_format = "icu_v2"
 source_locale = "en-US"
-locales = ["en-US", "es", "fr"]
+locales = ["en-US", "es", "fr", "de"]
 source_dir = "locales"
 strict = false
 
@@ -282,6 +276,7 @@ cart.items =
     *   {{{$count :number} artículos en tu bolsa}}
 
 cart.promo = Envío gratis en pedidos mayores a {#strong}{$limit}{/strong}
+cart.legacy_coupon = Aplicar código promocional
 MF2
 
 cat >"${SHOP_DIR}/locales/es/common.mf2" <<'MF2'
@@ -319,6 +314,33 @@ nav.orders = Commandes
 nav.settings = Paramètres
 action.save = Enregistrer
 action.cancel = Annuler
+MF2
+
+cat >"${SHOP_DIR}/locales/de/checkout.mf2" <<'MF2'
+### Kasse und Warenkorb (ICU MF2)
+
+cart.title = Dein Warenkorb
+cart.greeting = Bereit zur Kasse, {$customer}?
+
+cart.items =
+    .input {$count :number}
+    .match $count
+    0   {{Dein Warenkorb ist leer}}
+    one {{{$count :number} Artikel im Warenkorb}}
+    *   {{{$count :number} Artikel im Warenkorb}}
+
+cart.promo = Free shipping on orders over {#strong}{$limit}{/strong}
+cart.express_hint = Arrives tomorrow if ordered before {$cutoff}.
+MF2
+
+cat >"${SHOP_DIR}/locales/de/common.mf2" <<'MF2'
+### Allgemeine Beschriftungen
+
+nav.home = Startseite
+nav.orders = Bestellungen
+nav.settings = Einstellungen
+action.save = Save changes
+action.cancel = Abbrechen
 MF2
 
 cat >"${SITE_DIR}/polyglot.toml" <<'TOML'
@@ -454,6 +476,9 @@ for mode in "${MODES[@]}"; do
   if should_capture "overview"; then
     capture_scene "overview" "studio-overview" "$mode" "$WORKSPACE_CFG"
   fi
+  if should_capture "summary"; then
+    capture_scene "summary" "feature-summary" "$mode" "$WORKSPACE_CFG"
+  fi
   if should_capture "editor"; then
     capture_scene "editor" "feature-editor" "$mode" "$WORKSPACE_CFG"
   fi
@@ -469,14 +494,10 @@ for mode in "${MODES[@]}"; do
 done
 
 # Remove legacy unsuffixed .png files once both dark and light variants exist for a scene.
-for name in studio-overview feature-editor feature-config feature-ai feature-themes; do
+for name in studio-overview feature-summary feature-editor feature-config feature-ai feature-themes; do
   if [[ -f "${OUT_DIR}/${name}-dark.png" && -f "${OUT_DIR}/${name}-light.png" && -f "${OUT_DIR}/${name}.png" ]]; then
     rm -f "${OUT_DIR}/${name}.png"
     echo "    Removed legacy ${OUT_DIR}/${name}.png"
-  fi
-  if (( REMOVE_SVG == 1 )) && [[ -f "${OUT_DIR}/${name}.svg" ]] && { [[ -f "${OUT_DIR}/${name}-dark.png" ]] || [[ -f "${OUT_DIR}/${name}-light.png" ]]; }; then
-    rm -f "${OUT_DIR}/${name}.svg"
-    echo "    Removed placeholder ${OUT_DIR}/${name}.svg"
   fi
 done
 

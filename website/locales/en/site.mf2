@@ -64,6 +64,11 @@ features.eyebrow = Inside the studio
 features.heading = A quiet workspace built for localization
 features.subtitle = Native desktop speed on macOS, Windows, and Linux, without browser overhead.
 
+features.summary.label = Project status overview
+features.summary.title = Track translation progress and coverage at a glance
+features.summary.body = Open any project to see message counts, overall translation coverage, and per-locale progress bars. Polyglot hashes each message value so untranslated copies stand out next to missing, duplicate, and extraneous keys—click any item to jump straight to its line.
+features.summary.image_alt = Polyglot project status overview showing translation coverage statistics, per-locale progress bars, filterable source messages, and status badges.
+
 features.editor.label = Live editor & diagnostics
 features.editor.title = Edit source files and see warnings right away
 features.editor.body = Work on .mf2 or .ftl files with syntax highlighting, multi-project tabs, and automatic recompilation as you type. If a plural rule, term, or formatting option cannot map cleanly to one of your targets, the diagnostics panel points straight to the line.
