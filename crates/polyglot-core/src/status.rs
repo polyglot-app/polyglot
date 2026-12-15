@@ -1,0 +1,760 @@
+//! Project-wide localization status summary with deterministic canonical value hashing.
+//!
+//! Computed during compilation directly from the parsed [`ProjectCatalog`] so both the CLI
+//! and GUI have an always-up-to-date summary of translated, untranslated (source-identical or
+//! empty), missing, duplicate, and extraneous target-only keys along with source/target spans.
+
+use crate::ir::{
+    DuplicateKeyOccurrence, InlineExpr, LocaleResource, MarkupKind, MatchVariant, Pattern,
+    PatternElement, ProjectCatalog, SelectVariant, SpanInfo,
+};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// Translation state for a single source key within one target locale.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum LocaleItemState {
+    /// Key exists in target locale with a non-empty value whose canonical hash differs from source.
+    Translated { hash: u64, span: SpanInfo },
+    /// Key exists in target locale, but its value is empty or hashes equal to the source value.
+    Untranslated { hash: u64, span: SpanInfo },
+    /// Key exists in source locale but is absent in this target locale.
+    Missing,
+}
+
+impl LocaleItemState {
+    /// Returns the target locale source span if this key exists in the target locale.
+    pub fn span(&self) -> Option<&SpanInfo> {
+        match self {
+            Self::Translated { span, .. } | Self::Untranslated { span, .. } => Some(span),
+            Self::Missing => None,
+        }
+    }
+
+    pub fn is_translated(&self) -> bool {
+        matches!(self, Self::Translated { .. })
+    }
+
+    pub fn is_untranslated(&self) -> bool {
+        matches!(self, Self::Untranslated { .. })
+    }
+
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::Missing)
+    }
+}
+
+/// Per-locale status for one source message key, including any duplicate occurrences in that locale.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocaleItemStatus {
+    pub state: LocaleItemState,
+    /// Additional duplicate spans recorded for this key in this locale (empty when unique).
+    pub duplicates: Vec<SpanInfo>,
+}
+
+/// Status entry for a single translatable key defined in the source locale.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessageStatusEntry {
+    pub key: String,
+    pub source_preview: String,
+    pub source_hash: u64,
+    pub source_span: SpanInfo,
+    /// Additional duplicate spans recorded for this key in the source locale (empty when unique).
+    pub source_duplicates: Vec<SpanInfo>,
+    /// Per-target-locale status in configured project locale order.
+    pub locales: IndexMap<String, LocaleItemStatus>,
+}
+
+impl MessageStatusEntry {
+    pub fn missing_count(&self) -> usize {
+        self.locales
+            .values()
+            .filter(|s| s.state.is_missing())
+            .count()
+    }
+
+    pub fn untranslated_count(&self) -> usize {
+        self.locales
+            .values()
+            .filter(|s| s.state.is_untranslated())
+            .count()
+    }
+
+    pub fn duplicate_count(&self) -> usize {
+        self.source_duplicates.len()
+            + self
+                .locales
+                .values()
+                .map(|s| s.duplicates.len())
+                .sum::<usize>()
+    }
+
+    pub fn has_issues(&self) -> bool {
+        self.missing_count() > 0 || self.untranslated_count() > 0 || self.duplicate_count() > 0
+    }
+}
+
+/// Extraneous key present in a target locale but missing from the source locale.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExtraKeyEntry {
+    pub key: String,
+    pub locale: String,
+    pub preview: String,
+    pub hash: u64,
+    pub span: SpanInfo,
+}
+
+/// Aggregated statistics and issue lists for one locale in the project.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocaleStatusSummary {
+    pub locale: String,
+    pub is_source: bool,
+    pub total_source_keys: usize,
+    pub translated_count: usize,
+    pub untranslated_count: usize,
+    pub missing_count: usize,
+    pub duplicate_count: usize,
+    pub extra_count: usize,
+    pub missing_keys: Vec<String>,
+    pub untranslated_keys: Vec<String>,
+    pub duplicate_keys: Vec<DuplicateKeyOccurrence>,
+    pub extra_keys: Vec<ExtraKeyEntry>,
+}
+
+impl LocaleStatusSummary {
+    /// Percentage of source keys translated in this locale (`0..=100`).
+    pub fn completion_percent(&self) -> u8 {
+        if self.total_source_keys == 0 {
+            return 100;
+        }
+        ((self.translated_count * 100) / self.total_source_keys).min(100) as u8
+    }
+}
+
+/// Complete, serializable project-wide translation status snapshot.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectStatusSummary {
+    pub source_locale: String,
+    pub target_locales: Vec<String>,
+    pub total_messages: usize,
+    pub total_translated: usize,
+    pub total_missing_keys: usize,
+    pub total_untranslated: usize,
+    pub total_duplicate_keys: usize,
+    pub total_extra_keys: usize,
+    pub locales: Vec<LocaleStatusSummary>,
+    pub items: Vec<MessageStatusEntry>,
+    pub extra_items: Vec<ExtraKeyEntry>,
+    pub duplicates: Vec<DuplicateKeyOccurrence>,
+}
+
+impl ProjectStatusSummary {
+    /// Overall translation completion percentage across all target locales (`None` if no target locales or no source keys).
+    pub fn overall_completion_percent(&self) -> Option<u8> {
+        let total_slots = self.total_messages * self.target_locales.len();
+        if total_slots == 0 {
+            return None;
+        }
+        Some(((self.total_translated * 100) / total_slots).min(100) as u8)
+    }
+}
+
+struct FlattenedSourceItem {
+    key: String,
+    preview: String,
+    hash: u64,
+    is_empty: bool,
+    span: SpanInfo,
+}
+
+fn flatten_locale_items(resource: &LocaleResource) -> IndexMap<String, FlattenedSourceItem> {
+    let mut items = IndexMap::new();
+    for msg in resource.messages.values() {
+        if let Some(val) = &msg.value {
+            items.insert(
+                msg.id.clone(),
+                FlattenedSourceItem {
+                    key: msg.id.clone(),
+                    preview: preview_pattern(val, 120),
+                    hash: hash_pattern(val),
+                    is_empty: is_pattern_effectively_empty(val),
+                    span: msg.span.clone(),
+                },
+            );
+        }
+        for (attr_name, attr_pat) in &msg.attributes {
+            let flat_key = format!("{}.{attr_name}", msg.id);
+            items.insert(
+                flat_key.clone(),
+                FlattenedSourceItem {
+                    key: flat_key,
+                    preview: preview_pattern(attr_pat, 120),
+                    hash: hash_pattern(attr_pat),
+                    is_empty: is_pattern_effectively_empty(attr_pat),
+                    span: msg.span.clone(),
+                },
+            );
+        }
+    }
+    items
+}
+
+fn duplicates_by_key(dups: &[DuplicateKeyOccurrence]) -> HashMap<&str, Vec<SpanInfo>> {
+    let mut map: HashMap<&str, Vec<SpanInfo>> = HashMap::new();
+    for dup in dups {
+        map.entry(dup.key.as_str())
+            .or_default()
+            .push(dup.duplicate_span.clone());
+    }
+    map
+}
+
+/// Computes a fresh [`ProjectStatusSummary`] from a parsed [`ProjectCatalog`].
+pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary {
+    let source_locale_str = catalog.source_locale.to_string();
+    let source_res = catalog.locales.get(&catalog.source_locale);
+
+    let source_items: IndexMap<String, FlattenedSourceItem> = source_res
+        .map(flatten_locale_items)
+        .unwrap_or_default();
+    let source_keys_set: HashSet<&str> = source_items.keys().map(String::as_str).collect();
+    let total_messages = source_items.len();
+
+    let source_dups_list = source_res
+        .map(|r| r.duplicate_keys.clone())
+        .unwrap_or_default();
+    let source_dups_map = duplicates_by_key(&source_dups_list);
+
+    let mut target_locales = Vec::new();
+    let mut target_items_by_locale: IndexMap<String, IndexMap<String, FlattenedSourceItem>> =
+        IndexMap::new();
+    let mut target_dups_by_locale: HashMap<String, Vec<DuplicateKeyOccurrence>> = HashMap::new();
+
+    for (loc, res) in &catalog.locales {
+        if loc == &catalog.source_locale {
+            continue;
+        }
+        let loc_str = loc.to_string();
+        target_locales.push(loc_str.clone());
+        target_items_by_locale.insert(loc_str.clone(), flatten_locale_items(res));
+        target_dups_by_locale.insert(loc_str, res.duplicate_keys.clone());
+    }
+
+    let mut all_duplicates = Vec::new();
+    all_duplicates.extend(source_dups_list.clone());
+    for loc_str in &target_locales {
+        if let Some(dups) = target_dups_by_locale.get(loc_str) {
+            all_duplicates.extend(dups.clone());
+        }
+    }
+
+    // Build per-locale summaries (source locale first, then configured target locales).
+    let mut locales = Vec::with_capacity(1 + target_locales.len());
+    locales.push(LocaleStatusSummary {
+        locale: source_locale_str.clone(),
+        is_source: true,
+        total_source_keys: total_messages,
+        translated_count: total_messages,
+        untranslated_count: 0,
+        missing_count: 0,
+        duplicate_count: source_dups_list.len(),
+        extra_count: 0,
+        missing_keys: Vec::new(),
+        untranslated_keys: Vec::new(),
+        duplicate_keys: source_dups_list.clone(),
+        extra_keys: Vec::new(),
+    });
+
+    let mut total_translated = 0usize;
+    let mut total_missing_keys = 0usize;
+    let mut total_untranslated = 0usize;
+    let mut total_extra_keys = 0usize;
+    let mut all_extra_items = Vec::new();
+
+    for loc_str in &target_locales {
+        let loc_items = target_items_by_locale
+            .get(loc_str)
+            .expect("target locale items inserted");
+        let loc_dups = target_dups_by_locale
+            .get(loc_str)
+            .cloned()
+            .unwrap_or_default();
+
+        let mut translated_count = 0usize;
+        let mut missing_keys = Vec::new();
+        let mut untranslated_keys = Vec::new();
+
+        for (key, src_item) in &source_items {
+            match loc_items.get(key) {
+                None => missing_keys.push(key.clone()),
+                Some(trg_item) => {
+                    if trg_item.is_empty || trg_item.hash == src_item.hash {
+                        untranslated_keys.push(key.clone());
+                    } else {
+                        translated_count += 1;
+                    }
+                }
+            }
+        }
+
+        let mut extra_keys = Vec::new();
+        for (key, trg_item) in loc_items {
+            if !source_keys_set.contains(key.as_str()) {
+                let extra = ExtraKeyEntry {
+                    key: trg_item.key.clone(),
+                    locale: loc_str.clone(),
+                    preview: trg_item.preview.clone(),
+                    hash: trg_item.hash,
+                    span: trg_item.span.clone(),
+                };
+                all_extra_items.push(extra.clone());
+                extra_keys.push(extra);
+            }
+        }
+
+        let missing_count = missing_keys.len();
+        let untranslated_count = untranslated_keys.len();
+        let duplicate_count = loc_dups.len();
+        let extra_count = extra_keys.len();
+
+        total_translated += translated_count;
+        total_missing_keys += missing_count;
+        total_untranslated += untranslated_count;
+        total_extra_keys += extra_count;
+
+        locales.push(LocaleStatusSummary {
+            locale: loc_str.clone(),
+            is_source: false,
+            total_source_keys: total_messages,
+            translated_count,
+            untranslated_count,
+            missing_count,
+            duplicate_count,
+            extra_count,
+            missing_keys,
+            untranslated_keys,
+            duplicate_keys: loc_dups,
+            extra_keys,
+        });
+    }
+
+    // Build per-key item rows in source catalog order.
+    let mut items = Vec::with_capacity(total_messages);
+    for (key, src_item) in &source_items {
+        let mut per_locale = IndexMap::with_capacity(target_locales.len());
+        for loc_str in &target_locales {
+            let loc_items = &target_items_by_locale[loc_str];
+            let state = match loc_items.get(key) {
+                None => LocaleItemState::Missing,
+                Some(trg_item) => {
+                    if trg_item.is_empty || trg_item.hash == src_item.hash {
+                        LocaleItemState::Untranslated {
+                            hash: trg_item.hash,
+                            span: trg_item.span.clone(),
+                        }
+                    } else {
+                        LocaleItemState::Translated {
+                            hash: trg_item.hash,
+                            span: trg_item.span.clone(),
+                        }
+                    }
+                }
+            };
+
+            let dup_spans = target_dups_by_locale
+                .get(loc_str)
+                .map(|list| {
+                    list.iter()
+                        .filter(|d| d.key == *key)
+                        .map(|d| d.duplicate_span.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            per_locale.insert(
+                loc_str.clone(),
+                LocaleItemStatus {
+                    state,
+                    duplicates: dup_spans,
+                },
+            );
+        }
+
+        let src_dup_spans = source_dups_map
+            .get(key.as_str())
+            .cloned()
+            .unwrap_or_default();
+
+        items.push(MessageStatusEntry {
+            key: key.clone(),
+            source_preview: src_item.preview.clone(),
+            source_hash: src_item.hash,
+            source_span: src_item.span.clone(),
+            source_duplicates: src_dup_spans,
+            locales: per_locale,
+        });
+    }
+
+    let total_duplicate_keys = all_duplicates.len();
+
+    ProjectStatusSummary {
+        source_locale: source_locale_str,
+        target_locales,
+        total_messages,
+        total_translated,
+        total_missing_keys,
+        total_untranslated,
+        total_duplicate_keys,
+        total_extra_keys,
+        locales,
+        items,
+        extra_items: all_extra_items,
+        duplicates: all_duplicates,
+    }
+}
+
+fn is_pattern_effectively_empty(pattern: &Pattern) -> bool {
+    pattern.elements.iter().all(|el| match el {
+        PatternElement::Text(t) => t.trim().is_empty(),
+        _ => false,
+    })
+}
+
+/// Deterministic 64-bit FNV-1a hasher (no external crate dependencies, stable across runs).
+struct Fnv64(u64);
+
+impl Fnv64 {
+    fn new() -> Self {
+        Self(FNV1A_OFFSET_BASIS)
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(FNV1A_PRIME);
+        }
+    }
+
+    fn write_tag(&mut self, tag: u8) {
+        self.write_bytes(&[tag]);
+    }
+
+    fn write_str(&mut self, s: &str) {
+        self.write_bytes(&(s.len() as u64).to_le_bytes());
+        self.write_bytes(s.as_bytes());
+    }
+
+    fn finish(self) -> u64 {
+        self.0
+    }
+}
+
+/// Computes a deterministic canonical 64-bit hash of a [`Pattern`].
+///
+/// Leading/trailing whitespace on the outer boundary of a pattern is trimmed so cosmetic
+/// indentation differences do not defeat untranslated detection, while all inner text,
+/// placeholders, functions, markup, and selector branches are hashed structurally.
+pub fn hash_pattern(pattern: &Pattern) -> u64 {
+    let mut h = Fnv64::new();
+    hash_pattern_into(pattern, &mut h);
+    h.finish()
+}
+
+fn hash_pattern_into(pattern: &Pattern, h: &mut Fnv64) {
+    h.write_tag(0x01);
+    let len = pattern.elements.len();
+    for (ix, el) in pattern.elements.iter().enumerate() {
+        let is_first = ix == 0;
+        let is_last = ix + 1 == len;
+        match el {
+            PatternElement::Text(t) => {
+                let mut slice = t.as_str();
+                if is_first {
+                    slice = slice.trim_start();
+                }
+                if is_last {
+                    slice = slice.trim_end();
+                }
+                if !slice.is_empty() {
+                    h.write_tag(0x10);
+                    h.write_str(slice);
+                }
+            }
+            PatternElement::Variable(name) => {
+                h.write_tag(0x11);
+                h.write_str(name);
+            }
+            PatternElement::StringLiteral(s) => {
+                h.write_tag(0x12);
+                h.write_str(s);
+            }
+            PatternElement::NumberLiteral(n) => {
+                h.write_tag(0x13);
+                h.write_str(n);
+            }
+            PatternElement::FunctionCall {
+                name,
+                positional,
+                named,
+            } => {
+                h.write_tag(0x14);
+                h.write_str(name);
+                h.write_bytes(&(positional.len() as u64).to_le_bytes());
+                for arg in positional {
+                    hash_inline_expr(arg, h);
+                }
+                hash_sorted_named_exprs(named, h);
+            }
+            PatternElement::MessageRef { id, attribute } => {
+                h.write_tag(0x15);
+                h.write_str(id);
+                if let Some(attr) = attribute {
+                    h.write_tag(1);
+                    h.write_str(attr);
+                } else {
+                    h.write_tag(0);
+                }
+            }
+            PatternElement::TermRef {
+                id,
+                attribute,
+                named_args,
+            } => {
+                h.write_tag(0x16);
+                h.write_str(id);
+                if let Some(attr) = attribute {
+                    h.write_tag(1);
+                    h.write_str(attr);
+                } else {
+                    h.write_tag(0);
+                }
+                hash_sorted_named_exprs(named_args, h);
+            }
+            PatternElement::Select { selector, variants } => {
+                h.write_tag(0x17);
+                hash_inline_expr(selector, h);
+                let mut sorted: Vec<&SelectVariant> = variants.iter().collect();
+                sorted.sort_by(|a, b| a.key.as_str().cmp(b.key.as_str()));
+                h.write_bytes(&(sorted.len() as u64).to_le_bytes());
+                for v in sorted {
+                    h.write_str(v.key.as_str());
+                    h.write_tag(u8::from(v.is_default));
+                    hash_pattern_into(&v.pattern, h);
+                }
+            }
+            PatternElement::MultiSelect {
+                selectors,
+                variants,
+            } => {
+                h.write_tag(0x18);
+                h.write_bytes(&(selectors.len() as u64).to_le_bytes());
+                for sel in selectors {
+                    hash_inline_expr(sel, h);
+                }
+                let mut sorted: Vec<&MatchVariant> = variants.iter().collect();
+                sorted.sort_by(|a, b| {
+                    let ka: Vec<&str> = a.keys.iter().map(|k| k.as_str()).collect();
+                    let kb: Vec<&str> = b.keys.iter().map(|k| k.as_str()).collect();
+                    ka.cmp(&kb)
+                });
+                h.write_bytes(&(sorted.len() as u64).to_le_bytes());
+                for v in sorted {
+                    h.write_bytes(&(v.keys.len() as u64).to_le_bytes());
+                    for k in &v.keys {
+                        h.write_str(k.as_str());
+                    }
+                    h.write_tag(u8::from(v.is_default));
+                    hash_pattern_into(&v.pattern, h);
+                }
+            }
+            PatternElement::Markup {
+                name,
+                kind,
+                options,
+            } => {
+                h.write_tag(0x19);
+                h.write_str(name);
+                h.write_tag(match kind {
+                    MarkupKind::Open => 1,
+                    MarkupKind::Standalone => 2,
+                    MarkupKind::Close => 3,
+                });
+                hash_sorted_named_exprs(options, h);
+            }
+        }
+    }
+    h.write_tag(0x02);
+}
+
+fn hash_inline_expr(expr: &InlineExpr, h: &mut Fnv64) {
+    match expr {
+        InlineExpr::Variable(v) => {
+            h.write_tag(0x20);
+            h.write_str(v);
+        }
+        InlineExpr::StringLiteral(s) => {
+            h.write_tag(0x21);
+            h.write_str(s);
+        }
+        InlineExpr::NumberLiteral(n) => {
+            h.write_tag(0x22);
+            h.write_str(n);
+        }
+        InlineExpr::FunctionCall {
+            name,
+            positional,
+            named,
+        } => {
+            h.write_tag(0x23);
+            h.write_str(name);
+            h.write_bytes(&(positional.len() as u64).to_le_bytes());
+            for arg in positional {
+                hash_inline_expr(arg, h);
+            }
+            hash_sorted_named_exprs(named, h);
+        }
+        InlineExpr::MessageRef { id, attribute } => {
+            h.write_tag(0x24);
+            h.write_str(id);
+            if let Some(attr) = attribute {
+                h.write_tag(1);
+                h.write_str(attr);
+            } else {
+                h.write_tag(0);
+            }
+        }
+        InlineExpr::TermRef {
+            id,
+            attribute,
+            named_args,
+        } => {
+            h.write_tag(0x25);
+            h.write_str(id);
+            if let Some(attr) = attribute {
+                h.write_tag(1);
+                h.write_str(attr);
+            } else {
+                h.write_tag(0);
+            }
+            hash_sorted_named_exprs(named_args, h);
+        }
+    }
+}
+
+fn hash_sorted_named_exprs(map: &IndexMap<String, InlineExpr>, h: &mut Fnv64) {
+    let mut keys: Vec<&String> = map.keys().collect();
+    keys.sort();
+    h.write_bytes(&(keys.len() as u64).to_le_bytes());
+    for k in keys {
+        h.write_str(k);
+        hash_inline_expr(&map[k], h);
+    }
+}
+
+/// Renders a concise single-line preview of a [`Pattern`] for summary tables.
+pub fn preview_pattern(pattern: &Pattern, max_chars: usize) -> String {
+    let mut raw = String::new();
+    render_preview_into(pattern, &mut raw);
+    let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let taken: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{taken}…")
+    } else {
+        taken
+    }
+}
+
+fn render_preview_into(pattern: &Pattern, out: &mut String) {
+    for el in &pattern.elements {
+        match el {
+            PatternElement::Text(t) => out.push_str(t),
+            PatternElement::Variable(name) => {
+                out.push_str("{$");
+                out.push_str(name);
+                out.push('}');
+            }
+            PatternElement::StringLiteral(s) | PatternElement::NumberLiteral(s) => {
+                out.push_str(s);
+            }
+            PatternElement::FunctionCall {
+                name, positional, ..
+            } => {
+                if let Some(var) = positional.first().and_then(|a| a.primary_var_name()) {
+                    out.push_str("{$");
+                    out.push_str(var);
+                    out.push('}');
+                } else {
+                    out.push('{');
+                    out.push_str(name);
+                    out.push_str("()}");
+                }
+            }
+            PatternElement::MessageRef { id, attribute } => {
+                out.push('{');
+                out.push_str(id);
+                if let Some(attr) = attribute {
+                    out.push('.');
+                    out.push_str(attr);
+                }
+                out.push('}');
+            }
+            PatternElement::TermRef { id, attribute, .. } => {
+                out.push_str("{-");
+                out.push_str(id);
+                if let Some(attr) = attribute {
+                    out.push('.');
+                    out.push_str(attr);
+                }
+                out.push('}');
+            }
+            PatternElement::Select { variants, .. } => {
+                let mut parts = Vec::new();
+                for v in variants.iter().take(3) {
+                    let mut sub = String::new();
+                    render_preview_into(&v.pattern, &mut sub);
+                    parts.push(format!("[{}] {}", v.key.as_str(), sub.trim()));
+                }
+                if variants.len() > 3 {
+                    parts.push("…".to_string());
+                }
+                out.push_str(&parts.join(" · "));
+            }
+            PatternElement::MultiSelect { variants, .. } => {
+                let mut parts = Vec::new();
+                for v in variants.iter().take(2) {
+                    let key_label: Vec<&str> = v.keys.iter().map(|k| k.as_str()).collect();
+                    let mut sub = String::new();
+                    render_preview_into(&v.pattern, &mut sub);
+                    parts.push(format!("[{}] {}", key_label.join(" "), sub.trim()));
+                }
+                if variants.len() > 2 {
+                    parts.push("…".to_string());
+                }
+                out.push_str(&parts.join(" · "));
+            }
+            PatternElement::Markup { name, kind, .. } => match kind {
+                MarkupKind::Open => {
+                    out.push('<');
+                    out.push_str(name);
+                    out.push('>');
+                }
+                MarkupKind::Standalone => {
+                    out.push('<');
+                    out.push_str(name);
+                    out.push_str("/>");
+                }
+                MarkupKind::Close => {
+                    out.push_str("</");
+                    out.push_str(name);
+                    out.push('>');
+                }
+            },
+        }
+    }
+}

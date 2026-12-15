@@ -2,9 +2,9 @@ use crate::i18n::{keys, t, tf};
 use anyhow::{Context, Result, bail};
 use polyglot_core::{
     BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, PolyglotConfigDraft,
-    PolyglotManifest, ProjectConfig, SourceFormat, TargetCompileResult, TargetFormat,
-    compile_project_async, discover_source_files, resolve_config_path, scaffold_empty_project,
-    write_build_outputs_async,
+    PolyglotManifest, ProjectConfig, ProjectStatusSummary, SourceFormat, TargetCompileResult,
+    TargetFormat, compile_project_async, discover_source_files, resolve_config_path,
+    scaffold_empty_project, write_build_outputs_async,
 };
 #[cfg(test)]
 use polyglot_core::{TargetConfig, scaffold_sample_project};
@@ -91,6 +91,8 @@ pub enum TreeNodeKind {
 /// Active document currently displayed in the main editor pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActiveDocument {
+    /// Project-wide translation status overview (shown on project open / project root selection).
+    ProjectSummary,
     /// Editable source file (`.mf2`, `.ftl`) or `polyglot.toml`.
     Source {
         path: PathBuf,
@@ -134,6 +136,7 @@ pub struct LoadedProject {
     pub is_configured: bool,
     pub files_by_locale: Vec<(String, Vec<PathBuf>)>,
     pub report: Option<BuildReport>,
+    pub status_summary: Option<ProjectStatusSummary>,
     pub active_doc: Option<ActiveDocument>,
     pub active_file: Option<PathBuf>,
     pub active_file_locale: Option<String>,
@@ -197,6 +200,7 @@ impl LoadedProject {
             is_configured,
             files_by_locale,
             report: None,
+            status_summary: None,
             active_doc: None,
             active_file: None,
             active_file_locale: None,
@@ -205,19 +209,23 @@ impl LoadedProject {
             status,
             last_compile_error: None,
         };
-        let default_file = if is_configured {
-            project.default_open_file()
+        let has_sources_or_targets = !project.config.targets.is_empty()
+            || project.files_by_locale.iter().any(|(_, files)| !files.is_empty());
+        if is_configured && has_sources_or_targets {
+            project.active_doc = Some(ActiveDocument::ProjectSummary);
         } else {
-            project.config_path.clone()
-        };
-        let locale = project.locale_for_file(&default_file);
-        project.active_file_locale = locale.clone();
-        project.active_file = Some(default_file.clone());
-        project.active_doc = Some(ActiveDocument::Source {
-            path: default_file,
-            locale,
-        });
+            let cfg_file = project.config_path.clone();
+            project.active_file = Some(cfg_file.clone());
+            project.active_doc = Some(ActiveDocument::Source {
+                path: cfg_file,
+                locale: None,
+            });
+        }
         Ok(project)
+    }
+
+    pub fn set_active_project_summary(&mut self) {
+        self.active_doc = Some(ActiveDocument::ProjectSummary);
     }
 
     pub fn set_active_source(&mut self, path: PathBuf, locale: Option<String>) {
@@ -322,6 +330,8 @@ pub struct WorkspaceModel {
     pub projects: Vec<LoadedProject>,
     pub active_project_ix: Option<usize>,
     pub node_lookup: HashMap<String, TreeNodeKind>,
+    /// In-memory per-project status cache keyed by canonical `polyglot.toml` path.
+    pub status_cache: HashMap<PathBuf, ProjectStatusSummary>,
 }
 
 impl WorkspaceModel {
@@ -438,18 +448,34 @@ impl WorkspaceModel {
             let prev_file = self.projects[existing_ix].active_file.clone();
             let prev_target = self.projects[existing_ix].selected_target_ix;
             let prev_out = self.projects[existing_ix].selected_output_file_ix;
+            let prev_status = self.projects[existing_ix].status_summary.clone();
             self.projects[existing_ix] = project;
-            if let Some(pf) = prev_file
-                && pf.exists()
-            {
-                let loc = self.projects[existing_ix].locale_for_file(&pf);
-                self.projects[existing_ix].set_active_source(pf, loc);
-            }
-            if let Some(ActiveDocument::Output { target_ix, file_ix }) = prev_doc {
-                self.projects[existing_ix].set_active_output(target_ix, file_ix);
-            } else {
-                self.projects[existing_ix].selected_target_ix = prev_target;
-                self.projects[existing_ix].selected_output_file_ix = prev_out;
+            self.projects[existing_ix].status_summary = prev_status;
+            match prev_doc {
+                Some(ActiveDocument::ProjectSummary) => {
+                    self.projects[existing_ix].set_active_project_summary();
+                    self.projects[existing_ix].selected_target_ix = prev_target;
+                    self.projects[existing_ix].selected_output_file_ix = prev_out;
+                }
+                Some(ActiveDocument::Output { target_ix, file_ix }) => {
+                    self.projects[existing_ix].set_active_output(target_ix, file_ix);
+                }
+                Some(ActiveDocument::Source { path, .. }) if path.exists() => {
+                    let loc = self.projects[existing_ix].locale_for_file(&path);
+                    self.projects[existing_ix].set_active_source(path, loc);
+                    self.projects[existing_ix].selected_target_ix = prev_target;
+                    self.projects[existing_ix].selected_output_file_ix = prev_out;
+                }
+                _ => {
+                    if let Some(pf) = prev_file
+                        && pf.exists()
+                    {
+                        let loc = self.projects[existing_ix].locale_for_file(&pf);
+                        self.projects[existing_ix].set_active_source(pf, loc);
+                    }
+                    self.projects[existing_ix].selected_target_ix = prev_target;
+                    self.projects[existing_ix].selected_output_file_ix = prev_out;
+                }
             }
             existing_ix
         } else {
@@ -481,6 +507,7 @@ impl WorkspaceModel {
             .canonicalize()
             .unwrap_or_else(|_| self.projects[ix].config_path.clone());
         self.projects.remove(ix);
+        self.status_cache.remove(&removed_canon);
         for ws in &mut self.workspaces {
             ws.member_config_paths.retain(|p| p != &removed_canon);
         }
@@ -511,21 +538,36 @@ impl WorkspaceModel {
         self.active_project()?.active_doc.as_ref()
     }
 
+    pub fn is_viewing_project_summary(&self) -> bool {
+        matches!(self.active_doc(), Some(ActiveDocument::ProjectSummary))
+    }
+
     pub fn is_viewing_output(&self) -> bool {
         matches!(self.active_doc(), Some(ActiveDocument::Output { .. }))
+    }
+
+    pub fn active_status_summary(&self) -> Option<&ProjectStatusSummary> {
+        let proj = self.active_project()?;
+        proj.status_summary.as_ref().or_else(|| {
+            let canon = proj
+                .config_path
+                .canonicalize()
+                .unwrap_or_else(|_| proj.config_path.clone());
+            self.status_cache.get(&canon)
+        })
     }
 
     pub fn active_file(&self) -> Option<&PathBuf> {
         match self.active_doc()? {
             ActiveDocument::Source { path, .. } => Some(path),
-            ActiveDocument::Output { .. } => None,
+            ActiveDocument::ProjectSummary | ActiveDocument::Output { .. } => None,
         }
     }
 
     pub fn active_file_locale(&self) -> Option<&str> {
         match self.active_doc()? {
             ActiveDocument::Source { locale, .. } => locale.as_deref(),
-            ActiveDocument::Output { .. } => None,
+            ActiveDocument::ProjectSummary | ActiveDocument::Output { .. } => None,
         }
     }
 
@@ -867,7 +909,14 @@ impl WorkspaceModel {
                     }
                 }
             }
+            let canon_cfg = proj
+                .config_path
+                .canonicalize()
+                .unwrap_or_else(|_| proj.config_path.clone());
+            let status_snapshot = report.status.clone();
+            proj.status_summary = Some(status_snapshot.clone());
             proj.report = Some(report);
+            self.status_cache.insert(canon_cfg, status_snapshot);
         }
     }
 
@@ -1242,13 +1291,14 @@ mod tests {
         assert_eq!(model.active_project_ix, Some(1));
         assert_eq!(model.projects.len(), 2);
 
-        // Switch back to project 1 (MF2 default) and compile it
+        // Switch back to project 1 (MF2 default): configured projects open on Project Summary
         model.select_project(0);
         assert_eq!(model.active_project_ix, Some(0));
+        assert!(model.is_viewing_project_summary());
 
-        let active_file = model.active_file().unwrap().clone();
-        assert!(active_file.starts_with(&tmp1.0));
-        assert_eq!(active_file.extension().and_then(|e| e.to_str()), Some("mf2"));
+        let default_file = model.active_project().unwrap().default_open_file();
+        assert!(default_file.starts_with(&tmp1.0));
+        assert_eq!(default_file.extension().and_then(|e| e.to_str()), Some("mf2"));
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (cfg, report) = rt
@@ -1270,6 +1320,12 @@ mod tests {
         assert!(tmp1.0.join("build/fluent/en.ftl").exists());
         model.apply_compile_result(0, cfg, report);
         assert!(matches!(model.status(), CompileStatus::Warnings(_)));
+        let summary = model
+            .active_status_summary()
+            .expect("in-memory status summary cache populated on compile");
+        assert!(summary.total_messages >= 2);
+        assert_eq!(summary.total_missing_keys, 0);
+        assert_eq!(model.status_cache.len(), 1);
 
         // Verify Output heading and grouped target assets in the left tree
         let tree = model.build_tree_descriptors();
@@ -1317,7 +1373,9 @@ mod tests {
         model.close_project(0);
         assert_eq!(model.projects.len(), 1);
         assert_eq!(model.active_project_ix, Some(0));
-        assert!(model.active_file().unwrap().starts_with(&tmp2.0));
+        assert!(model.status_cache.is_empty());
+        assert!(model.is_viewing_project_summary());
+        assert!(model.active_project().unwrap().default_open_file().starts_with(&tmp2.0));
     }
 
     #[test]

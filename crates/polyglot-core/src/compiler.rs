@@ -1,12 +1,13 @@
 use crate::config::{
     PolyglotConfig, SourceFormat, TargetConfig, TargetFormat, parse_langid, resolve_config_path,
 };
-use crate::diagnostics::{CompilerDiagnostic, Severity};
+use crate::diagnostics::{CompilerDiagnostic, Severity, WarningCode};
 use crate::emitters::common::{CompiledFile, TargetCompileResult};
 use crate::emitters::compile_target;
 use crate::error::PolyglotError;
-use crate::ir::{LocaleResource, ProjectCatalog};
+use crate::ir::{DuplicateKeyOccurrence, LocaleResource, ProjectCatalog, SpanInfo};
 use crate::parser::parser_for;
+use crate::status::{ProjectStatusSummary, compute_project_status};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -24,6 +25,7 @@ pub struct BuildReport {
     pub locales: Vec<String>,
     pub catalog_diagnostics: Vec<CompilerDiagnostic>,
     pub targets: Vec<TargetCompileResult>,
+    pub status: ProjectStatusSummary,
 }
 
 impl BuildReport {
@@ -191,10 +193,32 @@ pub fn build_catalog_from_sources(
                 let parsed = parser.parse_file(content, path, &loc_str);
                 diagnostics.extend(parsed.diagnostics);
                 resource.resource_comments.extend(parsed.resource_comments);
+                for (id, first_span, duplicate_span) in parsed.duplicate_messages {
+                    record_duplicate_key(
+                        &mut resource,
+                        &mut diagnostics,
+                        &loc_str,
+                        id,
+                        first_span,
+                        duplicate_span,
+                    );
+                }
                 for (id, term) in parsed.terms {
                     resource.terms.insert(id, term);
                 }
                 for (id, msg) in parsed.messages {
+                    if let Some(first_span) =
+                        resource.messages.get(&id).map(|existing| existing.span.clone())
+                    {
+                        record_duplicate_key(
+                            &mut resource,
+                            &mut diagnostics,
+                            &loc_str,
+                            id.clone(),
+                            first_span,
+                            msg.span.clone(),
+                        );
+                    }
                     resource.messages.insert(id, msg);
                 }
             }
@@ -217,10 +241,32 @@ pub fn build_catalog_from_sources(
             let parsed = parser.parse_file(content, path, loc_str);
             diagnostics.extend(parsed.diagnostics);
             resource.resource_comments.extend(parsed.resource_comments);
+            for (id, first_span, duplicate_span) in parsed.duplicate_messages {
+                record_duplicate_key(
+                    &mut resource,
+                    &mut diagnostics,
+                    loc_str,
+                    id,
+                    first_span,
+                    duplicate_span,
+                );
+            }
             for (id, term) in parsed.terms {
                 resource.terms.insert(id, term);
             }
             for (id, msg) in parsed.messages {
+                if let Some(first_span) =
+                    resource.messages.get(&id).map(|existing| existing.span.clone())
+                {
+                    record_duplicate_key(
+                        &mut resource,
+                        &mut diagnostics,
+                        loc_str,
+                        id.clone(),
+                        first_span,
+                        msg.span.clone(),
+                    );
+                }
                 resource.messages.insert(id, msg);
             }
         }
@@ -234,6 +280,35 @@ pub fn build_catalog_from_sources(
         locales,
         diagnostics,
     })
+}
+
+fn record_duplicate_key(
+    resource: &mut LocaleResource,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+    locale: &str,
+    key: String,
+    first_span: SpanInfo,
+    duplicate_span: SpanInfo,
+) {
+    diagnostics.push(
+        CompilerDiagnostic::error(
+            WarningCode::BundleValidation,
+            format!("duplicate message key '{key}' in locale '{locale}'"),
+        )
+        .with_locale(locale)
+        .with_message_id(&key)
+        .with_location(
+            duplicate_span.file.clone(),
+            duplicate_span.line,
+            duplicate_span.column,
+        ),
+    );
+    resource.duplicate_keys.push(DuplicateKeyOccurrence {
+        locale: locale.to_string(),
+        key,
+        first_span,
+        duplicate_span,
+    });
 }
 
 /// Compiles a parsed [`ProjectCatalog`] against configured targets.
@@ -258,6 +333,7 @@ pub fn compile_catalog(
     for target in selected_targets {
         targets.push(compile_target(catalog, target)?);
     }
+    let status = compute_project_status(catalog);
 
     Ok(BuildReport {
         project_name: config.project.name.clone(),
@@ -265,6 +341,7 @@ pub fn compile_catalog(
         locales: catalog.locales.keys().map(|l| l.to_string()).collect(),
         catalog_diagnostics: catalog.diagnostics.clone(),
         targets,
+        status,
     })
 }
 

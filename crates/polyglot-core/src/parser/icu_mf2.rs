@@ -11,7 +11,6 @@ use mf2_model::{
     Options, PatternPart,
 };
 use mf2_syntax::Parser as Mf2Parser;
-use std::collections::HashSet;
 use std::path::Path;
 use unic_langid::LanguageIdentifier;
 
@@ -33,33 +32,12 @@ impl SourceParser for IcuMf2SourceParser {
 
     fn validate_locale(
         &self,
-        locale: &LanguageIdentifier,
-        resource: &LocaleResource,
+        _locale: &LanguageIdentifier,
+        _resource: &LocaleResource,
     ) -> Vec<CompilerDiagnostic> {
-        let mut diagnostics = Vec::new();
-        let mut seen = HashSet::new();
-
-        for (path, raw) in &resource.raw_sources {
-            let parsed = parse_mf2_container(raw);
-            for raw_entry in parsed.entries {
-                if !seen.insert(raw_entry.id.clone()) {
-                    diagnostics.push(
-                        CompilerDiagnostic::warning(
-                            WarningCode::BundleValidation,
-                            format!(
-                                "duplicate MF2 message '{}' across files in locale '{}'",
-                                raw_entry.id, locale
-                            ),
-                        )
-                        .with_locale(locale.to_string())
-                        .with_message_id(&raw_entry.id)
-                        .with_location(Some(path.clone()), Some(raw_entry.line), Some(1)),
-                    );
-                }
-            }
-        }
-
-        diagnostics
+        // Intra-file and cross-file duplicate keys are detected and reported as errors
+        // with full spans during `build_catalog_from_sources`.
+        Vec::new()
     }
 }
 
@@ -88,7 +66,8 @@ struct ParsedContainer {
 pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
     let container = parse_mf2_container(source);
     let mut diagnostics = Vec::new();
-    let mut messages = IndexMap::new();
+    let mut messages: IndexMap<String, MessageEntry> = IndexMap::new();
+    let mut duplicate_messages = Vec::new();
     let mut parser = Mf2Parser::new();
 
     for (line, col, msg) in container.diagnostics {
@@ -127,6 +106,18 @@ pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSour
 
         if let Some(msg_model) = parsed.message {
             let pattern = lower_mf2_message(&msg_model);
+            let span = SpanInfo {
+                file: Some(file.to_path_buf()),
+                line: Some(entry.line),
+                column: Some(1),
+            };
+            if let Some(existing) = messages.get(&entry.id) {
+                duplicate_messages.push((
+                    entry.id.clone(),
+                    existing.span.clone(),
+                    span.clone(),
+                ));
+            }
             messages.insert(
                 entry.id.clone(),
                 MessageEntry {
@@ -134,11 +125,7 @@ pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSour
                     comment: entry.comment,
                     value: Some(pattern),
                     attributes: IndexMap::new(),
-                    span: SpanInfo {
-                        file: Some(file.to_path_buf()),
-                        line: Some(entry.line),
-                        column: Some(1),
-                    },
+                    span,
                 },
             );
         } else if !has_blocking_error {
@@ -158,6 +145,7 @@ pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSour
         messages,
         terms: IndexMap::new(),
         resource_comments: container.resource_comments,
+        duplicate_messages,
         diagnostics,
     }
 }

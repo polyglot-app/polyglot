@@ -10,6 +10,7 @@ pub mod locales;
 pub mod parser;
 pub mod resolver;
 pub mod runtime;
+pub mod status;
 
 pub use compiler::{
     BuildReport, build_catalog_from_sources, compile_catalog, compile_project,
@@ -26,11 +27,15 @@ pub use diagnostics::{CompilerDiagnostic, Severity, WarningCode};
 pub use emitters::common::{CompiledFile, TargetCompileResult};
 pub use error::PolyglotError;
 pub use ir::{
-    LocaleResource, MarkupKind, MatchVariant, MessageEntry, Pattern, PatternElement,
-    ProjectCatalog, TermEntry,
+    DuplicateKeyOccurrence, LocaleResource, MarkupKind, MatchVariant, MessageEntry, Pattern,
+    PatternElement, ProjectCatalog, SpanInfo, TermEntry,
 };
 pub use locales::{
     SUPPORTED_LOCALES, SupportedLocale, detect_host_locale, find_supported_locale,
     match_supported_locale, parse_and_canonicalize_bcp47, search_supported_locales,
 };
 pub use runtime::{FluentLocalizer, MessageArg};
+pub use status::{
+    ExtraKeyEntry, LocaleItemState, LocaleItemStatus, LocaleStatusSummary, MessageStatusEntry,
+    ProjectStatusSummary, compute_project_status, hash_pattern, preview_pattern,
+};

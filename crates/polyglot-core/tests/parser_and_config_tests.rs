@@ -128,7 +128,7 @@ fn resolver_detects_cycles_and_strips_bidi_isolation_with_warnings() {
 }
 
 #[test]
-fn bundle_validation_warns_on_duplicate_ids_across_files() {
+fn bundle_validation_errors_on_duplicate_ids_across_files() {
     let mut cfg = PolyglotConfig::default_sample_with_format("DupIds", SourceFormat::Fluent);
     cfg.project.locales = vec!["en".to_string()];
     cfg.targets.clear();
@@ -143,13 +143,14 @@ fn bundle_validation_warns_on_duplicate_ids_across_files() {
     );
 
     let catalog = build_catalog_from_sources(&cfg, &raw).unwrap();
-    assert!(
-        catalog
-            .diagnostics
-            .iter()
-            .any(|d| d.code == WarningCode::BundleValidation),
-        "expected BundleValidation warning for duplicate key across files"
-    );
+    let dup_diag = catalog
+        .diagnostics
+        .iter()
+        .find(|d| d.code == WarningCode::BundleValidation)
+        .expect("expected BundleValidation error for duplicate key across files");
+    assert_eq!(dup_diag.severity, polyglot_core::Severity::Error);
+    assert_eq!(dup_diag.message_id.as_deref(), Some("hello"));
+    assert_eq!(dup_diag.file.as_deref(), Some(std::path::Path::new("b.ftl")));
 }
 
 #[test]

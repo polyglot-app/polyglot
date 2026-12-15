@@ -5,7 +5,7 @@ pub use fluent::parse_ftl;
 
 use crate::config::SourceFormat;
 use crate::diagnostics::CompilerDiagnostic;
-use crate::ir::{LocaleResource, MessageEntry, TermEntry};
+use crate::ir::{LocaleResource, MessageEntry, SpanInfo, TermEntry};
 use fluent::FluentSourceParser;
 use icu_mf2::IcuMf2SourceParser;
 use indexmap::IndexMap;
@@ -18,6 +18,8 @@ pub struct ParsedSourceFile {
     pub messages: IndexMap<String, MessageEntry>,
     pub terms: IndexMap<String, TermEntry>,
     pub resource_comments: Vec<String>,
+    /// Intra-file duplicate message definitions: `(key, first_span, duplicate_span)`.
+    pub duplicate_messages: Vec<(String, SpanInfo, SpanInfo)>,
     pub diagnostics: Vec<CompilerDiagnostic>,
 }
 

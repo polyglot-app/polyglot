@@ -9,6 +9,7 @@ use fluent_bundle::{FluentBundle, FluentResource};
 use fluent_syntax::ast;
 use fluent_syntax::parser;
 use indexmap::IndexMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use unic_langid::LanguageIdentifier;
 
@@ -58,15 +59,19 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
         }
     };
 
-    let mut messages = IndexMap::new();
+    let mut messages: IndexMap<String, MessageEntry> = IndexMap::new();
     let mut terms = IndexMap::new();
     let mut resource_comments = Vec::new();
+    let mut duplicate_messages = Vec::new();
+    let mut next_search_line: HashMap<String, usize> = HashMap::new();
 
     for entry in resource.body {
         match entry {
             ast::Entry::Message(msg) => {
                 let id = msg.id.name.to_string();
-                let (line, col) = find_entry_line_col(source, &id);
+                let start_line = next_search_line.get(&id).copied().unwrap_or(0);
+                let (line, col) = find_entry_line_col(source, &id, start_line);
+                next_search_line.insert(id.clone(), line);
                 let span = SpanInfo {
                     file: Some(file.to_path_buf()),
                     line: Some(line),
@@ -77,6 +82,9 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
                 let mut attributes = IndexMap::new();
                 for attr in msg.attributes {
                     attributes.insert(attr.id.name.to_string(), lower_pattern(attr.value));
+                }
+                if let Some(existing) = messages.get(&id) {
+                    duplicate_messages.push((id.clone(), existing.span.clone(), span.clone()));
                 }
                 messages.insert(
                     id.clone(),
@@ -91,7 +99,10 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
             }
             ast::Entry::Term(term) => {
                 let id = term.id.name.to_string();
-                let (line, col) = find_entry_line_col(source, &format!("-{id}"));
+                let term_key = format!("-{id}");
+                let start_line = next_search_line.get(&term_key).copied().unwrap_or(0);
+                let (line, col) = find_entry_line_col(source, &term_key, start_line);
+                next_search_line.insert(term_key, line);
                 let span = SpanInfo {
                     file: Some(file.to_path_buf()),
                     line: Some(line),
@@ -139,18 +150,25 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
         messages,
         terms,
         resource_comments,
+        duplicate_messages,
         diagnostics,
     }
 }
 
 /// Validates aggregated locale `.ftl` sources against `fluent_bundle` to catch runtime conflicts
-/// (such as duplicate message or term IDs across files in the same locale).
+/// (such as duplicate term IDs or non-message bundle errors). Duplicate message IDs are already
+/// recorded with exact spans and emitted as errors during catalog assembly.
 pub fn validate_locale_bundle(
     locale: &LanguageIdentifier,
     resource: &LocaleResource,
 ) -> Vec<CompilerDiagnostic> {
     let mut diagnostics = Vec::new();
     let mut bundle = FluentBundle::new(vec![locale.clone()]);
+    let recorded_dup_keys: HashSet<&str> = resource
+        .duplicate_keys
+        .iter()
+        .map(|d| d.key.as_str())
+        .collect();
 
     for (path, raw) in &resource.raw_sources {
         let fluent_res = match FluentResource::try_new(raw.clone()) {
@@ -159,13 +177,31 @@ pub fn validate_locale_bundle(
         };
         if let Err(errors) = bundle.add_resource(fluent_res) {
             for err in errors {
-                diagnostics.push(
-                    CompilerDiagnostic::warning(
+                let is_recorded_msg_override = matches!(
+                    &err,
+                    fluent_bundle::FluentError::Overriding { kind, id }
+                        if format!("{kind:?}") == "Message"
+                            && recorded_dup_keys.contains(id.as_str())
+                );
+                if is_recorded_msg_override {
+                    continue;
+                }
+                let diag = match &err {
+                    fluent_bundle::FluentError::Overriding { id, .. } => {
+                        CompilerDiagnostic::error(
+                            WarningCode::BundleValidation,
+                            format!("Fluent duplicate entry '{id}' in locale '{locale}': {err:?}"),
+                        )
+                        .with_message_id(id.clone())
+                    }
+                    _ => CompilerDiagnostic::error(
                         WarningCode::BundleValidation,
                         format!("Fluent bundle error: {err:?}"),
-                    )
-                    .with_locale(locale.to_string())
-                    .with_location(Some(path.clone()), None, None),
+                    ),
+                };
+                diagnostics.push(
+                    diag.with_locale(locale.to_string())
+                        .with_location(Some(path.clone()), None, None),
                 );
             }
         }
@@ -287,8 +323,8 @@ fn lower_named_args(named: Vec<ast::NamedArgument<&str>>) -> IndexMap<String, In
     map
 }
 
-fn find_entry_line_col(source: &str, prefix_key: &str) -> (usize, usize) {
-    for (idx, line) in source.lines().enumerate() {
+fn find_entry_line_col(source: &str, prefix_key: &str, start_line: usize) -> (usize, usize) {
+    for (idx, line) in source.lines().enumerate().skip(start_line) {
         let trimmed = line.trim_start();
         if let Some(rest) = trimmed.strip_prefix(prefix_key)
             && rest.trim_start().starts_with('=')

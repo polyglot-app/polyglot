@@ -13,6 +13,15 @@ pub struct SpanInfo {
     pub column: Option<usize>,
 }
 
+/// Recorded duplicate key occurrence within a single locale (same file or across files).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DuplicateKeyOccurrence {
+    pub locale: String,
+    pub key: String,
+    pub first_span: SpanInfo,
+    pub duplicate_span: SpanInfo,
+}
+
 /// Complete parsed localization project across all discovered locales.
 #[derive(Debug, Clone)]
 pub struct ProjectCatalog {
@@ -32,6 +41,7 @@ pub struct LocaleResource {
     pub messages: IndexMap<String, MessageEntry>,
     pub terms: IndexMap<String, TermEntry>,
     pub resource_comments: Vec<String>,
+    pub duplicate_keys: Vec<DuplicateKeyOccurrence>,
 }
 
 impl LocaleResource {
@@ -44,6 +54,7 @@ impl LocaleResource {
             messages: IndexMap::new(),
             terms: IndexMap::new(),
             resource_comments: Vec::new(),
+            duplicate_keys: Vec::new(),
         }
     }
 }

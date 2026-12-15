@@ -79,6 +79,8 @@ pub enum ConfigEditorMode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SavedActiveDocument {
+    /// Project-wide translation status overview.
+    ProjectSummary,
     /// Editable source file (`.mf2`, `.ftl`) or `polyglot.toml`.
     Source { path: PathBuf },
     /// Read-only compiled output asset identified stably by target ID and relative path.
@@ -436,6 +438,11 @@ mod tests {
                             target_id: "apple".to_string(),
                             relative_path: PathBuf::from("Localizable.xcstrings"),
                         }),
+                        ai_draft_prompt: String::new(),
+                    },
+                    SavedProjectSession {
+                        root_dir: PathBuf::from("/tmp/gamma"),
+                        active_doc: Some(SavedActiveDocument::ProjectSummary),
                         ai_draft_prompt: String::new(),
                     },
                 ],
