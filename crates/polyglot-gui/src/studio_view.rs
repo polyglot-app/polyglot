@@ -4116,117 +4116,90 @@ impl PolyglotStudio {
             .size_full()
             .bg(cx.theme().sidebar)
             .child(
-                v_flex()
+                h_flex()
+                    .px_2p5()
+                    .py_1p5()
                     .border_b_1()
                     .border_color(cx.theme().border)
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        Icon::new(IconName::Bot)
+                            .size_3p5()
+                            .flex_shrink_0()
+                            .text_color(if has_project {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            }),
+                    )
+                    .child(div().flex_1().min_w_0().child(
+                        if has_project && self.ai_models_loading {
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .px_2()
+                                .child(Spinner::new().xsmall())
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .truncate()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(t(keys::AI_CHAT_MODELS_LOADING)),
+                                )
+                                .into_any_element()
+                        } else {
+                            Select::new(&self.model_select)
+                                .xsmall()
+                                .disabled(controls_disabled || is_streaming)
+                                .placeholder(t(keys::AI_CHAT_MODEL_PLACEHOLDER))
+                                .search_placeholder(t(keys::AI_CHAT_MODEL_SEARCH))
+                                .menu_width(px((self.ai_panel_width - 36.0).max(240.0)))
+                                .menu_max_h(px(320.))
+                                .w_full()
+                                .into_any_element()
+                        },
+                    ))
                     .child(
                         h_flex()
-                            .px_3()
-                            .pt_1p5()
-                            .pb_1()
+                            .flex_none()
                             .items_center()
-                            .justify_between()
-                            .gap_1()
+                            .gap_0p5()
                             .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .min_w_0()
-                                    .child(
-                                        Icon::new(IconName::Bot)
-                                            .size_3p5()
-                                            .text_color(if has_project {
-                                                cx.theme().primary
-                                            } else {
-                                                cx.theme().muted_foreground
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_semibold()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(t(keys::AI_CHAT_HEADING)),
-                                    ),
+                                Button::new("ai-open-keys-btn")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::KeyRound)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_settings_dialog(1, window, cx);
+                                    })),
                             )
                             .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_0p5()
-                                    .when(has_project && !is_empty_conversation, |row| {
-                                        row.child(
-                                            Button::new("clear-ai-chat-btn")
-                                                .xsmall()
-                                                .ghost()
-                                                .label(t(keys::AI_CHAT_CLEAR_BTN))
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.clear_chat(window, cx);
-                                                })),
-                                        )
-                                    })
-                                    .child(self.panel_close_button(
-                                        "close-ai-chat-btn",
-                                        |this, cx| this.set_ai_chat_visible(false, cx),
-                                        cx,
-                                    )),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .px_2p5()
-                            .pb_1p5()
-                            .items_center()
-                            .gap_1()
-                            .child(div().flex_1().min_w_0().child(
-                                if has_project && self.ai_models_loading {
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .px_2()
-                                        .child(Spinner::new().xsmall())
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(t(keys::AI_CHAT_MODELS_LOADING)),
-                                        )
-                                        .into_any_element()
-                                } else {
-                                    Select::new(&self.model_select)
+                                Button::new("ai-refresh-models-btn")
+                                    .xsmall()
+                                    .ghost()
+                                    .disabled(!has_project)
+                                    .icon(IconName::RefreshCw)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.refresh_ai_models(window, cx);
+                                    })),
+                            )
+                            .when(has_project && !is_empty_conversation, |row| {
+                                row.child(
+                                    Button::new("clear-ai-chat-btn")
                                         .xsmall()
-                                        .disabled(controls_disabled || is_streaming)
-                                        .placeholder(t(keys::AI_CHAT_MODEL_PLACEHOLDER))
-                                        .search_placeholder(t(keys::AI_CHAT_MODEL_SEARCH))
-                                        .menu_max_h(px(320.))
-                                        .w_full()
-                                        .into_any_element()
-                                },
-                            ))
-                            .child(
-                                h_flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap_0p5()
-                                    .child(
-                                        Button::new("ai-open-keys-btn")
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(IconName::KeyRound)
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_settings_dialog(1, window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("ai-refresh-models-btn")
-                                            .xsmall()
-                                            .ghost()
-                                            .disabled(!has_project)
-                                            .icon(IconName::RefreshCw)
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.refresh_ai_models(window, cx);
-                                            })),
-                                    ),
-                            ),
+                                        .ghost()
+                                        .label(t(keys::AI_CHAT_CLEAR_BTN))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.clear_chat(window, cx);
+                                        })),
+                                )
+                            })
+                            .child(self.panel_close_button(
+                                "close-ai-chat-btn",
+                                |this, cx| this.set_ai_chat_visible(false, cx),
+                                cx,
+                            )),
                     ),
             )
             .child(
