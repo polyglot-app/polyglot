@@ -52,14 +52,14 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    px, rgb,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathPromptOptions,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, div, px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    AndroidPluralStyle, SUPPORTED_LOCALES, Severity, SpanInfo, TargetConfig, TargetFormat,
-    seed_target_locale_from_source,
+    AndroidPluralStyle, SUPPORTED_LOCALES, Severity, SpanInfo, SupportedLocale, TargetConfig,
+    TargetFormat, seed_target_locale_from_source,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -445,6 +445,8 @@ pub struct PolyglotStudio {
     tree_state: Entity<TreeState>,
     tree_locale_search: Entity<InputState>,
     tree_locale_popover_project: Option<usize>,
+    tree_locale_selected_ix: usize,
+    tree_locale_scroll: ScrollHandle,
     node_meta: HashMap<String, TreeNodeKind>,
     source_editor: Entity<EditorState>,
     output_editor: Entity<EditorState>,
@@ -583,8 +585,10 @@ impl PolyglotStudio {
         let tree_locale_search_sub = cx.subscribe_in(
             &tree_locale_search,
             window,
-            |_, _, event: &InputEvent, _, cx| {
+            |this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
+                    this.tree_locale_selected_ix = 0;
+                    this.tree_locale_scroll.scroll_to_item(0);
                     cx.notify();
                 }
             },
@@ -649,6 +653,8 @@ impl PolyglotStudio {
             tree_state,
             tree_locale_search,
             tree_locale_popover_project: None,
+            tree_locale_selected_ix: 0,
+            tree_locale_scroll: ScrollHandle::new(),
             node_meta: HashMap::new(),
             source_editor,
             output_editor,
@@ -1861,6 +1867,43 @@ impl PolyglotStudio {
                 }
             }
         }
+    }
+
+    fn filtered_available_locales(
+        &self,
+        project_ix: usize,
+        query: &str,
+    ) -> Vec<&'static SupportedLocale> {
+        let query_lower = query.trim().to_ascii_lowercase();
+        let used: HashSet<String> = self
+            .model
+            .projects
+            .get(project_ix)
+            .map(|p| {
+                let mut set: HashSet<String> = p
+                    .draft
+                    .project
+                    .locales
+                    .iter()
+                    .map(|l| l.to_ascii_lowercase())
+                    .collect();
+                if let Some(src) = &p.draft.project.source_locale {
+                    set.insert(src.to_ascii_lowercase());
+                }
+                set
+            })
+            .unwrap_or_default();
+
+        SUPPORTED_LOCALES
+            .iter()
+            .filter(|loc| !used.contains(&loc.tag.to_ascii_lowercase()))
+            .filter(|loc| {
+                query_lower.is_empty()
+                    || loc.tag.to_ascii_lowercase().contains(&query_lower)
+                    || loc.english_name.to_ascii_lowercase().contains(&query_lower)
+                    || loc.native_name.to_ascii_lowercase().contains(&query_lower)
+            })
+            .collect()
     }
 
     fn add_target_locale(
@@ -4835,11 +4878,18 @@ impl PolyglotStudio {
                                                                 cx,
                                                                 |input, cx| {
                                                                     input.set_value("", window, cx);
+                                                                    if is_open {
+                                                                        input.focus(window, cx);
+                                                                    }
                                                                 },
                                                             );
                                                             view_for_open.update(cx, |studio, cx| {
                                                                 studio.tree_locale_popover_project =
                                                                     is_open.then_some(proj_ix);
+                                                                studio.tree_locale_selected_ix = 0;
+                                                                studio
+                                                                    .tree_locale_scroll
+                                                                    .scroll_to_item(0);
                                                                 cx.notify();
                                                             });
                                                         })
@@ -4850,72 +4900,146 @@ impl PolyglotStudio {
                                                                 .value()
                                                                 .to_string();
                                                             let has_query = !raw_query.is_empty();
-                                                            let query_lower = raw_query
-                                                                .trim()
-                                                                .to_ascii_lowercase();
 
-                                                            let used: HashSet<String> =
-                                                                view_for_content
-                                                                    .read(cx)
-                                                                    .model
-                                                                    .projects
-                                                                    .get(proj_ix)
-                                                                    .map(|p| {
-                                                                        let mut set: HashSet<
-                                                                            String,
-                                                                        > = p
-                                                                            .draft
-                                                                            .project
-                                                                            .locales
-                                                                            .iter()
-                                                                            .map(|l| {
-                                                                                l.to_ascii_lowercase()
-                                                                            })
-                                                                            .collect();
-                                                                        if let Some(src) = &p
-                                                                            .draft
-                                                                            .project
-                                                                            .source_locale
-                                                                        {
-                                                                            set.insert(
-                                                                                src.to_ascii_lowercase(),
-                                                                            );
-                                                                        }
-                                                                        set
-                                                                    })
-                                                                    .unwrap_or_default();
-
-                                                            let matches: Vec<_> = SUPPORTED_LOCALES
-                                                                .iter()
-                                                                .filter(|loc| {
-                                                                    !used.contains(
-                                                                        &loc.tag
-                                                                            .to_ascii_lowercase(),
-                                                                    )
-                                                                })
-                                                                .filter(|loc| {
-                                                                    query_lower.is_empty()
-                                                                        || loc
-                                                                            .tag
-                                                                            .to_ascii_lowercase()
-                                                                            .contains(&query_lower)
-                                                                        || loc
-                                                                            .english_name
-                                                                            .to_ascii_lowercase()
-                                                                            .contains(&query_lower)
-                                                                        || loc
-                                                                            .native_name
-                                                                            .to_ascii_lowercase()
-                                                                            .contains(&query_lower)
-                                                                })
-                                                                .collect();
+                                                            let (matches, selected_ix, scroll_handle) = {
+                                                                let studio =
+                                                                    view_for_content.read(cx);
+                                                                let list = studio
+                                                                    .filtered_available_locales(
+                                                                        proj_ix, &raw_query,
+                                                                    );
+                                                                let sel = if list.is_empty() {
+                                                                    0
+                                                                } else {
+                                                                    studio
+                                                                        .tree_locale_selected_ix
+                                                                        .min(list.len() - 1)
+                                                                };
+                                                                (
+                                                                    list,
+                                                                    sel,
+                                                                    studio.tree_locale_scroll.clone(),
+                                                                )
+                                                            };
 
                                                             let search_for_clear =
                                                                 search_for_content.clone();
+                                                            let view_for_keys =
+                                                                view_for_content.clone();
+                                                            let search_for_keys =
+                                                                search_for_content.clone();
+                                                            let pop_for_keys =
+                                                                popover_entity.clone();
 
                                                             v_flex()
                                                                 .w_full()
                                                                 .gap_1p5()
+                                                                .capture_key_down(
+                                                                    move |event: &KeyDownEvent,
+                                                                          window,
+                                                                          cx| {
+                                                                        let key = event
+                                                                            .keystroke
+                                                                            .key
+                                                                            .as_str();
+                                                                        let mods =
+                                                                            &event.keystroke.modifiers;
+                                                                        if mods.control
+                                                                            || mods.alt
+                                                                            || mods.platform
+                                                                            || mods.function
+                                                                        {
+                                                                            return;
+                                                                        }
+                                                                        match key {
+                                                                            "down" => {
+                                                                                cx.stop_propagation();
+                                                                                window
+                                                                                    .prevent_default();
+                                                                                let q = search_for_keys
+                                                                                    .read(cx)
+                                                                                    .value()
+                                                                                    .to_string();
+                                                                                view_for_keys.update(
+                                                                                    cx,
+                                                                                    |studio, cx| {
+                                                                                        let len = studio
+                                                                                            .filtered_available_locales(
+                                                                                                proj_ix,
+                                                                                                &q,
+                                                                                            )
+                                                                                            .len();
+                                                                                        if len > 0 {
+                                                                                            let next = (studio.tree_locale_selected_ix + 1) % len;
+                                                                                            studio.tree_locale_selected_ix = next;
+                                                                                            studio.tree_locale_scroll.scroll_to_item(next);
+                                                                                            cx.notify();
+                                                                                        }
+                                                                                    },
+                                                                                );
+                                                                            }
+                                                                            "up" => {
+                                                                                cx.stop_propagation();
+                                                                                window
+                                                                                    .prevent_default();
+                                                                                let q = search_for_keys
+                                                                                    .read(cx)
+                                                                                    .value()
+                                                                                    .to_string();
+                                                                                view_for_keys.update(
+                                                                                    cx,
+                                                                                    |studio, cx| {
+                                                                                        let len = studio
+                                                                                            .filtered_available_locales(
+                                                                                                proj_ix,
+                                                                                                &q,
+                                                                                            )
+                                                                                            .len();
+                                                                                        if len > 0 {
+                                                                                            let cur = studio
+                                                                                                .tree_locale_selected_ix
+                                                                                                .min(len - 1);
+                                                                                            let next = if cur == 0 {
+                                                                                                len - 1
+                                                                                            } else {
+                                                                                                cur - 1
+                                                                                            };
+                                                                                            studio.tree_locale_selected_ix = next;
+                                                                                            studio.tree_locale_scroll.scroll_to_item(next);
+                                                                                            cx.notify();
+                                                                                        }
+                                                                                    },
+                                                                                );
+                                                                            }
+                                                                            "enter" if !mods.shift => {
+                                                                                cx.stop_propagation();
+                                                                                window
+                                                                                    .prevent_default();
+                                                                                let q = search_for_keys
+                                                                                    .read(cx)
+                                                                                    .value()
+                                                                                    .to_string();
+                                                                                let chosen_tag = {
+                                                                                    let studio = view_for_keys.read(cx);
+                                                                                    let list = studio.filtered_available_locales(proj_ix, &q);
+                                                                                    let idx = studio
+                                                                                        .tree_locale_selected_ix
+                                                                                        .min(list.len().saturating_sub(1));
+                                                                                    list.get(idx).map(|loc| loc.tag.to_string())
+                                                                                };
+                                                                                if let Some(tag) = chosen_tag {
+                                                                                    view_for_keys.update(cx, |studio, cx| {
+                                                                                        studio.add_target_locale(proj_ix, tag, window, cx);
+                                                                                    });
+                                                                                    pop_for_keys.update(cx, |st, cx| {
+                                                                                        st.dismiss(window, cx);
+                                                                                    });
+                                                                                }
+                                                                            }
+                                                                            _ => {}
+                                                                        }
+                                                                    },
+                                                                )
                                                                 .child(
                                                                     Input::new(&search_for_content)
                                                                         .small()
@@ -4965,17 +5089,21 @@ impl PolyglotStudio {
                                                                         .into_any_element()
                                                                 } else {
                                                                     div()
-                                                                        .id((
-                                                                            "tree-locale-menu-scroll",
-                                                                            proj_ix,
-                                                                        ))
+                                                                        .relative()
                                                                         .w_full()
-                                                                        .max_h(px(260.))
-                                                                        .overflow_y_scrollbar()
                                                                         .child(
                                                                             v_flex()
+                                                                                .id((
+                                                                                    "tree-locale-menu-scroll",
+                                                                                    proj_ix,
+                                                                                ))
                                                                                 .w_full()
+                                                                                .max_h(px(260.))
                                                                                 .gap_0p5()
+                                                                                .overflow_y_scroll()
+                                                                                .track_scroll(
+                                                                                    &scroll_handle,
+                                                                                )
                                                                                 .children(
                                                                                     matches
                                                                                         .into_iter()
@@ -4984,6 +5112,7 @@ impl PolyglotStudio {
                                                                                             let view_click = view_for_content.clone();
                                                                                             let pop_close = popover_entity.clone();
                                                                                             let tag = loc.tag.to_string();
+                                                                                            let is_highlighted = loc_ix == selected_ix;
                                                                                             let show_native = !loc
                                                                                                 .native_name
                                                                                                 .eq_ignore_ascii_case(loc.english_name);
@@ -4999,6 +5128,9 @@ impl PolyglotStudio {
                                                                                                 .gap_2()
                                                                                                 .items_center()
                                                                                                 .rounded(cx.theme().radius * 0.75)
+                                                                                                .when(is_highlighted, |d| {
+                                                                                                    d.bg(cx.theme().accent)
+                                                                                                })
                                                                                                 .cursor_pointer()
                                                                                                 .hover(|s| s.bg(cx.theme().accent))
                                                                                                 .on_click(move |_, window, cx| {
@@ -5048,6 +5180,9 @@ impl PolyglotStudio {
                                                                                                 )
                                                                                         }),
                                                                                 ),
+                                                                        )
+                                                                        .vertical_scrollbar(
+                                                                            &scroll_handle,
                                                                         )
                                                                         .into_any_element()
                                                                 })
