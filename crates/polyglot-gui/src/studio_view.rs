@@ -35,7 +35,7 @@ use gpui_kit::component::resizable::{
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{
-    SearchableVec, Select, SelectEvent, SelectGroup, SelectItem, SelectState,
+    Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
 };
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -43,14 +43,15 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar,
-    WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, Size as ComponentSize,
+    StyleSized as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px, rgb,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::Severity;
@@ -126,6 +127,119 @@ impl SelectItem for ModelOption {
 
     fn disabled(&self) -> bool {
         self.disabled
+    }
+}
+
+/// Grouped searchable model delegate whose non-selectable section headers match the item font size.
+struct ModelSelectDelegate {
+    groups: Vec<SelectGroup<ModelOption>>,
+    matched: Vec<(usize, Vec<usize>)>,
+}
+
+impl ModelSelectDelegate {
+    fn new(groups: Vec<SelectGroup<ModelOption>>) -> Self {
+        let matched = groups
+            .iter()
+            .enumerate()
+            .map(|(ix, group)| (ix, (0..group.items.len()).collect()))
+            .collect();
+        Self { groups, matched }
+    }
+}
+
+impl SelectDelegate for ModelSelectDelegate {
+    type Item = ModelOption;
+
+    fn sections_count(&self, _: &App) -> usize {
+        self.matched.len()
+    }
+
+    fn items_count(&self, section: usize) -> usize {
+        self.matched
+            .get(section)
+            .map_or(0, |(_, rows)| rows.len())
+    }
+
+    fn item(&self, ix: IndexPath) -> Option<&Self::Item> {
+        let (group_ix, rows) = self.matched.get(ix.section)?;
+        let row_ix = *rows.get(ix.row)?;
+        self.groups.get(*group_ix)?.items.get(row_ix)
+    }
+
+    fn position<V>(&self, value: &V) -> Option<IndexPath>
+    where
+        Self::Item: SelectItem<Value = V>,
+        V: PartialEq,
+    {
+        for (section_ix, (group_ix, rows)) in self.matched.iter().enumerate() {
+            let Some(group) = self.groups.get(*group_ix) else {
+                continue;
+            };
+            for (row_pos, &row_ix) in rows.iter().enumerate() {
+                if group
+                    .items
+                    .get(row_ix)
+                    .is_some_and(|item| item.value() == value)
+                {
+                    return Some(IndexPath::default().section(section_ix).row(row_pos));
+                }
+            }
+        }
+        None
+    }
+
+    fn perform_search(&mut self, query: &str, _: &mut Window, _: &mut App) -> Task<()> {
+        let q = query.trim().to_lowercase();
+        self.matched = self
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, group)| {
+                if q.is_empty() {
+                    return Some((ix, (0..group.items.len()).collect()));
+                }
+                let rows: Vec<usize> = group
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| item.matches(query))
+                    .map(|(row_ix, _)| row_ix)
+                    .collect();
+                let title_matches = group.title.to_lowercase().contains(&q);
+                if rows.is_empty() && !title_matches {
+                    return None;
+                }
+                let kept = if rows.is_empty() {
+                    (0..group.items.len()).collect()
+                } else {
+                    rows
+                };
+                Some((ix, kept))
+            })
+            .collect();
+        Task::ready(())
+    }
+
+    fn render_section_header(
+        &self,
+        section: usize,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let (group_ix, _) = self.matched.get(section)?;
+        let group = self.groups.get(*group_ix)?;
+        Some(
+            div()
+                .py_0p5()
+                .px_2()
+                .list_size(ComponentSize::XSmall)
+                .text_xs()
+                .font_medium()
+                .text_color(cx.theme().muted_foreground)
+                .truncate()
+                .child(group.title.clone())
+                .into_any_element(),
+        )
     }
 }
 
@@ -248,7 +362,7 @@ pub struct PolyglotStudio {
     ai_providers: Vec<ProviderInfo>,
     ai_models_loading: bool,
     ai_has_models: bool,
-    model_select: Entity<SelectState<SearchableVec<SelectGroup<ModelOption>>>>,
+    model_select: Entity<SelectState<ModelSelectDelegate>>,
     selected_model: Option<String>,
     ai_sessions: HashMap<PathBuf, ProjectAiSession>,
     no_project_ai_session: ProjectAiSession,
@@ -305,13 +419,8 @@ impl PolyglotStudio {
         let ai_providers = detect_available_providers(&ai_keystore, process_env);
         let selected_model = settings.ai_model.clone();
         let model_select = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::<SelectGroup<ModelOption>>::new(Vec::new()),
-                None,
-                window,
-                cx,
-            )
-            .searchable(true)
+            SelectState::new(ModelSelectDelegate::new(Vec::new()), None, window, cx)
+                .searchable(true)
         });
 
         let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
@@ -2616,7 +2725,7 @@ impl PolyglotStudio {
 
         self.selected_model = chosen.clone();
         self.model_select.update(cx, |select, cx| {
-            select.set_items(SearchableVec::new(groups), window, cx);
+            select.set_items(ModelSelectDelegate::new(groups), window, cx);
             if let Some(ref spec) = chosen {
                 select.set_selected_value(&SharedString::from(spec.clone()), window, cx);
             } else {
@@ -2633,8 +2742,8 @@ impl PolyglotStudio {
 
     fn on_model_select_event(
         &mut self,
-        _state: &Entity<SelectState<SearchableVec<SelectGroup<ModelOption>>>>,
-        event: &SelectEvent<SearchableVec<SelectGroup<ModelOption>>>,
+        _state: &Entity<SelectState<ModelSelectDelegate>>,
+        event: &SelectEvent<ModelSelectDelegate>,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -3992,10 +4101,6 @@ impl PolyglotStudio {
         let is_empty_conversation = session.is_empty_conversation();
         let show_no_keys = has_project && !self.ai_models_loading && !self.ai_has_models;
         let controls_disabled = !has_project || show_no_keys;
-        let active_provider_badge = self
-            .selected_model
-            .as_deref()
-            .and_then(provider_label_from_spec);
         let active_project_format = self
             .model
             .active_project()
@@ -4011,78 +4116,117 @@ impl PolyglotStudio {
             .size_full()
             .bg(cx.theme().sidebar)
             .child(
-                h_flex()
-                    .px_3()
-                    .py_1p5()
+                v_flex()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .items_center()
-                    .justify_between()
-                    .gap_1()
                     .child(
                         h_flex()
+                            .px_3()
+                            .pt_1p5()
+                            .pb_1()
                             .items_center()
-                            .gap_1p5()
-                            .min_w_0()
+                            .justify_between()
+                            .gap_1()
                             .child(
-                                Icon::new(IconName::Bot)
-                                    .size_3p5()
-                                    .text_color(if has_project {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    }),
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .min_w_0()
+                                    .child(
+                                        Icon::new(IconName::Bot)
+                                            .size_3p5()
+                                            .text_color(if has_project {
+                                                cx.theme().primary
+                                            } else {
+                                                cx.theme().muted_foreground
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(t(keys::AI_CHAT_HEADING)),
+                                    ),
                             )
                             .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(t(keys::AI_CHAT_HEADING)),
-                            )
-                            .when_some(active_provider_badge.filter(|_| has_project), |row, label| {
-                                row.child(Tag::secondary().small().outline().child(label))
-                            }),
+                                h_flex()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .when(has_project && !is_empty_conversation, |row| {
+                                        row.child(
+                                            Button::new("clear-ai-chat-btn")
+                                                .xsmall()
+                                                .ghost()
+                                                .label(t(keys::AI_CHAT_CLEAR_BTN))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.clear_chat(window, cx);
+                                                })),
+                                        )
+                                    })
+                                    .child(self.panel_close_button(
+                                        "close-ai-chat-btn",
+                                        |this, cx| this.set_ai_chat_visible(false, cx),
+                                        cx,
+                                    )),
+                            ),
                     )
                     .child(
                         h_flex()
+                            .px_2p5()
+                            .pb_1p5()
                             .items_center()
-                            .gap_0p5()
-                            .child(
-                                Button::new("ai-open-keys-btn")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::KeyRound)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_settings_dialog(1, window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("ai-refresh-models-btn")
-                                    .xsmall()
-                                    .ghost()
-                                    .disabled(!has_project)
-                                    .icon(IconName::RefreshCw)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.refresh_ai_models(window, cx);
-                                    })),
-                            )
-                            .when(has_project && !is_empty_conversation, |row| {
-                                row.child(
-                                    Button::new("clear-ai-chat-btn")
+                            .gap_1()
+                            .child(div().flex_1().min_w_0().child(
+                                if has_project && self.ai_models_loading {
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .px_2()
+                                        .child(Spinner::new().xsmall())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(t(keys::AI_CHAT_MODELS_LOADING)),
+                                        )
+                                        .into_any_element()
+                                } else {
+                                    Select::new(&self.model_select)
                                         .xsmall()
-                                        .ghost()
-                                        .label(t(keys::AI_CHAT_CLEAR_BTN))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.clear_chat(window, cx);
-                                        })),
-                                )
-                            })
-                            .child(self.panel_close_button(
-                                "close-ai-chat-btn",
-                                |this, cx| this.set_ai_chat_visible(false, cx),
-                                cx,
-                            )),
+                                        .disabled(controls_disabled || is_streaming)
+                                        .placeholder(t(keys::AI_CHAT_MODEL_PLACEHOLDER))
+                                        .search_placeholder(t(keys::AI_CHAT_MODEL_SEARCH))
+                                        .menu_max_h(px(320.))
+                                        .w_full()
+                                        .into_any_element()
+                                },
+                            ))
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .child(
+                                        Button::new("ai-open-keys-btn")
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(IconName::KeyRound)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.open_settings_dialog(1, window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("ai-refresh-models-btn")
+                                            .xsmall()
+                                            .ghost()
+                                            .disabled(!has_project)
+                                            .icon(IconName::RefreshCw)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.refresh_ai_models(window, cx);
+                                            })),
+                                    ),
+                            ),
                     ),
             )
             .child(
@@ -4504,72 +4648,43 @@ impl PolyglotStudio {
                     }),
             )
             .child(
-                v_flex()
+                h_flex()
                     .p_2p5()
                     .gap_2()
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .bg(cx.theme().background)
+                    .items_end()
                     .when(!has_project, |footer| footer.opacity(0.55))
                     .child(
-                        Textarea::new(&self.chat_input)
-                            .small()
-                            .disabled(controls_disabled),
+                        div().flex_1().min_w_0().child(
+                            Textarea::new(&self.chat_input)
+                                .small()
+                                .disabled(controls_disabled),
+                        ),
                     )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(div().flex_1().min_w_0().child(
-                                if has_project && self.ai_models_loading {
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .px_2()
-                                        .child(Spinner::new().xsmall())
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(t(keys::AI_CHAT_MODELS_LOADING)),
-                                        )
-                                        .into_any_element()
-                                } else {
-                                    Select::new(&self.model_select)
-                                        .xsmall()
-                                        .disabled(controls_disabled || is_streaming)
-                                        .placeholder(t(keys::AI_CHAT_MODEL_PLACEHOLDER))
-                                        .search_placeholder(t(keys::AI_CHAT_MODEL_SEARCH))
-                                        .menu_max_h(px(320.))
-                                        .w_full()
-                                        .into_any_element()
-                                },
-                            ))
-                            .child(if is_streaming {
-                                Button::new("chat-stop-btn")
-                                    .xsmall()
-                                    .danger()
-                                    .icon(IconName::Square)
-                                    .label(t(keys::AI_CHAT_STOP_BTN))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.stop_active_ai_turn(window, cx);
-                                    }))
-                                    .into_any_element()
-                            } else {
-                                Button::new("chat-send-btn")
-                                    .xsmall()
-                                    .primary()
-                                    .disabled(controls_disabled || self.selected_model.is_none())
-                                    .icon(IconName::ArrowUp)
-                                    .label(t(keys::AI_CHAT_SEND_BTN))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.submit_chat_input(window, cx);
-                                    }))
-                                    .into_any_element()
-                            }),
-                    ),
+                    .child(if is_streaming {
+                        Button::new("chat-stop-btn")
+                            .small()
+                            .danger()
+                            .icon(IconName::Square)
+                            .label(t(keys::AI_CHAT_STOP_BTN))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.stop_active_ai_turn(window, cx);
+                            }))
+                            .into_any_element()
+                    } else {
+                        Button::new("chat-send-btn")
+                            .small()
+                            .primary()
+                            .disabled(controls_disabled || self.selected_model.is_none())
+                            .icon(IconName::ArrowUp)
+                            .label(t(keys::AI_CHAT_SEND_BTN))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.submit_chat_input(window, cx);
+                            }))
+                            .into_any_element()
+                    }),
             )
     }
 }
