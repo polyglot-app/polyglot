@@ -3,8 +3,8 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, apple_lproj_dir,
     classify_select, collect_ordered_vars, default_variant, find_primary_select,
-    generated_preamble, render_flat_pattern, resolve_locale_entries,
-    warn_missing_locale_messages, warn_standalone_terms,
+    generated_preamble, render_flat_pattern, resolve_locale_entries, warn_missing_locale_messages,
+    warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{Pattern, PatternElement, ProjectCatalog};
@@ -422,9 +422,7 @@ fn format_apple_flat_pattern(
                 }
                 let var = positional.first().and_then(|a| a.primary_var_name());
                 if use_positional {
-                    let pos = var
-                        .and_then(|n| var_positions.get(n).copied())
-                        .unwrap_or(1);
+                    let pos = var.and_then(|n| var_positions.get(n).copied()).unwrap_or(1);
                     format!("%{pos}$lld")
                 } else {
                     "%lld".to_string()

@@ -85,7 +85,9 @@ pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSour
         for diag in parsed.diagnostics.iter() {
             let (line, col) = diag
                 .span
-                .map(|s| map_body_offset(&entry.body, &entry.line_map, s.start as usize, entry.line))
+                .map(|s| {
+                    map_body_offset(&entry.body, &entry.line_map, s.start as usize, entry.line)
+                })
                 .unwrap_or((entry.line, 1));
             let code = match diag.kind.class() {
                 ErrorClass::Syntax => WarningCode::SyntaxError,
@@ -112,11 +114,7 @@ pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSour
                 column: Some(1),
             };
             if let Some(existing) = messages.get(&entry.id) {
-                duplicate_messages.push((
-                    entry.id.clone(),
-                    existing.span.clone(),
-                    span.clone(),
-                ));
+                duplicate_messages.push((entry.id.clone(), existing.span.clone(), span.clone()));
             }
             messages.insert(
                 entry.id.clone(),
@@ -231,7 +229,8 @@ fn parse_mf2_container(source: &str) -> ParsedContainer {
                 }
             }
 
-            let (body, line_map) = assemble_entry_body(entry_line, inline_rest, inline_col, &cont_lines);
+            let (body, line_map) =
+                assemble_entry_body(entry_line, inline_rest, inline_col, &cont_lines);
             entries.push(RawContainerEntry {
                 id: key.to_string(),
                 comment,
@@ -246,11 +245,7 @@ fn parse_mf2_container(source: &str) -> ParsedContainer {
                 .find(|(_, c)| !c.is_whitespace())
                 .map(|(i, _)| line[..i].chars().count() + 1)
                 .unwrap_or(1);
-            diagnostics.push((
-                idx + 1,
-                col,
-                format!("unparseable .mf2 entry: {trimmed}"),
-            ));
+            diagnostics.push((idx + 1, col, format!("unparseable .mf2 entry: {trimmed}")));
             idx += 1;
         }
     }
@@ -347,7 +342,10 @@ fn assemble_entry_body(
         let file_col = if raw_line.trim().is_empty() {
             1
         } else {
-            raw_line[..common_indent.min(raw_line.len())].chars().count() + 1
+            raw_line[..common_indent.min(raw_line.len())]
+                .chars()
+                .count()
+                + 1
         };
         let start = body.len();
         body.push_str(dedented);
@@ -446,11 +444,7 @@ fn lower_mf2_message(message: &Message<'_>) -> Pattern {
                     .iter()
                     .map(|v| {
                         let is_default = v.keys.iter().all(|k| matches!(k, Key::CatchAll(_)));
-                        let keys = v
-                            .keys
-                            .iter()
-                            .map(|k| lower_variant_key(k).0)
-                            .collect();
+                        let keys = v.keys.iter().map(|k| lower_variant_key(k).0).collect();
                         MatchVariant {
                             keys,
                             is_default,
@@ -470,7 +464,10 @@ fn lower_mf2_message(message: &Message<'_>) -> Pattern {
     }
 }
 
-fn lower_mf2_pattern(pattern: &mf2_model::Pattern<'_>, env: &IndexMap<String, InlineExpr>) -> Pattern {
+fn lower_mf2_pattern(
+    pattern: &mf2_model::Pattern<'_>,
+    env: &IndexMap<String, InlineExpr>,
+) -> Pattern {
     let mut elements = Vec::new();
     for part in pattern.parts() {
         match part {
@@ -502,10 +499,7 @@ fn resolve_var_expr(name: &str, env: &IndexMap<String, InlineExpr>) -> InlineExp
         .unwrap_or_else(|| InlineExpr::Variable(name.to_string()))
 }
 
-fn lower_mf2_expression(
-    expr: &Expression<'_>,
-    env: &IndexMap<String, InlineExpr>,
-) -> InlineExpr {
+fn lower_mf2_expression(expr: &Expression<'_>, env: &IndexMap<String, InlineExpr>) -> InlineExpr {
     match expr {
         Expression::Literal(lit) => {
             let base = if is_numeric_literal(&lit.arg.value) {
@@ -537,7 +531,9 @@ fn lower_function_call(
 ) -> InlineExpr {
     let name = canonical_function_name(&func.name);
     let positional = match operand {
-        Some(InlineExpr::FunctionCall { positional: inner, .. }) => inner,
+        Some(InlineExpr::FunctionCall {
+            positional: inner, ..
+        }) => inner,
         Some(other) => vec![other],
         None => Vec::new(),
     };
@@ -548,7 +544,10 @@ fn lower_function_call(
     }
 }
 
-fn lower_options(options: &Options<'_>, env: &IndexMap<String, InlineExpr>) -> IndexMap<String, InlineExpr> {
+fn lower_options(
+    options: &Options<'_>,
+    env: &IndexMap<String, InlineExpr>,
+) -> IndexMap<String, InlineExpr> {
     let mut map = IndexMap::new();
     for (k, val) in options.iter() {
         let expr = match val {
@@ -606,11 +605,7 @@ fn lower_variant_key(key: &Key<'_>) -> (VariantKey, bool) {
             (vk, false)
         }
         Key::CatchAll(catch_all) => {
-            let label = catch_all
-                .value
-                .as_deref()
-                .unwrap_or("other")
-                .to_string();
+            let label = catch_all.value.as_deref().unwrap_or("other").to_string();
             (VariantKey::Identifier(label), true)
         }
         _ => (VariantKey::Identifier("other".to_string()), true),

@@ -3,7 +3,7 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, TargetCompileResult, default_match_variant, default_variant,
     find_primary_select, generated_preamble, resolve_locale_entries, warn_missing_locale_messages,
-    warn_standalone_terms, warn_multi_selector,
+    warn_multi_selector, warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{InlineExpr, Pattern, PatternElement, ProjectCatalog};

@@ -52,7 +52,11 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
                         format!("Fluent syntax error: {}", err),
                     )
                     .with_locale(locale)
-                    .with_location(Some(file.to_path_buf()), Some(line), Some(col)),
+                    .with_location(
+                        Some(file.to_path_buf()),
+                        Some(line),
+                        Some(col),
+                    ),
                 );
             }
             res
@@ -139,7 +143,11 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
                             format!("unparseable Fluent entry: {trimmed}"),
                         )
                         .with_locale(locale)
-                        .with_location(Some(file.to_path_buf()), None, None),
+                        .with_location(
+                            Some(file.to_path_buf()),
+                            None,
+                            None,
+                        ),
                     );
                 }
             }
@@ -187,22 +195,21 @@ pub fn validate_locale_bundle(
                     continue;
                 }
                 let diag = match &err {
-                    fluent_bundle::FluentError::Overriding { id, .. } => {
-                        CompilerDiagnostic::error(
-                            WarningCode::BundleValidation,
-                            format!("Fluent duplicate entry '{id}' in locale '{locale}': {err:?}"),
-                        )
-                        .with_message_id(id.clone())
-                    }
+                    fluent_bundle::FluentError::Overriding { id, .. } => CompilerDiagnostic::error(
+                        WarningCode::BundleValidation,
+                        format!("Fluent duplicate entry '{id}' in locale '{locale}': {err:?}"),
+                    )
+                    .with_message_id(id.clone()),
                     _ => CompilerDiagnostic::error(
                         WarningCode::BundleValidation,
                         format!("Fluent bundle error: {err:?}"),
                     ),
                 };
-                diagnostics.push(
-                    diag.with_locale(locale.to_string())
-                        .with_location(Some(path.clone()), None, None),
-                );
+                diagnostics.push(diag.with_locale(locale.to_string()).with_location(
+                    Some(path.clone()),
+                    None,
+                    None,
+                ));
             }
         }
     }
@@ -259,7 +266,9 @@ fn lower_expression(expr: ast::Expression<&str>) -> PatternElement {
                 positional,
                 named,
             },
-            InlineExpr::MessageRef { id, attribute } => PatternElement::MessageRef { id, attribute },
+            InlineExpr::MessageRef { id, attribute } => {
+                PatternElement::MessageRef { id, attribute }
+            }
             InlineExpr::TermRef {
                 id,
                 attribute,
@@ -318,7 +327,10 @@ fn lower_inline_expression(inline: ast::InlineExpression<&str>) -> InlineExpr {
 fn lower_named_args(named: Vec<ast::NamedArgument<&str>>) -> IndexMap<String, InlineExpr> {
     let mut map = IndexMap::new();
     for arg in named {
-        map.insert(arg.name.name.to_string(), lower_inline_expression(arg.value));
+        map.insert(
+            arg.name.name.to_string(),
+            lower_inline_expression(arg.value),
+        );
     }
     map
 }

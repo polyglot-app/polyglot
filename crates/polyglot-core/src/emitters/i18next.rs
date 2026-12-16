@@ -3,8 +3,8 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
     default_match_variant, default_variant, find_primary_select, generated_preamble,
-    render_flat_pattern, resolve_locale_entries, warn_missing_locale_messages,
-    warn_multi_selector, warn_standalone_terms,
+    render_flat_pattern, resolve_locale_entries, warn_missing_locale_messages, warn_multi_selector,
+    warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{InlineExpr, MatchVariant, Pattern, PatternElement, ProjectCatalog, VariantKey};
@@ -51,7 +51,11 @@ pub fn emit_i18next(
                     .with_target(&target.id, target.format)
                     .with_locale(&locale_str)
                     .with_message_id(&entry.key)
-                    .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
+                    .with_location(
+                        entry.span.file.clone(),
+                        entry.span.line,
+                        entry.span.column,
+                    ),
                 );
             }
 
@@ -114,9 +118,7 @@ fn emit_i18next_entry(
                 let has_explicit_zero = variants.iter().any(|v| v.key.as_str() == "zero");
                 for v in variants {
                     let plural_suffix = match &v.key {
-                        VariantKey::Identifier(id) if v.key.is_cldr_plural_keyword() => {
-                            id.as_str()
-                        }
+                        VariantKey::Identifier(id) if v.key.is_cldr_plural_keyword() => id.as_str(),
                         VariantKey::Number(n) if n == "0" && !has_explicit_zero => "zero",
                         other => {
                             diagnostics.push(
@@ -144,8 +146,7 @@ fn emit_i18next_entry(
                     combined.extend(v.pattern.elements.clone());
                     combined.extend_from_slice(suffix);
                     let pat = Pattern { elements: combined };
-                    let rendered =
-                        format_i18next_pattern(&pat, entry, locale, target, diagnostics);
+                    let rendered = format_i18next_pattern(&pat, entry, locale, target, diagnostics);
                     map.insert(format!("{}_{plural_suffix}", entry.key), rendered);
                 }
             }
@@ -155,8 +156,7 @@ fn emit_i18next_entry(
                     combined.extend(v.pattern.elements.clone());
                     combined.extend_from_slice(suffix);
                     let pat = Pattern { elements: combined };
-                    let rendered =
-                        format_i18next_pattern(&pat, entry, locale, target, diagnostics);
+                    let rendered = format_i18next_pattern(&pat, entry, locale, target, diagnostics);
                     let out_key = if v.is_default || v.key.as_str() == "other" {
                         entry.key.clone()
                     } else {
@@ -172,8 +172,7 @@ fn emit_i18next_entry(
                     combined.extend(def.pattern.elements.clone());
                     combined.extend_from_slice(suffix);
                     let pat = Pattern { elements: combined };
-                    let rendered =
-                        format_i18next_pattern(&pat, entry, locale, target, diagnostics);
+                    let rendered = format_i18next_pattern(&pat, entry, locale, target, diagnostics);
                     map.insert(entry.key.clone(), rendered);
                 }
             }
@@ -329,7 +328,11 @@ fn format_i18next_function(
                     .with_target(&target.id, target.format)
                     .with_locale(locale)
                     .with_message_id(&entry.key)
-                    .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
+                    .with_location(
+                        entry.span.file.clone(),
+                        entry.span.line,
+                        entry.span.column,
+                    ),
                 );
             }
         }

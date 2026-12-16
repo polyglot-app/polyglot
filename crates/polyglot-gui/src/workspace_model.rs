@@ -99,10 +99,7 @@ pub enum ActiveDocument {
         locale: Option<String>,
     },
     /// Read-only compiled output asset from the latest build report.
-    Output {
-        target_ix: usize,
-        file_ix: usize,
-    },
+    Output { target_ix: usize, file_ix: usize },
 }
 
 /// Groups target output formats under concise headings in the left Output tree.
@@ -210,7 +207,10 @@ impl LoadedProject {
             last_compile_error: None,
         };
         let has_sources_or_targets = !project.config.targets.is_empty()
-            || project.files_by_locale.iter().any(|(_, files)| !files.is_empty());
+            || project
+                .files_by_locale
+                .iter()
+                .any(|(_, files)| !files.is_empty());
         if is_configured && has_sources_or_targets {
             project.active_doc = Some(ActiveDocument::ProjectSummary);
         } else {
@@ -960,10 +960,8 @@ impl WorkspaceModel {
                 continue;
             }
             let ws_id = format!("ws:{workspace_ix}");
-            self.node_lookup.insert(
-                ws_id.clone(),
-                TreeNodeKind::WorkspaceRoot { workspace_ix },
-            );
+            self.node_lookup
+                .insert(ws_id.clone(), TreeNodeKind::WorkspaceRoot { workspace_ix });
             roots.push(TreeDescriptor {
                 id: ws_id,
                 label: ws_name,
@@ -1145,10 +1143,8 @@ impl WorkspaceModel {
 
         if proj.is_configured || !group_nodes.is_empty() {
             let out_root_id = format!("out-root:{project_ix}");
-            self.node_lookup.insert(
-                out_root_id.clone(),
-                TreeNodeKind::OutputRoot { project_ix },
-            );
+            self.node_lookup
+                .insert(out_root_id.clone(), TreeNodeKind::OutputRoot { project_ix });
             children.push(TreeDescriptor {
                 id: out_root_id,
                 label: t(keys::TREE_OUTPUT_HEADING),
@@ -1298,7 +1294,10 @@ mod tests {
 
         let default_file = model.active_project().unwrap().default_open_file();
         assert!(default_file.starts_with(&tmp1.0));
-        assert_eq!(default_file.extension().and_then(|e| e.to_str()), Some("mf2"));
+        assert_eq!(
+            default_file.extension().and_then(|e| e.to_str()),
+            Some("mf2")
+        );
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (cfg, report) = rt
@@ -1359,7 +1358,10 @@ mod tests {
                 file_ix,
             }) => {
                 let (t_ix, f_ix) = (*target_ix, *file_ix);
-                model.active_project_mut().unwrap().set_active_output(t_ix, f_ix);
+                model
+                    .active_project_mut()
+                    .unwrap()
+                    .set_active_output(t_ix, f_ix);
                 assert!(model.is_viewing_output());
                 assert!(model.active_file().is_none());
                 let (target, file) = model.active_output_file().unwrap();
@@ -1375,7 +1377,13 @@ mod tests {
         assert_eq!(model.active_project_ix, Some(0));
         assert!(model.status_cache.is_empty());
         assert!(model.is_viewing_project_summary());
-        assert!(model.active_project().unwrap().default_open_file().starts_with(&tmp2.0));
+        assert!(
+            model
+                .active_project()
+                .unwrap()
+                .default_open_file()
+                .starts_with(&tmp2.0)
+        );
     }
 
     #[test]
@@ -1394,7 +1402,10 @@ mod tests {
             proj.draft.project.source_locale.as_deref(),
             Some(expected_locale)
         );
-        assert_eq!(proj.draft.project.locales, vec![expected_locale.to_string()]);
+        assert_eq!(
+            proj.draft.project.locales,
+            vec![expected_locale.to_string()]
+        );
         assert!(proj.draft.targets.is_empty());
         assert_eq!(model.active_file(), Some(&cfg_path));
 
@@ -1436,13 +1447,10 @@ mod tests {
         model.projects[ix].report = None;
         let tree = model.build_tree_descriptors();
         assert!(
-            tree[0]
-                .children
-                .iter()
-                .any(|node| matches!(
-                    model.node_lookup.get(&node.id),
-                    Some(TreeNodeKind::OutputRoot { project_ix: 0 })
-                )),
+            tree[0].children.iter().any(|node| matches!(
+                model.node_lookup.get(&node.id),
+                Some(TreeNodeKind::OutputRoot { project_ix: 0 })
+            )),
             "Output root should appear for configured projects even before targets exist"
         );
     }

@@ -53,13 +53,7 @@ pub fn emit_gettext_po(
 
         for entry in entries {
             let src_entry = source_entries.get(&entry.key);
-            let msg = build_po_message(
-                &entry,
-                src_entry,
-                &locale_str,
-                target,
-                &mut diagnostics,
-            );
+            let msg = build_po_message(&entry, src_entry, &locale_str, target, &mut diagnostics);
             po_cat.append_or_update(msg);
         }
 
@@ -114,8 +108,7 @@ fn build_po_message(
                 combined.extend(v.pattern.elements.clone());
                 combined.extend_from_slice(suffix);
                 let pat = Pattern { elements: combined };
-                let rendered =
-                    format_po_pattern(&pat, entry, locale, target, diagnostics);
+                let rendered = format_po_pattern(&pat, entry, locale, target, diagnostics);
 
                 match v.key.as_str() {
                     "one" => one_str = Some(rendered),
@@ -221,7 +214,10 @@ fn source_flat_or_key(source_entry: Option<&FlattenedEntry>, fallback_key: &str)
     format_po_pattern(&src.pattern, src, "source", &dummy_target, &mut dummy)
 }
 
-fn extract_source_plural(source_entry: Option<&FlattenedEntry>, fallback_key: &str) -> (String, String) {
+fn extract_source_plural(
+    source_entry: Option<&FlattenedEntry>,
+    fallback_key: &str,
+) -> (String, String) {
     let Some(src) = source_entry else {
         return (fallback_key.to_string(), format!("{fallback_key}_plural"));
     };
@@ -248,7 +244,8 @@ fn extract_source_plural(source_entry: Option<&FlattenedEntry>, fallback_key: &s
                 _ => {}
             }
         }
-        let singular = one.unwrap_or_else(|| other.clone().unwrap_or_else(|| fallback_key.to_string()));
+        let singular =
+            one.unwrap_or_else(|| other.clone().unwrap_or_else(|| fallback_key.to_string()));
         let plural = other.unwrap_or_else(|| singular.clone());
         return (singular, plural);
     }
@@ -265,7 +262,9 @@ fn format_po_pattern(
 ) -> String {
     let formatter = |el: &PatternElement, diags: &mut Vec<CompilerDiagnostic>| match el {
         PatternElement::Variable(name) => format!("{{{name}}}"),
-        PatternElement::FunctionCall { name, positional, .. } => {
+        PatternElement::FunctionCall {
+            name, positional, ..
+        } => {
             diags.push(
                 CompilerDiagnostic::warning(
                     WarningCode::LossyFunctionCall,

@@ -144,14 +144,8 @@ fn emit_android_legacy_entry(
                 combined.extend(v.pattern.elements.clone());
                 combined.extend_from_slice(suffix);
                 let pat = Pattern { elements: combined };
-                let rendered = format_android_printf(
-                    &pat,
-                    entry,
-                    locale,
-                    target,
-                    &var_positions,
-                    diagnostics,
-                );
+                let rendered =
+                    format_android_printf(&pat, entry, locale, target, &var_positions, diagnostics);
 
                 let mut item_el = BytesStart::new("item");
                 item_el.push_attribute(("quantity", v.key.as_str()));
@@ -159,7 +153,9 @@ fn emit_android_legacy_entry(
                     .write_event(Event::Start(item_el))
                     .map_err(|e| PolyglotError::Xml(e.to_string()))?;
                 writer
-                    .write_event(Event::Text(BytesText::from_escaped(escape_android_text(&rendered))))
+                    .write_event(Event::Text(BytesText::from_escaped(escape_android_text(
+                        &rendered,
+                    ))))
                     .map_err(|e| PolyglotError::Xml(e.to_string()))?;
                 writer
                     .write_event(Event::End(BytesEnd::new("item")))
@@ -190,14 +186,8 @@ fn emit_android_legacy_entry(
             }
             combined.extend_from_slice(suffix);
             let pat = Pattern { elements: combined };
-            let rendered = format_android_printf(
-                &pat,
-                entry,
-                locale,
-                target,
-                &var_positions,
-                diagnostics,
-            );
+            let rendered =
+                format_android_printf(&pat, entry, locale, target, &var_positions, diagnostics);
             return write_string_element(writer, xml_name, &escape_android_text(&rendered));
         }
     }
@@ -226,12 +216,12 @@ fn format_android_printf(
             let pos = var_positions.get(name).copied().unwrap_or(1);
             format!("%{pos}$s")
         }
-        PatternElement::FunctionCall { name, positional, .. } => {
+        PatternElement::FunctionCall {
+            name, positional, ..
+        } => {
             if name == "NUMBER" {
                 let var = positional.first().and_then(|a| a.primary_var_name());
-                let pos = var
-                    .and_then(|n| var_positions.get(n).copied())
-                    .unwrap_or(1);
+                let pos = var.and_then(|n| var_positions.get(n).copied()).unwrap_or(1);
                 format!("%{pos}$d")
             } else {
                 diags.push(

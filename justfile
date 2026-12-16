@@ -18,9 +18,17 @@ test-core:
 test-cli:
     cargo test -p polyglot-cli --locked
 
-# Run tests for polyglot-gui only
+# Run tests for polyglot-gui only (unit + headless GUI tests)
 test-gui:
     cargo test -p polyglot-gui --locked
+
+# Run real-window desktop GUI tests via gpui-kit driver (non-intrusive by default)
+test-gui-desktop *args:
+    cargo test --locked -p polyglot-gui --features driver --test desktop_launch -- {{args}}
+
+# Run real-window desktop GUI tests visibly in the foreground
+test-gui-desktop-visible *args:
+    GPUI_KIT_DRIVER_FOREGROUND=1 cargo test --locked -p polyglot-gui --features driver --test desktop_launch -- {{args}}
 
 # Run clippy lints across all workspace targets
 clippy:

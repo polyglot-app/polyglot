@@ -219,9 +219,8 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
     let source_locale_str = catalog.source_locale.to_string();
     let source_res = catalog.locales.get(&catalog.source_locale);
 
-    let source_items: IndexMap<String, FlattenedSourceItem> = source_res
-        .map(flatten_locale_items)
-        .unwrap_or_default();
+    let source_items: IndexMap<String, FlattenedSourceItem> =
+        source_res.map(flatten_locale_items).unwrap_or_default();
     let source_keys_set: HashSet<&str> = source_items.keys().map(String::as_str).collect();
     let total_messages = source_items.len();
 

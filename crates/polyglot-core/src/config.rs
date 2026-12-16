@@ -240,10 +240,11 @@ fn default_true() -> bool {
 impl PolyglotConfig {
     /// Parses a configuration from a TOML string and validates it.
     pub fn from_toml_str(content: &str, source_path: &Path) -> Result<Self, PolyglotError> {
-        let mut config: Self = toml::from_str(content).map_err(|source| PolyglotError::ConfigParse {
-            path: source_path.to_path_buf(),
-            source,
-        })?;
+        let mut config: Self =
+            toml::from_str(content).map_err(|source| PolyglotError::ConfigParse {
+                path: source_path.to_path_buf(),
+                source,
+            })?;
         config.normalize_and_validate()?;
         Ok(config)
     }
@@ -259,12 +260,13 @@ impl PolyglotConfig {
 
     /// Async load of `polyglot.toml` using Tokio.
     pub async fn load_async(path: &Path) -> Result<Self, PolyglotError> {
-        let content = tokio::fs::read_to_string(path)
-            .await
-            .map_err(|source| PolyglotError::Io {
-                path: path.to_path_buf(),
-                source,
-            })?;
+        let content =
+            tokio::fs::read_to_string(path)
+                .await
+                .map_err(|source| PolyglotError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
         Self::from_toml_str(&content, path)
     }
 
@@ -368,7 +370,9 @@ impl PolyglotConfig {
         parse_langid(&self.project.source_locale)?;
 
         if self.project.locales.is_empty() {
-            self.project.locales.push(self.project.source_locale.clone());
+            self.project
+                .locales
+                .push(self.project.source_locale.clone());
         } else if !self
             .project
             .locales
@@ -663,10 +667,11 @@ impl WorkspaceConfig {
             ));
         }
 
-        let config: Self = toml::from_str(content).map_err(|source| PolyglotError::ConfigParse {
-            path: source_path.to_path_buf(),
-            source,
-        })?;
+        let config: Self =
+            toml::from_str(content).map_err(|source| PolyglotError::ConfigParse {
+                path: source_path.to_path_buf(),
+                source,
+            })?;
         config.validate()?;
         Ok(config)
     }
@@ -685,8 +690,7 @@ impl WorkspaceConfig {
             ));
         }
         for member in &self.workspace.members {
-            if member.as_os_str().is_empty()
-                || member.to_str().is_some_and(|s| s.trim().is_empty())
+            if member.as_os_str().is_empty() || member.to_str().is_some_and(|s| s.trim().is_empty())
             {
                 return Err(PolyglotError::InvalidConfig(
                     "workspace.members cannot contain empty paths".to_string(),
@@ -700,10 +704,11 @@ impl WorkspaceConfig {
     /// rejecting missing members, duplicates, self-inclusion, and nested workspaces.
     pub fn load_and_resolve(input_path: &Path) -> Result<ResolvedWorkspace, PolyglotError> {
         let (root_dir, config_path) = resolve_config_path(input_path);
-        let content = std::fs::read_to_string(&config_path).map_err(|source| PolyglotError::Io {
-            path: config_path.clone(),
-            source,
-        })?;
+        let content =
+            std::fs::read_to_string(&config_path).map_err(|source| PolyglotError::Io {
+                path: config_path.clone(),
+                source,
+            })?;
         let config = Self::from_toml_str(&content, &config_path)?;
         resolve_workspace_members(root_dir, config_path, config)
     }
@@ -716,10 +721,11 @@ impl PolyglotManifest {
     /// workspaces.
     pub fn load(input_path: &Path) -> Result<Self, PolyglotError> {
         let (root_dir, config_path) = resolve_config_path(input_path);
-        let content = std::fs::read_to_string(&config_path).map_err(|source| PolyglotError::Io {
-            path: config_path.clone(),
-            source,
-        })?;
+        let content =
+            std::fs::read_to_string(&config_path).map_err(|source| PolyglotError::Io {
+                path: config_path.clone(),
+                source,
+            })?;
         let raw_table: toml::Table =
             toml::from_str(&content).map_err(|source| PolyglotError::ConfigParse {
                 path: config_path.clone(),

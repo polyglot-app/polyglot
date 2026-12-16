@@ -154,12 +154,13 @@ pub async fn load_catalog_async(
     for (loc, paths) in &files_by_locale {
         let mut list = Vec::with_capacity(paths.len());
         for path in paths {
-            let content = tokio::fs::read_to_string(path)
-                .await
-                .map_err(|source| PolyglotError::Io {
-                    path: path.clone(),
-                    source,
-                })?;
+            let content =
+                tokio::fs::read_to_string(path)
+                    .await
+                    .map_err(|source| PolyglotError::Io {
+                        path: path.clone(),
+                        source,
+                    })?;
             list.push((path.clone(), content));
         }
         raw_by_locale.insert(loc.to_string(), list);
@@ -207,8 +208,10 @@ pub fn build_catalog_from_sources(
                     resource.terms.insert(id, term);
                 }
                 for (id, msg) in parsed.messages {
-                    if let Some(first_span) =
-                        resource.messages.get(&id).map(|existing| existing.span.clone())
+                    if let Some(first_span) = resource
+                        .messages
+                        .get(&id)
+                        .map(|existing| existing.span.clone())
                     {
                         record_duplicate_key(
                             &mut resource,
@@ -255,8 +258,10 @@ pub fn build_catalog_from_sources(
                 resource.terms.insert(id, term);
             }
             for (id, msg) in parsed.messages {
-                if let Some(first_span) =
-                    resource.messages.get(&id).map(|existing| existing.span.clone())
+                if let Some(first_span) = resource
+                    .messages
+                    .get(&id)
+                    .map(|existing| existing.span.clone())
                 {
                     record_duplicate_key(
                         &mut resource,
@@ -482,9 +487,11 @@ pub fn scaffold_sample_project(
             })
             .unwrap_or_else(|| "MyApp".to_string());
         let cfg = PolyglotConfig::default_sample_with_format(name, source_format);
-        std::fs::write(&config_path, cfg.to_toml_string()?).map_err(|source| PolyglotError::Io {
-            path: config_path.clone(),
-            source,
+        std::fs::write(&config_path, cfg.to_toml_string()?).map_err(|source| {
+            PolyglotError::Io {
+                path: config_path.clone(),
+                source,
+            }
         })?;
     }
 

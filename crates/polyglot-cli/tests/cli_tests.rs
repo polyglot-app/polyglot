@@ -35,7 +35,10 @@ fn cli_init_inspect_check_and_build_workflow() {
         .success()
         .stdout(predicate::str::contains("Project: SampleApp"))
         .stdout(predicate::str::contains("ICU MessageFormat v2"))
-        .stdout(predicate::str::contains("apple_xcstrings").or(predicate::str::contains("Apple String Catalog")));
+        .stdout(
+            predicate::str::contains("apple_xcstrings")
+                .or(predicate::str::contains("Apple String Catalog")),
+        );
 
     // 4. polyglot check (dry run; does not create build/)
     Command::cargo_bin("polyglot")
@@ -126,7 +129,11 @@ fn cli_build_fails_on_fluent_syntax_error() {
         .assert()
         .success();
 
-    fs::write(dir.join("locales/en/main.ftl"), "broken-entry = { $unclosed\n").unwrap();
+    fs::write(
+        dir.join("locales/en/main.ftl"),
+        "broken-entry = { $unclosed\n",
+    )
+    .unwrap();
 
     Command::cargo_bin("polyglot")
         .unwrap()

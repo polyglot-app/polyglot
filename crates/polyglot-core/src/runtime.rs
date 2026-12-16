@@ -106,9 +106,7 @@ impl FluentLocalizer {
             .bundle
             .format_pattern(pattern, Some(&fluent_args), &mut errors);
         if !errors.is_empty() {
-            return Err(format!(
-                "Fluent formatting errors for '{id}': {errors:?}"
-            ));
+            return Err(format!("Fluent formatting errors for '{id}': {errors:?}"));
         }
         Ok(rendered.into_owned())
     }

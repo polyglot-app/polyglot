@@ -87,14 +87,17 @@ impl SelectItem for LocaleOption {
                     .text_color(cx.theme().foreground)
                     .child(self.title()),
             )
-            .when(!self.native_name.is_empty() && self.native_name != self.english_name, |row| {
-                row.child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(self.native_name.clone()),
-                )
-            })
+            .when(
+                !self.native_name.is_empty() && self.native_name != self.english_name,
+                |row| {
+                    row.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.native_name.clone()),
+                    )
+                },
+            )
     }
 
     fn value(&self) -> &Self::Value {
@@ -210,13 +213,7 @@ impl ConfigEditorView {
             source_locale_select,
             add_locale_select,
             target_rows: Vec::new(),
-            _subscriptions: vec![
-                sub_name,
-                sub_src_dir,
-                sub_include,
-                sub_src_loc,
-                sub_add_loc,
-            ],
+            _subscriptions: vec![sub_name, sub_src_dir, sub_include, sub_src_loc, sub_add_loc],
         }
     }
 
@@ -337,13 +334,9 @@ impl ConfigEditorView {
                 state
             });
             let format_select = cx.new(|cx| {
-                let mut sel = SelectState::new(
-                    SearchableVec::new(format_options.clone()),
-                    None,
-                    window,
-                    cx,
-                )
-                .searchable(true);
+                let mut sel =
+                    SelectState::new(SearchableVec::new(format_options.clone()), None, window, cx)
+                        .searchable(true);
                 sel.set_selected_value(&format_val, window, cx);
                 sel
             });
@@ -388,7 +381,11 @@ impl ConfigEditorView {
             let sub_fmt = cx.subscribe_in(
                 &format_select,
                 window,
-                move |this, _state, event: &SelectEvent<SearchableVec<TargetFormatOption>>, w, cx| {
+                move |this,
+                      _state,
+                      event: &SelectEvent<SearchableVec<TargetFormatOption>>,
+                      w,
+                      cx| {
                     if this.suppress_events || this.readonly {
                         return;
                     }
@@ -785,15 +782,10 @@ impl Render for ConfigEditorView {
                                         .child(t(keys::CONFIG_EDITOR_TITLE)),
                                 ),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().foreground)
-                                .child(tf(
-                                    keys::CONFIG_EDITOR_PARSE_ERROR,
-                                    &[("error", err.into())],
-                                )),
-                        )
+                        .child(div().text_xs().text_color(cx.theme().foreground).child(tf(
+                            keys::CONFIG_EDITOR_PARSE_ERROR,
+                            &[("error", err.into())],
+                        )))
                         .child(
                             h_flex().child(
                                 Button::new("config-parse-err-switch-toml")
@@ -813,7 +805,10 @@ impl Render for ConfigEditorView {
         }
 
         let Some(draft) = self.draft.clone() else {
-            return div().size_full().bg(cx.theme().background).into_any_element();
+            return div()
+                .size_full()
+                .bg(cx.theme().background)
+                .into_any_element();
         };
 
         let readonly = self.readonly;

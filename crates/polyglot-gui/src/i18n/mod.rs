@@ -122,7 +122,10 @@ mod tests {
         );
 
         // Spot-check plain strings, interpolations, and plural rules.
-        assert_eq!(localizer().try_text(keys::MENU_APP_NAME).unwrap(), "Polyglot");
+        assert_eq!(
+            localizer().try_text(keys::MENU_APP_NAME).unwrap(),
+            "Polyglot"
+        );
         assert_eq!(
             localizer()
                 .try_format(keys::STATUS_WARNINGS, &[("count", 1usize.into())])

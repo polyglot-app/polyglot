@@ -212,8 +212,7 @@ pub fn classify_select(variants: &[SelectVariant]) -> SelectKind {
         .iter()
         .any(|v| matches!(v.key.as_str(), "one" | "other" | "few" | "many" | "two"));
     let all_plural_or_num = variants.iter().all(|v| {
-        v.key.is_cldr_plural_keyword()
-            || matches!(v.key, crate::ir::VariantKey::Number(_))
+        v.key.is_cldr_plural_keyword() || matches!(v.key, crate::ir::VariantKey::Number(_))
     });
     if has_cldr_other_or_one && all_plural_or_num {
         SelectKind::PluralWithNumeric
@@ -409,7 +408,10 @@ where
 }
 
 /// Maps a `LanguageIdentifier` to an Android `res/values*` directory name.
-pub fn android_values_dir(locale: &LanguageIdentifier, source_locale: &LanguageIdentifier) -> String {
+pub fn android_values_dir(
+    locale: &LanguageIdentifier,
+    source_locale: &LanguageIdentifier,
+) -> String {
     if locale == source_locale {
         return "values".to_string();
     }

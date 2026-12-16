@@ -349,9 +349,7 @@ impl GuiSettings {
             .canonicalize()
             .unwrap_or_else(|_| root_dir.to_path_buf());
         self.recent_projects.retain(|existing| {
-            let existing_norm = existing
-                .canonicalize()
-                .unwrap_or_else(|_| existing.clone());
+            let existing_norm = existing.canonicalize().unwrap_or_else(|_| existing.clone());
             existing_norm != normalized && existing != root_dir
         });
         self.recent_projects.insert(0, normalized);
@@ -362,9 +360,7 @@ impl GuiSettings {
     pub fn remove_recent_project(&mut self, path: &Path) {
         let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         self.recent_projects.retain(|existing| {
-            let existing_norm = existing
-                .canonicalize()
-                .unwrap_or_else(|_| existing.clone());
+            let existing_norm = existing.canonicalize().unwrap_or_else(|_| existing.clone());
             existing_norm != target && existing != path
         });
     }

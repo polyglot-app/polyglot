@@ -1,4 +1,6 @@
-use polyglot_core::config::{AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat};
+use polyglot_core::config::{
+    AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat,
+};
 use polyglot_core::diagnostics::{Severity, WarningCode};
 use polyglot_core::{build_catalog_from_sources, compile_catalog};
 use pretty_assertions::assert_eq;
@@ -150,7 +152,10 @@ fn bundle_validation_errors_on_duplicate_ids_across_files() {
         .expect("expected BundleValidation error for duplicate key across files");
     assert_eq!(dup_diag.severity, polyglot_core::Severity::Error);
     assert_eq!(dup_diag.message_id.as_deref(), Some("hello"));
-    assert_eq!(dup_diag.file.as_deref(), Some(std::path::Path::new("b.ftl")));
+    assert_eq!(
+        dup_diag.file.as_deref(),
+        Some(std::path::Path::new("b.ftl"))
+    );
 }
 
 #[test]

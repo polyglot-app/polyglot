@@ -129,8 +129,10 @@ impl PolyglotLanguage {
 /// Factory registered on [`EditorState`] for source and compiled output syntax highlighting.
 pub fn polyglot_highlighter_factory() -> InputHighlighterFactory {
     Rc::new(|lang| {
-        Some(Box::new(PolyglotHighlighter::new(PolyglotLanguage::from_name(lang)))
-            as Box<dyn InputHighlighter>)
+        Some(
+            Box::new(PolyglotHighlighter::new(PolyglotLanguage::from_name(lang)))
+                as Box<dyn InputHighlighter>,
+        )
     })
 }
 
@@ -182,7 +184,9 @@ impl InputHighlighter for PolyglotHighlighter {
         let mut cursor = range.start;
 
         // Binary-search first token whose end > range.start
-        let start_idx = self.tokens.partition_point(|(tok, _)| tok.end <= range.start);
+        let start_idx = self
+            .tokens
+            .partition_point(|(tok, _)| tok.end <= range.start);
         for (tok, capture) in &self.tokens[start_idx..] {
             if tok.start >= range.end {
                 break;
@@ -306,12 +310,7 @@ fn tokenize_fluent(text: &str) -> Vec<(Range<usize>, &'static str)> {
                     (abs_trimmed + eq_idx)..(abs_trimmed + eq_idx + 1),
                     "keyword",
                 ));
-                tokenize_fluent_inline(
-                    line,
-                    line_start,
-                    leading + eq_idx + 1,
-                    &mut spans,
-                );
+                tokenize_fluent_inline(line, line_start, leading + eq_idx + 1, &mut spans);
                 continue;
             }
         }
@@ -327,12 +326,7 @@ fn tokenize_fluent(text: &str) -> Vec<(Range<usize>, &'static str)> {
                     (abs_trimmed + eq_idx)..(abs_trimmed + eq_idx + 1),
                     "keyword",
                 ));
-                tokenize_fluent_inline(
-                    line,
-                    line_start,
-                    leading + eq_idx + 1,
-                    &mut spans,
-                );
+                tokenize_fluent_inline(line, line_start, leading + eq_idx + 1, &mut spans);
                 continue;
             }
         }
@@ -505,7 +499,9 @@ fn tokenize_mf2_expr(expr: &str, abs_start: usize, spans: &mut Vec<(Range<usize>
         if bytes[i] == b'$' {
             let start = i;
             i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_')) {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_'))
+            {
                 i += 1;
             }
             spans.push(((abs_start + start)..(abs_start + i), "variable"));
@@ -514,7 +510,9 @@ fn tokenize_mf2_expr(expr: &str, abs_start: usize, spans: &mut Vec<(Range<usize>
         if bytes[i] == b':' {
             let start = i;
             i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':')) {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':'))
+            {
                 i += 1;
             }
             spans.push(((abs_start + start)..(abs_start + i), "function"));
@@ -523,7 +521,9 @@ fn tokenize_mf2_expr(expr: &str, abs_start: usize, spans: &mut Vec<(Range<usize>
         if bytes[i] == b'#' || (i == 0 && bytes[i] == b'/') {
             let start = i;
             i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':')) {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':'))
+            {
                 i += 1;
             }
             spans.push(((abs_start + start)..(abs_start + i), "tag"));
@@ -847,7 +847,9 @@ fn tokenize_xml_tag(tag: &str, base: usize, spans: &mut Vec<(Range<usize>, &'sta
             i = end;
         } else if bytes[i].is_ascii_alphabetic() {
             let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':')) {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':'))
+            {
                 i += 1;
             }
             spans.push(((base + start)..(base + i), "attribute"));
@@ -914,7 +916,8 @@ fn tokenize_gettext_po(text: &str) -> Vec<(Range<usize>, &'static str)> {
         for kw in ["msgid_plural", "msgctxt", "msgid", "msgstr"] {
             if trimmed.starts_with(kw) {
                 let mut kw_end = kw.len();
-                if kw == "msgstr" && trimmed[kw_end..].starts_with('[')
+                if kw == "msgstr"
+                    && trimmed[kw_end..].starts_with('[')
                     && let Some(close) = trimmed[kw_end..].find(']')
                 {
                     kw_end += close + 1;
@@ -928,7 +931,12 @@ fn tokenize_gettext_po(text: &str) -> Vec<(Range<usize>, &'static str)> {
         while pos < line.len() {
             if line.as_bytes()[pos] == b'"' {
                 let end = scan_quoted_string(line, pos);
-                tokenize_string_with_placeholders(line, pos, end, &mut spans_with_offset(&mut spans, line_start));
+                tokenize_string_with_placeholders(
+                    line,
+                    pos,
+                    end,
+                    &mut spans_with_offset(&mut spans, line_start),
+                );
                 pos = end;
             } else {
                 pos = advance_char(line, pos);
@@ -945,8 +953,10 @@ struct OffsetSink<'a> {
 
 impl OffsetSink<'_> {
     fn push(&mut self, item: (Range<usize>, &'static str)) {
-        self.inner
-            .push(((item.0.start + self.offset)..(item.0.end + self.offset), item.1));
+        self.inner.push((
+            (item.0.start + self.offset)..(item.0.end + self.offset),
+            item.1,
+        ));
     }
 }
 
@@ -979,7 +989,10 @@ fn tokenize_delimited(text: &str, delim: char) -> Vec<(Range<usize>, &'static st
                     };
                     spans.push(((line_start + cell_start)..(line_start + i), cap));
                 }
-                spans.push(((line_start + i)..(line_start + i + ch.len_utf8()), "keyword"));
+                spans.push((
+                    (line_start + i)..(line_start + i + ch.len_utf8()),
+                    "keyword",
+                ));
                 col_idx += 1;
                 cell_start = i + ch.len_utf8();
             }
@@ -1027,7 +1040,10 @@ fn tokenize_rust(text: &str) -> Vec<(Range<usize>, &'static str)> {
                     spans.push(((line_start + start)..(line_start + i), "keyword"));
                 } else if word == "str" {
                     spans.push(((line_start + start)..(line_start + i), "type"));
-                } else if word.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+                } else if word
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                {
                     spans.push(((line_start + start)..(line_start + i), "constant"));
                 }
             } else {
@@ -1076,10 +1092,14 @@ fn tokenize_string_with_placeholders<S: SpanPush>(
                 seg_start = i;
                 continue;
             }
-        } else if bytes[i] == b'%' && i + 1 < bytes.len() && (bytes[i + 1] == b'@' || bytes[i + 1].is_ascii_digit() || bytes[i + 1] == b'l') {
+        } else if bytes[i] == b'%'
+            && i + 1 < bytes.len()
+            && (bytes[i + 1] == b'@' || bytes[i + 1].is_ascii_digit() || bytes[i + 1] == b'l')
+        {
             let mut ph_end = i + 2;
             while ph_end < bytes.len()
-                && (bytes[ph_end].is_ascii_digit() || matches!(bytes[ph_end], b'$' | b'@' | b'l' | b'd' | b's'))
+                && (bytes[ph_end].is_ascii_digit()
+                    || matches!(bytes[ph_end], b'$' | b'@' | b'l' | b'd' | b's'))
             {
                 let stop = matches!(bytes[ph_end], b'@' | b'd' | b's');
                 ph_end += 1;
@@ -1201,7 +1221,8 @@ mod tests {
         let strings = "/* cmt 日本語 */\n\"hi\" = \"¡Hola %@! 🎉\";\n";
         assert_contiguous_styles(PolyglotLanguage::AppleStrings, strings);
 
-        let po = "#. Note 日本語\nmsgctxt \"hi\"\nmsgid \"Hi\"\nmsgstr \"¡Bienvenido {user}! 🎉\"\n";
+        let po =
+            "#. Note 日本語\nmsgctxt \"hi\"\nmsgid \"Hi\"\nmsgstr \"¡Bienvenido {user}! 🎉\"\n";
         assert_contiguous_styles(PolyglotLanguage::GettextPo, po);
 
         let csv = "key,comment,en,es\nwelcome,Greeting,\"Welcome, {user}!\",\"¡Bienvenido a Polyglot, {user}! 🎉\"\n";

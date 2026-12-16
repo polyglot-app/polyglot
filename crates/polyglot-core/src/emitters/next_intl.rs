@@ -54,7 +54,11 @@ pub fn emit_next_intl(
                     .with_target(&target.id, target.format)
                     .with_locale(&locale_str)
                     .with_message_id(&entry.key)
-                    .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
+                    .with_location(
+                        entry.span.file.clone(),
+                        entry.span.line,
+                        entry.span.column,
+                    ),
                 );
             }
 
@@ -231,13 +235,8 @@ fn format_next_intl_pattern(
                             }
                         }
                     };
-                    let inner = format_next_intl_pattern(
-                        &v.pattern,
-                        entry,
-                        locale,
-                        target,
-                        diagnostics,
-                    );
+                    let inner =
+                        format_next_intl_pattern(&v.pattern, entry, locale, target, diagnostics);
                     out.push_str(&format!("{branch_key} {{{inner}}}"));
                 }
                 out.push('}');
@@ -372,11 +371,7 @@ fn sanitize_next_intl_var(
     target: &TargetConfig,
     diagnostics: &mut Vec<CompilerDiagnostic>,
 ) -> String {
-    if raw
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && !raw.is_empty()
-    {
+    if raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !raw.is_empty() {
         return raw.to_string();
     }
     let sanitized: String = raw

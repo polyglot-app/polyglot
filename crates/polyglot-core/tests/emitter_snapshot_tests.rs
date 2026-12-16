@@ -1,12 +1,17 @@
-use polyglot_core::config::{AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat};
+use polyglot_core::config::{
+    AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat,
+};
 use polyglot_core::diagnostics::WarningCode;
 use polyglot_core::{build_catalog_from_sources, compile_catalog};
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-fn sample_catalog_and_config(targets: Vec<TargetConfig>) -> (PolyglotConfig, polyglot_core::ProjectCatalog) {
-    let mut cfg = PolyglotConfig::default_sample_with_format("PolyglotFixture", SourceFormat::Fluent);
+fn sample_catalog_and_config(
+    targets: Vec<TargetConfig>,
+) -> (PolyglotConfig, polyglot_core::ProjectCatalog) {
+    let mut cfg =
+        PolyglotConfig::default_sample_with_format("PolyglotFixture", SourceFormat::Fluent);
     cfg.project.locales = vec!["en".to_string(), "es".to_string()];
     cfg.targets = targets;
 
@@ -109,7 +114,10 @@ fn emits_normalized_fluent_and_rust_keys() {
     let rust_res = &report.targets[1];
     let rust_code = &rust_res.files[0].content;
     assert!(rust_code.contains("pub const GREETING: &str = \"greeting\";"));
-    assert!(rust_code.contains("pub const GREETING_TOOLTIP: (&str, &str) = (\"greeting\", \"tooltip\");"));
+    assert!(
+        rust_code
+            .contains("pub const GREETING_TOOLTIP: (&str, &str) = (\"greeting\", \"tooltip\");")
+    );
     assert!(rust_code.contains("pub const INBOX_COUNT: &str = \"inbox-count\";"));
 }
 
@@ -140,8 +148,8 @@ fn emits_apple_xcstrings_and_warns_on_unsupported_fluent_features() {
         "Abrir ajustes de Polyglot"
     );
     assert_eq!(
-        json["strings"]["inbox-count"]["localizations"]["en"]["variations"]["plural"]["one"]
-            ["stringUnit"]["value"],
+        json["strings"]["inbox-count"]["localizations"]["en"]["variations"]["plural"]["one"]["stringUnit"]
+            ["value"],
         "%lld message"
     );
     assert_eq!(
@@ -162,8 +170,16 @@ fn emits_apple_legacy_strings_and_valid_stringsdict_plist() {
         .iter()
         .find(|f| f.relative_path == Path::new("en.lproj/Localizable.strings"))
         .expect("missing en.lproj/Localizable.strings");
-    assert!(en_strings.content.contains("\"greeting\" = \"Welcome to Polyglot, %@!\";"));
-    assert!(en_strings.content.contains("\"greeting.tooltip\" = \"Open Polyglot settings\";"));
+    assert!(
+        en_strings
+            .content
+            .contains("\"greeting\" = \"Welcome to Polyglot, %@!\";")
+    );
+    assert!(
+        en_strings
+            .content
+            .contains("\"greeting.tooltip\" = \"Open Polyglot settings\";")
+    );
 
     let en_dict = res
         .files
@@ -199,8 +215,16 @@ fn emits_android_xml_in_icu_and_plurals_xml_modes() {
         .find(|f| f.relative_path == Path::new("values-es/strings.xml"))
         .unwrap();
 
-    assert!(en_xml.content.contains("<string name=\"greeting\">Welcome to Polyglot, {user}!</string>"));
-    assert!(en_xml.content.contains("<string name=\"greeting_tooltip\">Open Polyglot settings</string>"));
+    assert!(
+        en_xml
+            .content
+            .contains("<string name=\"greeting\">Welcome to Polyglot, {user}!</string>")
+    );
+    assert!(
+        en_xml
+            .content
+            .contains("<string name=\"greeting_tooltip\">Open Polyglot settings</string>")
+    );
     assert!(en_xml.content.contains("{count, plural, =0 {No messages} one {{count, number} message} other {{count, number} messages}}"));
     assert!(en_xml.content.contains("{gender, select, female {She liked your photo.} male {He liked your photo.} other {They liked your photo.}}"));
     assert!(en_xml.content.contains("It\\'\\'s \\\"@quoted\\\""));
@@ -226,7 +250,11 @@ fn emits_android_xml_in_icu_and_plurals_xml_modes() {
         .find(|f| f.relative_path == Path::new("values/strings.xml"))
         .unwrap();
     assert!(legacy_en.content.contains("<plurals name=\"inbox_count\">"));
-    assert!(legacy_en.content.contains("<item quantity=\"one\">%1$d message</item>"));
+    assert!(
+        legacy_en
+            .content
+            .contains("<item quantity=\"one\">%1$d message</item>")
+    );
 }
 
 #[test]
@@ -247,8 +275,16 @@ fn emits_csv_and_tsv_with_valid_tabular_structure() {
     let headers = rdr.headers().unwrap().clone();
     assert_eq!(headers, vec!["key", "comment", "en", "es"]);
     let records: Vec<csv::StringRecord> = rdr.records().map(|r| r.unwrap()).collect();
-    assert!(records.iter().any(|r| &r[0] == "greeting" && &r[2] == "Welcome to Polyglot, {user}!"));
-    assert!(records.iter().any(|r| &r[0] == "inbox-count[one]" && &r[3] == "{count} mensaje"));
+    assert!(
+        records
+            .iter()
+            .any(|r| &r[0] == "greeting" && &r[2] == "Welcome to Polyglot, {user}!")
+    );
+    assert!(
+        records
+            .iter()
+            .any(|r| &r[0] == "inbox-count[one]" && &r[3] == "{count} mensaje")
+    );
 
     let tsv_content = &report.targets[1].files[0].content;
     let first_tsv_line = tsv_content.lines().next().unwrap();
@@ -258,7 +294,10 @@ fn emits_csv_and_tsv_with_valid_tabular_structure() {
         .delimiter(b'\t')
         .comment(Some(b'#'))
         .from_reader(tsv_content.as_bytes());
-    assert_eq!(tsv_rdr.headers().unwrap(), &vec!["key", "comment", "en", "es"]);
+    assert_eq!(
+        tsv_rdr.headers().unwrap(),
+        &vec!["key", "comment", "en", "es"]
+    );
 }
 
 #[test]
@@ -320,13 +359,12 @@ fn emits_valid_gettext_po_parseable_by_polib() {
     let parsed = polib::po_file::parse_from_reader(es_po.content.as_bytes())
         .expect("polib failed to parse generated .po");
     let greeting = parsed
-        .find_message(
-            Some("greeting"),
-            "Welcome to Polyglot, {user}!",
-            None,
-        )
+        .find_message(Some("greeting"), "Welcome to Polyglot, {user}!", None)
         .expect("missing greeting in es.po");
-    assert_eq!(greeting.msgstr().unwrap(), "¡Bienvenido a Polyglot, {user}!");
+    assert_eq!(
+        greeting.msgstr().unwrap(),
+        "¡Bienvenido a Polyglot, {user}!"
+    );
 
     let inbox = parsed
         .find_message(
@@ -425,11 +463,16 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
 
     for target_res in &report.targets {
-        assert!(!target_res.files.is_empty(), "target {} produced no files", target_res.target_id);
+        assert!(
+            !target_res.files.is_empty(),
+            "target {} produced no files",
+            target_res.target_id
+        );
         for file in &target_res.files {
             let redacted = redact_preamble_timestamp(&file.content);
             assert!(
-                redacted.contains("generated by polyglot on <RFC3339>, auto-generated - DO NOT EDIT"),
+                redacted
+                    .contains("generated by polyglot on <RFC3339>, auto-generated - DO NOT EDIT"),
                 "missing or malformed preamble in {} ({:?}):\n{}",
                 file.relative_path.display(),
                 target_res.format,
@@ -489,10 +532,7 @@ fn emits_flutter_arb_with_placeholders_plurals_and_descriptions() {
         en_json["@liked"]["placeholders"]["gender"]["type"],
         "String"
     );
-    assert_eq!(
-        en_json["special_chars"],
-        "It''s \"@quoted\" on {date}."
-    );
+    assert_eq!(en_json["special_chars"], "It''s \"@quoted\" on {date}.");
     assert_eq!(
         en_json["@special_chars"]["placeholders"]["date"]["type"],
         "DateTime"
@@ -597,10 +637,12 @@ notify =
             .unwrap()
             .contains(".match $count $gender")
     );
-    assert!(!icu2_res
-        .diagnostics
-        .iter()
-        .any(|d| d.code == WarningCode::UnsupportedMarkup));
+    assert!(
+        !icu2_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedMarkup)
+    );
 
     // Fluent target nests dotted MF2 keys cleanly, warns on markup/multi-selector, and parses validly as FTL
     assert!(
@@ -609,7 +651,11 @@ notify =
             .iter()
             .any(|d| d.code == WarningCode::UnsupportedMultiSelector)
     );
-    assert!(ftl_res.files[0].content.contains("welcome = Welcome, { $user }!"));
+    assert!(
+        ftl_res.files[0]
+            .content
+            .contains("welcome = Welcome, { $user }!")
+    );
     let ftl_roundtrip = polyglot_core::parser::parse_ftl(
         &ftl_res.files[0].content,
         Path::new("build/fluent/en.ftl"),
@@ -663,7 +709,11 @@ fn emits_valid_xliff_v2_with_placeholders_groups_notes_and_untranslated_units() 
             match reader.read_event() {
                 Ok(quick_xml::events::Event::Start(_)) => depth += 1,
                 Ok(quick_xml::events::Event::End(_)) => {
-                    assert!(depth > 0, "unexpected closing tag in {}", file.relative_path.display());
+                    assert!(
+                        depth > 0,
+                        "unexpected closing tag in {}",
+                        file.relative_path.display()
+                    );
                     depth -= 1;
                 }
                 Ok(quick_xml::events::Event::Eof) => break,
@@ -675,7 +725,12 @@ fn emits_valid_xliff_v2_with_placeholders_groups_notes_and_untranslated_units() 
                 ),
             }
         }
-        assert_eq!(depth, 0, "unbalanced XML tags in {}", file.relative_path.display());
+        assert_eq!(
+            depth,
+            0,
+            "unbalanced XML tags in {}",
+            file.relative_path.display()
+        );
     }
 
     // Source locale omits trgLang and <target> elements.
@@ -692,9 +747,11 @@ fn emits_valid_xliff_v2_with_placeholders_groups_notes_and_untranslated_units() 
     assert!(es_file.content.contains(
         r#"<xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.0" srcLang="en" trgLang="es">"#
     ));
-    assert!(es_file.content.contains(
-        r#"<note category="description">Greeting with term and attribute</note>"#
-    ));
+    assert!(
+        es_file
+            .content
+            .contains(r#"<note category="description">Greeting with term and attribute</note>"#)
+    );
     assert!(es_file.content.contains(r#"<data id="d1">{$user}</data>"#));
     assert!(es_file.content.contains(
         r#"<source>Welcome to Polyglot, <ph id="1" dataRef="d1" equiv="{$user}"/>!</source>"#
@@ -703,12 +760,36 @@ fn emits_valid_xliff_v2_with_placeholders_groups_notes_and_untranslated_units() 
         r#"<target>¡Bienvenido a Polyglot, <ph id="1" dataRef="d1" equiv="{$user}"/>!</target>"#
     ));
     assert!(es_file.content.contains(r#"<unit id="greeting.tooltip">"#));
-    assert!(es_file.content.contains(r#"<group id="inbox-count" name="inbox-count">"#));
-    assert!(es_file.content.contains(r#"<unit id="inbox-count.0" name="0">"#));
-    assert!(es_file.content.contains(r#"<unit id="inbox-count.one" name="one">"#));
-    assert!(es_file.content.contains(r#"<unit id="inbox-count.other" name="other">"#));
-    assert!(es_file.content.contains(r#"<group id="liked" name="liked">"#));
-    assert!(es_file.content.contains(r#"<unit id="liked.female" name="female">"#));
+    assert!(
+        es_file
+            .content
+            .contains(r#"<group id="inbox-count" name="inbox-count">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<unit id="inbox-count.0" name="0">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<unit id="inbox-count.one" name="one">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<unit id="inbox-count.other" name="other">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<group id="liked" name="liked">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<unit id="liked.female" name="female">"#)
+    );
 
     // Untranslated key in `es` is emitted with `state="initial"` and source-only segment.
     let special_idx = es_file
@@ -1191,7 +1272,10 @@ save = Guardar cambios
     raw.insert(
         "en".to_string(),
         vec![
-            (PathBuf::from("locales/en/MainWindow.mf2"), en_main.to_string()),
+            (
+                PathBuf::from("locales/en/MainWindow.mf2"),
+                en_main.to_string(),
+            ),
             (
                 PathBuf::from("locales/en/SettingsDialog.mf2"),
                 en_settings.to_string(),
@@ -1201,7 +1285,10 @@ save = Guardar cambios
     raw.insert(
         "es".to_string(),
         vec![
-            (PathBuf::from("locales/es/MainWindow.mf2"), es_main.to_string()),
+            (
+                PathBuf::from("locales/es/MainWindow.mf2"),
+                es_main.to_string(),
+            ),
             (
                 PathBuf::from("locales/es/SettingsDialog.mf2"),
                 es_settings.to_string(),
@@ -1244,11 +1331,17 @@ save = Guardar cambios
     let mut single_raw = BTreeMap::new();
     single_raw.insert(
         "en".to_string(),
-        vec![(PathBuf::from("locales/en.mf2"), "hello = Hello\n".to_string())],
+        vec![(
+            PathBuf::from("locales/en.mf2"),
+            "hello = Hello\n".to_string(),
+        )],
     );
     single_raw.insert(
         "es".to_string(),
-        vec![(PathBuf::from("locales/es.mf2"), "hello = Hola\n".to_string())],
+        vec![(
+            PathBuf::from("locales/es.mf2"),
+            "hello = Hola\n".to_string(),
+        )],
     );
     let single_catalog = build_catalog_from_sources(&cfg, &single_raw).unwrap();
     let single_report = compile_catalog(&cfg, &single_catalog, None).unwrap();

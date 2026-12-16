@@ -155,8 +155,14 @@ async fn cmd_init(
         )
     );
     println!("  - {}", created_cfg.display());
-    println!("  - {}", dir.join(format!("locales/en/main.{ext}")).display());
-    println!("  - {}", dir.join(format!("locales/es/main.{ext}")).display());
+    println!(
+        "  - {}",
+        dir.join(format!("locales/en/main.{ext}")).display()
+    );
+    println!(
+        "  - {}",
+        dir.join(format!("locales/es/main.{ext}")).display()
+    );
     Ok(())
 }
 
@@ -202,7 +208,10 @@ async fn cmd_build_project(
             tf(
                 key,
                 &[
-                    ("errors", count(keys::COUNT_ERRORS, report.error_count()).into()),
+                    (
+                        "errors",
+                        count(keys::COUNT_ERRORS, report.error_count()).into()
+                    ),
                     (
                         "warnings",
                         count(keys::COUNT_WARNINGS, report.warning_count()).into(),

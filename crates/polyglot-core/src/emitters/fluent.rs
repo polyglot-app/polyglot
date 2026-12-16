@@ -153,13 +153,27 @@ fn serialize_locale_ftl(
         out.push_str(&format!(
             "-{} = {}",
             term.id,
-            serialize_pattern(&term.value, target, &locale_str, &term.id, warn_mf2_lossy, diagnostics)
+            serialize_pattern(
+                &term.value,
+                target,
+                &locale_str,
+                &term.id,
+                warn_mf2_lossy,
+                diagnostics
+            )
         ));
         out.push('\n');
         for (attr, pat) in &term.attributes {
             out.push_str(&format!(
                 "    .{attr} = {}\n",
-                serialize_pattern(pat, target, &locale_str, &term.id, warn_mf2_lossy, diagnostics)
+                serialize_pattern(
+                    pat,
+                    target,
+                    &locale_str,
+                    &term.id,
+                    warn_mf2_lossy,
+                    diagnostics
+                )
             ));
         }
         out.push('\n');
@@ -177,7 +191,14 @@ fn serialize_locale_ftl(
             out.push_str(&format!(
                 "{} = {}\n",
                 msg.id,
-                serialize_pattern(val, target, &locale_str, &msg.id, warn_mf2_lossy, diagnostics)
+                serialize_pattern(
+                    val,
+                    target,
+                    &locale_str,
+                    &msg.id,
+                    warn_mf2_lossy,
+                    diagnostics
+                )
             ));
         } else {
             out.push_str(&format!("{} =\n", msg.id));
@@ -185,7 +206,14 @@ fn serialize_locale_ftl(
         for (attr, pat) in &msg.attributes {
             out.push_str(&format!(
                 "    .{attr} = {}\n",
-                serialize_pattern(pat, target, &locale_str, &msg.id, warn_mf2_lossy, diagnostics)
+                serialize_pattern(
+                    pat,
+                    target,
+                    &locale_str,
+                    &msg.id,
+                    warn_mf2_lossy,
+                    diagnostics
+                )
             ));
         }
         out.push('\n');
@@ -344,7 +372,14 @@ fn serialize_pattern(
                     };
                     out.push_str(&format!(
                         "   {star}[{key}] {}\n",
-                        serialize_pattern(&v.pattern, target, locale, msg_id, warn_mf2_lossy, diagnostics)
+                        serialize_pattern(
+                            &v.pattern,
+                            target,
+                            locale,
+                            msg_id,
+                            warn_mf2_lossy,
+                            diagnostics
+                        )
                     ));
                 }
                 out.push('}');

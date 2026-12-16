@@ -7,9 +7,9 @@ use crate::ai::providers::{
 };
 use crate::ai::tools::{ProjectHandle, ToolUiEffect};
 use crate::app_menu::{
-    BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow, NewProject,
-    NextProjectTab, OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab,
-    ToggleAiChatPanel, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
+    BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow, NewProject, NextProjectTab,
+    OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab, ToggleAiChatPanel,
+    ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
 };
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
@@ -39,9 +39,7 @@ use gpui_kit::component::input::{
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::resizable::{
-    ResizableState, h_resizable, resizable_panel, v_resizable,
-};
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
 use gpui_kit::component::select::{
     Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
@@ -112,7 +110,9 @@ impl ScreenshotScene {
     pub fn default_window_size(self) -> (f32, f32) {
         match self {
             Self::Overview => (1280.0, 780.0),
-            Self::Summary | Self::Editor | Self::Config | Self::Ai | Self::Themes => (1160.0, 740.0),
+            Self::Summary | Self::Editor | Self::Config | Self::Ai | Self::Themes => {
+                (1160.0, 740.0)
+            }
         }
     }
 }
@@ -264,9 +264,7 @@ impl SelectDelegate for ModelSelectDelegate {
     }
 
     fn items_count(&self, section: usize) -> usize {
-        self.matched
-            .get(section)
-            .map_or(0, |(_, rows)| rows.len())
+        self.matched.get(section).map_or(0, |(_, rows)| rows.len())
     }
 
     fn item(&self, ix: IndexPath) -> Option<&Self::Item> {
@@ -527,6 +525,30 @@ impl PolyglotStudio {
         studio
     }
 
+    #[cfg(debug_assertions)]
+    pub fn new_isolated(
+        initial_paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let settings = GuiSettings::default();
+        let mut studio = Self::build_studio(settings, true, window, cx);
+        for path in initial_paths {
+            if let Err(err) = studio.open_project_path(&path, window, cx) {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %err,
+                    "failed to open initial path in isolated studio"
+                );
+            }
+        }
+        studio
+    }
+
+    pub fn open_project_count(&self) -> usize {
+        self.model.projects.len()
+    }
+
     fn build_studio(
         settings: GuiSettings,
         #[cfg_attr(not(debug_assertions), allow(unused_variables))] persist_disabled: bool,
@@ -620,15 +642,17 @@ impl PolyglotStudio {
             });
         });
         let bounds_sub = cx.observe_window_bounds(window, |studio, window, cx| {
-            studio.settings.layout.window_bounds =
-                Some(SavedWindowBounds::from_window_bounds(window.window_bounds()));
+            studio.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
+                window.window_bounds(),
+            ));
             studio.schedule_session_save(window, cx);
         });
         let weak_close = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             let _ = weak_close.update(cx, |studio, cx| {
-                studio.settings.layout.window_bounds =
-                    Some(SavedWindowBounds::from_window_bounds(window.window_bounds()));
+                studio.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
+                    window.window_bounds(),
+                ));
                 studio.persist_session(cx);
             });
             true
@@ -1089,12 +1113,9 @@ impl PolyglotStudio {
         // Restore previously active project tab before applying any explicit CLI paths.
         if let Some(active_root) = saved_session.active_project {
             let target = canonical_config_key(&active_root);
-            if let Some(ix) = self
-                .model
-                .projects
-                .iter()
-                .position(|p| canonical_config_key(&p.root_dir) == target || p.root_dir == active_root)
-            {
+            if let Some(ix) = self.model.projects.iter().position(|p| {
+                canonical_config_key(&p.root_dir) == target || p.root_dir == active_root
+            }) {
                 self.model.select_project(ix);
             }
         }
@@ -1188,20 +1209,18 @@ impl PolyglotStudio {
                     .as_ref()
                     .and_then(|r| r.targets.get(*target_ix))
                     .and_then(|t| {
-                        t.files
-                            .get(*file_ix)
-                            .map(|f| SavedActiveDocument::Output {
-                                target_id: t.target_id.clone(),
-                                relative_path: f.relative_path.clone(),
-                            })
+                        t.files.get(*file_ix).map(|f| SavedActiveDocument::Output {
+                            target_id: t.target_id.clone(),
+                            relative_path: f.relative_path.clone(),
+                        })
                     })
                     .or_else(|| {
-                        self.pending_output_restore.get(&key).map(
-                            |(target_id, relative_path)| SavedActiveDocument::Output {
+                        self.pending_output_restore
+                            .get(&key)
+                            .map(|(target_id, relative_path)| SavedActiveDocument::Output {
                                 target_id: target_id.clone(),
                                 relative_path: relative_path.clone(),
-                            },
-                        )
+                            })
                     }),
                 None => None,
             };
@@ -1225,10 +1244,8 @@ impl PolyglotStudio {
             .map(|w| w.root_dir.clone())
             .collect();
         self.settings.session.open_projects = open_projects;
-        self.settings.session.active_project = self
-            .model
-            .active_project()
-            .map(|p| p.root_dir.clone());
+        self.settings.session.active_project =
+            self.model.active_project().map(|p| p.root_dir.clone());
         self.settings.session.no_project_ai_draft = self.no_project_ai_session.draft_input.clone();
 
         if let Err(err) = self.settings.save() {
@@ -1384,12 +1401,7 @@ impl PolyglotStudio {
         Ok(())
     }
 
-    fn on_open_recent_project(
-        &mut self,
-        path: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_open_recent_project(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(err) = self.open_project_path(path, window, cx) {
             warn!(error = %err, dir = %path.display(), "failed to open recent project");
             self.settings.remove_recent_project(path);
@@ -1614,11 +1626,7 @@ impl PolyglotStudio {
                 self.jump_to_span(span, window, cx);
             }
             ProjectSummaryEvent::OpenConfig => {
-                if let Some(cfg_path) = self
-                    .model
-                    .active_project()
-                    .map(|p| p.config_path.clone())
-                {
+                if let Some(cfg_path) = self.model.active_project().map(|p| p.config_path.clone()) {
                     self.load_file_into_editor(&cfg_path, window, cx);
                     self.sync_tree_selection_to_active_doc(cx);
                     self.persist_session(cx);
@@ -1674,11 +1682,14 @@ impl PolyglotStudio {
                     )
                 })
             }
-            TreeNodeKind::OutputRoot { project_ix } => self
-                .model
-                .projects
-                .get(*project_ix)
-                .map(|p| format!("out-root:{}", canonical_config_key(&p.config_path).display())),
+            TreeNodeKind::OutputRoot { project_ix } => {
+                self.model.projects.get(*project_ix).map(|p| {
+                    format!(
+                        "out-root:{}",
+                        canonical_config_key(&p.config_path).display()
+                    )
+                })
+            }
             TreeNodeKind::OutputGroup {
                 project_ix, group, ..
             } => self.model.projects.get(*project_ix).map(|p| {
@@ -1793,7 +1804,10 @@ impl PolyglotStudio {
         if self.suppress_tree_sync {
             return;
         }
-        let selected_id = tree.read(cx).selected_item().map(|item| item.id.to_string());
+        let selected_id = tree
+            .read(cx)
+            .selected_item()
+            .map(|item| item.id.to_string());
         if selected_id == self.last_observed_tree_selection {
             return;
         }
@@ -1969,7 +1983,8 @@ impl PolyglotStudio {
                 if self.is_project_ai_running(config_path) {
                     return;
                 }
-                let Some(project_ix) = self.project_index_by_key(&canonical_config_key(config_path))
+                let Some(project_ix) =
+                    self.project_index_by_key(&canonical_config_key(config_path))
                 else {
                     return;
                 };
@@ -2105,7 +2120,12 @@ impl PolyglotStudio {
             .collect()
     }
 
-    fn tree_locale_move_selection(&mut self, project_ix: usize, delta: isize, cx: &mut Context<Self>) {
+    fn tree_locale_move_selection(
+        &mut self,
+        project_ix: usize,
+        delta: isize,
+        cx: &mut Context<Self>,
+    ) {
         let query = self.tree_locale_search.read(cx).value().to_string();
         let len = self.filtered_available_locales(project_ix, &query).len();
         if len == 0 {
@@ -2200,8 +2220,7 @@ impl PolyglotStudio {
         }
 
         if let Ok(validated_cfg) = draft.try_into_config()
-            && let Err(err) =
-                seed_target_locale_from_source(&project_root, &validated_cfg, &locale)
+            && let Err(err) = seed_target_locale_from_source(&project_root, &validated_cfg, &locale)
         {
             warn!(
                 error = %err,
@@ -2848,12 +2867,7 @@ impl PolyglotStudio {
                                 .child(hint.clone()),
                         )
                         .when_some(err_msg, |col, err| {
-                            col.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().danger)
-                                    .child(err),
-                            )
+                            col.child(div().text_xs().text_color(cx.theme().danger).child(err))
                         }),
                 )
                 .footer(
@@ -3034,12 +3048,7 @@ impl PolyglotStudio {
                                 .child(hint.clone()),
                         )
                         .when_some(err_msg, |col, err| {
-                            col.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().danger)
-                                    .child(err),
-                            )
+                            col.child(div().text_xs().text_color(cx.theme().danger).child(err))
                         }),
                 )
                 .footer(
@@ -3179,12 +3188,7 @@ impl PolyglotStudio {
                                 .child(message.clone()),
                         )
                         .when_some(err_msg, |col, err| {
-                            col.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().danger)
-                                    .child(err),
-                            )
+                            col.child(div().text_xs().text_color(cx.theme().danger).child(err))
                         }),
                 )
                 .footer(
@@ -3330,12 +3334,7 @@ impl PolyglotStudio {
                             )
                         })
                         .when_some(err_msg, |col, err| {
-                            col.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().danger)
-                                    .child(err),
-                            )
+                            col.child(div().text_xs().text_color(cx.theme().danger).child(err))
                         }),
                 )
                 .footer(
@@ -4097,8 +4096,7 @@ impl PolyglotStudio {
                     .projects
                     .get(project_ix)
                     .is_some_and(|p| p.is_configured);
-                let switched =
-                    self.focus_project_from_tree(project_ix, !is_configured, window, cx);
+                let switched = self.focus_project_from_tree(project_ix, !is_configured, window, cx);
                 if is_configured {
                     if let Some(proj) = self.model.projects.get_mut(project_ix) {
                         proj.set_active_project_summary();
@@ -4171,9 +4169,7 @@ impl PolyglotStudio {
                 if switched {
                     self.focus_project_from_tree(project_ix, !is_configured, window, cx);
                 }
-                if is_configured
-                    && let Some(proj) = self.model.projects.get_mut(project_ix)
-                {
+                if is_configured && let Some(proj) = self.model.projects.get_mut(project_ix) {
                     proj.set_active_project_summary();
                 }
                 if switched || (is_configured && !already_summary) {
@@ -5061,27 +5057,33 @@ impl PolyglotStudio {
                                             .text_xs()
                                             .whitespace_nowrap()
                                             .when(is_active, |d| d.font_medium())
-                                            .child(if proj.config.project.source_locale.is_empty() {
-                                                proj.config.project.name.clone()
-                                            } else {
-                                                tf(
-                                                    keys::TAB_PROJECT_LABEL,
-                                                    &[
-                                                        (
-                                                            "name",
-                                                            proj.config.project.name.as_str().into(),
-                                                        ),
-                                                        (
-                                                            "locale",
-                                                            proj.config
-                                                                .project
-                                                                .source_locale
-                                                                .as_str()
-                                                                .into(),
-                                                        ),
-                                                    ],
-                                                )
-                                            }),
+                                            .child(
+                                                if proj.config.project.source_locale.is_empty() {
+                                                    proj.config.project.name.clone()
+                                                } else {
+                                                    tf(
+                                                        keys::TAB_PROJECT_LABEL,
+                                                        &[
+                                                            (
+                                                                "name",
+                                                                proj.config
+                                                                    .project
+                                                                    .name
+                                                                    .as_str()
+                                                                    .into(),
+                                                            ),
+                                                            (
+                                                                "locale",
+                                                                proj.config
+                                                                    .project
+                                                                    .source_locale
+                                                                    .as_str()
+                                                                    .into(),
+                                                            ),
+                                                        ],
+                                                    )
+                                                },
+                                            ),
                                     )
                                     .when(is_ai_running, |tab| {
                                         tab.child(
@@ -5130,7 +5132,10 @@ impl PolyglotStudio {
                                 .dropdown_menu(move |mut menu, _window, cx| {
                                     menu = menu.scrollable(true);
                                     let viewport = scroll_for_menu.bounds();
-                                    let (active, all_items): (Option<usize>, Vec<(usize, String, bool)>) = {
+                                    let (active, all_items): (
+                                        Option<usize>,
+                                        Vec<(usize, String, bool)>,
+                                    ) = {
                                         let studio = view_for_menu.read(cx);
                                         let items = studio
                                             .model
@@ -5138,36 +5143,33 @@ impl PolyglotStudio {
                                             .iter()
                                             .enumerate()
                                             .map(|(ix, proj)| {
-                                                let label = if proj
-                                                    .config
-                                                    .project
-                                                    .source_locale
-                                                    .is_empty()
-                                                {
-                                                    proj.config.project.name.clone()
-                                                } else {
-                                                    tf(
-                                                        keys::TAB_PROJECT_LABEL,
-                                                        &[
-                                                            (
-                                                                "name",
-                                                                proj.config
-                                                                    .project
-                                                                    .name
-                                                                    .as_str()
-                                                                    .into(),
-                                                            ),
-                                                            (
-                                                                "locale",
-                                                                proj.config
-                                                                    .project
-                                                                    .source_locale
-                                                                    .as_str()
-                                                                    .into(),
-                                                            ),
-                                                        ],
-                                                    )
-                                                };
+                                                let label =
+                                                    if proj.config.project.source_locale.is_empty()
+                                                    {
+                                                        proj.config.project.name.clone()
+                                                    } else {
+                                                        tf(
+                                                            keys::TAB_PROJECT_LABEL,
+                                                            &[
+                                                                (
+                                                                    "name",
+                                                                    proj.config
+                                                                        .project
+                                                                        .name
+                                                                        .as_str()
+                                                                        .into(),
+                                                                ),
+                                                                (
+                                                                    "locale",
+                                                                    proj.config
+                                                                        .project
+                                                                        .source_locale
+                                                                        .as_str()
+                                                                        .into(),
+                                                                ),
+                                                            ],
+                                                        )
+                                                    };
                                                 let is_hidden =
                                                     match scroll_for_menu.bounds_for_item(ix) {
                                                         Some(item_bounds)
@@ -6746,9 +6748,7 @@ impl PolyglotStudio {
                                                             .rounded(px(4.))
                                                             .bg(cx.theme().secondary)
                                                             .text_xs()
-                                                            .text_color(
-                                                                cx.theme().muted_foreground,
-                                                            )
+                                                            .text_color(cx.theme().muted_foreground)
                                                             .child(target),
                                                     )
                                                 })
@@ -6761,9 +6761,7 @@ impl PolyglotStudio {
                                                             .rounded(px(4.))
                                                             .bg(cx.theme().secondary)
                                                             .text_xs()
-                                                            .text_color(
-                                                                cx.theme().muted_foreground,
-                                                            )
+                                                            .text_color(cx.theme().muted_foreground)
                                                             .child(loc),
                                                     )
                                                 })
@@ -7589,7 +7587,10 @@ fn build_tree_context_menu(
     let project_flags = |project_ix: usize, cx: &App| -> (bool, bool) {
         let studio = view.read(cx);
         match studio.model.projects.get(project_ix) {
-            Some(proj) => (proj.is_configured, studio.is_project_ai_running(&proj.config_path)),
+            Some(proj) => (
+                proj.is_configured,
+                studio.is_project_ai_running(&proj.config_path),
+            ),
             None => (false, false),
         }
     };
@@ -7793,15 +7794,13 @@ fn build_tree_context_menu(
                         for fmt in &remaining_formats {
                             let fmt = *fmt;
                             let view_click = view_sub.clone();
-                            sub = sub.item(
-                                PopupMenuItem::new(target_format_label(fmt)).on_click(
-                                    move |_, window, cx| {
-                                        view_click.update(cx, |studio, cx| {
-                                            studio.add_output_target(project_ix, fmt, window, cx);
-                                        });
-                                    },
-                                ),
-                            );
+                            sub = sub.item(PopupMenuItem::new(target_format_label(fmt)).on_click(
+                                move |_, window, cx| {
+                                    view_click.update(cx, |studio, cx| {
+                                        studio.add_output_target(project_ix, fmt, window, cx);
+                                    });
+                                },
+                            ));
                         }
                         sub
                     },

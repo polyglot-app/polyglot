@@ -126,7 +126,10 @@ pub fn is_bidi_isolate_char(ch: char) -> bool {
 
 /// Removes Unicode BiDi isolate control characters from text.
 pub fn strip_bidi_isolate_chars(input: &str) -> String {
-    input.chars().filter(|c| !is_bidi_isolate_char(*c)).collect()
+    input
+        .chars()
+        .filter(|c| !is_bidi_isolate_char(*c))
+        .collect()
 }
 
 /// A single element inside a Fluent [`Pattern`].

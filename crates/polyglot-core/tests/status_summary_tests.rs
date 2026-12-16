@@ -105,9 +105,15 @@ dup_key = Clé
     let dup = &status.duplicates[0];
     assert_eq!(dup.locale, "en");
     assert_eq!(dup.key, "dup_key");
-    assert_eq!(dup.first_span.file.as_deref(), Some(Path::new("locales/en/main.mf2")));
+    assert_eq!(
+        dup.first_span.file.as_deref(),
+        Some(Path::new("locales/en/main.mf2"))
+    );
     assert_eq!(dup.first_span.line, Some(4));
-    assert_eq!(dup.duplicate_span.file.as_deref(), Some(Path::new("locales/en/main.mf2")));
+    assert_eq!(
+        dup.duplicate_span.file.as_deref(),
+        Some(Path::new("locales/en/main.mf2"))
+    );
     assert_eq!(dup.duplicate_span.line, Some(5));
 
     // Per-key source & target spans + hash comparisons.
@@ -149,7 +155,10 @@ dup_key = Clé
     let extra = &status.extra_items[0];
     assert_eq!(extra.locale, "es");
     assert_eq!(extra.key, "extra_only_es");
-    assert_eq!(extra.span.file.as_deref(), Some(Path::new("locales/es/main.mf2")));
+    assert_eq!(
+        extra.span.file.as_deref(),
+        Some(Path::new("locales/es/main.mf2"))
+    );
     assert_eq!(extra.span.line, Some(4));
 
     // Per-locale summaries.

@@ -180,7 +180,11 @@ fn resolve_pattern_inner(
                     variants: resolved_variants,
                 });
             }
-            PatternElement::Markup { name, kind, options } => {
+            PatternElement::Markup {
+                name,
+                kind,
+                options,
+            } => {
                 if !ctx.target_format.supports_inline_markup() {
                     if !warned_markup {
                         ctx.warn(

@@ -110,7 +110,9 @@ impl ThemePalette {
         }
     }
 
-    const fn variant_overrides(self) -> Option<(&'static VariantOverrides, &'static VariantOverrides)> {
+    const fn variant_overrides(
+        self,
+    ) -> Option<(&'static VariantOverrides, &'static VariantOverrides)> {
         match self {
             Self::Polyglot => Some((&POLYGLOT_LIGHT_OVERRIDES, &POLYGLOT_DARK_OVERRIDES)),
             _ => None,
@@ -1136,7 +1138,13 @@ mod tests {
         reg.load_themes_from_str(json)
             .expect("all 22 generated themes must parse cleanly");
         assert_eq!(reg.themes().len(), 22);
-        assert!(reg.themes().contains_key(&SharedString::from("Polyglot Dark")));
-        assert!(reg.themes().contains_key(&SharedString::from("Polyglot Light")));
+        assert!(
+            reg.themes()
+                .contains_key(&SharedString::from("Polyglot Dark"))
+        );
+        assert!(
+            reg.themes()
+                .contains_key(&SharedString::from("Polyglot Light"))
+        );
     }
 }
