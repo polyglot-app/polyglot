@@ -4909,7 +4909,7 @@ impl PolyglotStudio {
                             let kind = node_meta.get(&item_id);
                             let is_workspace_root =
                                 matches!(kind, Some(TreeNodeKind::WorkspaceRoot { .. }));
-                            let row_tip = match kind {
+                            let row_a11y_label = match kind {
                                 Some(TreeNodeKind::WorkspaceRoot { .. }) => tf(
                                     keys::TOOLTIP_TREE_WORKSPACE,
                                     &[("name", item_label.as_str().into())],
@@ -4986,8 +4986,7 @@ impl PolyglotStudio {
 
                             ListItem::new(ix)
                                 .accessibility_id(format!("sidebar.tree.item.{item_id}"))
-                                .accessibility_label(row_tip.clone())
-                                .tooltip(text_tooltip(row_tip))
+                                .accessibility_label(row_a11y_label)
                                 .group(row_group.clone())
                                 .h(px(26.))
                                 .pl(indent)
