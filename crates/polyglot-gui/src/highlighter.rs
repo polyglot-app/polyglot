@@ -115,6 +115,13 @@ impl PolyglotLanguage {
                     Self::AppleStrings
                 }
             }
+            TargetFormat::AppleXcloc => {
+                if relative_path.extension().is_some_and(|e| e == "json") {
+                    Self::Json
+                } else {
+                    Self::Xml
+                }
+            }
             TargetFormat::AndroidXml
             | TargetFormat::XliffV2
             | TargetFormat::QtTsId

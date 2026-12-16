@@ -13,6 +13,7 @@ pub mod tabular;
 pub mod windows_rc;
 pub mod wix;
 pub mod xaml;
+pub mod xcloc;
 pub mod xliff;
 
 use crate::config::{TargetConfig, TargetFormat};
@@ -30,6 +31,7 @@ pub fn compile_target(
         TargetFormat::RustKeys => Ok(fluent::emit_rust_keys(catalog, target)),
         TargetFormat::AppleXcstrings => apple::emit_apple_xcstrings(catalog, target),
         TargetFormat::AppleStrings => apple::emit_apple_strings(catalog, target),
+        TargetFormat::AppleXcloc => xcloc::emit_apple_xcloc(catalog, target),
         TargetFormat::AndroidXml => android::emit_android_xml(catalog, target),
         TargetFormat::FlutterArb => flutter::emit_flutter_arb(catalog, target),
         TargetFormat::Csv => tabular::emit_tabular(catalog, target, b','),

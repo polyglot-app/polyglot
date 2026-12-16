@@ -446,6 +446,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("rust", TargetFormat::RustKeys),
         target("xcstrings", TargetFormat::AppleXcstrings),
         target("apple_strings", TargetFormat::AppleStrings),
+        target("apple_xcloc", TargetFormat::AppleXcloc),
         target("android", TargetFormat::AndroidXml),
         target("flutter", TargetFormat::FlutterArb),
         target("csv", TargetFormat::Csv),
@@ -1676,6 +1677,101 @@ fn emits_valid_wpf_xaml_with_markup_extension_escaping_and_warnings() {
         es_xaml
             .content
             .contains(r#"<sys:String x:Key="inbox-count">{}{0} mensajes</sys:String>"#)
+    );
+
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedTermDefinition)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::FlattenedAttribute)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::LossyFunctionCall)
+    );
+}
+
+#[test]
+fn emits_valid_apple_xcloc_bundle_with_contents_json_and_xliff_1_2() {
+    let (cfg, catalog) =
+        sample_catalog_and_config(vec![target("apple_xcloc", TargetFormat::AppleXcloc)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+    assert_eq!(res.format, TargetFormat::AppleXcloc);
+    assert_eq!(res.files.len(), 2);
+
+    let contents_file = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es.xcloc/contents.json"))
+        .expect("es.xcloc/contents.json must exist");
+    let xliff_file = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es.xcloc/Localized Contents/es.xliff"))
+        .expect("es.xcloc/Localized Contents/es.xliff must exist");
+
+    let contents: serde_json::Value =
+        serde_json::from_str(&contents_file.content).expect("contents.json must be valid JSON");
+    assert_eq!(contents["developmentRegion"], "en");
+    assert_eq!(contents["targetLocale"], "es");
+    assert_eq!(contents["project"], "apple_xcloc");
+    assert_eq!(contents["version"], "1.0");
+    assert_eq!(contents["toolInfo"]["toolName"], "Polyglot");
+
+    assert_valid_xml(&xliff_file.content);
+    assert!(
+        xliff_file
+            .content
+            .contains(r#"<xliff xmlns="urn:oasis:names:tc:xliff:document:1.2" version="1.2">"#)
+    );
+    assert!(xliff_file.content.contains(
+        r#"<file original="Localizable.strings" source-language="en" target-language="es" datatype="plaintext">"#
+    ));
+    assert!(
+        xliff_file
+            .content
+            .contains(r#"<trans-unit id="greeting" xml:space="preserve">"#)
+    );
+    assert!(
+        xliff_file
+            .content
+            .contains("<source>Welcome to Polyglot, %@!</source>")
+    );
+    assert!(
+        xliff_file
+            .content
+            .contains("<target>¡Bienvenido a Polyglot, %@!</target>")
+    );
+    assert!(
+        xliff_file
+            .content
+            .contains("<note>Greeting with term and attribute</note>")
+    );
+    assert!(
+        xliff_file
+            .content
+            .contains("<source>%lld messages</source>")
+    );
+    assert!(
+        xliff_file
+            .content
+            .contains("<target>%lld mensajes</target>")
     );
 
     assert!(

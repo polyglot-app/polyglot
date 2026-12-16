@@ -45,6 +45,7 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::RustKeys => keys::TARGET_FORMAT_RUST_KEYS,
         TargetFormat::AppleXcstrings => keys::TARGET_FORMAT_APPLE_XCSTRINGS,
         TargetFormat::AppleStrings => keys::TARGET_FORMAT_APPLE_STRINGS,
+        TargetFormat::AppleXcloc => keys::TARGET_FORMAT_APPLE_XCLOC,
         TargetFormat::AndroidXml => keys::TARGET_FORMAT_ANDROID_XML,
         TargetFormat::FlutterArb => keys::TARGET_FORMAT_FLUTTER_ARB,
         TargetFormat::Csv => keys::TARGET_FORMAT_CSV,
