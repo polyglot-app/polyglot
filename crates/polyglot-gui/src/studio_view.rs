@@ -438,6 +438,7 @@ pub struct PolyglotStudio {
     ai_sessions: HashMap<PathBuf, ProjectAiSession>,
     no_project_ai_session: ProjectAiSession,
     settings_active_tab: usize,
+    settings_expanded_provider: Option<&'static str>,
     settings_key_inputs: HashMap<&'static str, Entity<InputState>>,
     settings_provider_search: Option<Entity<InputState>>,
     settings_provider_search_sub: Option<Subscription>,
@@ -758,6 +759,7 @@ impl PolyglotStudio {
             ai_sessions: HashMap::new(),
             no_project_ai_session,
             settings_active_tab: 0,
+            settings_expanded_provider: None,
             settings_key_inputs: HashMap::new(),
             settings_provider_search: None,
             settings_provider_search_sub: None,
@@ -3602,6 +3604,7 @@ impl PolyglotStudio {
             },
         ));
 
+        self.settings_expanded_provider = None;
         // Pre-create masked InputState entities for every configurable AI provider.
         let configurable = all_configurable_providers();
         for provider in &configurable {
@@ -4073,40 +4076,56 @@ impl PolyglotStudio {
                 .small()
                 .child(t(keys::SETTINGS_AI_SOURCE_NONE)),
         };
-        let studio_save = studio.clone();
-        let input_save = input_entity.clone();
-        let studio_remove = studio.clone();
-        let input_remove = input_entity.clone();
-        let key_input_tip = tf(
-            keys::TOOLTIP_SETTINGS_AI_KEY_INPUT,
-            &[
-                ("provider", provider.label.as_str().into()),
-                ("env", env_name.into()),
-            ],
-        );
-        let key_save_tip = tf(
-            keys::TOOLTIP_SETTINGS_AI_KEY_SAVE,
-            &[("provider", provider.label.as_str().into())],
-        );
-        let key_remove_tip = tf(
-            keys::TOOLTIP_SETTINGS_AI_KEY_REMOVE,
-            &[("provider", provider.label.as_str().into())],
-        );
+        let is_expanded = studio.read(cx).settings_expanded_provider == Some(env_name);
+        let studio_toggle = studio.clone();
+        let input_focus = input_entity.clone();
+        let editor_row = is_expanded.then(|| {
+            Self::render_ai_provider_key_editor(
+                studio,
+                ix,
+                env_name,
+                &provider.label,
+                &input_entity,
+                source,
+                keystore_writable,
+            )
+        });
 
         Some(
             v_flex()
                 .id(("ai-provider-key-row", ix))
-                .gap_1p5()
-                .px_3()
-                .py_2p5()
                 .when(show_top_divider, |row| {
                     row.border_t_1().border_color(cx.theme().border)
                 })
                 .child(
                     h_flex()
+                        .id(("ai-provider-key-header", ix))
+                        .accessibility_id(format!("settings.ai.provider.{ix}.toggle"))
+                        .aria_label(provider.label.clone())
+                        .px_3()
+                        .py_2()
                         .items_center()
                         .justify_between()
                         .gap_2()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(cx.theme().list_hover))
+                        .on_click(move |_, window, cx| {
+                            let expanded = studio_toggle.update(cx, |studio, cx| {
+                                let next = if studio.settings_expanded_provider == Some(env_name) {
+                                    None
+                                } else {
+                                    Some(env_name)
+                                };
+                                studio.settings_expanded_provider = next;
+                                cx.notify();
+                                next.is_some()
+                            });
+                            if expanded && keystore_writable {
+                                input_focus.update(cx, |input, cx| {
+                                    input.focus(window, cx);
+                                });
+                            }
+                        })
                         .child(
                             h_flex()
                                 .items_center()
@@ -4126,77 +4145,98 @@ impl PolyglotStudio {
                         )
                         .child(badge),
                 )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .id(("ai-provider-key-input-wrap", ix))
-                                .flex_1()
-                                .min_w_0()
-                                .tooltip(text_tooltip(key_input_tip.clone()))
-                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                .child(
-                                    Input::new(&input_entity)
-                                        .accessibility_id(format!(
-                                            "settings.ai.provider.{ix}.key-input"
-                                        ))
-                                        .aria_label(key_input_tip)
-                                        .small()
-                                        .disabled(!keystore_writable),
-                                ),
-                        )
-                        .child(with_tooltip(
-                            ("save-key-tip", ix),
-                            key_save_tip,
-                            Button::new(("save-key-btn", ix))
-                                .accessibility_id(format!("settings.ai.provider.{ix}.save"))
-                                .small()
-                                .primary()
-                                .disabled(!keystore_writable)
-                                .label(t(keys::SETTINGS_AI_KEY_SAVE))
-                                .on_click(move |_, window, cx| {
-                                    let raw = input_save.read(cx).value().to_string();
-                                    if raw.trim().is_empty() {
-                                        return;
-                                    }
-                                    studio_save.update(cx, |studio, cx| {
-                                        studio.save_ai_provider_key(
-                                            env_name,
-                                            &raw,
-                                            &input_save,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                }),
-                        ))
-                        .when(source == KeySource::Keyring, |row| {
-                            row.child(with_tooltip(
-                                ("remove-key-tip", ix),
-                                key_remove_tip,
-                                Button::new(("remove-key-btn", ix))
-                                    .accessibility_id(format!("settings.ai.provider.{ix}.remove"))
-                                    .small()
-                                    .ghost()
-                                    .icon(IconName::Trash)
-                                    .label(t(keys::SETTINGS_AI_KEY_REMOVE))
-                                    .on_click(move |_, window, cx| {
-                                        studio_remove.update(cx, |studio, cx| {
-                                            studio.remove_ai_provider_key(
-                                                env_name,
-                                                &input_remove,
-                                                window,
-                                                cx,
-                                            );
-                                        });
-                                    }),
-                            ))
-                        }),
-                )
+                .when_some(editor_row, |row, editor| row.child(editor))
                 .into_any_element(),
         )
+    }
+
+    fn render_ai_provider_key_editor(
+        studio: &Entity<Self>,
+        ix: usize,
+        env_name: &'static str,
+        provider_label: &str,
+        input_entity: &Entity<InputState>,
+        source: KeySource,
+        keystore_writable: bool,
+    ) -> AnyElement {
+        let studio_save = studio.clone();
+        let input_save = input_entity.clone();
+        let studio_remove = studio.clone();
+        let input_remove = input_entity.clone();
+        let key_input_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_KEY_INPUT,
+            &[
+                ("provider", provider_label.into()),
+                ("env", env_name.into()),
+            ],
+        );
+        let key_save_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_KEY_SAVE,
+            &[("provider", provider_label.into())],
+        );
+        let key_remove_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_KEY_REMOVE,
+            &[("provider", provider_label.into())],
+        );
+
+        h_flex()
+            .px_3()
+            .pb_2p5()
+            .pt_0p5()
+            .items_center()
+            .gap_1p5()
+            .child(
+                div()
+                    .id(("ai-provider-key-input-wrap", ix))
+                    .flex_1()
+                    .min_w_0()
+                    .tooltip(text_tooltip(key_input_tip.clone()))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .child(
+                        Input::new(input_entity)
+                            .accessibility_id(format!("settings.ai.provider.{ix}.key-input"))
+                            .aria_label(key_input_tip)
+                            .small()
+                            .disabled(!keystore_writable),
+                    ),
+            )
+            .child(with_tooltip(
+                ("save-key-tip", ix),
+                key_save_tip,
+                Button::new(("save-key-btn", ix))
+                    .accessibility_id(format!("settings.ai.provider.{ix}.save"))
+                    .small()
+                    .primary()
+                    .disabled(!keystore_writable)
+                    .label(t(keys::SETTINGS_AI_KEY_SAVE))
+                    .on_click(move |_, window, cx| {
+                        let raw = input_save.read(cx).value().to_string();
+                        if raw.trim().is_empty() {
+                            return;
+                        }
+                        studio_save.update(cx, |studio, cx| {
+                            studio.save_ai_provider_key(env_name, &raw, &input_save, window, cx);
+                        });
+                    }),
+            ))
+            .when(source == KeySource::Keyring, |row| {
+                row.child(with_tooltip(
+                    ("remove-key-tip", ix),
+                    key_remove_tip,
+                    Button::new(("remove-key-btn", ix))
+                        .accessibility_id(format!("settings.ai.provider.{ix}.remove"))
+                        .small()
+                        .ghost()
+                        .icon(IconName::Trash)
+                        .label(t(keys::SETTINGS_AI_KEY_REMOVE))
+                        .on_click(move |_, window, cx| {
+                            studio_remove.update(cx, |studio, cx| {
+                                studio.remove_ai_provider_key(env_name, &input_remove, window, cx);
+                            });
+                        }),
+                ))
+            })
+            .into_any_element()
     }
 
     /// Switches the active project (and top tab bar) to `project_ix` without rebuilding or
