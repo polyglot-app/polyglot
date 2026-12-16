@@ -19,15 +19,18 @@ Polyglot is a cross-platform localization studio and CLI inspired by [langcodec]
 
 ## Supported Output Formats
 
-One source catalog compiles to 16 native output formats:
+One source catalog compiles to 28 native output formats:
 
-- **Apple (macOS / iOS)**: String Catalogs (`.xcstrings`) and `.strings` / `.stringsdict`
-- **Android**: `strings.xml` (ICU `MessageFormat` or `<plurals>` XML)
+- **Apple (macOS / iOS)**: String Catalogs (`.xcstrings`), `.strings` / `.stringsdict`, Xcode Localization Catalogs (`.xcloc`), and Property Lists (XML & binary `.plist`)
+- **Android & Kotlin Multiplatform**: Android `strings.xml` (ICU `MessageFormat` or `<plurals>` XML) and Compose Resources (`values/strings.xml`)
+- **Windows & .NET**: Windows RESJSON (`.resjson`), Native Win32 RC (`.rc` + `resource.h`), WiX Localization (`.wxl`), and WPF XAML ResourceDictionary (`.xaml`)
+- **Web**: i18next JSON v4 (`.json`), next-intl JSON (`.json`), and Vue I18n (`.json` & `.yaml`)
 - **Flutter**: ARB (`.arb`) with placeholder metadata and descriptions
-- **Web**: i18next JSON v4 (`.json`) and next-intl JSON (`.json`)
 - **Qt**: Qt 6 Linguist `.ts` — both ID-based (`qt_ts_id`) and context-based (`qt_ts_context`)
-- **ICU & Fluent**: ICU MessageFormat v2, ICU MessageFormat v1, and Project Fluent (`.ftl`)
+- **Go**: `go-i18n` v2 (`.json` & `.toml`)
 - **Rust**: Typed message key modules (`.rs`)
+- **ICU & Fluent**: ICU MessageFormat v2, ICU MessageFormat v1, and Project Fluent (`.ftl`)
+- **Mozilla**: Legacy Mozilla DTD (`.dtd`)
 - **Exchange & Tabular**: XLIFF 2.0 (`.xlf`), GNU gettext (`.po`), CSV (`.csv`), and TSV (`.tsv`)
 
 ## CLI
