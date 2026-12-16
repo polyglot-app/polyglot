@@ -459,6 +459,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("i18next", TargetFormat::I18next),
         target("next_intl", TargetFormat::NextIntl),
         target("po", TargetFormat::GettextPo),
+        target("xliff_v1", TargetFormat::XliffV1),
         target("xliff", TargetFormat::XliffV2),
         target("qt_ts_id", TargetFormat::QtTsId),
         target("qt_ts_context", TargetFormat::QtTsContext),
@@ -818,6 +819,146 @@ fn emits_valid_xliff_v2_with_placeholders_groups_notes_and_untranslated_units() 
     assert!(special_unit.contains(r#"<segment state="initial">"#));
     assert!(special_unit.contains("<source>"));
     assert!(!special_unit.contains("<target"));
+
+    // Expected diagnostics: standalone terms, flattened attributes, lossy function calls, and missing message.
+    assert!(
+        xliff_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedTermDefinition)
+    );
+    assert!(
+        xliff_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::FlattenedAttribute)
+    );
+    assert!(
+        xliff_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::LossyFunctionCall)
+    );
+    assert!(
+        xliff_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::MissingLocaleMessage)
+    );
+}
+
+#[test]
+fn emits_valid_xliff_v1_with_placeholders_groups_notes_and_untranslated_units() {
+    let (cfg, mut catalog) =
+        sample_catalog_and_config(vec![target("xliff_v1", TargetFormat::XliffV1)]);
+
+    // Remove `special-chars` from `es` to also exercise untranslated `state="needs-translation"` units.
+    catalog
+        .locales
+        .get_mut(&polyglot_core::config::parse_langid("es").unwrap())
+        .unwrap()
+        .messages
+        .shift_remove("special-chars");
+
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let xliff_res = &report.targets[0];
+    assert_eq!(xliff_res.format, TargetFormat::XliffV1);
+    assert_eq!(xliff_res.files.len(), 2);
+
+    let en_file = xliff_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.xlf"))
+        .expect("missing en.xlf");
+    let es_file = xliff_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es.xlf"))
+        .expect("missing es.xlf");
+
+    assert_valid_xml(&en_file.content);
+    assert_valid_xml(&es_file.content);
+
+    // Source locale omits target-language and <target> elements.
+    assert!(
+        en_file
+            .content
+            .contains(r#"<xliff xmlns="urn:oasis:names:tc:xliff:document:1.2" version="1.2">"#)
+    );
+    assert!(
+        en_file
+            .content
+            .contains(r#"<file original="messages" source-language="en" datatype="plaintext">"#)
+    );
+    assert!(!en_file.content.contains("target-language="));
+    assert!(!en_file.content.contains("<target"));
+    assert!(en_file.content.contains(
+        r#"<source>Welcome to Polyglot, <ph id="1" equiv-text="{$user}">{$user}</ph>!</source>"#
+    ));
+
+    // Target locale includes target-language, <note>, matching <ph> IDs, and <group> plurals/selectors.
+    assert!(es_file.content.contains(
+        r#"<file original="messages" source-language="en" target-language="es" datatype="plaintext">"#
+    ));
+    assert!(
+        es_file
+            .content
+            .contains("<note>Greeting with term and attribute</note>")
+    );
+    assert!(es_file.content.contains(
+        r#"<source>Welcome to Polyglot, <ph id="1" equiv-text="{$user}">{$user}</ph>!</source>"#
+    ));
+    assert!(es_file.content.contains(
+        r#"<target state="translated">¡Bienvenido a Polyglot, <ph id="1" equiv-text="{$user}">{$user}</ph>!</target>"#
+    ));
+    assert!(
+        es_file
+            .content
+            .contains(r#"<trans-unit id="greeting.tooltip">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<group id="inbox-count" resname="inbox-count">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<trans-unit id="inbox-count.0" resname="0">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<trans-unit id="inbox-count.one" resname="one">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<trans-unit id="inbox-count.other" resname="other">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<group id="liked" resname="liked">"#)
+    );
+    assert!(
+        es_file
+            .content
+            .contains(r#"<trans-unit id="liked.female" resname="female">"#)
+    );
+
+    // Untranslated key in `es` is emitted with `<target state="needs-translation"/>`.
+    let special_idx = es_file
+        .content
+        .find(r#"<trans-unit id="special-chars">"#)
+        .expect("missing untranslated special-chars trans-unit in es.xlf");
+    let special_block = &es_file.content[special_idx..];
+    let special_end = special_block
+        .find("</trans-unit>")
+        .expect("missing </trans-unit> for special-chars");
+    let special_unit = &special_block[..special_end];
+    assert!(special_unit.contains("<source>"));
+    assert!(special_unit.contains(r#"<target state="needs-translation"/>"#));
 
     // Expected diagnostics: standalone terms, flattened attributes, lossy function calls, and missing message.
     assert!(

@@ -19,7 +19,7 @@ Polyglot is a cross-platform localization studio and CLI inspired by [langcodec]
 
 ## Supported Output Formats
 
-One source catalog compiles to 28 native output formats:
+One source catalog compiles to 29 native output formats:
 
 - **Apple (macOS / iOS)**: String Catalogs (`.xcstrings`), `.strings` / `.stringsdict`, Xcode Localization Catalogs (`.xcloc`), and Property Lists (XML `.plist`)
 - **Android & Kotlin Multiplatform**: Android `strings.xml` (ICU `MessageFormat` or `<plurals>` XML) and Compose Resources (`values/strings.xml`)
@@ -31,7 +31,7 @@ One source catalog compiles to 28 native output formats:
 - **Rust**: Typed message key modules (`.rs`)
 - **ICU & Fluent**: ICU MessageFormat v2, ICU MessageFormat v1, and Project Fluent (`.ftl`)
 - **Mozilla**: Legacy Mozilla DTD (`.dtd`)
-- **Exchange & Tabular**: XLIFF 2.0 (`.xlf`), GNU gettext (`.po`), CSV (`.csv`), and TSV (`.tsv`)
+- **Exchange & Tabular**: XLIFF 1.2 & 2.0 (`.xlf`), GNU gettext (`.po`), CSV (`.csv`), and TSV (`.tsv`)
 
 ## CLI
 

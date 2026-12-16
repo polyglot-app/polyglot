@@ -56,6 +56,7 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::I18next => keys::TARGET_FORMAT_I18NEXT,
         TargetFormat::NextIntl => keys::TARGET_FORMAT_NEXT_INTL,
         TargetFormat::GettextPo => keys::TARGET_FORMAT_GETTEXT_PO,
+        TargetFormat::XliffV1 => keys::TARGET_FORMAT_XLIFF_V1,
         TargetFormat::XliffV2 => keys::TARGET_FORMAT_XLIFF_V2,
         TargetFormat::QtTsId => keys::TARGET_FORMAT_QT_TS_ID,
         TargetFormat::QtTsContext => keys::TARGET_FORMAT_QT_TS_CONTEXT,

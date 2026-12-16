@@ -126,6 +126,7 @@ impl PolyglotLanguage {
                 }
             }
             TargetFormat::AndroidXml
+            | TargetFormat::XliffV1
             | TargetFormat::XliffV2
             | TargetFormat::QtTsId
             | TargetFormat::QtTsContext

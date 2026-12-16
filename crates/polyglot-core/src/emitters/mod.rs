@@ -46,6 +46,7 @@ pub fn compile_target(
         TargetFormat::I18next => i18next::emit_i18next(catalog, target),
         TargetFormat::NextIntl => next_intl::emit_next_intl(catalog, target),
         TargetFormat::GettextPo => gettext::emit_gettext_po(catalog, target),
+        TargetFormat::XliffV1 => xliff::emit_xliff_v1(catalog, target),
         TargetFormat::XliffV2 => xliff::emit_xliff_v2(catalog, target),
         TargetFormat::QtTsId => qt_ts::emit_qt_ts_id(catalog, target),
         TargetFormat::QtTsContext => qt_ts::emit_qt_ts_context(catalog, target),

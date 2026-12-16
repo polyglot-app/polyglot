@@ -14,7 +14,452 @@ use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::path::PathBuf;
 
+const XLIFF_1_2_NS: &str = "urn:oasis:names:tc:xliff:document:1.2";
 const XLIFF_2_0_NS: &str = "urn:oasis:names:tc:xliff:document:2.0";
+
+/// Emits OASIS XLIFF 1.2 (`.xlf`) files per locale.
+///
+/// - The source locale emits `<file original="messages" source-language="..." datatype="plaintext">`
+///   with `<source>` elements inside each `<trans-unit>`.
+/// - Target locales add `target-language="..."` and emit `<target state="translated">` for
+///   translated keys and `<target state="needs-translation"/>` for untranslated keys.
+/// - Placeholders and function calls are represented with inline `<ph id="..." equiv-text="...">`
+///   elements containing the original expression.
+/// - Top-level plural/selector messages are grouped in `<group>` elements with one `<trans-unit>`
+///   per variant.
+pub fn emit_xliff_v1(
+    catalog: &ProjectCatalog,
+    target: &TargetConfig,
+) -> Result<TargetCompileResult, PolyglotError> {
+    let mut diagnostics = Vec::new();
+    warn_standalone_terms(catalog, target, &mut diagnostics);
+    warn_missing_locale_messages(catalog, target, &mut diagnostics);
+
+    let source_lang = catalog.source_locale.to_string();
+
+    let mut source_entries: IndexMap<String, FlattenedEntry> = IndexMap::new();
+    if let Some(src_res) = catalog.locales.get(&catalog.source_locale) {
+        let mut dummy_diags = Vec::new();
+        for entry in resolve_locale_entries(src_res, target, ".", &mut dummy_diags) {
+            source_entries.insert(entry.key.clone(), entry);
+        }
+    }
+
+    let mut files = Vec::new();
+
+    for (locale, resource) in &catalog.locales {
+        let locale_str = locale.to_string();
+        let is_source_locale = locale == &catalog.source_locale;
+        let resolved = resolve_locale_entries(resource, target, ".", &mut diagnostics);
+        let mut locale_entries: IndexMap<String, FlattenedEntry> = IndexMap::new();
+        for entry in resolved {
+            locale_entries.insert(entry.key.clone(), entry);
+        }
+
+        let mut writer = Writer::new(Cursor::new(Vec::new()));
+        write_xml_declaration(&mut writer)?;
+        write_newline(&mut writer)?;
+
+        let preamble_comment = format!(" {} ", generated_preamble());
+        writer
+            .write_event(Event::Comment(BytesText::from_escaped(&preamble_comment)))
+            .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+        write_newline(&mut writer)?;
+
+        let mut xliff_start = BytesStart::new("xliff");
+        xliff_start.push_attribute(("xmlns", XLIFF_1_2_NS));
+        xliff_start.push_attribute(("version", "1.2"));
+        writer
+            .write_event(Event::Start(xliff_start))
+            .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+        write_newline(&mut writer)?;
+
+        write_indent(&mut writer, 1)?;
+        let mut file_start = BytesStart::new("file");
+        file_start.push_attribute(("original", "messages"));
+        file_start.push_attribute(("source-language", source_lang.as_str()));
+        if !is_source_locale {
+            file_start.push_attribute(("target-language", locale_str.as_str()));
+        }
+        file_start.push_attribute(("datatype", "plaintext"));
+        writer
+            .write_event(Event::Start(file_start))
+            .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+        write_newline(&mut writer)?;
+
+        write_indent(&mut writer, 2)?;
+        writer
+            .write_event(Event::Start(BytesStart::new("body")))
+            .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+        write_newline(&mut writer)?;
+
+        let mut used_ids: HashSet<String> = HashSet::new();
+
+        if is_source_locale {
+            for entry in locale_entries.values() {
+                emit_v1_entry(
+                    &mut writer,
+                    entry,
+                    None,
+                    true,
+                    &locale_str,
+                    target,
+                    &mut used_ids,
+                    &mut diagnostics,
+                )?;
+            }
+        } else {
+            for (key, src_entry) in &source_entries {
+                if let Some(trg_entry) = locale_entries.get(key) {
+                    emit_v1_entry(
+                        &mut writer,
+                        src_entry,
+                        Some(trg_entry),
+                        false,
+                        &locale_str,
+                        target,
+                        &mut used_ids,
+                        &mut diagnostics,
+                    )?;
+                } else {
+                    emit_v1_entry(
+                        &mut writer,
+                        src_entry,
+                        None,
+                        false,
+                        &locale_str,
+                        target,
+                        &mut used_ids,
+                        &mut diagnostics,
+                    )?;
+                }
+            }
+
+            for (key, trg_entry) in &locale_entries {
+                if !source_entries.contains_key(key) {
+                    emit_v1_entry(
+                        &mut writer,
+                        trg_entry,
+                        Some(trg_entry),
+                        false,
+                        &locale_str,
+                        target,
+                        &mut used_ids,
+                        &mut diagnostics,
+                    )?;
+                }
+            }
+        }
+
+        write_indent(&mut writer, 2)?;
+        writer
+            .write_event(Event::End(BytesEnd::new("body")))
+            .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+        write_newline(&mut writer)?;
+
+        write_indent(&mut writer, 1)?;
+        writer
+            .write_event(Event::End(BytesEnd::new("file")))
+            .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+        write_newline(&mut writer)?;
+
+        writer
+            .write_event(Event::End(BytesEnd::new("xliff")))
+            .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+        write_newline(&mut writer)?;
+
+        let xml = String::from_utf8_lossy(&writer.into_inner().into_inner()).into_owned();
+        files.push(CompiledFile::text(format!("{locale_str}.xlf"), xml));
+    }
+
+    Ok(TargetCompileResult {
+        target_id: target.id.clone(),
+        format: TargetFormat::XliffV1,
+        files,
+        diagnostics,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_v1_entry(
+    writer: &mut Writer<Cursor<Vec<u8>>>,
+    source_entry: &FlattenedEntry,
+    target_entry: Option<&FlattenedEntry>,
+    is_source_locale: bool,
+    locale: &str,
+    target: &TargetConfig,
+    used_ids: &mut HashSet<String>,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) -> Result<(), PolyglotError> {
+    let comment = if target.include_comments {
+        target_entry
+            .and_then(|e| e.comment.as_deref())
+            .or(source_entry.comment.as_deref())
+    } else {
+        None
+    };
+
+    let active_entry = target_entry.unwrap_or(source_entry);
+    if let Some((trg_prefix, _sel, trg_variants, trg_suffix)) =
+        find_primary_select(&active_entry.pattern)
+    {
+        let group_id = unique_nmtoken(&active_entry.key, used_ids);
+        write_indent(writer, 3)?;
+        let mut group_start = BytesStart::new("group");
+        group_start.push_attribute(("id", group_id.as_str()));
+        group_start.push_attribute(("resname", active_entry.key.as_str()));
+        writer
+            .write_event(Event::Start(group_start))
+            .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+        write_newline(writer)?;
+
+        if let Some(note) = comment {
+            write_v1_note(writer, note, 4)?;
+        }
+
+        let source_select = find_primary_select(&source_entry.pattern);
+
+        for variant in trg_variants {
+            let var_key = variant.key.as_str();
+            let raw_unit_id = format!("{}.{var_key}", active_entry.key);
+            let unit_id = unique_nmtoken(&raw_unit_id, used_ids);
+
+            let mut active_combined = trg_prefix.to_vec();
+            active_combined.extend(variant.pattern.elements.clone());
+            active_combined.extend_from_slice(trg_suffix);
+            let active_pat = Pattern {
+                elements: active_combined,
+            };
+
+            let (src_pat, trg_pat_opt) = if is_source_locale {
+                (active_pat, None)
+            } else if target_entry.is_some() {
+                let matched_src = match source_select {
+                    Some((src_prefix, _, src_variants, src_suffix)) => {
+                        let chosen = src_variants
+                            .iter()
+                            .find(|sv| sv.key == variant.key)
+                            .or_else(|| default_variant(src_variants));
+                        let mut combined = src_prefix.to_vec();
+                        combined.extend(
+                            chosen
+                                .into_iter()
+                                .flat_map(|sv| sv.pattern.elements.iter().cloned()),
+                        );
+                        combined.extend_from_slice(src_suffix);
+                        Pattern { elements: combined }
+                    }
+                    None => source_entry.pattern.clone(),
+                };
+                (matched_src, Some(active_pat))
+            } else {
+                (active_pat, None)
+            };
+
+            write_v1_trans_unit(
+                writer,
+                &unit_id,
+                Some(var_key),
+                None,
+                &src_pat,
+                trg_pat_opt.as_ref(),
+                source_entry,
+                target_entry,
+                is_source_locale,
+                locale,
+                target,
+                4,
+                diagnostics,
+            )?;
+        }
+
+        write_indent(writer, 3)?;
+        writer
+            .write_event(Event::End(BytesEnd::new("group")))
+            .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+        write_newline(writer)?;
+        return Ok(());
+    }
+
+    let unit_id = unique_nmtoken(&active_entry.key, used_ids);
+    let (src_pat, trg_pat) = if is_source_locale {
+        (&source_entry.pattern, None)
+    } else {
+        (&source_entry.pattern, target_entry.map(|e| &e.pattern))
+    };
+
+    write_v1_trans_unit(
+        writer,
+        &unit_id,
+        None,
+        comment,
+        src_pat,
+        trg_pat,
+        source_entry,
+        target_entry,
+        is_source_locale,
+        locale,
+        target,
+        3,
+        diagnostics,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_v1_trans_unit(
+    writer: &mut Writer<Cursor<Vec<u8>>>,
+    unit_id: &str,
+    resname: Option<&str>,
+    comment: Option<&str>,
+    source_pattern: &Pattern,
+    target_pattern: Option<&Pattern>,
+    source_entry: &FlattenedEntry,
+    target_entry: Option<&FlattenedEntry>,
+    is_source_locale: bool,
+    locale: &str,
+    target: &TargetConfig,
+    depth: usize,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) -> Result<(), PolyglotError> {
+    let mut source_dummy_diags = Vec::new();
+    let source_chunks = collect_inline_chunks(
+        source_pattern,
+        source_entry,
+        locale,
+        target,
+        if is_source_locale || target_pattern.is_none() {
+            diagnostics
+        } else {
+            &mut source_dummy_diags
+        },
+    );
+    let target_chunks = target_pattern.map(|pat| {
+        collect_inline_chunks(
+            pat,
+            target_entry.unwrap_or(source_entry),
+            locale,
+            target,
+            diagnostics,
+        )
+    });
+
+    let mut code_table = UnitCodeTable::default();
+    let rendered_source = code_table.bind_chunks(&source_chunks);
+    let rendered_target = target_chunks
+        .as_deref()
+        .map(|chunks| code_table.bind_chunks(chunks));
+
+    write_indent(writer, depth)?;
+    let mut unit_start = BytesStart::new("trans-unit");
+    unit_start.push_attribute(("id", unit_id));
+    if let Some(name) = resname {
+        unit_start.push_attribute(("resname", name));
+    }
+    writer
+        .write_event(Event::Start(unit_start))
+        .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+    write_newline(writer)?;
+
+    write_v1_segment_text(writer, "source", None, &rendered_source, depth + 1)?;
+    if !is_source_locale {
+        if let Some(trg) = &rendered_target {
+            write_v1_segment_text(writer, "target", Some("translated"), trg, depth + 1)?;
+        } else {
+            write_indent(writer, depth + 1)?;
+            let mut empty_target = BytesStart::new("target");
+            empty_target.push_attribute(("state", "needs-translation"));
+            writer
+                .write_event(Event::Empty(empty_target))
+                .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+            write_newline(writer)?;
+        }
+    }
+
+    if let Some(note) = comment {
+        write_v1_note(writer, note, depth + 1)?;
+    }
+
+    write_indent(writer, depth)?;
+    writer
+        .write_event(Event::End(BytesEnd::new("trans-unit")))
+        .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+    write_newline(writer)?;
+    Ok(())
+}
+
+fn write_v1_note(
+    writer: &mut Writer<Cursor<Vec<u8>>>,
+    note: &str,
+    depth: usize,
+) -> Result<(), PolyglotError> {
+    write_indent(writer, depth)?;
+    writer
+        .write_event(Event::Start(BytesStart::new("note")))
+        .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+    writer
+        .write_event(Event::Text(BytesText::new(note)))
+        .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+    writer
+        .write_event(Event::End(BytesEnd::new("note")))
+        .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+    write_newline(writer)?;
+    Ok(())
+}
+
+fn write_v1_segment_text(
+    writer: &mut Writer<Cursor<Vec<u8>>>,
+    tag: &str,
+    state: Option<&str>,
+    parts: &[BoundInlinePart],
+    depth: usize,
+) -> Result<(), PolyglotError> {
+    write_indent(writer, depth)?;
+    let mut start = BytesStart::new(tag);
+    if let Some(st) = state {
+        start.push_attribute(("state", st));
+    }
+    if parts_need_space_preserve(parts) {
+        start.push_attribute(("xml:space", "preserve"));
+    }
+    writer
+        .write_event(Event::Start(start))
+        .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+
+    for part in parts {
+        match part {
+            BoundInlinePart::Text(text) => {
+                writer
+                    .write_event(Event::Text(BytesText::new(text)))
+                    .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+            }
+            BoundInlinePart::Ph {
+                id, orig, equiv, ..
+            } => {
+                let mut ph = BytesStart::new("ph");
+                ph.push_attribute(("id", id.as_str()));
+                ph.push_attribute(("equiv-text", equiv.as_str()));
+                if text_needs_space_preserve(orig) {
+                    ph.push_attribute(("xml:space", "preserve"));
+                }
+                writer
+                    .write_event(Event::Start(ph))
+                    .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+                writer
+                    .write_event(Event::Text(BytesText::new(orig)))
+                    .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+                writer
+                    .write_event(Event::End(BytesEnd::new("ph")))
+                    .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+            }
+        }
+    }
+
+    writer
+        .write_event(Event::End(BytesEnd::new(tag)))
+        .map_err(|e| PolyglotError::Xml(e.to_string()))?;
+    write_newline(writer)?;
+    Ok(())
+}
 
 /// Emits OASIS XLIFF 2.0 (`.xlf`) files per locale.
 ///
@@ -482,6 +927,7 @@ fn write_segment_text(
                 id,
                 data_ref,
                 equiv,
+                ..
             } => {
                 let mut ph = BytesStart::new("ph");
                 ph.push_attribute(("id", id.as_str()));
@@ -517,6 +963,7 @@ enum BoundInlinePart {
     Ph {
         id: String,
         data_ref: String,
+        orig: String,
         equiv: String,
     },
 }
@@ -564,6 +1011,7 @@ impl UnitCodeTable {
                     out.push(BoundInlinePart::Ph {
                         id: ph_id,
                         data_ref,
+                        orig: orig.clone(),
                         equiv: equiv.clone(),
                     });
                 }
