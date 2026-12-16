@@ -5208,7 +5208,7 @@ impl PolyglotStudio {
             }
             let view_click = view.clone();
             menu = menu.item(
-                compact_menu_item(label)
+                PopupMenuItem::new(label)
                     .checked(active == Some(ix))
                     .on_click(move |_, window, cx| {
                         view_click.update(cx, |studio, cx| {
@@ -6933,37 +6933,6 @@ impl Render for PolyglotStudio {
     }
 }
 
-fn compact_menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
-    let label: SharedString = label.into();
-    let a11y = label.clone();
-    PopupMenuItem::element(move |_, _| div().text_xs().child(label.clone()))
-        .accessibility_label(a11y)
-}
-
-fn compact_danger_menu_item(
-    label: impl Into<SharedString>,
-    icon: IconName,
-    disabled: bool,
-    cx: &App,
-) -> PopupMenuItem {
-    let label: SharedString = label.into();
-    let a11y = label.clone();
-    let icon_elem = if disabled {
-        Icon::new(icon)
-    } else {
-        Icon::new(icon).text_color(cx.theme().danger)
-    };
-    PopupMenuItem::element(move |_, cx| {
-        div()
-            .text_xs()
-            .when(!disabled, |d| d.text_color(cx.theme().danger))
-            .child(label.clone())
-    })
-    .icon(icon_elem)
-    .disabled(disabled)
-    .accessibility_label(a11y)
-}
-
 fn build_tree_context_menu(
     view: Entity<PolyglotStudio>,
     item_id: &str,
@@ -7012,18 +6981,17 @@ fn build_tree_context_menu(
                 let locale_delete = locale.clone();
                 menu = menu
                     .item(
-                        compact_danger_menu_item(
-                            t(keys::TREE_CTX_DELETE_LOCALE),
-                            IconName::Trash,
-                            locked,
-                            cx,
-                        )
-                        .on_click(move |_, window, cx| {
-                            let locale = locale_delete.clone();
-                            view_delete.update(cx, |studio, cx| {
-                                studio.open_delete_locale_dialog(project_ix, locale, window, cx);
-                            });
-                        }),
+                        PopupMenuItem::new(t(keys::TREE_CTX_DELETE_LOCALE))
+                            .icon(IconName::Trash)
+                            .danger()
+                            .disabled(locked)
+                            .on_click(move |_, window, cx| {
+                                let locale = locale_delete.clone();
+                                view_delete.update(cx, |studio, cx| {
+                                    studio
+                                        .open_delete_locale_dialog(project_ix, locale, window, cx);
+                                });
+                            }),
                     )
                     .separator();
             }
@@ -7043,7 +7011,7 @@ fn build_tree_context_menu(
 
             menu = menu
                 .item(
-                    compact_menu_item(t(keys::TREE_CTX_RENAME))
+                    PopupMenuItem::new(t(keys::TREE_CTX_RENAME))
                         .icon(IconName::Pencil)
                         .disabled(locked)
                         .on_click(move |_, window, cx| {
@@ -7056,7 +7024,10 @@ fn build_tree_context_menu(
                         }),
                 )
                 .item(
-                    compact_danger_menu_item(t(keys::TREE_CTX_DELETE), IconName::Trash, locked, cx)
+                    PopupMenuItem::new(t(keys::TREE_CTX_DELETE))
+                        .icon(IconName::Trash)
+                        .danger()
+                        .disabled(locked)
                         .on_click(move |_, window, cx| {
                             let locale = locale_delete.clone();
                             let path = path.clone();
@@ -7079,21 +7050,19 @@ fn build_tree_context_menu(
             let disabled = locked || target_ids.is_empty();
             menu = menu
                 .item(
-                    compact_danger_menu_item(
-                        t(keys::TREE_CTX_REMOVE_TARGET),
-                        IconName::Trash,
-                        disabled,
-                        cx,
-                    )
-                    .on_click(move |_, window, cx| {
-                        let group = group.clone();
-                        let target_ids = target_ids.clone();
-                        view_remove.update(cx, |studio, cx| {
-                            studio.open_remove_target_dialog(
-                                project_ix, group, target_ids, window, cx,
-                            );
-                        });
-                    }),
+                    PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
+                        .icon(IconName::Trash)
+                        .danger()
+                        .disabled(disabled)
+                        .on_click(move |_, window, cx| {
+                            let group = group.clone();
+                            let target_ids = target_ids.clone();
+                            view_remove.update(cx, |studio, cx| {
+                                studio.open_remove_target_dialog(
+                                    project_ix, group, target_ids, window, cx,
+                                );
+                            });
+                        }),
                 )
                 .separator();
             append_standard_project_menu_items(menu, &view, project_ix, None, window, cx)
@@ -7116,25 +7085,23 @@ fn build_tree_context_menu(
                 let view_remove = view.clone();
                 menu = menu
                     .item(
-                        compact_danger_menu_item(
-                            t(keys::TREE_CTX_REMOVE_TARGET),
-                            IconName::Trash,
-                            locked,
-                            cx,
-                        )
-                        .on_click(move |_, window, cx| {
-                            let display_name = display_name.clone();
-                            let target_id = target_id.clone();
-                            view_remove.update(cx, |studio, cx| {
-                                studio.open_remove_target_dialog(
-                                    project_ix,
-                                    display_name,
-                                    vec![target_id],
-                                    window,
-                                    cx,
-                                );
-                            });
-                        }),
+                        PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
+                            .icon(IconName::Trash)
+                            .danger()
+                            .disabled(locked)
+                            .on_click(move |_, window, cx| {
+                                let display_name = display_name.clone();
+                                let target_id = target_id.clone();
+                                view_remove.update(cx, |studio, cx| {
+                                    studio.open_remove_target_dialog(
+                                        project_ix,
+                                        display_name,
+                                        vec![target_id],
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            }),
                     )
                     .separator();
             }
@@ -7151,7 +7118,7 @@ fn build_workspace_context_menu(
     let view_overview = view.clone();
     let view_close = view;
     menu.item(
-        compact_menu_item(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
+        PopupMenuItem::new(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
             .icon(IconName::Boxes)
             .on_click(move |_, window, cx| {
                 view_overview.update(cx, |studio, cx| {
@@ -7161,7 +7128,7 @@ fn build_workspace_context_menu(
     )
     .separator()
     .item(
-        compact_menu_item(t(keys::TREE_CTX_CLOSE_WORKSPACE))
+        PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_WORKSPACE))
             .icon(IconName::X)
             .on_click(move |_, window, cx| {
                 view_close.update(cx, |studio, cx| {
@@ -7197,7 +7164,7 @@ fn append_standard_project_menu_items(
     let new_file_disabled = !is_configured || locked || target_locale.is_none();
     let view_new_file = view.clone();
     menu = menu.item(
-        compact_menu_item(t(keys::TREE_CTX_NEW_FILE))
+        PopupMenuItem::new(t(keys::TREE_CTX_NEW_FILE))
             .icon(IconName::FilePlus)
             .disabled(new_file_disabled)
             .on_click(move |_, window, cx| {
@@ -7239,7 +7206,7 @@ fn append_standard_project_menu_items(
     if is_configured {
         let view_overview = view.clone();
         menu = menu.item(
-            compact_menu_item(t(keys::TREE_CTX_OPEN_OVERVIEW))
+            PopupMenuItem::new(t(keys::TREE_CTX_OPEN_OVERVIEW))
                 .icon(IconName::Languages)
                 .on_click(move |_, window, cx| {
                     view_overview.update(cx, |studio, cx| {
@@ -7253,7 +7220,7 @@ fn append_standard_project_menu_items(
     let view_build = view.clone();
     let view_close = view.clone();
     menu.item(
-        compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG))
+        PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG))
             .icon(IconName::FileCog)
             .on_click(move |_, window, cx| {
                 view_config.update(cx, |studio, cx| {
@@ -7262,7 +7229,7 @@ fn append_standard_project_menu_items(
             }),
     )
     .item(
-        compact_menu_item(t(keys::TREE_CTX_BUILD_PROJECT))
+        PopupMenuItem::new(t(keys::TREE_CTX_BUILD_PROJECT))
             .icon(IconName::RefreshCw)
             .disabled(!is_configured || locked)
             .on_click(move |_, window, cx| {
@@ -7274,7 +7241,7 @@ fn append_standard_project_menu_items(
     .separator()
     // 3. Project lifecycle: Close Project
     .item(
-        compact_menu_item(t(keys::TREE_CTX_CLOSE_PROJECT))
+        PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_PROJECT))
             .icon(IconName::X)
             .on_click(move |_, window, cx| {
                 view_close.update(cx, |studio, cx| {
@@ -7386,7 +7353,7 @@ fn populate_add_language_submenu(
         .collect();
 
     if matches.is_empty() {
-        return menu.item(compact_menu_item(t(keys::TREE_ADD_LOCALE_SEARCH_EMPTY)).disabled(true));
+        return menu.item(PopupMenuItem::new(t(keys::TREE_ADD_LOCALE_SEARCH_EMPTY)).disabled(true));
     }
 
     for loc in matches {
@@ -7394,7 +7361,7 @@ fn populate_add_language_submenu(
         let label = format_locale_menu_label(loc);
         let tag = loc.tag.to_string();
         let view_click = view.clone();
-        menu = menu.item(compact_menu_item(label).disabled(is_configured).on_click(
+        menu = menu.item(PopupMenuItem::new(label).disabled(is_configured).on_click(
             move |_, window, cx| {
                 if is_configured {
                     return;
@@ -7444,7 +7411,7 @@ fn build_add_target_menu(
     for (fmt, label) in sorted_formats {
         let is_configured = used.contains(&fmt);
         let view_click = view.clone();
-        menu = menu.item(compact_menu_item(label).disabled(is_configured).on_click(
+        menu = menu.item(PopupMenuItem::new(label).disabled(is_configured).on_click(
             move |_, window, cx| {
                 if is_configured {
                     return;

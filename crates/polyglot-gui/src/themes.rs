@@ -1104,6 +1104,10 @@ pub fn apply_palette_and_mode(
         Some(mode) => Theme::change(mode, window, cx),
         None => Theme::sync_system_appearance(window, cx),
     }
+
+    Theme::update(cx, |theme| {
+        theme.font_size = gpui_kit::px(crate::UI_REM_SIZE_PX);
+    });
 }
 
 #[cfg(test)]
