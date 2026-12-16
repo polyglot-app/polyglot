@@ -2799,6 +2799,7 @@ impl PolyglotStudio {
                             div()
                                 .id("dialog-new-file-input-wrap")
                                 .tooltip(text_tooltip(t(keys::TOOLTIP_DIALOG_NEW_FILE_INPUT)))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .child(
                                     Input::new(&name_input)
                                         .accessibility_id("dialog.new-file.name")
@@ -2980,6 +2981,7 @@ impl PolyglotStudio {
                             div()
                                 .id("dialog-rename-file-input-wrap")
                                 .tooltip(text_tooltip(t(keys::TOOLTIP_DIALOG_RENAME_FILE_INPUT)))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .child(
                                     Input::new(&name_input)
                                         .accessibility_id("dialog.rename-file.name")
@@ -3668,6 +3670,7 @@ impl PolyglotStudio {
                         div()
                             .id("settings-ai-search-wrap")
                             .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_AI_SEARCH)))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                             .child(
                                 Input::new(&search_entity)
                                     .accessibility_id("settings.ai.search")
@@ -3730,6 +3733,7 @@ impl PolyglotStudio {
                                         .tooltip(text_tooltip(t(
                                             keys::TOOLTIP_SETTINGS_TAB_APPEARANCE,
                                         )))
+                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                         .label(t(keys::SETTINGS_TAB_APPEARANCE)),
                                 )
                                 .child(
@@ -3737,6 +3741,7 @@ impl PolyglotStudio {
                                         .accessibility_id("settings.tab.ai-providers")
                                         .aria_label(t(keys::SETTINGS_TAB_AI_PROVIDERS))
                                         .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_TAB_AI)))
+                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                         .label(t(keys::SETTINGS_TAB_AI_PROVIDERS)),
                                 )
                                 .on_click(move |ix, _, cx| {
@@ -3872,6 +3877,7 @@ impl PolyglotStudio {
                                     ))
                                     .aria_label(mode_label.clone())
                                     .tooltip(text_tooltip(mode_tip))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                     .label(mode_label)
                             }))
                             .on_click(move |ix, window, cx| {
@@ -3952,6 +3958,7 @@ impl PolyglotStudio {
             .accessibility_id(format!("settings.appearance.palette.{}", palette.slug()))
             .accessibility_label(palette_name)
             .tooltip(text_tooltip(palette_tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .h(px(32.))
             .px_2()
             .rounded(cx.theme().radius)
@@ -4092,6 +4099,7 @@ impl PolyglotStudio {
                                 .flex_1()
                                 .min_w_0()
                                 .tooltip(text_tooltip(key_input_tip.clone()))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .child(
                                     Input::new(&input_entity)
                                         .accessibility_id(format!(
@@ -5034,6 +5042,7 @@ impl PolyglotStudio {
                                     .accessibility_id("toolbar.ai-editing")
                                     .aria_label(t(keys::TOOLTIP_TOOLBAR_AI_EDITING))
                                     .tooltip(text_tooltip(t(keys::TOOLTIP_TOOLBAR_AI_EDITING)))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                     .items_center()
                                     .gap_1()
                                     .child(Spinner::new().xsmall().color(cx.theme().primary))
@@ -5051,6 +5060,7 @@ impl PolyglotStudio {
                                 .accessibility_id("toolbar.build-status")
                                 .aria_label(status_tip.clone())
                                 .tooltip(text_tooltip(status_tip))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .items_center()
                                 .gap_1p5()
                                 .child(status_icon)
@@ -5137,6 +5147,7 @@ impl PolyglotStudio {
                                     .accessibility_id(format!("toolbar.project-tab.{ix}"))
                                     .aria_label(tab_tip.clone())
                                     .tooltip(text_tooltip(tab_tip))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                     .flex_shrink_0()
                                     .h_full()
                                     .items_center()
@@ -5286,7 +5297,7 @@ impl PolyglotStudio {
             }
             let view_click = view.clone();
             menu = menu.item(
-                PopupMenuItem::new(label)
+                compact_menu_item(label)
                     .checked(active == Some(ix))
                     .on_click(move |_, window, cx| {
                         view_click.update(cx, |studio, cx| {
@@ -5926,6 +5937,7 @@ impl PolyglotStudio {
             ))
             .aria_label(opt_tip.clone())
             .tooltip(text_tooltip(opt_tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .w_full()
             .px_2()
             .py_1()
@@ -6411,6 +6423,7 @@ impl PolyglotStudio {
             .accessibility_id(format!("editor.empty.recent.{ix}"))
             .aria_label(recent_tip.clone())
             .tooltip(text_tooltip(recent_tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .w_full()
             .items_center()
             .gap_2()
@@ -6468,6 +6481,7 @@ impl PolyglotStudio {
                     .accessibility_id("editor.config-mode.gui")
                     .aria_label(t(keys::CONFIG_MODE_GUI))
                     .tooltip(text_tooltip(t(keys::TOOLTIP_CONFIG_MODE_GUI)))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                     .label(t(keys::CONFIG_MODE_GUI)),
             )
             .child(
@@ -6475,6 +6489,7 @@ impl PolyglotStudio {
                     .accessibility_id("editor.config-mode.toml")
                     .aria_label(t(keys::CONFIG_MODE_TOML))
                     .tooltip(text_tooltip(t(keys::TOOLTIP_CONFIG_MODE_TOML)))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                     .label(t(keys::CONFIG_MODE_TOML)),
             )
             .on_click(cx.listener(|this, ix: &usize, window, cx| {
@@ -6649,6 +6664,7 @@ impl PolyglotStudio {
             .accessibility_id(format!("diagnostics.row.{ix}"))
             .aria_label(diag_tip.clone())
             .tooltip(text_tooltip(diag_tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .gap_1()
             .px_2p5()
             .py_1p5()
@@ -6829,6 +6845,7 @@ impl PolyglotStudio {
                                 .accessibility_id("ai.model-select")
                                 .w_full()
                                 .tooltip(text_tooltip(t(keys::TOOLTIP_AI_MODEL_SELECT)))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .child(
                                     Select::new(&self.model_select)
                                         .accessibility_label(t(keys::TOOLTIP_AI_MODEL_SELECT))
@@ -6944,6 +6961,7 @@ impl PolyglotStudio {
                             .flex_1()
                             .min_w_0()
                             .tooltip(text_tooltip(t(keys::TOOLTIP_AI_CHAT_INPUT)))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                             .on_action(cx.listener(|this, _: &InputEscape, window, cx| {
                                 this.focus_handle.focus(window, cx);
                             }))
@@ -7528,6 +7546,37 @@ impl Render for PolyglotStudio {
     }
 }
 
+fn compact_menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
+    let label: SharedString = label.into();
+    let a11y = label.clone();
+    PopupMenuItem::element(move |_, _| div().text_xs().child(label.clone()))
+        .accessibility_label(a11y)
+}
+
+fn compact_danger_menu_item(
+    label: impl Into<SharedString>,
+    icon: IconName,
+    disabled: bool,
+    cx: &App,
+) -> PopupMenuItem {
+    let label: SharedString = label.into();
+    let a11y = label.clone();
+    let icon_elem = if disabled {
+        Icon::new(icon)
+    } else {
+        Icon::new(icon).text_color(cx.theme().danger)
+    };
+    PopupMenuItem::element(move |_, cx| {
+        div()
+            .text_xs()
+            .when(!disabled, |d| d.text_color(cx.theme().danger))
+            .child(label.clone())
+    })
+    .icon(icon_elem)
+    .disabled(disabled)
+    .accessibility_label(a11y)
+}
+
 fn build_tree_context_menu(
     view: Entity<PolyglotStudio>,
     item_id: &str,
@@ -7559,7 +7608,7 @@ fn build_tree_context_menu(
             let view_overview = view.clone();
             let view_close = view.clone();
             menu.item(
-                PopupMenuItem::new(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
+                compact_menu_item(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
                     .icon(IconName::Boxes)
                     .on_click(move |_, window, cx| {
                         view_overview.update(cx, |studio, cx| {
@@ -7569,7 +7618,7 @@ fn build_tree_context_menu(
             )
             .separator()
             .item(
-                PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_WORKSPACE))
+                compact_menu_item(t(keys::TREE_CTX_CLOSE_WORKSPACE))
                     .icon(IconName::X)
                     .on_click(move |_, window, cx| {
                         view_close.update(cx, |studio, cx| {
@@ -7583,7 +7632,7 @@ fn build_tree_context_menu(
             if is_configured {
                 let view_overview = view.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(t(keys::TREE_CTX_OPEN_OVERVIEW))
+                    compact_menu_item(t(keys::TREE_CTX_OPEN_OVERVIEW))
                         .icon(IconName::Languages)
                         .on_click(move |_, window, cx| {
                             view_overview.update(cx, |studio, cx| {
@@ -7596,7 +7645,7 @@ fn build_tree_context_menu(
             let view_build = view.clone();
             let view_close = view.clone();
             menu.item(
-                PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG))
+                compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG))
                     .icon(IconName::FileCog)
                     .on_click(move |_, window, cx| {
                         view_config.update(cx, |studio, cx| {
@@ -7605,7 +7654,7 @@ fn build_tree_context_menu(
                     }),
             )
             .item(
-                PopupMenuItem::new(t(keys::TREE_CTX_BUILD_PROJECT))
+                compact_menu_item(t(keys::TREE_CTX_BUILD_PROJECT))
                     .icon(IconName::RefreshCw)
                     .disabled(!is_configured || locked)
                     .on_click(move |_, window, cx| {
@@ -7616,7 +7665,7 @@ fn build_tree_context_menu(
             )
             .separator()
             .item(
-                PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_PROJECT))
+                compact_menu_item(t(keys::TREE_CTX_CLOSE_PROJECT))
                     .icon(IconName::X)
                     .on_click(move |_, window, cx| {
                         view_close.update(cx, |studio, cx| {
@@ -7631,7 +7680,7 @@ fn build_tree_context_menu(
             let view_toml = view.clone();
             let view_build = view.clone();
             menu.item(
-                PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG_GUI))
+                compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG_GUI))
                     .icon(IconName::FileCog)
                     .on_click(move |_, window, cx| {
                         view_gui.update(cx, |studio, cx| {
@@ -7645,7 +7694,7 @@ fn build_tree_context_menu(
                     }),
             )
             .item(
-                PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG_TOML))
+                compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG_TOML))
                     .icon(IconName::FileCode)
                     .on_click(move |_, window, cx| {
                         view_toml.update(cx, |studio, cx| {
@@ -7660,7 +7709,7 @@ fn build_tree_context_menu(
             )
             .separator()
             .item(
-                PopupMenuItem::new(t(keys::TREE_CTX_BUILD_PROJECT))
+                compact_menu_item(t(keys::TREE_CTX_BUILD_PROJECT))
                     .icon(IconName::RefreshCw)
                     .disabled(!is_configured || locked)
                     .on_click(move |_, window, cx| {
@@ -7681,7 +7730,7 @@ fn build_tree_context_menu(
             let view_new = view.clone();
             let locale_new = locale.clone();
             menu = menu.item(
-                PopupMenuItem::new(t(keys::TREE_CTX_NEW_FILE))
+                compact_menu_item(t(keys::TREE_CTX_NEW_FILE))
                     .icon(IconName::FilePlus)
                     .disabled(locked)
                     .on_click(move |_, window, cx| {
@@ -7694,16 +7743,18 @@ fn build_tree_context_menu(
             if !is_source_locale {
                 let view_delete = view.clone();
                 menu = menu.separator().item(
-                    PopupMenuItem::new(t(keys::TREE_CTX_DELETE_LOCALE))
-                        .icon(IconName::Trash)
-                        .danger()
-                        .disabled(locked)
-                        .on_click(move |_, window, cx| {
-                            let locale = locale.clone();
-                            view_delete.update(cx, |studio, cx| {
-                                studio.open_delete_locale_dialog(project_ix, locale, window, cx);
-                            });
-                        }),
+                    compact_danger_menu_item(
+                        t(keys::TREE_CTX_DELETE_LOCALE),
+                        IconName::Trash,
+                        locked,
+                        cx,
+                    )
+                    .on_click(move |_, window, cx| {
+                        let locale = locale.clone();
+                        view_delete.update(cx, |studio, cx| {
+                            studio.open_delete_locale_dialog(project_ix, locale, window, cx);
+                        });
+                    }),
                 );
             }
             menu
@@ -7720,7 +7771,7 @@ fn build_tree_context_menu(
             let path_rename = path.clone();
 
             menu.item(
-                PopupMenuItem::new(t(keys::TREE_CTX_RENAME))
+                compact_menu_item(t(keys::TREE_CTX_RENAME))
                     .icon(IconName::Pencil)
                     .disabled(locked)
                     .on_click(move |_, window, cx| {
@@ -7733,10 +7784,7 @@ fn build_tree_context_menu(
             )
             .separator()
             .item(
-                PopupMenuItem::new(t(keys::TREE_CTX_DELETE))
-                    .icon(IconName::Trash)
-                    .danger()
-                    .disabled(locked)
+                compact_danger_menu_item(t(keys::TREE_CTX_DELETE), IconName::Trash, locked, cx)
                     .on_click(move |_, window, cx| {
                         let locale = locale.clone();
                         let path = path.clone();
@@ -7750,7 +7798,7 @@ fn build_tree_context_menu(
             let (is_configured, locked) = project_flags(project_ix, cx);
             let view_build = view.clone();
             menu = menu.item(
-                PopupMenuItem::new(t(keys::TREE_CTX_BUILD_ALL_TARGETS))
+                compact_menu_item(t(keys::TREE_CTX_BUILD_ALL_TARGETS))
                     .icon(IconName::RefreshCw)
                     .disabled(!is_configured || locked)
                     .on_click(move |_, window, cx| {
@@ -7773,7 +7821,7 @@ fn build_tree_context_menu(
 
             let view_config = view.clone();
             menu.separator().item(
-                PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG))
+                compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG))
                     .icon(IconName::FileCog)
                     .on_click(move |_, window, cx| {
                         view_config.update(cx, |studio, cx| {
@@ -7789,20 +7837,21 @@ fn build_tree_context_menu(
         } => {
             let (_, locked) = project_flags(project_ix, cx);
             let view_remove = view.clone();
+            let disabled = locked || target_ids.is_empty();
             menu.item(
-                PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
-                    .icon(IconName::Trash)
-                    .danger()
-                    .disabled(locked || target_ids.is_empty())
-                    .on_click(move |_, window, cx| {
-                        let group = group.clone();
-                        let target_ids = target_ids.clone();
-                        view_remove.update(cx, |studio, cx| {
-                            studio.open_remove_target_dialog(
-                                project_ix, group, target_ids, window, cx,
-                            );
-                        });
-                    }),
+                compact_danger_menu_item(
+                    t(keys::TREE_CTX_REMOVE_TARGET),
+                    IconName::Trash,
+                    disabled,
+                    cx,
+                )
+                .on_click(move |_, window, cx| {
+                    let group = group.clone();
+                    let target_ids = target_ids.clone();
+                    view_remove.update(cx, |studio, cx| {
+                        studio.open_remove_target_dialog(project_ix, group, target_ids, window, cx);
+                    });
+                }),
             )
         }
         TreeNodeKind::OutputFile {
@@ -7822,7 +7871,7 @@ fn build_tree_context_menu(
             let Some((target_id, display_name)) = target_info else {
                 let view_config = view.clone();
                 return menu.item(
-                    PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG))
+                    compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG))
                         .icon(IconName::FileCog)
                         .on_click(move |_, window, cx| {
                             view_config.update(cx, |studio, cx| {
@@ -7833,23 +7882,25 @@ fn build_tree_context_menu(
             };
             let view_remove = view.clone();
             menu.item(
-                PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
-                    .icon(IconName::Trash)
-                    .danger()
-                    .disabled(locked)
-                    .on_click(move |_, window, cx| {
-                        let display_name = display_name.clone();
-                        let target_id = target_id.clone();
-                        view_remove.update(cx, |studio, cx| {
-                            studio.open_remove_target_dialog(
-                                project_ix,
-                                display_name,
-                                vec![target_id],
-                                window,
-                                cx,
-                            );
-                        });
-                    }),
+                compact_danger_menu_item(
+                    t(keys::TREE_CTX_REMOVE_TARGET),
+                    IconName::Trash,
+                    locked,
+                    cx,
+                )
+                .on_click(move |_, window, cx| {
+                    let display_name = display_name.clone();
+                    let target_id = target_id.clone();
+                    view_remove.update(cx, |studio, cx| {
+                        studio.open_remove_target_dialog(
+                            project_ix,
+                            display_name,
+                            vec![target_id],
+                            window,
+                            cx,
+                        );
+                    });
+                }),
             )
         }
     }
@@ -7882,7 +7933,7 @@ fn build_add_target_menu(
     for (fmt, label) in sorted_formats {
         let is_configured = used.contains(&fmt);
         let view_click = view.clone();
-        menu = menu.item(PopupMenuItem::new(label).disabled(is_configured).on_click(
+        menu = menu.item(compact_menu_item(label).disabled(is_configured).on_click(
             move |_, window, cx| {
                 if is_configured {
                     return;
@@ -7962,7 +8013,7 @@ fn text_tooltip(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
-    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+    move |window, cx| Tooltip::new(text.clone()).text_xs().build(window, cx)
 }
 
 fn parse_hex_color(hex: &str) -> Hsla {

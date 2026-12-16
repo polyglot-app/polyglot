@@ -10,10 +10,15 @@ pub mod themes;
 mod workspace_model;
 
 use gpui_kit::component::TitleBar;
+use gpui_kit::component::tooltip::TooltipDefaults;
 use gpui_kit::{AppContext as _, Bounds, Size, TaskExt as _, WindowBounds, WindowOptions, px};
 use std::path::PathBuf;
+use std::time::Duration;
 pub use studio_view::PolyglotStudio;
 use tracing_subscriber::EnvFilter;
+
+/// Hover delay before tooltips appear across the GUI (up from the 500ms default).
+pub const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(900);
 
 #[cfg(debug_assertions)]
 #[derive(Debug, Default, PartialEq)]
@@ -97,6 +102,7 @@ pub fn run() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            cx.set_global(TooltipDefaults::new().with_show_delay(TOOLTIP_SHOW_DELAY));
 
             #[cfg(debug_assertions)]
             let (saved_settings, startup_paths, window_bounds) = if isolated {

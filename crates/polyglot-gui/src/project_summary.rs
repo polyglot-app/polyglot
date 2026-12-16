@@ -411,6 +411,7 @@ impl ProjectSummaryView {
             .accessibility_id(accessibility_id)
             .aria_label(aria)
             .tooltip(text_tooltip(tooltip_text))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .flex_1()
             .min_w(px(116.))
             .px_3()
@@ -479,6 +480,7 @@ impl ProjectSummaryView {
             .accessibility_id(format!("summary.locale.{}", loc.locale))
             .aria_label(locale_tip.clone())
             .tooltip(text_tooltip(locale_tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .w_full()
             .px_3()
             .py_2()
@@ -692,6 +694,7 @@ impl ProjectSummaryView {
                             .accessibility_id(format!("summary.item.{ix}.key"))
                             .aria_label(source_tip.clone())
                             .tooltip(text_tooltip(source_tip))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                             .flex_1()
                             .min_w_0()
                             .items_center()
@@ -731,6 +734,7 @@ impl ProjectSummaryView {
                                 .accessibility_id(format!("summary.item.{ix}.source-duplicate"))
                                 .aria_label(source_dup_tip.clone())
                                 .tooltip(text_tooltip(source_dup_tip))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
@@ -829,6 +833,7 @@ impl ProjectSummaryView {
                                         ))
                                         .aria_label(tip.clone())
                                         .tooltip(text_tooltip(tip))
+                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.stop_propagation();
@@ -872,6 +877,7 @@ impl ProjectSummaryView {
             .accessibility_id(format!("summary.item.{ix}.locale.{loc_code}.duplicate"))
             .aria_label(loc_dup_tip.clone())
             .tooltip(text_tooltip(loc_dup_tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .cursor_pointer()
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
@@ -915,6 +921,7 @@ impl ProjectSummaryView {
             .accessibility_id(format!("summary.extra.{ix}"))
             .aria_label(extra_tip.clone())
             .tooltip(text_tooltip(extra_tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .w_full()
             .px_3()
             .py_2()
@@ -1039,6 +1046,7 @@ impl ProjectSummaryView {
                     .accessibility_id(format!("summary.duplicate.{ix}.first"))
                     .aria_label(first_tip.clone())
                     .tooltip(text_tooltip(first_tip))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                     .cursor_pointer()
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_xs()
@@ -1061,6 +1069,7 @@ impl ProjectSummaryView {
                     .accessibility_id(format!("summary.duplicate.{ix}.again"))
                     .aria_label(again_tip.clone())
                     .tooltip(text_tooltip(again_tip))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                     .cursor_pointer()
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_xs()
@@ -1290,6 +1299,7 @@ impl ProjectSummaryView {
                                     .flex_1()
                                     .min_w_0()
                                     .tooltip(text_tooltip(t(keys::TOOLTIP_SUMMARY_SEARCH)))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                     .child(
                                         Input::new(&self.search_input)
                                             .accessibility_id("summary.search")
@@ -2212,7 +2222,7 @@ fn text_tooltip(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
-    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+    move |window, cx| Tooltip::new(text.clone()).text_xs().build(window, cx)
 }
 
 fn status_chip(label: String, color: gpui_kit::Hsla, cx: &App) -> impl IntoElement {

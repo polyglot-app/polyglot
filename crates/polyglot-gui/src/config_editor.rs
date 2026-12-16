@@ -979,7 +979,7 @@ impl Render for ConfigEditorView {
                                             .id("cfg-project-name-wrap")
                                             .tooltip(text_tooltip(t(
                                                 keys::TOOLTIP_CONFIG_PROJECT_NAME,
-                                            )))
+                                            ))).tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                             .child(
                                                 Input::new(&self.name_input)
                                                     .accessibility_id("config.project.name")
@@ -1043,7 +1043,7 @@ impl Render for ConfigEditorView {
                                             .accessibility_id("config.project.source-locale")
                                             .tooltip(text_tooltip(t(
                                                 keys::TOOLTIP_CONFIG_SOURCE_LOCALE,
-                                            )))
+                                            ))).tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                             .child(
                                                 Select::new(&self.source_locale_select)
                                                     .accessibility_label(t(
@@ -1144,7 +1144,7 @@ impl Render for ConfigEditorView {
                                             .accessibility_id("config.project.add-locale")
                                             .tooltip(text_tooltip(t(
                                                 keys::TOOLTIP_CONFIG_ADD_LOCALE,
-                                            )))
+                                            ))).tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                             .child(
                                                 Select::new(&self.add_locale_select)
                                                     .accessibility_label(t(
@@ -1181,7 +1181,7 @@ impl Render for ConfigEditorView {
                                                     .id("cfg-source-dir-wrap")
                                                     .tooltip(text_tooltip(t(
                                                         keys::TOOLTIP_CONFIG_SOURCE_DIR,
-                                                    )))
+                                                    ))).tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                                     .child(
                                                         Input::new(&self.source_dir_input)
                                                             .accessibility_id(
@@ -1209,7 +1209,7 @@ impl Render for ConfigEditorView {
                                                     .id("cfg-include-wrap")
                                                     .tooltip(text_tooltip(t(
                                                         keys::TOOLTIP_CONFIG_INCLUDE,
-                                                    )))
+                                                    ))).tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                                     .child(
                                                         Input::new(&self.include_input)
                                                             .accessibility_id(
@@ -1372,7 +1372,7 @@ impl Render for ConfigEditorView {
                                                                             )
                                                                             .tooltip(text_tooltip(
                                                                                 t(keys::TOOLTIP_CONFIG_TARGET_FORMAT),
-                                                                            ))
+                                                                            )).tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                                                             .child(
                                                                                 Select::new(
                                                                                     &row.format_select,
@@ -1408,7 +1408,7 @@ impl Render for ConfigEditorView {
                                                                             ))
                                                                             .tooltip(text_tooltip(
                                                                                 t(keys::TOOLTIP_CONFIG_TARGET_ID),
-                                                                            ))
+                                                                            )).tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                                                             .child(
                                                                                 Input::new(
                                                                                     &row.id_input,
@@ -1469,7 +1469,7 @@ impl Render for ConfigEditorView {
                                                                             ))
                                                                             .tooltip(text_tooltip(
                                                                                 t(keys::TOOLTIP_CONFIG_TARGET_OUTPUT),
-                                                                            ))
+                                                                            )).tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                                                             .child(
                                                                                 Input::new(
                                                                                     &row.output_input,
@@ -1574,7 +1574,7 @@ impl Render for ConfigEditorView {
                                                                             ))
                                                                             .tooltip(text_tooltip(
                                                                                 t(keys::TOOLTIP_CONFIG_TARGET_PLURAL_ICU),
-                                                                            ))
+                                                                            )).tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                                                             .label(t(
                                                                                 keys::CONFIG_EDITOR_TARGET_PLURAL_ICU,
                                                                             )),
@@ -1591,7 +1591,7 @@ impl Render for ConfigEditorView {
                                                                             ))
                                                                             .tooltip(text_tooltip(
                                                                                 t(keys::TOOLTIP_CONFIG_TARGET_PLURAL_XML),
-                                                                            ))
+                                                                            )).tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                                                             .label(t(
                                                                                 keys::CONFIG_EDITOR_TARGET_PLURAL_XML,
                                                                             )),
@@ -1634,6 +1634,7 @@ impl ConfigEditorView {
             .accessibility_id(accessibility_id)
             .aria_label(format_label.clone())
             .tooltip(text_tooltip(tooltip_text))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .flex_1()
             .min_w_0()
             .gap_1()
@@ -1691,7 +1692,7 @@ fn text_tooltip(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
-    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+    move |window, cx| Tooltip::new(text.clone()).text_xs().build(window, cx)
 }
 
 fn field_label(text: String, cx: &App) -> impl IntoElement {
