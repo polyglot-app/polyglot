@@ -13,8 +13,8 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::tooltip::{Tooltip, TooltipDefaults};
 use gpui_kit::{
     AnyView, App, AppContext as _, Bounds, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Size, StatefulInteractiveElement as _, TaskExt as _, Window,
-    WindowBounds, WindowOptions, div, px,
+    ParentElement as _, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
+    TaskExt as _, Window, WindowBounds, WindowOptions, div, px,
 };
 use std::path::PathBuf;
 use std::time::Duration;
@@ -28,12 +28,17 @@ pub const UI_REM_SIZE_PX: f32 = 14.0;
 /// Hover delay before tooltips appear across the GUI (up from the 500ms default).
 pub const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(900);
 
-/// Builds a standard tooltip view inheriting the window's root `rem` size.
+/// Builds a compact tooltip view slightly smaller than the default menu/body size.
 pub fn text_tooltip(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
-    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+    move |window, cx| {
+        Tooltip::new(text.clone())
+            .text_xs()
+            .px_1p5()
+            .build(window, cx)
+    }
 }
 
 /// Wraps a control (such as a `Button` or `Switch`) with our compact, delayed tooltip.

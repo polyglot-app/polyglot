@@ -5086,7 +5086,7 @@ impl PolyglotStudio {
                                     })
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_sm()
                                             .whitespace_nowrap()
                                             .when(is_active, |d| d.font_medium())
                                             .child(project_tab_label(proj)),
@@ -5394,7 +5394,7 @@ impl PolyglotStudio {
                                         ))
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_sm()
                                                 .when(is_workspace_root, |d| d.font_semibold())
                                                 .truncate()
                                                 .child(entry.item().label.clone()),
