@@ -22,6 +22,8 @@ use polyglot_core::{
     DuplicateKeyOccurrence, ExtraKeyEntry, LocaleItemState, LocaleStatusSummary,
     MessageStatusEntry, ProjectStatusSummary, SourceFormat, SpanInfo,
 };
+use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,9 +31,46 @@ use std::sync::Arc;
 #[derive(Debug, Clone)]
 pub enum ProjectSummaryEvent {
     /// Open the source/target file and jump cursor to the span's `(line, column)` if available.
-    JumpToSpan { span: SpanInfo },
+    /// When `project_ix` is `Some`, `PolyglotStudio` focuses that project before jumping.
+    JumpToSpan {
+        project_ix: Option<usize>,
+        span: SpanInfo,
+    },
     /// Open `polyglot.toml` to configure locales or targets.
     OpenConfig,
+}
+
+/// Snapshot of a single project within a workspace, passed to [`ProjectSummaryView::sync_workspace`].
+#[derive(Debug, Clone)]
+pub struct WorkspaceProjectSlice {
+    pub project_ix: usize,
+    pub project_name: String,
+    pub project_root: PathBuf,
+    pub source_format: SourceFormat,
+    pub source_locale: String,
+    pub target_count: usize,
+    pub compile_status: CompileStatus,
+    pub summary: Option<ProjectStatusSummary>,
+}
+
+#[derive(Debug, Clone)]
+struct WorkspaceProjectGroup {
+    project_ix: usize,
+    project_name: String,
+    project_root: PathBuf,
+    source_format: SourceFormat,
+    source_locale: String,
+    item_range: Range<usize>,
+}
+
+#[derive(Debug, Clone)]
+struct WorkspaceAggregation {
+    project_count: usize,
+    overall_completion_pct: Option<u8>,
+    groups: Vec<WorkspaceProjectGroup>,
+    item_group_ix: Vec<usize>,
+    dup_group_ix: Vec<usize>,
+    extra_group_ix: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -86,14 +125,21 @@ enum SummaryRow {
     MessagesEmpty {
         no_source_messages: bool,
     },
+    ProjectGroupHeading {
+        group_ix: usize,
+        shown: usize,
+        total: usize,
+        is_first_group: bool,
+    },
     MessageItem {
         item_ix: usize,
         is_first: bool,
         is_last: bool,
+        is_group_end: bool,
     },
 }
 
-/// Interactive project overview backed by the in-memory [`ProjectStatusSummary`] cache.
+/// Interactive project or workspace overview backed by [`ProjectStatusSummary`].
 pub struct ProjectSummaryView {
     project_name: String,
     project_root: PathBuf,
@@ -102,6 +148,7 @@ pub struct ProjectSummaryView {
     target_count: usize,
     compile_status: CompileStatus,
     summary: Option<Arc<ProjectStatusSummary>>,
+    workspace_agg: Option<WorkspaceAggregation>,
     list_state: ListState,
     cached_rows: Vec<SummaryRow>,
     cached_visible_locales: Vec<usize>,
@@ -129,6 +176,7 @@ impl ProjectSummaryView {
             target_count: 0,
             compile_status: CompileStatus::NoProject,
             summary: None,
+            workspace_agg: None,
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
             cached_rows: Vec::new(),
             cached_visible_locales: Vec::new(),
@@ -163,7 +211,45 @@ impl ProjectSummaryView {
         self.target_count = target_count;
         self.compile_status = compile_status;
         self.summary = summary.map(Arc::new);
+        self.workspace_agg = None;
 
+        self.reset_or_prune_filters(reset_filters, window, cx);
+        self.rebuild_rows(reset_filters, cx);
+        cx.notify();
+    }
+
+    /// Synchronizes a cumulative workspace overview across all member projects.
+    pub fn sync_workspace(
+        &mut self,
+        workspace_name: String,
+        workspace_root: PathBuf,
+        slices: Vec<WorkspaceProjectSlice>,
+        reset_filters: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_name = workspace_name;
+        self.project_root = workspace_root;
+        self.source_format = SourceFormat::default();
+        self.source_locale = String::new();
+        self.target_count = slices.iter().map(|s| s.target_count).sum();
+        self.compile_status = aggregate_compile_status(&slices);
+
+        let (summary, agg) = aggregate_workspace_slices(&slices);
+        self.summary = summary.map(Arc::new);
+        self.workspace_agg = agg;
+
+        self.reset_or_prune_filters(reset_filters, window, cx);
+        self.rebuild_rows(reset_filters, cx);
+        cx.notify();
+    }
+
+    fn reset_or_prune_filters(
+        &mut self,
+        reset_filters: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if reset_filters {
             self.filter = SummaryFilter::All;
             self.locale_filter = None;
@@ -182,9 +268,6 @@ impl ProjectSummaryView {
                 self.locale_filter = None;
             }
         }
-
-        self.rebuild_rows(reset_filters, cx);
-        cx.notify();
     }
 
     fn rebuild_rows(&mut self, reset_scroll: bool, cx: &App) {
@@ -197,9 +280,15 @@ impl ProjectSummaryView {
             return;
         };
 
-        let built = build_summary_rows(
+        let groups = self
+            .workspace_agg
+            .as_ref()
+            .map(|a| a.groups.as_slice())
+            .unwrap_or(&[]);
+        let built = build_summary_rows_with_groups(
             summary,
             &self.source_locale,
+            groups,
             self.filter,
             self.locale_filter.as_deref(),
             &self.search_query,
@@ -248,16 +337,52 @@ impl ProjectSummaryView {
         cx.notify();
     }
 
-    fn format_span(&self, span: &SpanInfo) -> Option<String> {
+    fn format_span_for(root: &Path, span: &SpanInfo) -> Option<String> {
         let file = span.file.as_ref()?;
-        let rel = file
-            .strip_prefix(&self.project_root)
-            .unwrap_or(file.as_path());
+        let rel = file.strip_prefix(root).unwrap_or(file.as_path());
         let mut out = rel.display().to_string();
         if let Some(line) = span.line {
             out.push_str(&format!(":{line}"));
         }
         Some(out)
+    }
+
+    fn item_project_context(&self, item_ix: usize) -> (Option<usize>, &Path) {
+        if let Some(agg) = self.workspace_agg.as_ref()
+            && let Some(&group_ix) = agg.item_group_ix.get(item_ix)
+            && let Some(group) = agg.groups.get(group_ix)
+        {
+            return (Some(group.project_ix), &group.project_root);
+        }
+        (None, &self.project_root)
+    }
+
+    fn dup_project_context(&self, dup_ix: usize) -> (Option<usize>, &Path, Option<&str>) {
+        if let Some(agg) = self.workspace_agg.as_ref()
+            && let Some(&group_ix) = agg.dup_group_ix.get(dup_ix)
+            && let Some(group) = agg.groups.get(group_ix)
+        {
+            return (
+                Some(group.project_ix),
+                &group.project_root,
+                Some(&group.project_name),
+            );
+        }
+        (None, &self.project_root, None)
+    }
+
+    fn extra_project_context(&self, extra_ix: usize) -> (Option<usize>, &Path, Option<&str>) {
+        if let Some(agg) = self.workspace_agg.as_ref()
+            && let Some(&group_ix) = agg.extra_group_ix.get(extra_ix)
+            && let Some(group) = agg.groups.get(group_ix)
+        {
+            return (
+                Some(group.project_ix),
+                &group.project_root,
+                Some(&group.project_name),
+            );
+        }
+        (None, &self.project_root, None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -498,8 +623,9 @@ impl ProjectSummaryView {
         is_last: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let (project_ix, project_root) = self.item_project_context(ix);
         let source_span = item.source_span.clone();
-        let source_loc_label = self.format_span(&item.source_span);
+        let source_loc_label = Self::format_span_for(project_root, &item.source_span);
         let source_dup_span = item.source_duplicates.first().cloned();
 
         let visible_locales: Vec<(String, polyglot_core::LocaleItemStatus)> =
@@ -550,6 +676,7 @@ impl ProjectSummaryView {
             .hover(|s| s.bg(cx.theme().secondary.opacity(0.28)))
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(ProjectSummaryEvent::JumpToSpan {
+                    project_ix,
                     span: row_source_span.clone(),
                 });
             }))
@@ -573,6 +700,7 @@ impl ProjectSummaryView {
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.stop_propagation();
                                 cx.emit(ProjectSummaryEvent::JumpToSpan {
+                                    project_ix,
                                     span: source_span.clone(),
                                 });
                             }))
@@ -607,6 +735,7 @@ impl ProjectSummaryView {
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
                                     cx.emit(ProjectSummaryEvent::JumpToSpan {
+                                        project_ix,
                                         span: dup_span.clone(),
                                     });
                                 }))
@@ -704,6 +833,7 @@ impl ProjectSummaryView {
                                         .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.stop_propagation();
                                             cx.emit(ProjectSummaryEvent::JumpToSpan {
+                                                project_ix,
                                                 span: jump_span.clone(),
                                             });
                                         }))
@@ -713,6 +843,7 @@ impl ProjectSummaryView {
                                     wrap.child(self.render_duplicate_badge(
                                         ix,
                                         loc_ix,
+                                        project_ix,
                                         &loc_code,
                                         loc_dup_tip,
                                         d_span,
@@ -725,10 +856,12 @@ impl ProjectSummaryView {
             })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_duplicate_badge(
         &self,
         ix: usize,
         loc_ix: usize,
+        project_ix: Option<usize>,
         loc_code: &str,
         loc_dup_tip: String,
         d_span: SpanInfo,
@@ -743,6 +876,7 @@ impl ProjectSummaryView {
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 cx.emit(ProjectSummaryEvent::JumpToSpan {
+                    project_ix,
                     span: d_span.clone(),
                 });
             }))
@@ -761,8 +895,10 @@ impl ProjectSummaryView {
         is_last: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let (project_ix, project_root, project_name) = self.extra_project_context(ix);
+        let project_tag = project_name.map(str::to_owned);
         let span = extra.span.clone();
-        let loc_label = self.format_span(&extra.span);
+        let loc_label = Self::format_span_for(project_root, &extra.span);
         let extra_tip = tf(
             keys::TOOLTIP_SUMMARY_JUMP_EXTRA,
             &[
@@ -792,12 +928,18 @@ impl ProjectSummaryView {
             .cursor_pointer()
             .hover(|s| s.bg(cx.theme().secondary.opacity(0.28)))
             .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(ProjectSummaryEvent::JumpToSpan { span: span.clone() });
+                cx.emit(ProjectSummaryEvent::JumpToSpan {
+                    project_ix,
+                    span: span.clone(),
+                });
             }))
             .child(
                 h_flex()
                     .items_center()
                     .gap_2()
+                    .when_some(project_tag, |row, pname| {
+                        row.child(Tag::secondary().small().outline().child(pname))
+                    })
                     .child(status_chip(extra.locale.clone(), cx.theme().warning, cx))
                     .child(
                         div()
@@ -838,13 +980,13 @@ impl ProjectSummaryView {
         is_last: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let (project_ix, project_root, project_name) = self.dup_project_context(ix);
+        let project_tag = project_name.map(str::to_owned);
         let first_span = dup.first_span.clone();
         let dup_span = dup.duplicate_span.clone();
-        let first_loc_str = self
-            .format_span(&dup.first_span)
-            .unwrap_or_else(|| "?".to_string());
-        let dup_loc_str = self
-            .format_span(&dup.duplicate_span)
+        let first_loc_str =
+            Self::format_span_for(project_root, &dup.first_span).unwrap_or_else(|| "?".to_string());
+        let dup_loc_str = Self::format_span_for(project_root, &dup.duplicate_span)
             .unwrap_or_else(|| "?".to_string());
 
         let first_tip = tf(
@@ -879,6 +1021,9 @@ impl ProjectSummaryView {
             .border_color(card_border)
             .when(is_first, |row| row.border_t_1().rounded_t(radius))
             .when(is_last, |row| row.rounded_b(radius))
+            .when_some(project_tag, |row, pname| {
+                row.child(Tag::secondary().small().outline().child(pname))
+            })
             .child(status_chip(dup.locale.clone(), cx.theme().danger, cx))
             .child(
                 div()
@@ -901,6 +1046,7 @@ impl ProjectSummaryView {
                     .hover(|s| s.text_color(cx.theme().primary))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(ProjectSummaryEvent::JumpToSpan {
+                            project_ix,
                             span: first_span.clone(),
                         });
                     }))
@@ -922,6 +1068,7 @@ impl ProjectSummaryView {
                     .hover(|s| s.text_color(cx.theme().primary))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(ProjectSummaryEvent::JumpToSpan {
+                            project_ix,
                             span: dup_span.clone(),
                         });
                     }))
@@ -975,63 +1122,17 @@ impl ProjectSummaryView {
         let is_very_last = ix + 1 == self.cached_rows.len();
 
         let inner: AnyElement = match row {
-            SummaryRow::Header => {
-                let format_label = source_format_label(self.source_format);
-                let source_badge = tf(
-                    keys::SUMMARY_SOURCE_LOCALE_BADGE,
-                    &[("locale", self.source_locale.as_str().into())],
-                );
-                let is_compiling = self.compile_status == CompileStatus::Compiling;
-
-                h_flex()
-                    .w_full()
-                    .pt_5()
-                    .pb_5()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                Icon::new(IconName::Languages)
-                                    .size_4()
-                                    .text_color(cx.theme().primary),
-                            )
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child(SharedString::from(self.project_name.clone())),
-                            )
-                            .child(Tag::secondary().small().outline().child(format_label))
-                            .child(Tag::secondary().small().outline().child(source_badge)),
-                    )
-                    .when(is_compiling, |hdr| {
-                        hdr.child(
-                            h_flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(Spinner::new().xsmall().color(cx.theme().primary))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(t(keys::STATUS_COMPILING)),
-                                ),
-                        )
-                    })
-                    .into_any_element()
-            }
+            SummaryRow::Header => self.render_header_row(cx),
             SummaryRow::StatsStrip => {
-                let coverage_text = summary
-                    .overall_completion_percent()
+                let completion_pct = self
+                    .workspace_agg
+                    .as_ref()
+                    .map(|a| a.overall_completion_pct)
+                    .unwrap_or_else(|| summary.overall_completion_percent());
+                let coverage_text = completion_pct
                     .map(|p| format!("{p}%"))
                     .unwrap_or_else(|| "—".to_string());
-                let coverage_accent = summary.overall_completion_percent().map(|p| {
+                let coverage_accent = completion_pct.map(|p| {
                     if p == 100
                         && summary.total_duplicate_keys == 0
                         && summary.total_extra_keys == 0
@@ -1139,18 +1240,20 @@ impl ProjectSummaryView {
                                 .text_color(cx.theme().muted_foreground)
                                 .child(t(keys::SUMMARY_NO_TARGET_LOCALES)),
                         )
-                        .child(
-                            Button::new("summary-configure-locales-btn")
-                                .accessibility_id("summary.configure-locales")
-                                .xsmall()
-                                .outline()
-                                .icon(IconName::Settings2)
-                                .label(t(keys::SUMMARY_ADD_LOCALES_BTN))
-                                .tooltip(t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES))
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(ProjectSummaryEvent::OpenConfig);
-                                })),
-                        )
+                        .when(self.workspace_agg.is_none(), |row| {
+                            row.child(
+                                Button::new("summary-configure-locales-btn")
+                                    .accessibility_id("summary.configure-locales")
+                                    .xsmall()
+                                    .outline()
+                                    .icon(IconName::Settings2)
+                                    .label(t(keys::SUMMARY_ADD_LOCALES_BTN))
+                                    .tooltip(t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(ProjectSummaryEvent::OpenConfig);
+                                    })),
+                            )
+                        })
                         .into_any_element()
                 } else {
                     v_flex()
@@ -1395,23 +1498,37 @@ impl ProjectSummaryView {
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .child(if no_source_messages {
-                    tf(
-                        keys::SUMMARY_ITEMS_EMPTY,
-                        &[("locale", summary.source_locale.as_str().into())],
-                    )
+                    if self.workspace_agg.is_some() {
+                        t(keys::SUMMARY_WORKSPACE_NO_MESSAGES)
+                    } else {
+                        tf(
+                            keys::SUMMARY_ITEMS_EMPTY,
+                            &[("locale", summary.source_locale.as_str().into())],
+                        )
+                    }
                 } else {
                     t(keys::SUMMARY_ITEMS_NO_MATCH)
                 })
                 .into_any_element(),
+            SummaryRow::ProjectGroupHeading {
+                group_ix,
+                shown,
+                total,
+                is_first_group,
+            } => self.render_project_group_heading(group_ix, shown, total, is_first_group, cx),
             SummaryRow::MessageItem {
                 item_ix,
                 is_first,
                 is_last,
+                is_group_end,
             } => {
                 let Some(item) = summary.items.get(item_ix) else {
                     return div().into_any_element();
                 };
-                self.render_item_row(item_ix, item, is_first, is_last, cx)
+                div()
+                    .w_full()
+                    .when(is_group_end && !is_very_last, |d| d.pb_4())
+                    .child(self.render_item_row(item_ix, item, is_first, is_last, cx))
                     .into_any_element()
             }
         };
@@ -1423,6 +1540,309 @@ impl ProjectSummaryView {
             .child(inner)
             .into_any_element()
     }
+
+    fn render_header_row(&self, cx: &App) -> AnyElement {
+        let is_compiling = self.compile_status == CompileStatus::Compiling;
+
+        let left = if let Some(agg) = self.workspace_agg.as_ref() {
+            let projects_badge = tf(
+                keys::SUMMARY_WORKSPACE_PROJECTS_COUNT,
+                &[("count", agg.project_count.into())],
+            );
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::Boxes)
+                        .size_4()
+                        .text_color(cx.theme().primary),
+                )
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(SharedString::from(self.project_name.clone())),
+                )
+                .child(Tag::secondary().small().outline().child(projects_badge))
+        } else {
+            let format_label = source_format_label(self.source_format);
+            let source_badge = tf(
+                keys::SUMMARY_SOURCE_LOCALE_BADGE,
+                &[("locale", self.source_locale.as_str().into())],
+            );
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::Languages)
+                        .size_4()
+                        .text_color(cx.theme().primary),
+                )
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(SharedString::from(self.project_name.clone())),
+                )
+                .child(Tag::secondary().small().outline().child(format_label))
+                .child(Tag::secondary().small().outline().child(source_badge))
+        };
+
+        h_flex()
+            .w_full()
+            .pt_5()
+            .pb_5()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .flex_wrap()
+            .child(left)
+            .when(is_compiling, |hdr| {
+                hdr.child(
+                    h_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(Spinner::new().xsmall().color(cx.theme().primary))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(t(keys::STATUS_COMPILING)),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_project_group_heading(
+        &self,
+        group_ix: usize,
+        shown: usize,
+        total: usize,
+        is_first_group: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let Some(group) = self
+            .workspace_agg
+            .as_ref()
+            .and_then(|a| a.groups.get(group_ix))
+        else {
+            return div().into_any_element();
+        };
+        let format_label = source_format_label(group.source_format);
+        let source_badge = tf(
+            keys::SUMMARY_SOURCE_LOCALE_BADGE,
+            &[("locale", group.source_locale.as_str().into())],
+        );
+
+        h_flex()
+            .w_full()
+            .when(!is_first_group, |d| d.pt_1())
+            .pb_1p5()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        Icon::new(IconName::Languages)
+                            .size_3p5()
+                            .text_color(cx.theme().primary),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(SharedString::from(group.project_name.clone())),
+                    )
+                    .child(Tag::secondary().small().outline().child(format_label))
+                    .when(!group.source_locale.is_empty(), |row| {
+                        row.child(Tag::secondary().small().outline().child(source_badge))
+                    }),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tf(
+                        keys::SUMMARY_ITEMS_COUNT,
+                        &[("shown", shown.into()), ("total", total.into())],
+                    )),
+            )
+            .into_any_element()
+    }
+}
+
+fn aggregate_compile_status(slices: &[WorkspaceProjectSlice]) -> CompileStatus {
+    let mut total_errors = 0usize;
+    let mut total_warnings = 0usize;
+    let mut any_compiling = false;
+    let mut any_dirty = false;
+    let mut any_needs_setup = false;
+
+    for slice in slices {
+        match slice.compile_status {
+            CompileStatus::Errors(n) => total_errors += n,
+            CompileStatus::Warnings(n) => total_warnings += n,
+            CompileStatus::Compiling => any_compiling = true,
+            CompileStatus::Dirty => any_dirty = true,
+            CompileStatus::NeedsSetup => any_needs_setup = true,
+            CompileStatus::UpToDate | CompileStatus::NoProject => {}
+        }
+    }
+
+    if any_compiling {
+        CompileStatus::Compiling
+    } else if total_errors > 0 {
+        CompileStatus::Errors(total_errors)
+    } else if total_warnings > 0 {
+        CompileStatus::Warnings(total_warnings)
+    } else if any_dirty {
+        CompileStatus::Dirty
+    } else if any_needs_setup {
+        CompileStatus::NeedsSetup
+    } else if slices.is_empty() {
+        CompileStatus::NoProject
+    } else {
+        CompileStatus::UpToDate
+    }
+}
+
+fn merge_locale_summary(
+    by_locale: &mut BTreeMap<String, LocaleStatusSummary>,
+    loc: &LocaleStatusSummary,
+) {
+    let entry = by_locale
+        .entry(loc.locale.clone())
+        .or_insert_with(|| LocaleStatusSummary {
+            locale: loc.locale.clone(),
+            is_source: loc.is_source,
+            total_source_keys: 0,
+            translated_count: 0,
+            untranslated_count: 0,
+            missing_count: 0,
+            duplicate_count: 0,
+            extra_count: 0,
+            missing_keys: Vec::new(),
+            untranslated_keys: Vec::new(),
+            duplicate_keys: Vec::new(),
+            extra_keys: Vec::new(),
+        });
+    // If a locale is a target locale in any member project, show it in the breakdown.
+    if !loc.is_source {
+        entry.is_source = false;
+    }
+    entry.total_source_keys += loc.total_source_keys;
+    entry.translated_count += loc.translated_count;
+    entry.untranslated_count += loc.untranslated_count;
+    entry.missing_count += loc.missing_count;
+    entry.duplicate_count += loc.duplicate_count;
+    entry.extra_count += loc.extra_count;
+    entry.missing_keys.extend(loc.missing_keys.iter().cloned());
+    entry
+        .untranslated_keys
+        .extend(loc.untranslated_keys.iter().cloned());
+    entry
+        .duplicate_keys
+        .extend(loc.duplicate_keys.iter().cloned());
+    entry.extra_keys.extend(loc.extra_keys.iter().cloned());
+}
+
+fn aggregate_workspace_slices(
+    slices: &[WorkspaceProjectSlice],
+) -> (Option<ProjectStatusSummary>, Option<WorkspaceAggregation>) {
+    let any_loaded = slices.iter().any(|s| s.summary.is_some());
+    if !any_loaded && !slices.is_empty() {
+        return (None, None);
+    }
+
+    let mut total_messages = 0usize;
+    let mut total_translated = 0usize;
+    let mut total_missing_keys = 0usize;
+    let mut total_untranslated = 0usize;
+    let mut total_duplicate_keys = 0usize;
+    let mut total_extra_keys = 0usize;
+    let mut total_target_slots = 0usize;
+    let mut locales_map: BTreeMap<String, LocaleStatusSummary> = BTreeMap::new();
+    let mut target_locales_set: Vec<String> = Vec::new();
+    let mut items = Vec::new();
+    let mut extra_items = Vec::new();
+    let mut duplicates = Vec::new();
+    let mut groups = Vec::with_capacity(slices.len());
+    let mut item_group_ix = Vec::new();
+    let mut dup_group_ix = Vec::new();
+    let mut extra_group_ix = Vec::new();
+
+    for slice in slices {
+        let group_ix = groups.len();
+        let item_start = items.len();
+        if let Some(ref s) = slice.summary {
+            total_messages += s.total_messages;
+            total_translated += s.total_translated;
+            total_missing_keys += s.total_missing_keys;
+            total_untranslated += s.total_untranslated;
+            total_duplicate_keys += s.total_duplicate_keys;
+            total_extra_keys += s.total_extra_keys;
+            total_target_slots += s.total_messages * s.target_locales.len();
+            for tl in &s.target_locales {
+                if !target_locales_set.contains(tl) {
+                    target_locales_set.push(tl.clone());
+                }
+            }
+            for loc in &s.locales {
+                merge_locale_summary(&mut locales_map, loc);
+            }
+            item_group_ix.resize(items.len() + s.items.len(), group_ix);
+            items.extend(s.items.iter().cloned());
+            dup_group_ix.resize(duplicates.len() + s.duplicates.len(), group_ix);
+            duplicates.extend(s.duplicates.iter().cloned());
+            extra_group_ix.resize(extra_items.len() + s.extra_items.len(), group_ix);
+            extra_items.extend(s.extra_items.iter().cloned());
+        }
+        let item_end = items.len();
+        groups.push(WorkspaceProjectGroup {
+            project_ix: slice.project_ix,
+            project_name: slice.project_name.clone(),
+            project_root: slice.project_root.clone(),
+            source_format: slice.source_format,
+            source_locale: slice.source_locale.clone(),
+            item_range: item_start..item_end,
+        });
+    }
+
+    let overall_completion_pct = (total_translated * 100)
+        .checked_div(total_target_slots)
+        .map(|p| p.min(100) as u8);
+
+    let summary = ProjectStatusSummary {
+        source_locale: String::new(),
+        target_locales: target_locales_set,
+        total_messages,
+        total_translated,
+        total_missing_keys,
+        total_untranslated,
+        total_duplicate_keys,
+        total_extra_keys,
+        locales: locales_map.into_values().collect(),
+        items,
+        extra_items,
+        duplicates,
+    };
+    let agg = WorkspaceAggregation {
+        project_count: slices.len(),
+        overall_completion_pct,
+        groups,
+        item_group_ix,
+        dup_group_ix,
+        extra_group_ix,
+    };
+    (Some(summary), Some(agg))
 }
 
 struct BuiltSummaryRows {
@@ -1546,9 +1966,148 @@ fn duplicate_matches_filters(
         || contains_ascii_ignore_case(&dup.locale, query_lower)
 }
 
+#[cfg(test)]
 fn build_summary_rows(
     summary: &ProjectStatusSummary,
     source_locale: &str,
+    filter: SummaryFilter,
+    locale_filter: Option<&str>,
+    search_query: &str,
+) -> BuiltSummaryRows {
+    build_summary_rows_with_groups(
+        summary,
+        source_locale,
+        &[],
+        filter,
+        locale_filter,
+        search_query,
+    )
+}
+
+fn push_grouped_message_rows(
+    rows: &mut Vec<SummaryRow>,
+    summary: &ProjectStatusSummary,
+    groups: &[WorkspaceProjectGroup],
+    filter: SummaryFilter,
+    locale_filter: Option<&str>,
+    query_lower: &str,
+) {
+    let mut per_group: Vec<(usize, Vec<usize>, usize)> = Vec::with_capacity(groups.len());
+    let mut total_shown = 0usize;
+    for (group_ix, group) in groups.iter().enumerate() {
+        let group_matches_name =
+            !query_lower.is_empty() && contains_ascii_ignore_case(&group.project_name, query_lower);
+        let item_query = if group_matches_name { "" } else { query_lower };
+        let matching: Vec<usize> = group
+            .item_range
+            .clone()
+            .filter(|&ix| {
+                summary.items.get(ix).is_some_and(|item| {
+                    item_matches_filters(
+                        item,
+                        &group.source_locale,
+                        filter,
+                        locale_filter,
+                        item_query,
+                    )
+                })
+            })
+            .collect();
+        total_shown += matching.len();
+        per_group.push((group_ix, matching, group.item_range.len()));
+    }
+
+    rows.push(SummaryRow::MessagesHeading {
+        shown: total_shown,
+        total: summary.total_messages,
+    });
+    if summary.items.is_empty() {
+        rows.push(SummaryRow::MessagesEmpty {
+            no_source_messages: true,
+        });
+        return;
+    }
+    if total_shown == 0 {
+        rows.push(SummaryRow::MessagesEmpty {
+            no_source_messages: false,
+        });
+        return;
+    }
+
+    let mut is_first_group = true;
+    for (group_ix, matching, group_total) in per_group {
+        if matching.is_empty() {
+            continue;
+        }
+        let len = matching.len();
+        rows.push(SummaryRow::ProjectGroupHeading {
+            group_ix,
+            shown: len,
+            total: group_total,
+            is_first_group,
+        });
+        is_first_group = false;
+        for (pos, item_ix) in matching.into_iter().enumerate() {
+            let is_last = pos + 1 == len;
+            rows.push(SummaryRow::MessageItem {
+                item_ix,
+                is_first: pos == 0,
+                is_last,
+                is_group_end: is_last,
+            });
+        }
+    }
+}
+
+fn push_flat_message_rows(
+    rows: &mut Vec<SummaryRow>,
+    summary: &ProjectStatusSummary,
+    source_locale: &str,
+    filter: SummaryFilter,
+    locale_filter: Option<&str>,
+    query_lower: &str,
+) {
+    let item_indices: Vec<usize> = summary
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, item)| {
+            item_matches_filters(item, source_locale, filter, locale_filter, query_lower)
+                .then_some(ix)
+        })
+        .collect();
+    let shown = item_indices.len();
+    rows.push(SummaryRow::MessagesHeading {
+        shown,
+        total: summary.total_messages,
+    });
+    if summary.items.is_empty() {
+        rows.push(SummaryRow::MessagesEmpty {
+            no_source_messages: true,
+        });
+        return;
+    }
+    if item_indices.is_empty() {
+        rows.push(SummaryRow::MessagesEmpty {
+            no_source_messages: false,
+        });
+        return;
+    }
+    let len = item_indices.len();
+    for (pos, item_ix) in item_indices.into_iter().enumerate() {
+        rows.push(SummaryRow::MessageItem {
+            item_ix,
+            is_first: pos == 0,
+            is_last: pos + 1 == len,
+            is_group_end: false,
+        });
+    }
+}
+
+fn build_summary_rows_with_groups(
+    summary: &ProjectStatusSummary,
+    source_locale: &str,
+    groups: &[WorkspaceProjectGroup],
     filter: SummaryFilter,
     locale_filter: Option<&str>,
     search_query: &str,
@@ -1583,22 +2142,13 @@ fn build_summary_rows(
         })
         .collect();
 
-    let item_indices: Vec<usize> = if filter == SummaryFilter::Extra {
-        Vec::new()
-    } else {
-        summary
-            .items
-            .iter()
-            .enumerate()
-            .filter_map(|(ix, item)| {
-                item_matches_filters(item, source_locale, filter, locale_filter, &query_lower)
-                    .then_some(ix)
-            })
-            .collect()
-    };
-
     let mut rows = Vec::with_capacity(
-        PREFIX_ROW_COUNT + dup_indices.len() + extra_indices.len() + item_indices.len() + 4,
+        PREFIX_ROW_COUNT
+            + dup_indices.len()
+            + extra_indices.len()
+            + summary.items.len()
+            + groups.len()
+            + 4,
     );
     rows.push(SummaryRow::Header);
     rows.push(SummaryRow::StatsStrip);
@@ -1630,28 +2180,24 @@ fn build_summary_rows(
     }
 
     if filter != SummaryFilter::Extra {
-        let shown = item_indices.len();
-        rows.push(SummaryRow::MessagesHeading {
-            shown,
-            total: summary.total_messages,
-        });
-        if summary.items.is_empty() {
-            rows.push(SummaryRow::MessagesEmpty {
-                no_source_messages: true,
-            });
-        } else if item_indices.is_empty() {
-            rows.push(SummaryRow::MessagesEmpty {
-                no_source_messages: false,
-            });
+        if !groups.is_empty() {
+            push_grouped_message_rows(
+                &mut rows,
+                summary,
+                groups,
+                filter,
+                locale_filter,
+                &query_lower,
+            );
         } else {
-            let len = item_indices.len();
-            for (pos, item_ix) in item_indices.into_iter().enumerate() {
-                rows.push(SummaryRow::MessageItem {
-                    item_ix,
-                    is_first: pos == 0,
-                    is_last: pos + 1 == len,
-                });
-            }
+            push_flat_message_rows(
+                &mut rows,
+                summary,
+                source_locale,
+                filter,
+                locale_filter,
+                &query_lower,
+            );
         }
     }
 
@@ -1878,16 +2424,19 @@ mod tests {
                     item_ix: 0,
                     is_first: true,
                     is_last: false,
+                    is_group_end: false,
                 },
                 SummaryRow::MessageItem {
                     item_ix: 1,
                     is_first: false,
                     is_last: false,
+                    is_group_end: false,
                 },
                 SummaryRow::MessageItem {
                     item_ix: 2,
                     is_first: false,
                     is_last: true,
+                    is_group_end: false,
                 },
             ]
         );
@@ -1906,6 +2455,7 @@ mod tests {
                     item_ix: 2,
                     is_first: true,
                     is_last: true,
+                    is_group_end: false,
                 },
             ]
         );
@@ -1932,6 +2482,7 @@ mod tests {
                     item_ix: 0,
                     is_first: true,
                     is_last: true,
+                    is_group_end: false,
                 },
             ]
         );
@@ -1987,6 +2538,7 @@ mod tests {
                 item_ix: 0,
                 is_first: true,
                 is_last: false,
+                is_group_end: false,
             }
         );
         assert_eq!(
@@ -1995,6 +2547,7 @@ mod tests {
                 item_ix: 999,
                 is_first: false,
                 is_last: true,
+                is_group_end: false,
             }
         );
     }
@@ -2045,5 +2598,147 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn aggregate_workspace_slices_sums_stats_and_groups_messages_by_project() {
+        let mut proj_a_summary = sample_summary();
+        proj_a_summary.total_messages = 3;
+        proj_a_summary.total_translated = 1;
+        proj_a_summary.total_missing_keys = 1;
+        proj_a_summary.total_untranslated = 1;
+
+        // Second project with 2 messages and NO target locales (like polyglot-cli)
+        let proj_b_summary = ProjectStatusSummary {
+            source_locale: "en".to_string(),
+            target_locales: Vec::new(),
+            total_messages: 2,
+            total_translated: 0,
+            total_missing_keys: 0,
+            total_untranslated: 0,
+            total_duplicate_keys: 0,
+            total_extra_keys: 0,
+            locales: vec![LocaleStatusSummary {
+                locale: "en".to_string(),
+                is_source: true,
+                total_source_keys: 2,
+                translated_count: 2,
+                untranslated_count: 0,
+                missing_count: 0,
+                duplicate_count: 0,
+                extra_count: 0,
+                missing_keys: Vec::new(),
+                untranslated_keys: Vec::new(),
+                duplicate_keys: Vec::new(),
+                extra_keys: Vec::new(),
+            }],
+            items: vec![
+                MessageStatusEntry {
+                    key: "cli_help".to_string(),
+                    source_preview: "Show help".to_string(),
+                    source_hash: 0,
+                    source_span: SpanInfo {
+                        file: Some(PathBuf::from("/ws/cli/locales/en/cli.mf2")),
+                        line: Some(1),
+                        column: Some(1),
+                    },
+                    source_duplicates: Vec::new(),
+                    locales: Default::default(),
+                },
+                MessageStatusEntry {
+                    key: "cli_version".to_string(),
+                    source_preview: "Show version".to_string(),
+                    source_hash: 0,
+                    source_span: SpanInfo {
+                        file: Some(PathBuf::from("/ws/cli/locales/en/cli.mf2")),
+                        line: Some(2),
+                        column: Some(1),
+                    },
+                    source_duplicates: Vec::new(),
+                    locales: Default::default(),
+                },
+            ],
+            extra_items: Vec::new(),
+            duplicates: Vec::new(),
+        };
+
+        let slices = vec![
+            WorkspaceProjectSlice {
+                project_ix: 0,
+                project_name: "Website".to_string(),
+                project_root: PathBuf::from("/ws/website"),
+                source_format: SourceFormat::IcuV2,
+                source_locale: "en".to_string(),
+                target_count: 2,
+                compile_status: CompileStatus::UpToDate,
+                summary: Some(proj_a_summary),
+            },
+            WorkspaceProjectSlice {
+                project_ix: 1,
+                project_name: "CLI".to_string(),
+                project_root: PathBuf::from("/ws/cli"),
+                source_format: SourceFormat::IcuV2,
+                source_locale: "en".to_string(),
+                target_count: 1,
+                compile_status: CompileStatus::Warnings(1),
+                summary: Some(proj_b_summary),
+            },
+        ];
+
+        assert_eq!(
+            aggregate_compile_status(&slices),
+            CompileStatus::Warnings(1)
+        );
+
+        let (summary, agg) = aggregate_workspace_slices(&slices);
+        let summary = summary.unwrap();
+        let agg = agg.unwrap();
+
+        assert_eq!(summary.total_messages, 5);
+        assert_eq!(summary.total_translated, 1);
+        assert_eq!(summary.total_missing_keys, 1);
+        assert_eq!(summary.total_untranslated, 1);
+        // 1 translated out of 3*1 + 2*0 = 3 target slots -> 33%
+        assert_eq!(agg.overall_completion_pct, Some(33));
+        assert_eq!(agg.groups.len(), 2);
+        assert_eq!(agg.item_group_ix, vec![0, 0, 0, 1, 1]);
+
+        let built =
+            build_summary_rows_with_groups(&summary, "", &agg.groups, SummaryFilter::All, None, "");
+        // Should contain a ProjectGroupHeading for Website (3 of 3) and CLI (2 of 2)
+        assert!(built.rows.contains(&SummaryRow::ProjectGroupHeading {
+            group_ix: 0,
+            shown: 3,
+            total: 3,
+            is_first_group: true,
+        }));
+        assert!(built.rows.contains(&SummaryRow::ProjectGroupHeading {
+            group_ix: 1,
+            shown: 2,
+            total: 2,
+            is_first_group: false,
+        }));
+
+        // Searching by project name ("cli") shows only the CLI group
+        let filtered = build_summary_rows_with_groups(
+            &summary,
+            "",
+            &agg.groups,
+            SummaryFilter::All,
+            None,
+            "cli",
+        );
+        assert!(
+            !filtered
+                .rows
+                .iter()
+                .any(|r| matches!(r, SummaryRow::ProjectGroupHeading { group_ix: 0, .. }))
+        );
+        assert!(filtered.rows.contains(&SummaryRow::ProjectGroupHeading {
+            group_ix: 1,
+            shown: 2,
+            total: 2,
+            is_first_group: true,
+        }));
     }
 }

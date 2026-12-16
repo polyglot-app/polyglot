@@ -14,7 +14,7 @@ use crate::app_menu::{
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
-use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView};
+use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView, WorkspaceProjectSlice};
 use crate::settings::{
     ConfigEditorMode, GuiSettings, SavedActiveDocument, SavedProjectSession, SavedWindowBounds,
     ThemePreference,
@@ -1466,6 +1466,69 @@ impl PolyglotStudio {
         });
     }
 
+    fn sync_workspace_summary_view(
+        &mut self,
+        workspace_ix: usize,
+        reset_filters: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ws) = self.model.workspaces.get(workspace_ix) else {
+            return;
+        };
+        let ws_name = ws.name.clone();
+        let ws_root = ws.root_dir.clone();
+        let member_indices = self.model.workspace_member_project_indices(workspace_ix);
+
+        let mut to_compile = Vec::new();
+        let mut slices = Vec::with_capacity(member_indices.len());
+        for proj_ix in member_indices {
+            let Some(proj) = self.model.projects.get(proj_ix) else {
+                continue;
+            };
+            if proj.is_configured
+                && proj.report.is_none()
+                && !self.is_project_ai_running(&proj.config_path)
+            {
+                to_compile.push(proj_ix);
+            }
+            slices.push(WorkspaceProjectSlice {
+                project_ix: proj_ix,
+                project_name: proj.config.project.name.clone(),
+                project_root: proj.root_dir.clone(),
+                source_format: proj.config.project.source_format,
+                source_locale: proj.config.project.source_locale.clone(),
+                target_count: proj.config.targets.len(),
+                compile_status: proj.status,
+                summary: self.model.status_summary_for_project(proj_ix).cloned(),
+            });
+        }
+
+        self.project_summary.update(cx, |view, cx| {
+            view.sync_workspace(ws_name, ws_root, slices, reset_filters, window, cx);
+        });
+
+        for proj_ix in to_compile {
+            self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
+        }
+    }
+
+    fn open_workspace_overview(
+        &mut self,
+        workspace_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if workspace_ix >= self.model.workspaces.len() {
+            return;
+        }
+        let switched = self.model.active_workspace_summary_ix != Some(workspace_ix);
+        self.model.set_active_workspace_summary(workspace_ix);
+        self.sync_workspace_summary_view(workspace_ix, switched, window, cx);
+        self.sync_tree_selection_to_active_doc(cx);
+        cx.notify();
+    }
+
     fn on_project_summary_event(
         &mut self,
         _view: &Entity<ProjectSummaryView>,
@@ -1474,10 +1537,15 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ProjectSummaryEvent::JumpToSpan { span } => {
+            ProjectSummaryEvent::JumpToSpan { project_ix, span } => {
+                if let Some(proj_ix) = *project_ix {
+                    self.focus_project_from_tree(proj_ix, false, window, cx);
+                }
+                self.model.clear_workspace_summary();
                 self.jump_to_span(span, window, cx);
             }
             ProjectSummaryEvent::OpenConfig => {
+                self.model.clear_workspace_summary();
                 if let Some(cfg_path) = self.model.active_project().map(|p| p.config_path.clone()) {
                     self.load_file_into_editor(&cfg_path, window, cx);
                     self.sync_tree_selection_to_active_doc(cx);
@@ -1690,6 +1758,12 @@ impl PolyglotStudio {
     }
 
     fn find_tree_id_for_active_doc(&self) -> Option<String> {
+        if let Some(active_ws_ix) = self.model.active_workspace_summary_ix {
+            return self.node_meta.iter().find_map(|(id, kind)| {
+                matches!(kind, TreeNodeKind::WorkspaceRoot { workspace_ix } if *workspace_ix == active_ws_ix)
+                    .then(|| id.clone())
+            });
+        }
         let active_proj_ix = self.model.active_project_ix?;
         match self.model.active_doc()? {
             ActiveDocument::ProjectSummary => self.node_meta.iter().find_map(|(id, kind)| {
@@ -1729,6 +1803,7 @@ impl PolyglotStudio {
     }
 
     fn load_file_into_editor(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.clear_workspace_summary();
         let content = std::fs::read_to_string(path).unwrap_or_else(|err| {
             tf(
                 keys::EDITOR_READ_ERROR,
@@ -2198,6 +2273,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.model.clear_workspace_summary();
         if let Some(proj) = self.model.active_project_mut() {
             proj.set_active_output(target_ix, file_ix);
         }
@@ -2364,7 +2440,15 @@ impl PolyglotStudio {
                 self.model.apply_compile_result(ix, cfg, report);
                 self.restore_pending_output_selection(project_key, ix);
                 self.refresh_tree(cx);
-                if self.model.active_project_ix == Some(ix) {
+                if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+                    if self
+                        .model
+                        .workspace_member_project_indices(ws_ix)
+                        .contains(&ix)
+                    {
+                        self.sync_workspace_summary_view(ws_ix, false, window, cx);
+                    }
+                } else if self.model.active_project_ix == Some(ix) {
                     self.sync_project_summary_view(false, window, cx);
                     if self.model.is_viewing_output() {
                         self.sync_active_output_editor(window, cx);
@@ -2376,7 +2460,15 @@ impl PolyglotStudio {
                     proj.last_compile_error = Some(err.to_string());
                     proj.status = CompileStatus::Errors(1);
                 }
-                if self.model.active_project_ix == Some(ix) {
+                if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+                    if self
+                        .model
+                        .workspace_member_project_indices(ws_ix)
+                        .contains(&ix)
+                    {
+                        self.sync_workspace_summary_view(ws_ix, false, window, cx);
+                    }
+                } else if self.model.active_project_ix == Some(ix) {
                     self.sync_project_summary_view(false, window, cx);
                 }
             }
@@ -4121,8 +4213,13 @@ impl PolyglotStudio {
             return;
         };
         match kind {
-            TreeNodeKind::WorkspaceRoot { .. } => {}
+            TreeNodeKind::WorkspaceRoot { workspace_ix } => {
+                let switched = self.model.active_workspace_summary_ix != Some(workspace_ix);
+                self.model.set_active_workspace_summary(workspace_ix);
+                self.sync_workspace_summary_view(workspace_ix, switched, window, cx);
+            }
             TreeNodeKind::ProjectRoot { project_ix } => {
+                self.model.clear_workspace_summary();
                 let is_configured = self
                     .model
                     .projects
@@ -4188,7 +4285,23 @@ impl PolyglotStudio {
         };
         let mut stop_propagation = false;
         match kind {
-            TreeNodeKind::WorkspaceRoot { .. } => {}
+            TreeNodeKind::WorkspaceRoot { workspace_ix } => {
+                let already_expanded = self.is_tree_node_expanded(node_id, cx);
+                let already_ws_summary =
+                    self.model.active_workspace_summary_ix == Some(workspace_ix);
+                self.model.set_active_workspace_summary(workspace_ix);
+                if !already_ws_summary {
+                    self.sync_workspace_summary_view(workspace_ix, true, window, cx);
+                    if already_expanded {
+                        self.select_tree_node_without_rebuild(node_id, cx);
+                        stop_propagation = true;
+                    } else {
+                        self.last_observed_tree_selection = Some(node_id.to_string());
+                    }
+                } else {
+                    self.last_observed_tree_selection = Some(node_id.to_string());
+                }
+            }
             TreeNodeKind::ProjectRoot { project_ix } => {
                 let already_expanded = self.is_tree_node_expanded(node_id, cx);
                 let is_configured = self
@@ -4196,8 +4309,11 @@ impl PolyglotStudio {
                     .projects
                     .get(project_ix)
                     .is_some_and(|p| p.is_configured);
+                let was_workspace_summary = self.model.is_viewing_workspace_summary();
+                self.model.clear_workspace_summary();
                 let switched = self.model.active_project_ix != Some(project_ix);
-                let already_summary = !switched && self.model.is_viewing_project_summary();
+                let already_summary =
+                    !was_workspace_summary && !switched && self.model.is_viewing_project_summary();
                 if switched {
                     self.focus_project_from_tree(project_ix, !is_configured, window, cx);
                 }
@@ -4278,6 +4394,7 @@ impl PolyglotStudio {
             return;
         }
         let switched = self.focus_project_from_tree(project_ix, false, window, cx);
+        self.model.clear_workspace_summary();
         if let Some(proj) = self.model.projects.get_mut(project_ix) {
             proj.set_active_project_summary();
         }
@@ -4781,7 +4898,15 @@ impl PolyglotStudio {
             ToolUiEffect::CompileFinished { config, report } => {
                 self.model.apply_compile_result(proj_ix, *config, *report);
                 self.refresh_tree(cx);
-                if self.model.active_project_ix == Some(proj_ix) {
+                if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+                    if self
+                        .model
+                        .workspace_member_project_indices(ws_ix)
+                        .contains(&proj_ix)
+                    {
+                        self.sync_workspace_summary_view(ws_ix, false, window, cx);
+                    }
+                } else if self.model.active_project_ix == Some(proj_ix) {
                     self.sync_project_summary_view(false, window, cx);
                     if self.model.is_viewing_output() {
                         self.sync_active_output_editor(window, cx);
@@ -5926,10 +6051,12 @@ impl PolyglotStudio {
     }
 
     fn render_center_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_workspace_summary = self.model.is_viewing_workspace_summary();
         let is_project_summary = self.model.is_viewing_project_summary();
+        let is_summary = is_workspace_summary || is_project_summary;
         let is_output = self.model.is_viewing_output();
-        let is_ai_locked = self.is_active_project_ai_locked();
-        let is_config_file = self.is_active_config_file();
+        let is_ai_locked = !is_workspace_summary && self.is_active_project_ai_locked();
+        let is_config_file = !is_workspace_summary && self.is_active_config_file();
         let config_mode = self.effective_config_editor_mode();
 
         let active_binary_output: Option<Arc<[u8]>> = self
@@ -5938,86 +6065,100 @@ impl PolyglotStudio {
             .and_then(|(_, file)| file.binary_content.as_deref())
             .map(Arc::from);
 
-        let (status_path, status_locale, status_language, output_format_label) =
-            if is_project_summary {
-                let project_name = self
-                    .model
-                    .active_project()
-                    .map(|p| p.config.project.name.clone())
-                    .unwrap_or_else(|| t(keys::SUMMARY_VIEW_LABEL));
-                let locale = self
-                    .model
-                    .active_project()
-                    .map(|p| p.config.project.source_locale.clone())
-                    .filter(|s| !s.is_empty());
-                let output_summary = self
-                    .model
-                    .active_project()
-                    .and_then(|p| p.report.as_ref())
-                    .map(|r| {
-                        let target_count = r.targets.len();
-                        let file_count: usize = r.targets.iter().map(|t| t.files.len()).sum();
-                        tf(
-                            keys::STATUS_OUTPUT_SUMMARY,
-                            &[
-                                ("targets", target_count.into()),
-                                ("files", file_count.into()),
-                            ],
-                        )
-                    });
-                (
-                    project_name,
-                    locale,
-                    Some(t(keys::SUMMARY_VIEW_LABEL)),
-                    output_summary,
-                )
-            } else if let Some((target, file)) = self.model.active_output_file() {
-                let path = self
-                    .model
-                    .active_project()
-                    .map(|p| p.output_display_path(target, file))
-                    .unwrap_or_else(|| file.relative_path.display().to_string());
-                let lang_label = if file.is_binary() {
-                    t(keys::STATUS_BINARY)
-                } else {
-                    PolyglotLanguage::from_target_file(target.format, &file.relative_path)
-                        .display_name()
-                };
-                (
-                    path,
-                    None,
-                    Some(lang_label),
-                    Some(target_format_label(target.format)),
-                )
-            } else if let Some(path) = self.model.active_file() {
-                let rel = self
-                    .model
-                    .active_project()
-                    .and_then(|proj| path.strip_prefix(&proj.root_dir).ok())
-                    .unwrap_or(path)
-                    .display()
-                    .to_string();
-                let lang = PolyglotLanguage::from_source_path(path);
-                let locale = self.model.active_file_locale().map(str::to_owned);
-                let output_summary = self
-                    .model
-                    .active_project()
-                    .and_then(|p| p.report.as_ref())
-                    .map(|r| {
-                        let target_count = r.targets.len();
-                        let file_count: usize = r.targets.iter().map(|t| t.files.len()).sum();
-                        tf(
-                            keys::STATUS_OUTPUT_SUMMARY,
-                            &[
-                                ("targets", target_count.into()),
-                                ("files", file_count.into()),
-                            ],
-                        )
-                    });
-                (rel, locale, Some(lang.display_name()), output_summary)
+        let (status_path, status_locale, status_language, output_format_label) = if let Some(ws_ix) =
+            self.model.active_workspace_summary_ix
+            && let Some(ws) = self.model.workspaces.get(ws_ix)
+        {
+            let member_count = self.model.workspace_member_project_indices(ws_ix).len();
+            let projects_badge = tf(
+                keys::SUMMARY_WORKSPACE_PROJECTS_COUNT,
+                &[("count", member_count.into())],
+            );
+            (
+                ws.name.clone(),
+                None,
+                Some(t(keys::SUMMARY_WORKSPACE_VIEW_LABEL)),
+                Some(projects_badge),
+            )
+        } else if is_project_summary {
+            let project_name = self
+                .model
+                .active_project()
+                .map(|p| p.config.project.name.clone())
+                .unwrap_or_else(|| t(keys::SUMMARY_VIEW_LABEL));
+            let locale = self
+                .model
+                .active_project()
+                .map(|p| p.config.project.source_locale.clone())
+                .filter(|s| !s.is_empty());
+            let output_summary = self
+                .model
+                .active_project()
+                .and_then(|p| p.report.as_ref())
+                .map(|r| {
+                    let target_count = r.targets.len();
+                    let file_count: usize = r.targets.iter().map(|t| t.files.len()).sum();
+                    tf(
+                        keys::STATUS_OUTPUT_SUMMARY,
+                        &[
+                            ("targets", target_count.into()),
+                            ("files", file_count.into()),
+                        ],
+                    )
+                });
+            (
+                project_name,
+                locale,
+                Some(t(keys::SUMMARY_VIEW_LABEL)),
+                output_summary,
+            )
+        } else if let Some((target, file)) = self.model.active_output_file() {
+            let path = self
+                .model
+                .active_project()
+                .map(|p| p.output_display_path(target, file))
+                .unwrap_or_else(|| file.relative_path.display().to_string());
+            let lang_label = if file.is_binary() {
+                t(keys::STATUS_BINARY)
             } else {
-                (t(keys::EDITOR_NO_FILE), None, None, None)
+                PolyglotLanguage::from_target_file(target.format, &file.relative_path)
+                    .display_name()
             };
+            (
+                path,
+                None,
+                Some(lang_label),
+                Some(target_format_label(target.format)),
+            )
+        } else if let Some(path) = self.model.active_file() {
+            let rel = self
+                .model
+                .active_project()
+                .and_then(|proj| path.strip_prefix(&proj.root_dir).ok())
+                .unwrap_or(path)
+                .display()
+                .to_string();
+            let lang = PolyglotLanguage::from_source_path(path);
+            let locale = self.model.active_file_locale().map(str::to_owned);
+            let output_summary = self
+                .model
+                .active_project()
+                .and_then(|p| p.report.as_ref())
+                .map(|r| {
+                    let target_count = r.targets.len();
+                    let file_count: usize = r.targets.iter().map(|t| t.files.len()).sum();
+                    tf(
+                        keys::STATUS_OUTPUT_SUMMARY,
+                        &[
+                            ("targets", target_count.into()),
+                            ("files", file_count.into()),
+                        ],
+                    )
+                });
+            (rel, locale, Some(lang.display_name()), output_summary)
+        } else {
+            (t(keys::EDITOR_NO_FILE), None, None, None)
+        };
 
         v_flex()
             .size_full()
@@ -6068,7 +6209,7 @@ impl PolyglotStudio {
                         ),
                 )
             })
-            .child(if is_project_summary {
+            .child(if is_summary {
                 div()
                     .flex_1()
                     .min_h_0()
@@ -7415,8 +7556,19 @@ fn build_tree_context_menu(
 
     match kind {
         TreeNodeKind::WorkspaceRoot { workspace_ix } => {
+            let view_overview = view.clone();
             let view_close = view.clone();
             menu.item(
+                PopupMenuItem::new(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
+                    .icon(IconName::Boxes)
+                    .on_click(move |_, window, cx| {
+                        view_overview.update(cx, |studio, cx| {
+                            studio.open_workspace_overview(workspace_ix, window, cx);
+                        });
+                    }),
+            )
+            .separator()
+            .item(
                 PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_WORKSPACE))
                     .icon(IconName::X)
                     .on_click(move |_, window, cx| {
@@ -8108,6 +8260,7 @@ mod tests {
             keys::TREE_CTX_DELETE,
             keys::TREE_CTX_DELETE_LOCALE,
             keys::TREE_CTX_CLOSE_PROJECT,
+            keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW,
             keys::TREE_CTX_CLOSE_WORKSPACE,
             keys::TREE_CTX_REMOVE_TARGET,
         ];

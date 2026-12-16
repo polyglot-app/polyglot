@@ -342,6 +342,8 @@ pub struct WorkspaceModel {
     pub workspaces: Vec<LoadedWorkspace>,
     pub projects: Vec<LoadedProject>,
     pub active_project_ix: Option<usize>,
+    /// When `Some(ws_ix)`, the center pane displays the cumulative overview for workspace `ws_ix`.
+    pub active_workspace_summary_ix: Option<usize>,
     pub node_lookup: HashMap<String, TreeNodeKind>,
     /// In-memory per-project status cache keyed by canonical `polyglot.toml` path.
     pub status_cache: HashMap<PathBuf, ProjectStatusSummary>,
@@ -438,6 +440,13 @@ impl WorkspaceModel {
         }
         let mut member_indices = self.workspace_member_project_indices(workspace_ix);
         self.workspaces.remove(workspace_ix);
+        if let Some(active_ws) = self.active_workspace_summary_ix {
+            if active_ws == workspace_ix {
+                self.active_workspace_summary_ix = None;
+            } else if active_ws > workspace_ix {
+                self.active_workspace_summary_ix = Some(active_ws - 1);
+            }
+        }
         member_indices.sort_unstable_by(|a, b| b.cmp(a));
         for proj_ix in member_indices {
             self.close_project(proj_ix);
@@ -506,6 +515,7 @@ impl WorkspaceModel {
     pub fn select_project(&mut self, ix: usize) -> Option<&LoadedProject> {
         if ix < self.projects.len() {
             self.active_project_ix = Some(ix);
+            self.active_workspace_summary_ix = None;
             self.projects.get(ix)
         } else {
             None
@@ -528,6 +538,12 @@ impl WorkspaceModel {
         }
         self.workspaces
             .retain(|ws| !ws.member_config_paths.is_empty());
+        if self
+            .active_workspace_summary_ix
+            .is_some_and(|ws_ix| ws_ix >= self.workspaces.len())
+        {
+            self.active_workspace_summary_ix = None;
+        }
         if self.projects.is_empty() {
             self.active_project_ix = None;
         } else if let Some(active) = self.active_project_ix {
@@ -553,16 +569,33 @@ impl WorkspaceModel {
         self.active_project()?.active_doc.as_ref()
     }
 
+    pub fn is_viewing_workspace_summary(&self) -> bool {
+        self.active_workspace_summary_ix
+            .is_some_and(|ix| ix < self.workspaces.len())
+    }
+
+    pub fn set_active_workspace_summary(&mut self, workspace_ix: usize) {
+        if workspace_ix < self.workspaces.len() {
+            self.active_workspace_summary_ix = Some(workspace_ix);
+        }
+    }
+
+    pub fn clear_workspace_summary(&mut self) {
+        self.active_workspace_summary_ix = None;
+    }
+
     pub fn is_viewing_project_summary(&self) -> bool {
-        matches!(self.active_doc(), Some(ActiveDocument::ProjectSummary))
+        !self.is_viewing_workspace_summary()
+            && matches!(self.active_doc(), Some(ActiveDocument::ProjectSummary))
     }
 
     pub fn is_viewing_output(&self) -> bool {
-        matches!(self.active_doc(), Some(ActiveDocument::Output { .. }))
+        !self.is_viewing_workspace_summary()
+            && matches!(self.active_doc(), Some(ActiveDocument::Output { .. }))
     }
 
-    pub fn active_status_summary(&self) -> Option<&ProjectStatusSummary> {
-        let proj = self.active_project()?;
+    pub fn status_summary_for_project(&self, proj_ix: usize) -> Option<&ProjectStatusSummary> {
+        let proj = self.projects.get(proj_ix)?;
         proj.status_summary.as_ref().or_else(|| {
             let canon = proj
                 .config_path
@@ -570,6 +603,11 @@ impl WorkspaceModel {
                 .unwrap_or_else(|_| proj.config_path.clone());
             self.status_cache.get(&canon)
         })
+    }
+
+    pub fn active_status_summary(&self) -> Option<&ProjectStatusSummary> {
+        let ix = self.active_project_ix?;
+        self.status_summary_for_project(ix)
     }
 
     pub fn active_file(&self) -> Option<&PathBuf> {

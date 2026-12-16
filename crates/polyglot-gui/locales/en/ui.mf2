@@ -295,6 +295,7 @@ tree-ctx-rename = Rename…
 tree-ctx-delete = Delete…
 tree-ctx-delete-locale = Delete Locale…
 tree-ctx-close-project = Close Project
+tree-ctx-open-workspace-overview = Open Workspace Overview
 tree-ctx-close-workspace = Close Workspace
 tree-ctx-remove-target = Remove…
 tree-add-locale-search-placeholder = Filter languages…
@@ -321,6 +322,13 @@ dialog-cancel-btn = Cancel
 
 # Project Status Overview
 summary-view-label = Project Overview
+summary-workspace-view-label = Workspace Overview
+summary-workspace-projects-count =
+    .input {$count :number}
+    .match $count
+    1 {{1 project}}
+    * {{{$count} projects}}
+summary-workspace-no-messages = No source messages found in this workspace.
 summary-loading = Computing project status…
 summary-source-locale-badge = {$locale} (source)
 summary-stat-messages = Messages
