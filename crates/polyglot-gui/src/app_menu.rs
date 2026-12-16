@@ -1,5 +1,5 @@
 use crate::command_palette::{
-    ADD_TARGET_SHORTCUT, BUILD_PROJECT_SHORTCUT, CLOSE_PROJECT_TAB_SHORTCUT,
+    ADD_LANGUAGE_SHORTCUT, ADD_TARGET_SHORTCUT, BUILD_PROJECT_SHORTCUT, CLOSE_PROJECT_TAB_SHORTCUT,
     COMMAND_PALETTE_SHORTCUT, NEW_PROJECT_SHORTCUT, NEW_SOURCE_FILE_SHORTCUT,
     NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT,
     PREV_PROJECT_TAB_SHORTCUT, SHOW_PROJECT_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT,
@@ -21,6 +21,7 @@ gpui_kit::actions!(
         BuildProject,
         ShowProject,
         NewSourceFile,
+        AddLanguage,
         AddTarget,
         OpenSettings,
         ToggleCommandPalette,
@@ -59,6 +60,7 @@ pub fn init_app_menu(
         KeyBinding::new(BUILD_PROJECT_SHORTCUT, BuildProject, None),
         KeyBinding::new(SHOW_PROJECT_SHORTCUT, ShowProject, None),
         KeyBinding::new(NEW_SOURCE_FILE_SHORTCUT, NewSourceFile, None),
+        KeyBinding::new(ADD_LANGUAGE_SHORTCUT, AddLanguage, None),
         KeyBinding::new(ADD_TARGET_SHORTCUT, AddTarget, None),
         KeyBinding::new(COMMAND_PALETTE_SHORTCUT, ToggleCommandPalette, None),
         KeyBinding::new(TOGGLE_DIAGNOSTICS_SHORTCUT, ToggleDiagnosticsPanel, None),

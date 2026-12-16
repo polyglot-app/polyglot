@@ -14,11 +14,34 @@ use gpui_kit::{
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     div, px,
 };
-use polyglot_core::TargetFormat;
+use polyglot_core::{SUPPORTED_LOCALES, SupportedLocale, TargetFormat};
 use std::collections::HashSet;
 
 const MODAL_WIDTH_PX: f32 = 520.0;
 const LIST_MAX_HEIGHT_PX: f32 = 340.0;
+
+/// Formats a [`SupportedLocale`] for display in the Add Language list.
+pub fn format_locale_menu_label(loc: &SupportedLocale) -> String {
+    if loc.native_name.eq_ignore_ascii_case(loc.english_name) {
+        format!("{} — {}", loc.tag, loc.english_name)
+    } else {
+        format!("{} — {} ({})", loc.tag, loc.english_name, loc.native_name)
+    }
+}
+
+/// Returns all [`SupportedLocale`] entries matching `query` by tag, English name, or native name.
+pub fn filtered_locales(query: &str) -> Vec<&'static SupportedLocale> {
+    let query_lower = query.trim().to_ascii_lowercase();
+    SUPPORTED_LOCALES
+        .iter()
+        .filter(|loc| {
+            query_lower.is_empty()
+                || loc.tag.to_ascii_lowercase().contains(&query_lower)
+                || loc.english_name.to_ascii_lowercase().contains(&query_lower)
+                || loc.native_name.to_ascii_lowercase().contains(&query_lower)
+        })
+        .collect()
+}
 
 /// Returns all [`TargetFormat`] variants matching `query`, sorted alphabetically by localized label.
 ///
@@ -121,23 +144,26 @@ pub fn render_new_file_form_footer(
         .into_any_element()
 }
 
-/// Which two-step project action flow the floating modal is hosting.
+/// Which project action flow the floating modal is hosting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectActionKind {
     NewSourceFile,
+    AddLanguage,
     AddTarget,
 }
 
-/// Snapshot of an open project presented in Step 1 of [`ProjectActionModal`].
+/// Snapshot of an open project (or workspace scope) presented in [`ProjectActionModal`].
 #[derive(Clone, Debug)]
 pub struct ProjectOption {
     pub project_ix: usize,
+    pub workspace_ix: Option<usize>,
     pub display_name: String,
     pub source_locale: String,
     pub is_configured: bool,
     pub is_locked: bool,
     pub source_ext: String,
     pub used_targets: HashSet<TargetFormat>,
+    pub used_locales: HashSet<String>,
 }
 
 impl ProjectOption {
@@ -157,6 +183,11 @@ pub enum ProjectActionModalEvent {
         locale: String,
         raw_name: String,
     },
+    SelectLanguage {
+        project_ix: usize,
+        workspace_ix: Option<usize>,
+        tag: String,
+    },
     SelectOutputTarget {
         project_ix: usize,
         format: TargetFormat,
@@ -169,17 +200,22 @@ enum ModalStep {
     Action(usize),
 }
 
-/// Centered modal floating window for two-step project actions
-/// (`New source file` and `Add target`), positioned identically to the command palette.
+/// Centered modal floating window for project actions
+/// (`New source file`, `Add language`, and `Add target`), positioned identically to the command palette.
 pub struct ProjectActionModal {
     focus_handle: FocusHandle,
     kind: ProjectActionKind,
     step: ModalStep,
+    allow_back: bool,
     projects: Vec<ProjectOption>,
     selected_project_pos: usize,
     project_scroll: ScrollHandle,
     file_name_input: Entity<InputState>,
     file_error: Option<String>,
+    language_search_input: Entity<InputState>,
+    filtered_locales: Vec<&'static SupportedLocale>,
+    selected_language_ix: usize,
+    language_scroll: ScrollHandle,
     target_search_input: Entity<InputState>,
     filtered_targets: Vec<(TargetFormat, String)>,
     selected_target_ix: usize,
@@ -200,6 +236,15 @@ impl ProjectActionModal {
         let file_name_input = cx.new(|cx| InputState::new(window, cx));
         let file_sub = cx.subscribe_in(&file_name_input, window, Self::on_file_input_event);
 
+        let lang_placeholder = t(keys::TREE_ADD_LOCALE_SEARCH_PLACEHOLDER);
+        let language_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(lang_placeholder));
+        let lang_sub = cx.subscribe_in(
+            &language_search_input,
+            window,
+            Self::on_language_search_event,
+        );
+
         let target_placeholder = t(keys::TREE_ADD_TARGET_SEARCH_PLACEHOLDER);
         let target_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(target_placeholder));
@@ -210,16 +255,21 @@ impl ProjectActionModal {
             focus_handle: cx.focus_handle(),
             kind: ProjectActionKind::NewSourceFile,
             step: ModalStep::SelectProject,
+            allow_back: true,
             projects: Vec::new(),
             selected_project_pos: 0,
             project_scroll: ScrollHandle::new(),
             file_name_input,
             file_error: None,
+            language_search_input,
+            filtered_locales: filtered_locales(""),
+            selected_language_ix: 0,
+            language_scroll: ScrollHandle::new(),
             target_search_input,
             filtered_targets: sorted_filtered_target_formats(""),
             selected_target_ix: 0,
             target_scroll: ScrollHandle::new(),
-            _subscriptions: vec![file_sub, target_sub],
+            _subscriptions: vec![file_sub, lang_sub, target_sub],
         }
     }
 
@@ -234,6 +284,7 @@ impl ProjectActionModal {
     ) {
         self.kind = kind;
         self.step = ModalStep::SelectProject;
+        self.allow_back = true;
         self.selected_project_pos = active_project_ix
             .and_then(|active| projects.iter().position(|p| p.project_ix == active))
             .unwrap_or(0);
@@ -243,6 +294,23 @@ impl ProjectActionModal {
             .scroll_to_item(self.selected_project_pos);
         self.focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    /// Opens the modal directly on Step 2 for a known project (or workspace scope),
+    /// skipping project selection (used by tree view context menu actions).
+    pub fn open_for_project(
+        &mut self,
+        kind: ProjectActionKind,
+        project: ProjectOption,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.kind = kind;
+        self.allow_back = false;
+        self.projects = vec![project];
+        self.selected_project_pos = 0;
+        self.file_error = None;
+        self.enter_action_step_unchecked(0, window, cx);
     }
 
     /// Sets an inline validation error message on the New Source File step.
@@ -269,12 +337,24 @@ impl ProjectActionModal {
     }
 
     fn enter_action_step(&mut self, pos: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(proj) = self.projects.get(pos).cloned() else {
+        let Some(proj) = self.projects.get(pos) else {
             return;
         };
         if !proj.is_selectable() {
             return;
         }
+        self.enter_action_step_unchecked(pos, window, cx);
+    }
+
+    fn enter_action_step_unchecked(
+        &mut self,
+        pos: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(proj) = self.projects.get(pos).cloned() else {
+            return;
+        };
         self.step = ModalStep::Action(pos);
         self.file_error = None;
 
@@ -286,6 +366,15 @@ impl ProjectActionModal {
                 );
                 self.file_name_input.update(cx, |input, cx| {
                     input.set_placeholder(placeholder, window, cx);
+                    input.set_value("", window, cx);
+                    input.focus(window, cx);
+                });
+            }
+            ProjectActionKind::AddLanguage => {
+                self.filtered_locales = filtered_locales("");
+                self.selected_language_ix = 0;
+                self.language_scroll.scroll_to_item(0);
+                self.language_search_input.update(cx, |input, cx| {
                     input.set_value("", window, cx);
                     input.focus(window, cx);
                 });
@@ -327,6 +416,23 @@ impl ProjectActionModal {
         });
     }
 
+    fn select_language_at(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(proj) = self.current_project().cloned() else {
+            return;
+        };
+        let Some(loc) = self.filtered_locales.get(ix) else {
+            return;
+        };
+        if proj.used_locales.contains(&loc.tag.to_ascii_lowercase()) {
+            return;
+        }
+        cx.emit(ProjectActionModalEvent::SelectLanguage {
+            project_ix: proj.project_ix,
+            workspace_ix: proj.workspace_ix,
+            tag: loc.tag.to_string(),
+        });
+    }
+
     fn select_target_at(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(proj) = self.current_project().cloned() else {
             return;
@@ -362,6 +468,23 @@ impl ProjectActionModal {
             }
             _ => {}
         }
+    }
+
+    fn on_language_search_event(
+        &mut self,
+        state: &Entity<InputState>,
+        event: &InputEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        let query = state.read(cx).value().to_string();
+        self.filtered_locales = filtered_locales(&query);
+        self.selected_language_ix = 0;
+        self.language_scroll.scroll_to_item(0);
+        cx.notify();
     }
 
     fn on_target_search_event(
@@ -400,10 +523,41 @@ impl ProjectActionModal {
 
         match (self.step, self.kind) {
             (ModalStep::SelectProject, _) => self.handle_project_list_key(event, window, cx),
+            (ModalStep::Action(_), ProjectActionKind::AddLanguage) => {
+                self.handle_language_list_key(event, cx);
+            }
             (ModalStep::Action(_), ProjectActionKind::AddTarget) => {
                 self.handle_target_list_key(event, cx);
             }
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {}
+        }
+    }
+
+    fn handle_language_list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let len = self.filtered_locales.len();
+        if len == 0 {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "down" => {
+                self.selected_language_ix = step_selection(self.selected_language_ix, 1, len);
+                self.language_scroll
+                    .scroll_to_item(self.selected_language_ix);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "up" => {
+                self.selected_language_ix = step_selection(self.selected_language_ix, -1, len);
+                self.language_scroll
+                    .scroll_to_item(self.selected_language_ix);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "enter" => {
+                self.select_language_at(self.selected_language_ix, cx);
+                cx.stop_propagation();
+            }
+            _ => {}
         }
     }
 
@@ -471,6 +625,9 @@ impl ProjectActionModal {
             (ModalStep::SelectProject, ProjectActionKind::NewSourceFile) => {
                 t(keys::MODAL_SELECT_PROJECT_NEW_FILE)
             }
+            (ModalStep::SelectProject, ProjectActionKind::AddLanguage) => {
+                t(keys::MODAL_SELECT_PROJECT_ADD_LANGUAGE)
+            }
             (ModalStep::SelectProject, ProjectActionKind::AddTarget) => {
                 t(keys::MODAL_SELECT_PROJECT_ADD_TARGET)
             }
@@ -480,6 +637,16 @@ impl ProjectActionModal {
                     .map(|p| p.source_locale.as_str())
                     .unwrap_or_default();
                 tf(keys::DIALOG_NEW_FILE_TITLE, &[("locale", locale.into())])
+            }
+            (ModalStep::Action(_), ProjectActionKind::AddLanguage) => {
+                let project = self
+                    .current_project()
+                    .map(|p| p.display_name.as_str())
+                    .unwrap_or_default();
+                tf(
+                    keys::MODAL_ADD_LANGUAGE_TITLE,
+                    &[("project", project.into())],
+                )
             }
             (ModalStep::Action(_), ProjectActionKind::AddTarget) => {
                 let project = self
@@ -492,7 +659,7 @@ impl ProjectActionModal {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let show_back = matches!(self.step, ModalStep::Action(_));
+        let show_back = self.allow_back && matches!(self.step, ModalStep::Action(_));
         h_flex()
             .px_3()
             .py_2()
@@ -740,6 +907,122 @@ impl ProjectActionModal {
             .into_any_element()
     }
 
+    fn render_language_row(
+        &self,
+        ix: usize,
+        loc: &'static SupportedLocale,
+        is_configured: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_selected = ix == self.selected_language_ix;
+        let row_id = SharedString::from(format!("project-action-language-{}", loc.tag));
+        let a11y_id = format!("project-action-modal.language.{}", loc.tag);
+        let label_shared = SharedString::from(format_locale_menu_label(loc));
+
+        h_flex()
+            .id(row_id)
+            .test_support()
+            .accessibility_id(a11y_id)
+            .aria_label(label_shared.clone())
+            .w_full()
+            .px_2p5()
+            .py_2()
+            .rounded(cx.theme().radius)
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .when(!is_configured, |row| row.cursor_pointer())
+            .when(is_configured, |row| row.opacity(0.5))
+            .when(is_selected && !is_configured, |row| {
+                row.bg(cx.theme().list_active)
+                    .text_color(cx.theme().foreground)
+            })
+            .when(!is_selected && !is_configured, |row| {
+                row.text_color(cx.theme().popover_foreground)
+                    .hover(|s| s.bg(cx.theme().list_hover))
+            })
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if !is_configured && this.selected_language_ix != ix {
+                    this.selected_language_ix = ix;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_language_at(ix, cx);
+            }))
+            .child(div().text_sm().truncate().child(label_shared))
+            .when(is_configured, |row| {
+                row.child(
+                    Tag::secondary()
+                        .small()
+                        .child(t(keys::MODAL_TARGET_ALREADY_ADDED)),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_add_language_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let used = self
+            .current_project()
+            .map(|p| &p.used_locales)
+            .cloned()
+            .unwrap_or_default();
+
+        let list = if self.filtered_locales.is_empty() {
+            div()
+                .px_4()
+                .py_8()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(keys::TREE_ADD_LOCALE_SEARCH_EMPTY))
+                .into_any_element()
+        } else {
+            let mut rows = Vec::with_capacity(self.filtered_locales.len());
+            for (ix, &loc) in self.filtered_locales.iter().enumerate() {
+                let is_configured = used.contains(&loc.tag.to_ascii_lowercase());
+                rows.push(self.render_language_row(ix, loc, is_configured, cx));
+            }
+            v_flex()
+                .id("project-action-language-list")
+                .accessibility_id("project-action-modal.language-list")
+                .max_h(px(LIST_MAX_HEIGHT_PX))
+                .overflow_y_scroll()
+                .track_scroll(&self.language_scroll)
+                .p_1p5()
+                .gap_0p5()
+                .children(rows)
+                .into_any_element()
+        };
+
+        v_flex()
+            .id("project-action-add-language-body")
+            .test_support()
+            .child(
+                div()
+                    .px_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        Input::new(&self.language_search_input)
+                            .accessibility_id("project-action-modal.language-search")
+                            .aria_label(t(keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH))
+                            .prefix(
+                                Icon::new(IconName::Search)
+                                    .size_4()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .appearance(false)
+                            .p_0(),
+                    ),
+            )
+            .child(list)
+            .into_any_element()
+    }
+
     fn render_target_row(
         &self,
         ix: usize,
@@ -866,6 +1149,9 @@ impl Render for ProjectActionModal {
             (ModalStep::SelectProject, _) => self.render_project_picker(cx),
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {
                 self.render_new_source_file_step(cx)
+            }
+            (ModalStep::Action(_), ProjectActionKind::AddLanguage) => {
+                self.render_add_language_step(cx)
             }
             (ModalStep::Action(_), ProjectActionKind::AddTarget) => self.render_add_target_step(cx),
         };

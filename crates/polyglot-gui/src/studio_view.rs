@@ -7,10 +7,10 @@ use crate::ai::providers::{
 };
 use crate::ai::tools::{ProjectHandle, ToolUiEffect};
 use crate::app_menu::{
-    AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow, NewProject,
-    NewSourceFile, NextProjectTab, OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab,
-    ShowProject, ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow,
-    abbreviate_home, set_app_menus,
+    AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow,
+    NewProject, NewSourceFile, NextProjectTab, OpenProject, OpenRecentProject, OpenSettings,
+    PrevProjectTab, ShowProject, ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel,
+    ZoomWindow, abbreviate_home, set_app_menus,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, kbd_for_shortcut,
@@ -20,7 +20,7 @@ use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
 use crate::project_action_modal::{
     ProjectActionKind, ProjectActionModal, ProjectActionModalEvent, ProjectOption,
-    render_new_file_form_body, render_new_file_form_footer, sorted_filtered_target_formats,
+    render_new_file_form_body, render_new_file_form_footer,
 };
 use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView, WorkspaceProjectSlice};
 use crate::settings::{
@@ -61,14 +61,14 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, deferred, div, px, rgb,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, deferred, div, px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    AndroidPluralStyle, SUPPORTED_LOCALES, Severity, SpanInfo, SupportedLocale, TargetConfig,
-    TargetFormat, seed_target_locale_from_source,
+    AndroidPluralStyle, Severity, SpanInfo, TargetConfig, TargetFormat,
+    seed_target_locale_from_source,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -555,6 +555,32 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    fn build_project_option(&self, ix: usize) -> Option<ProjectOption> {
+        let proj = self.model.projects.get(ix)?;
+        Some(ProjectOption {
+            project_ix: ix,
+            workspace_ix: None,
+            display_name: if !proj.draft.project.name.trim().is_empty() {
+                proj.draft.project.name.clone()
+            } else {
+                proj.root_dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| proj.root_dir.display().to_string())
+            },
+            source_locale: proj.draft.project.source_locale.clone().unwrap_or_default(),
+            is_configured: proj.is_configured,
+            is_locked: self.is_project_ai_running(&proj.config_path),
+            source_ext: self
+                .model
+                .project_source_extension(ix)
+                .unwrap_or("mf2")
+                .to_string(),
+            used_targets: proj.draft.targets.iter().map(|t| t.format).collect(),
+            used_locales: project_used_locales(proj),
+        })
+    }
+
     fn open_project_action_modal(
         &mut self,
         kind: ProjectActionKind,
@@ -562,36 +588,77 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         self.command_palette_open = false;
-        let options: Vec<ProjectOption> = self
-            .model
-            .projects
-            .iter()
-            .enumerate()
-            .map(|(ix, proj)| ProjectOption {
-                project_ix: ix,
-                display_name: if !proj.draft.project.name.trim().is_empty() {
-                    proj.draft.project.name.clone()
-                } else {
-                    proj.root_dir
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| proj.root_dir.display().to_string())
-                },
-                source_locale: proj.draft.project.source_locale.clone().unwrap_or_default(),
-                is_configured: proj.is_configured,
-                is_locked: self.is_project_ai_running(&proj.config_path),
-                source_ext: self
-                    .model
-                    .project_source_extension(ix)
-                    .unwrap_or("mf2")
-                    .to_string(),
-                used_targets: proj.draft.targets.iter().map(|t| t.format).collect(),
-            })
+        let options: Vec<ProjectOption> = (0..self.model.projects.len())
+            .filter_map(|ix| self.build_project_option(ix))
             .collect();
         let active_ix = self.model.active_project_ix;
         self.project_action_modal_open = true;
         self.project_action_modal.update(cx, |modal, cx| {
             modal.open(kind, options, active_ix, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn open_project_action_modal_for_project(
+        &mut self,
+        kind: ProjectActionKind,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(option) = self.build_project_option(project_ix) else {
+            return;
+        };
+        if option.is_locked || (kind != ProjectActionKind::AddTarget && !option.is_configured) {
+            return;
+        }
+        self.command_palette_open = false;
+        self.project_action_modal_open = true;
+        self.project_action_modal.update(cx, |modal, cx| {
+            modal.open_for_project(kind, option, window, cx);
+        });
+        cx.notify();
+    }
+
+    fn open_add_language_modal_for_workspace(
+        &mut self,
+        workspace_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ws) = self.model.workspaces.get(workspace_ix) else {
+            return;
+        };
+        let ws_name = ws.name.clone();
+        let mut common_locales: Option<HashSet<String>> = None;
+        for proj_ix in self.model.workspace_member_project_indices(workspace_ix) {
+            let Some(proj) = self.model.projects.get(proj_ix) else {
+                continue;
+            };
+            if !proj.is_configured || self.is_project_ai_running(&proj.config_path) {
+                continue;
+            }
+            let set = project_used_locales(proj);
+            common_locales = Some(match common_locales {
+                Some(prev) => prev.intersection(&set).cloned().collect(),
+                None => set,
+            });
+        }
+        let option = ProjectOption {
+            project_ix: 0,
+            workspace_ix: Some(workspace_ix),
+            display_name: ws_name,
+            source_locale: String::new(),
+            is_configured: true,
+            is_locked: false,
+            source_ext: String::new(),
+            used_targets: HashSet::new(),
+            used_locales: common_locales.unwrap_or_default(),
+        };
+        self.command_palette_open = false;
+        self.project_action_modal_open = true;
+        self.project_action_modal.update(cx, |modal, cx| {
+            modal.open_for_project(ProjectActionKind::AddLanguage, option, window, cx);
         });
         cx.notify();
     }
@@ -636,6 +703,18 @@ impl PolyglotStudio {
                     });
                 } else {
                     self.close_project_action_modal(window, cx);
+                }
+            }
+            ProjectActionModalEvent::SelectLanguage {
+                project_ix,
+                workspace_ix,
+                tag,
+            } => {
+                self.close_project_action_modal(window, cx);
+                if let Some(ws_ix) = workspace_ix {
+                    self.add_target_locale_to_workspace(*ws_ix, tag.clone(), window, cx);
+                } else {
+                    self.add_target_locale(*project_ix, tag.clone(), window, cx);
                 }
             }
             ProjectActionModalEvent::SelectOutputTarget { project_ix, format } => {
@@ -788,6 +867,9 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         match command_id {
+            "add-language" => {
+                self.open_project_action_modal(ProjectActionKind::AddLanguage, window, cx);
+            }
             "new-project" => {
                 self.on_new_project_click(window, cx);
             }
@@ -7250,6 +7332,9 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &NewSourceFile, window, cx| {
                 this.open_project_action_modal(ProjectActionKind::NewSourceFile, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &AddLanguage, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::AddLanguage, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &AddTarget, window, cx| {
                 this.open_project_action_modal(ProjectActionKind::AddTarget, window, cx);
             }))
@@ -7424,17 +7509,11 @@ enum ProjectMenuContext {
     },
 }
 
-#[derive(Clone, Copy)]
-enum AddLanguageScope {
-    Project(usize),
-    Workspace(usize),
-}
-
 fn build_workspace_context_menu(
     view: Entity<PolyglotStudio>,
     workspace_ix: usize,
     mut menu: PopupMenu,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let has_editable_project = {
@@ -7453,20 +7532,14 @@ fn build_workspace_context_menu(
     if has_editable_project {
         let view_lang = view.clone();
         menu = menu
-            .submenu_with_icon(
-                Some(Icon::new(IconName::Languages)),
-                t(keys::TREE_CTX_ADD_LANGUAGE),
-                window,
-                cx,
-                move |sub, window, cx| {
-                    build_add_language_submenu(
-                        &view_lang,
-                        AddLanguageScope::Workspace(workspace_ix),
-                        sub,
-                        window,
-                        cx,
-                    )
-                },
+            .item(
+                PopupMenuItem::new(t(keys::TREE_CTX_ADD_LANGUAGE))
+                    .icon(IconName::Languages)
+                    .on_click(move |_, window, cx| {
+                        view_lang.update(cx, |studio, cx| {
+                            studio.open_add_language_modal_for_workspace(workspace_ix, window, cx);
+                        });
+                    }),
             )
             .separator();
     }
@@ -7499,7 +7572,7 @@ fn append_standard_project_menu_items(
     view: &Entity<PolyglotStudio>,
     project_ix: usize,
     item_ctx: ProjectMenuContext,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let (is_configured, locked, source_locale) = {
@@ -7628,33 +7701,37 @@ fn append_standard_project_menu_items(
     // 2. Project structure actions: Add Language, Add Target
     if is_configured && !locked {
         let view_lang = view.clone();
-        menu = menu.submenu_with_icon(
-            Some(Icon::new(IconName::Languages)),
-            t(keys::TREE_CTX_ADD_LANGUAGE),
-            window,
-            cx,
-            move |sub, window, cx| {
-                build_add_language_submenu(
-                    &view_lang,
-                    AddLanguageScope::Project(project_ix),
-                    sub,
-                    window,
-                    cx,
-                )
-            },
+        menu = menu.item(
+            PopupMenuItem::new(t(keys::TREE_CTX_ADD_LANGUAGE))
+                .icon(IconName::Languages)
+                .on_click(move |_, window, cx| {
+                    view_lang.update(cx, |studio, cx| {
+                        studio.open_project_action_modal_for_project(
+                            ProjectActionKind::AddLanguage,
+                            project_ix,
+                            window,
+                            cx,
+                        );
+                    });
+                }),
         );
     }
 
     if !locked {
         let view_target = view.clone();
-        menu = menu.submenu_with_icon(
-            Some(Icon::new(IconName::Plus)),
-            t(keys::TREE_CTX_ADD_TARGET),
-            window,
-            cx,
-            move |sub, window, cx| {
-                build_add_target_submenu(&view_target, project_ix, sub, window, cx)
-            },
+        menu = menu.item(
+            PopupMenuItem::new(t(keys::TREE_CTX_ADD_TARGET))
+                .icon(IconName::Target)
+                .on_click(move |_, window, cx| {
+                    view_target.update(cx, |studio, cx| {
+                        studio.open_project_action_modal_for_project(
+                            ProjectActionKind::AddTarget,
+                            project_ix,
+                            window,
+                            cx,
+                        );
+                    });
+                }),
         );
     }
 
@@ -7709,38 +7786,6 @@ fn append_standard_project_menu_items(
     )
 }
 
-fn build_add_language_submenu(
-    view: &Entity<PolyglotStudio>,
-    scope: AddLanguageScope,
-    sub: PopupMenu,
-    window: &mut Window,
-    cx: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    let search_input = cx.new(|cx| {
-        InputState::new(window, cx).placeholder(t(keys::TREE_ADD_LOCALE_SEARCH_PLACEHOLDER))
-    });
-    let view_sub = view.clone();
-    let input_for_rebuild = search_input.clone();
-    cx.subscribe_in(
-        &search_input,
-        window,
-        move |menu, state, event: &InputEvent, window, cx| {
-            if !matches!(event, InputEvent::Change) {
-                return;
-            }
-            let query = state.read(cx).value().to_string();
-            let view_inner = view_sub.clone();
-            let input_inner = input_for_rebuild.clone();
-            menu.rebuild(window, cx, move |m, _w, cx| {
-                populate_add_language_submenu(m, &view_inner, scope, &input_inner, &query, cx)
-            });
-        },
-    )
-    .detach();
-
-    populate_add_language_submenu(sub, view, scope, &search_input, "", cx)
-}
-
 fn project_used_locales(proj: &crate::workspace_model::LoadedProject) -> HashSet<String> {
     let mut set: HashSet<String> = proj
         .draft
@@ -7753,225 +7798,6 @@ fn project_used_locales(proj: &crate::workspace_model::LoadedProject) -> HashSet
         set.insert(src.to_ascii_lowercase());
     }
     set
-}
-
-fn scope_used_locales(studio: &PolyglotStudio, scope: AddLanguageScope) -> HashSet<String> {
-    match scope {
-        AddLanguageScope::Project(project_ix) => studio
-            .model
-            .projects
-            .get(project_ix)
-            .map(project_used_locales)
-            .unwrap_or_default(),
-        AddLanguageScope::Workspace(workspace_ix) => {
-            let mut common: Option<HashSet<String>> = None;
-            for proj_ix in studio.model.workspace_member_project_indices(workspace_ix) {
-                let Some(proj) = studio.model.projects.get(proj_ix) else {
-                    continue;
-                };
-                if !proj.is_configured || studio.is_project_ai_running(&proj.config_path) {
-                    continue;
-                }
-                let set = project_used_locales(proj);
-                common = Some(match common {
-                    Some(prev) => prev.intersection(&set).cloned().collect(),
-                    None => set,
-                });
-            }
-            common.unwrap_or_default()
-        }
-    }
-}
-
-fn populate_add_language_submenu(
-    mut menu: PopupMenu,
-    view: &Entity<PolyglotStudio>,
-    scope: AddLanguageScope,
-    search_input: &Entity<InputState>,
-    query: &str,
-    cx: &App,
-) -> PopupMenu {
-    let query_lower = query.trim().to_ascii_lowercase();
-    let used = scope_used_locales(view.read(cx), scope);
-    let search_accessibility_id = match scope {
-        AddLanguageScope::Project(project_ix) => {
-            format!("sidebar.ctx.{project_ix}.add-language.search")
-        }
-        AddLanguageScope::Workspace(workspace_ix) => {
-            format!("sidebar.ctx.ws.{workspace_ix}.add-language.search")
-        }
-    };
-
-    menu = menu
-        .scrollable(true)
-        .min_w(px(260.))
-        .max_h(px(320.))
-        .item(submenu_filter_input_item(
-            "ctx-add-lang-search-wrap",
-            search_accessibility_id,
-            t(keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH),
-            search_input,
-        ))
-        .separator();
-
-    let matches: Vec<&'static SupportedLocale> = SUPPORTED_LOCALES
-        .iter()
-        .filter(|loc| {
-            query_lower.is_empty()
-                || loc.tag.to_ascii_lowercase().contains(&query_lower)
-                || loc.english_name.to_ascii_lowercase().contains(&query_lower)
-                || loc.native_name.to_ascii_lowercase().contains(&query_lower)
-        })
-        .collect();
-
-    if matches.is_empty() {
-        return menu.item(PopupMenuItem::new(t(keys::TREE_ADD_LOCALE_SEARCH_EMPTY)).disabled(true));
-    }
-
-    for loc in matches {
-        let is_configured = used.contains(&loc.tag.to_ascii_lowercase());
-        let label = format_locale_menu_label(loc);
-        let tag = loc.tag.to_string();
-        let view_click = view.clone();
-        menu = menu.item(PopupMenuItem::new(label).disabled(is_configured).on_click(
-            move |_, window, cx| {
-                if is_configured {
-                    return;
-                }
-                let tag = tag.clone();
-                view_click.update(cx, |studio, cx| match scope {
-                    AddLanguageScope::Project(project_ix) => {
-                        studio.add_target_locale(project_ix, tag, window, cx);
-                    }
-                    AddLanguageScope::Workspace(workspace_ix) => {
-                        studio.add_target_locale_to_workspace(workspace_ix, tag, window, cx);
-                    }
-                });
-            },
-        ));
-    }
-    menu
-}
-
-fn format_locale_menu_label(loc: &SupportedLocale) -> String {
-    if loc.native_name.eq_ignore_ascii_case(loc.english_name) {
-        format!("{} — {}", loc.tag, loc.english_name)
-    } else {
-        format!("{} — {} ({})", loc.tag, loc.english_name, loc.native_name)
-    }
-}
-
-fn submenu_filter_input_item(
-    wrap_id: &'static str,
-    accessibility_id: String,
-    aria_label: String,
-    search_input: &Entity<InputState>,
-) -> PopupMenuItem {
-    let search_for_item = search_input.clone();
-    let search_for_focus = search_input.clone();
-    let aria_for_input = aria_label.clone();
-    PopupMenuItem::element(move |_, _| {
-        let focus_input = search_for_focus.clone();
-        div()
-            .id(wrap_id)
-            .w_full()
-            .py_0p5()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                cx.stop_propagation();
-                focus_input.update(cx, |input, cx| input.focus(window, cx));
-            })
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(
-                Input::new(&search_for_item)
-                    .accessibility_id(accessibility_id.clone())
-                    .aria_label(aria_for_input.clone())
-                    .small(),
-            )
-    })
-    .accessibility_label(aria_label)
-}
-
-fn build_add_target_submenu(
-    view: &Entity<PolyglotStudio>,
-    project_ix: usize,
-    sub: PopupMenu,
-    window: &mut Window,
-    cx: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    let search_input = cx.new(|cx| {
-        InputState::new(window, cx).placeholder(t(keys::TREE_ADD_TARGET_SEARCH_PLACEHOLDER))
-    });
-    let view_sub = view.clone();
-    let input_for_rebuild = search_input.clone();
-    cx.subscribe_in(
-        &search_input,
-        window,
-        move |menu, state, event: &InputEvent, window, cx| {
-            if !matches!(event, InputEvent::Change) {
-                return;
-            }
-            let query = state.read(cx).value().to_string();
-            let view_inner = view_sub.clone();
-            let input_inner = input_for_rebuild.clone();
-            menu.rebuild(window, cx, move |m, _w, cx| {
-                populate_add_target_submenu(m, &view_inner, project_ix, &input_inner, &query, cx)
-            });
-        },
-    )
-    .detach();
-
-    populate_add_target_submenu(sub, view, project_ix, &search_input, "", cx)
-}
-
-fn populate_add_target_submenu(
-    mut menu: PopupMenu,
-    view: &Entity<PolyglotStudio>,
-    project_ix: usize,
-    search_input: &Entity<InputState>,
-    query: &str,
-    cx: &App,
-) -> PopupMenu {
-    let used: HashSet<TargetFormat> = view
-        .read(cx)
-        .model
-        .projects
-        .get(project_ix)
-        .map(|p| p.draft.targets.iter().map(|t| t.format).collect())
-        .unwrap_or_default();
-
-    menu = menu
-        .scrollable(true)
-        .min_w(px(260.))
-        .max_h(px(320.))
-        .item(submenu_filter_input_item(
-            "ctx-add-target-search-wrap",
-            format!("sidebar.ctx.{project_ix}.add-target.search"),
-            t(keys::TOOLTIP_TREE_ADD_TARGET_SEARCH),
-            search_input,
-        ))
-        .separator();
-
-    let sorted_formats = sorted_filtered_target_formats(query);
-
-    if sorted_formats.is_empty() {
-        return menu.item(PopupMenuItem::new(t(keys::TREE_ADD_TARGET_SEARCH_EMPTY)).disabled(true));
-    }
-
-    for (fmt, label) in sorted_formats {
-        let is_configured = used.contains(&fmt);
-        let view_click = view.clone();
-        menu = menu.item(PopupMenuItem::new(label).disabled(is_configured).on_click(
-            move |_, window, cx| {
-                if is_configured {
-                    return;
-                }
-                view_click.update(cx, |studio, cx| {
-                    studio.add_output_target(project_ix, fmt, window, cx);
-                });
-            },
-        ));
-    }
-    menu
 }
 
 fn format_diagnostic_location(

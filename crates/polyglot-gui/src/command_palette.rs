@@ -69,6 +69,7 @@ pub const NEW_PROJECT_SHORTCUT: &str = primary_shortcut!("n");
 pub const CLOSE_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("w");
 pub const BUILD_PROJECT_SHORTCUT: &str = primary_shortcut!("b");
 pub const COMMAND_PALETTE_SHORTCUT: &str = primary_shortcut!("shift-p");
+pub const ADD_LANGUAGE_SHORTCUT: &str = primary_shortcut!("alt-l");
 pub const SHOW_PROJECT_SHORTCUT: &str = primary_shortcut!("alt-p");
 pub const NEW_SOURCE_FILE_SHORTCUT: &str = primary_shortcut!("alt-n");
 pub const ADD_TARGET_SHORTCUT: &str = primary_shortcut!("alt-b");
@@ -86,7 +87,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Translate,
             label_key: keys::COMMAND_ADD_LANGUAGE,
             keywords: &["locale", "language", "i18n", "bcp47", "translate"],
-            shortcut: primary_shortcut!("alt-l"),
+            shortcut: ADD_LANGUAGE_SHORTCUT,
             icon: IconName::Languages,
         },
         CommandSpec {

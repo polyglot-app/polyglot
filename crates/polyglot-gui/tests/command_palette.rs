@@ -5,6 +5,7 @@ mod common;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use polyglot_gui::command_palette::{COMMAND_PALETTE_SHORTCUT, mock_commands};
+use polyglot_gui::project_action_modal::ProjectActionKind;
 
 #[gpui_kit::test]
 fn command_palette_opens_centered_filters_navigates_and_dismisses(cx: &mut TestAppContext) {
@@ -318,4 +319,73 @@ strict = false
         src_dir.join("errors.mf2").exists(),
         "errors.mf2 should be created in locales/en"
     );
+
+    // 3. Open Add Language via Command Palette -> Step 1 select project -> Step 2 add French ("fr").
+    vcx.simulate_keystrokes(COMMAND_PALETTE_SHORTCUT);
+    vcx.simulate_input("add language");
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_project_action_modal_open());
+        assert!(
+            studio
+                .read(cx)
+                .is_project_action_modal_selecting_project(cx)
+        );
+    });
+
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_project_action_modal_open());
+        assert!(
+            !studio
+                .read(cx)
+                .is_project_action_modal_selecting_project(cx)
+        );
+        assert!(window.find("project-action-add-language-body").visible());
+    });
+
+    vcx.simulate_input("french");
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!studio.read(cx).is_project_action_modal_open());
+    });
+
+    let updated_toml = std::fs::read_to_string(&config_path).expect("read polyglot.toml");
+    assert!(
+        updated_toml.contains("\"fr\""),
+        "polyglot.toml should contain added French locale:\n{updated_toml}"
+    );
+
+    // 4. Context-menu direct open skips Step 1 (project picker) for both Add Language & Add Target.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_project_action_modal_for_project(ProjectActionKind::AddLanguage, 0, window, cx);
+        });
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_project_action_modal_open());
+        assert!(
+            !studio
+                .read(cx)
+                .is_project_action_modal_selecting_project(cx)
+        );
+        assert!(window.find("project-action-add-language-body").visible());
+    });
+
+    vcx.simulate_keystrokes("escape");
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_project_action_modal_for_project(ProjectActionKind::AddTarget, 0, window, cx);
+        });
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_project_action_modal_open());
+        assert!(
+            !studio
+                .read(cx)
+                .is_project_action_modal_selecting_project(cx)
+        );
+        assert!(window.find("project-action-add-target-body").visible());
+    });
 }
