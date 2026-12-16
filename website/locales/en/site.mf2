@@ -9,6 +9,7 @@ nav.brand = Polyglot
 nav.features = Features
 nav.targets = Formats
 nav.cli = CLI
+nav.docs = Docs
 nav.github = GitHub
 theme.switcher_label = Color theme
 theme.system = System

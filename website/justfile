@@ -2,28 +2,43 @@
 default:
     @just --list
 
-# Install npm dependencies
+# Install npm dependencies for the main website and docs
 install:
     npm install
+    npm --prefix docs install
 
 # Compile website locales/*.mf2 into generated src/i18n/*.json
 i18n:
     npm run i18n
 
-# Start Astro dev server exposed on the local network (--host) for phone/LAN testing
-dev *args:
+# Build Fumadocs Astro site and copy static output into public/docs
+docs-build *args:
+    npm --prefix docs run build -- {{args}}
+    rm -rf public/docs
+    cp -R docs/dist public/docs
+
+# Start Fumadocs Astro dev server directly on the local network (--host)
+docs-dev *args:
+    npm --prefix docs run dev -- --host {{args}}
+
+# Run Fumadocs Astro type checks
+docs-check:
+    npm --prefix docs run types:check
+
+# Start Astro dev server exposed on the local network (--host) for phone/LAN testing (builds docs first)
+dev *args: docs-build
     npm run dev -- {{args}}
 
-# Build static production site (compiles Polyglot i18n strings first)
-build *args:
+# Build static production site (builds docs and compiles Polyglot i18n strings first)
+build *args: docs-build
     npm run build -- {{args}}
 
 # Preview the built static site on the local network (--host)
 preview *args:
     npm run preview -- {{args}}
 
-# Run Astro type/template checks (compiles Polyglot i18n strings first)
-check *args:
+# Run Astro type/template checks for both docs and main website
+check *args: docs-check
     npm run check -- {{args}}
 
 # Capture real light & dark desktop app screenshots for the website
