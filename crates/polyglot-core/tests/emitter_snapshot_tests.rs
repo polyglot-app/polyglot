@@ -465,6 +465,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("windows_rc", TargetFormat::WindowsRc),
         target("wix", TargetFormat::WixWxl),
         target("wpf_xaml", TargetFormat::WpfXaml),
+        target("mozilla_dtd", TargetFormat::MozillaDtd),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -1872,5 +1873,103 @@ fn emits_valid_apple_plist_xml_and_binary_with_warnings() {
     assert_eq!(
         bin_dict.get("greeting").and_then(plist::Value::as_string),
         Some("Welcome to Polyglot, %@!")
+    );
+}
+
+#[test]
+fn emits_valid_mozilla_dtd_with_percent_escaping_and_warnings() {
+    let (cfg, catalog) =
+        sample_catalog_and_config(vec![target("mozilla_dtd", TargetFormat::MozillaDtd)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+    assert_eq!(res.format, TargetFormat::MozillaDtd);
+    assert_eq!(res.files.len(), 2);
+
+    let en_dtd = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en/messages.dtd"))
+        .expect("en/messages.dtd must exist");
+    let es_dtd = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es/messages.dtd"))
+        .expect("es/messages.dtd must exist");
+
+    assert!(
+        en_dtd
+            .content
+            .contains("<!-- Greeting with term and attribute -->\n")
+    );
+    assert!(
+        en_dtd
+            .content
+            .contains("<!ENTITY greeting \"Welcome to Polyglot, {user}!\">\n")
+    );
+    assert!(
+        en_dtd
+            .content
+            .contains("<!ENTITY greeting.tooltip \"Open Polyglot settings\">\n")
+    );
+    assert!(
+        en_dtd
+            .content
+            .contains("<!ENTITY inbox-count \"{count} messages\">\n")
+    );
+    assert!(
+        en_dtd
+            .content
+            .contains("<!ENTITY special-chars \"It's &quot;@quoted&quot; on {date}.\">\n")
+    );
+    assert!(
+        es_dtd
+            .content
+            .contains("<!ENTITY greeting \"¡Bienvenido a Polyglot, {user}!\">\n")
+    );
+
+    // Verify `%`, `&`, and `<` escaping for XML DTD parameter-entity safety.
+    let mut esc_cfg = PolyglotConfig::default_sample_with_format("DtdEsc", SourceFormat::IcuV2);
+    esc_cfg.project.locales = vec!["en".to_string()];
+    esc_cfg.targets = vec![target("mozilla_dtd", TargetFormat::MozillaDtd)];
+    let mut esc_raw = BTreeMap::new();
+    esc_raw.insert(
+        "en".to_string(),
+        vec![(
+            PathBuf::from("locales/en.mf2"),
+            "progress = 100% done & <ready>\n".to_string(),
+        )],
+    );
+    let esc_cat = build_catalog_from_sources(&esc_cfg, &esc_raw).unwrap();
+    let esc_rep = compile_catalog(&esc_cfg, &esc_cat, None).unwrap();
+    assert!(
+        esc_rep.targets[0].files[0]
+            .content
+            .contains("<!ENTITY progress \"100&#37; done &amp; &lt;ready>\">\n")
+    );
+
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedTermDefinition)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::FlattenedAttribute)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::LossyFunctionCall)
     );
 }

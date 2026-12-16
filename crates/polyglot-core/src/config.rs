@@ -117,6 +117,7 @@ pub enum TargetFormat {
     WindowsRc,
     WixWxl,
     WpfXaml,
+    MozillaDtd,
 }
 
 impl TargetFormat {
@@ -142,6 +143,7 @@ impl TargetFormat {
         Self::WindowsRc,
         Self::WixWxl,
         Self::WpfXaml,
+        Self::MozillaDtd,
         Self::Csv,
         Self::Tsv,
     ];
@@ -171,6 +173,7 @@ impl TargetFormat {
             Self::WindowsRc => "Windows RC (.rc)",
             Self::WixWxl => "WiX Localization (.wxl)",
             Self::WpfXaml => "WPF XAML (.xaml)",
+            Self::MozillaDtd => "Mozilla DTD (.dtd)",
         }
     }
 
@@ -199,6 +202,7 @@ impl TargetFormat {
             Self::WindowsRc => "windows_rc",
             Self::WixWxl => "wix",
             Self::WpfXaml => "wpf_xaml",
+            Self::MozillaDtd => "mozilla_dtd",
         }
     }
 
@@ -227,6 +231,7 @@ impl TargetFormat {
             Self::WindowsRc => "build/rc",
             Self::WixWxl => "build/wix",
             Self::WpfXaml => "build/xaml",
+            Self::MozillaDtd => "build/dtd",
         })
     }
 

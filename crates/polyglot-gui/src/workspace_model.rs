@@ -125,6 +125,7 @@ pub fn output_group_name(format: TargetFormat) -> String {
             keys::OUTPUT_GROUP_WINDOWS
         }
         TargetFormat::WpfXaml => keys::OUTPUT_GROUP_DOTNET,
+        TargetFormat::MozillaDtd => keys::OUTPUT_GROUP_MOZILLA,
     };
     t(key)
 }

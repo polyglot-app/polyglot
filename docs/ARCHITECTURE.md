@@ -195,7 +195,7 @@ output = "build/rust/rust_keys.rs"
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `id` | `string` | *(required)* | Unique target identifier (used with `--target <id>` and GUI target tabs). |
-| `format` | `enum` | *(required)* | Target format: `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings`, `apple_xcloc`, `apple_plist`, `android_xml`, `flutter_arb`, `csv`, `tsv`, `icu_v1`, `icu_v2`, `i18next`, `next_intl`, `gettext_po`, `xliff_v2`, `qt_ts_id`, `qt_ts_context`, `windows_resjson`, `windows_rc`, `wix_wxl`, or `wpf_xaml`. |
+| `format` | `enum` | *(required)* | Target format: `fluent`, `rust_keys`, `apple_xcstrings`, `apple_strings`, `apple_xcloc`, `apple_plist`, `android_xml`, `flutter_arb`, `csv`, `tsv`, `icu_v1`, `icu_v2`, `i18next`, `next_intl`, `gettext_po`, `xliff_v2`, `qt_ts_id`, `qt_ts_context`, `windows_resjson`, `windows_rc`, `wix_wxl`, `wpf_xaml`, or `mozilla_dtd`. |
 | `output` | `path` | *(required)* | Output path. For single-file formats (`apple_xcstrings`, `csv`, `tsv`, `rust_keys`), a path with a file extension writes directly to that file; otherwise it is treated as an output directory. |
 | `plural_style` | `enum` | `"icu"` | `android_xml` only: `"icu"` embeds ICU `MessageFormat` in `<string>`; `"plurals_xml"` emits `<plurals><item>` tags. |
 | `include_comments` | `bool` | `true` | Emit Fluent `#` comments into target comments/metadata where supported (or warn if unsupported). |

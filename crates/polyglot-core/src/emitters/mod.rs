@@ -6,6 +6,7 @@ pub mod flutter;
 pub mod gettext;
 pub mod i18next;
 pub mod icu;
+pub mod mozilla_dtd;
 pub mod next_intl;
 pub mod qt_ts;
 pub mod resjson;
@@ -49,5 +50,6 @@ pub fn compile_target(
         TargetFormat::WindowsRc => Ok(windows_rc::emit_windows_rc(catalog, target)),
         TargetFormat::WixWxl => wix::emit_wix_wxl(catalog, target),
         TargetFormat::WpfXaml => xaml::emit_wpf_xaml(catalog, target),
+        TargetFormat::MozillaDtd => Ok(mozilla_dtd::emit_mozilla_dtd(catalog, target)),
     }
 }
