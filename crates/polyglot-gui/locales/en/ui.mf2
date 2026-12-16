@@ -298,6 +298,8 @@ tree-ctx-close-workspace = Close Workspace
 tree-ctx-remove-target = Remove…
 tree-add-locale-search-placeholder = Filter languages…
 tree-add-locale-search-empty = No matching languages.
+tree-add-target-search-placeholder = Filter targets…
+tree-add-target-search-empty = No matching targets.
 dialog-new-file-title = New File in {$locale}
 dialog-new-file-label = File Name
 dialog-new-file-placeholder = messages.{$ext}
@@ -381,6 +383,7 @@ tooltip-tree-output-root = Generated output targets
 tooltip-tree-output-group = Output group: {$name}
 tooltip-tree-output-file = View generated output file {$name}
 tooltip-tree-add-locale-search = Filter available target languages
+tooltip-tree-add-target-search = Filter available output targets
 
 tooltip-editor-source = Source message editor
 tooltip-editor-output = Read-only compiled output viewer

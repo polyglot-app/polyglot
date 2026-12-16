@@ -7212,7 +7212,9 @@ fn append_standard_project_menu_items(
             t(keys::TREE_CTX_ADD_TARGET),
             window,
             cx,
-            move |sub, _window, cx| build_add_target_menu(&view_target, project_ix, sub, cx),
+            move |sub, window, cx| {
+                build_add_target_submenu(&view_target, project_ix, sub, window, cx)
+            },
         );
     }
 
@@ -7328,34 +7330,16 @@ fn populate_add_language_submenu(
         })
         .unwrap_or_default();
 
-    menu = menu.scrollable(true).min_w(px(260.)).max_h(px(320.));
-
-    let search_for_item = search_input.clone();
-    let search_for_focus = search_input.clone();
     menu = menu
-        .item(
-            PopupMenuItem::element(move |_, _| {
-                let focus_input = search_for_focus.clone();
-                div()
-                    .id("ctx-add-lang-search-wrap")
-                    .w_full()
-                    .py_0p5()
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        cx.stop_propagation();
-                        focus_input.update(cx, |input, cx| input.focus(window, cx));
-                    })
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        Input::new(&search_for_item)
-                            .accessibility_id(format!(
-                                "sidebar.ctx.{project_ix}.add-language.search"
-                            ))
-                            .aria_label(t(keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH))
-                            .xsmall(),
-                    )
-            })
-            .accessibility_label(t(keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH)),
-        )
+        .scrollable(true)
+        .min_w(px(260.))
+        .max_h(px(320.))
+        .item(submenu_filter_input_item(
+            "ctx-add-lang-search-wrap",
+            format!("sidebar.ctx.{project_ix}.add-language.search"),
+            t(keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH),
+            search_input,
+        ))
         .separator();
 
     let matches: Vec<&'static SupportedLocale> = SUPPORTED_LOCALES
@@ -7400,12 +7384,77 @@ fn format_locale_menu_label(loc: &SupportedLocale) -> String {
     }
 }
 
-fn build_add_target_menu(
+fn submenu_filter_input_item(
+    wrap_id: &'static str,
+    accessibility_id: String,
+    aria_label: String,
+    search_input: &Entity<InputState>,
+) -> PopupMenuItem {
+    let search_for_item = search_input.clone();
+    let search_for_focus = search_input.clone();
+    let aria_for_input = aria_label.clone();
+    PopupMenuItem::element(move |_, _| {
+        let focus_input = search_for_focus.clone();
+        div()
+            .id(wrap_id)
+            .w_full()
+            .py_0p5()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                focus_input.update(cx, |input, cx| input.focus(window, cx));
+            })
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                Input::new(&search_for_item)
+                    .accessibility_id(accessibility_id.clone())
+                    .aria_label(aria_for_input.clone())
+                    .small(),
+            )
+    })
+    .accessibility_label(aria_label)
+}
+
+fn build_add_target_submenu(
     view: &Entity<PolyglotStudio>,
     project_ix: usize,
+    sub: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let search_input = cx.new(|cx| {
+        InputState::new(window, cx).placeholder(t(keys::TREE_ADD_TARGET_SEARCH_PLACEHOLDER))
+    });
+    let view_sub = view.clone();
+    let input_for_rebuild = search_input.clone();
+    cx.subscribe_in(
+        &search_input,
+        window,
+        move |menu, state, event: &InputEvent, window, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            let query = state.read(cx).value().to_string();
+            let view_inner = view_sub.clone();
+            let input_inner = input_for_rebuild.clone();
+            menu.rebuild(window, cx, move |m, _w, cx| {
+                populate_add_target_submenu(m, &view_inner, project_ix, &input_inner, &query, cx)
+            });
+        },
+    )
+    .detach();
+
+    populate_add_target_submenu(sub, view, project_ix, &search_input, "", cx)
+}
+
+fn populate_add_target_submenu(
     mut menu: PopupMenu,
+    view: &Entity<PolyglotStudio>,
+    project_ix: usize,
+    search_input: &Entity<InputState>,
+    query: &str,
     cx: &App,
 ) -> PopupMenu {
+    let query_lower = query.trim().to_ascii_lowercase();
     let used: HashSet<TargetFormat> = view
         .read(cx)
         .model
@@ -7413,17 +7462,39 @@ fn build_add_target_menu(
         .get(project_ix)
         .map(|p| p.draft.targets.iter().map(|t| t.format).collect())
         .unwrap_or_default();
-    menu = menu.scrollable(true).max_h(px(320.));
+
+    menu = menu
+        .scrollable(true)
+        .min_w(px(260.))
+        .max_h(px(320.))
+        .item(submenu_filter_input_item(
+            "ctx-add-target-search-wrap",
+            format!("sidebar.ctx.{project_ix}.add-target.search"),
+            t(keys::TOOLTIP_TREE_ADD_TARGET_SEARCH),
+            search_input,
+        ))
+        .separator();
+
     let mut sorted_formats: Vec<(TargetFormat, String)> = TargetFormat::ALL
         .iter()
         .copied()
         .map(|fmt| (fmt, target_format_label(fmt)))
+        .filter(|(fmt, label)| {
+            query_lower.is_empty()
+                || label.to_ascii_lowercase().contains(&query_lower)
+                || fmt.default_id().to_ascii_lowercase().contains(&query_lower)
+        })
         .collect();
     sorted_formats.sort_by(|(_, a), (_, b)| {
         a.to_ascii_lowercase()
             .cmp(&b.to_ascii_lowercase())
             .then_with(|| a.cmp(b))
     });
+
+    if sorted_formats.is_empty() {
+        return menu.item(PopupMenuItem::new(t(keys::TREE_ADD_TARGET_SEARCH_EMPTY)).disabled(true));
+    }
+
     for (fmt, label) in sorted_formats {
         let is_configured = used.contains(&fmt);
         let view_click = view.clone();
