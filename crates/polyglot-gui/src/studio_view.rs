@@ -2070,6 +2070,29 @@ impl PolyglotStudio {
         }
     }
 
+    fn add_target_locale_to_workspace(
+        &mut self,
+        workspace_ix: usize,
+        locale: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let member_indices = self.model.workspace_member_project_indices(workspace_ix);
+        for proj_ix in member_indices {
+            let is_configured = self
+                .model
+                .projects
+                .get(proj_ix)
+                .is_some_and(|p| p.is_configured);
+            if is_configured {
+                self.add_target_locale(proj_ix, locale.clone(), window, cx);
+            }
+        }
+        if self.model.active_workspace_summary_ix == Some(workspace_ix) {
+            self.sync_workspace_summary_view(workspace_ix, false, window, cx);
+        }
+    }
+
     fn add_output_target(
         &mut self,
         project_ix: usize,
@@ -6950,7 +6973,7 @@ fn build_tree_context_menu(
 
     match kind {
         TreeNodeKind::WorkspaceRoot { workspace_ix } => {
-            build_workspace_context_menu(view, workspace_ix, menu)
+            build_workspace_context_menu(view, workspace_ix, menu, window, cx)
         }
         TreeNodeKind::ProjectRoot { project_ix }
         | TreeNodeKind::ConfigFile { project_ix, .. }
@@ -7034,11 +7057,53 @@ enum ProjectMenuContext {
     },
 }
 
+#[derive(Clone, Copy)]
+enum AddLanguageScope {
+    Project(usize),
+    Workspace(usize),
+}
+
 fn build_workspace_context_menu(
     view: Entity<PolyglotStudio>,
     workspace_ix: usize,
-    menu: PopupMenu,
+    mut menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    let has_editable_project = {
+        let studio = view.read(cx);
+        studio
+            .model
+            .workspace_member_project_indices(workspace_ix)
+            .into_iter()
+            .any(|proj_ix| {
+                studio.model.projects.get(proj_ix).is_some_and(|p| {
+                    p.is_configured && !studio.is_project_ai_running(&p.config_path)
+                })
+            })
+    };
+
+    if has_editable_project {
+        let view_lang = view.clone();
+        menu = menu
+            .submenu_with_icon(
+                Some(Icon::new(IconName::Languages)),
+                t(keys::TREE_CTX_ADD_LANGUAGE),
+                window,
+                cx,
+                move |sub, window, cx| {
+                    build_add_language_submenu(
+                        &view_lang,
+                        AddLanguageScope::Workspace(workspace_ix),
+                        sub,
+                        window,
+                        cx,
+                    )
+                },
+            )
+            .separator();
+    }
+
     let view_overview = view.clone();
     let view_close = view;
     menu.item(
@@ -7202,7 +7267,13 @@ fn append_standard_project_menu_items(
             window,
             cx,
             move |sub, window, cx| {
-                build_add_language_submenu(&view_lang, project_ix, sub, window, cx)
+                build_add_language_submenu(
+                    &view_lang,
+                    AddLanguageScope::Project(project_ix),
+                    sub,
+                    window,
+                    cx,
+                )
             },
         );
     }
@@ -7273,7 +7344,7 @@ fn append_standard_project_menu_items(
 
 fn build_add_language_submenu(
     view: &Entity<PolyglotStudio>,
-    project_ix: usize,
+    scope: AddLanguageScope,
     sub: PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
@@ -7294,43 +7365,75 @@ fn build_add_language_submenu(
             let view_inner = view_sub.clone();
             let input_inner = input_for_rebuild.clone();
             menu.rebuild(window, cx, move |m, _w, cx| {
-                populate_add_language_submenu(m, &view_inner, project_ix, &input_inner, &query, cx)
+                populate_add_language_submenu(m, &view_inner, scope, &input_inner, &query, cx)
             });
         },
     )
     .detach();
 
-    populate_add_language_submenu(sub, view, project_ix, &search_input, "", cx)
+    populate_add_language_submenu(sub, view, scope, &search_input, "", cx)
+}
+
+fn project_used_locales(proj: &crate::workspace_model::LoadedProject) -> HashSet<String> {
+    let mut set: HashSet<String> = proj
+        .draft
+        .project
+        .locales
+        .iter()
+        .map(|l| l.to_ascii_lowercase())
+        .collect();
+    if let Some(src) = &proj.draft.project.source_locale {
+        set.insert(src.to_ascii_lowercase());
+    }
+    set
+}
+
+fn scope_used_locales(studio: &PolyglotStudio, scope: AddLanguageScope) -> HashSet<String> {
+    match scope {
+        AddLanguageScope::Project(project_ix) => studio
+            .model
+            .projects
+            .get(project_ix)
+            .map(project_used_locales)
+            .unwrap_or_default(),
+        AddLanguageScope::Workspace(workspace_ix) => {
+            let mut common: Option<HashSet<String>> = None;
+            for proj_ix in studio.model.workspace_member_project_indices(workspace_ix) {
+                let Some(proj) = studio.model.projects.get(proj_ix) else {
+                    continue;
+                };
+                if !proj.is_configured || studio.is_project_ai_running(&proj.config_path) {
+                    continue;
+                }
+                let set = project_used_locales(proj);
+                common = Some(match common {
+                    Some(prev) => prev.intersection(&set).cloned().collect(),
+                    None => set,
+                });
+            }
+            common.unwrap_or_default()
+        }
+    }
 }
 
 fn populate_add_language_submenu(
     mut menu: PopupMenu,
     view: &Entity<PolyglotStudio>,
-    project_ix: usize,
+    scope: AddLanguageScope,
     search_input: &Entity<InputState>,
     query: &str,
     cx: &App,
 ) -> PopupMenu {
     let query_lower = query.trim().to_ascii_lowercase();
-    let used: HashSet<String> = view
-        .read(cx)
-        .model
-        .projects
-        .get(project_ix)
-        .map(|p| {
-            let mut set: HashSet<String> = p
-                .draft
-                .project
-                .locales
-                .iter()
-                .map(|l| l.to_ascii_lowercase())
-                .collect();
-            if let Some(src) = &p.draft.project.source_locale {
-                set.insert(src.to_ascii_lowercase());
-            }
-            set
-        })
-        .unwrap_or_default();
+    let used = scope_used_locales(view.read(cx), scope);
+    let search_accessibility_id = match scope {
+        AddLanguageScope::Project(project_ix) => {
+            format!("sidebar.ctx.{project_ix}.add-language.search")
+        }
+        AddLanguageScope::Workspace(workspace_ix) => {
+            format!("sidebar.ctx.ws.{workspace_ix}.add-language.search")
+        }
+    };
 
     menu = menu
         .scrollable(true)
@@ -7338,7 +7441,7 @@ fn populate_add_language_submenu(
         .max_h(px(320.))
         .item(submenu_filter_input_item(
             "ctx-add-lang-search-wrap",
-            format!("sidebar.ctx.{project_ix}.add-language.search"),
+            search_accessibility_id,
             t(keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH),
             search_input,
         ))
@@ -7369,8 +7472,13 @@ fn populate_add_language_submenu(
                     return;
                 }
                 let tag = tag.clone();
-                view_click.update(cx, |studio, cx| {
-                    studio.add_target_locale(project_ix, tag, window, cx);
+                view_click.update(cx, |studio, cx| match scope {
+                    AddLanguageScope::Project(project_ix) => {
+                        studio.add_target_locale(project_ix, tag, window, cx);
+                    }
+                    AddLanguageScope::Workspace(workspace_ix) => {
+                        studio.add_target_locale_to_workspace(workspace_ix, tag, window, cx);
+                    }
                 });
             },
         ));
