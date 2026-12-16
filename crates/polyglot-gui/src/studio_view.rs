@@ -6966,7 +6966,7 @@ fn build_tree_context_menu(
         TreeNodeKind::ProjectRoot { project_ix }
         | TreeNodeKind::ConfigFile { project_ix, .. }
         | TreeNodeKind::OutputRoot { project_ix } => {
-            append_standard_project_menu_items(menu, &view, project_ix, None, window, cx)
+            append_standard_project_menu_items(menu, &view, project_ix, None, None, window, cx)
         }
         TreeNodeKind::LocaleFolder { project_ix, locale } => {
             let (_, locked) = project_flags(project_ix, cx);
@@ -6995,51 +6995,29 @@ fn build_tree_context_menu(
                     )
                     .separator();
             }
-            append_standard_project_menu_items(menu, &view, project_ix, Some(locale), window, cx)
+            append_standard_project_menu_items(
+                menu,
+                &view,
+                project_ix,
+                Some(locale),
+                None,
+                window,
+                cx,
+            )
         }
         TreeNodeKind::SourceFile {
             project_ix,
             locale,
             path,
-        } => {
-            let (_, locked) = project_flags(project_ix, cx);
-            let view_rename = view.clone();
-            let view_delete = view.clone();
-            let locale_rename = locale.clone();
-            let locale_delete = locale.clone();
-            let path_rename = path.clone();
-
-            menu = menu
-                .item(
-                    PopupMenuItem::new(t(keys::TREE_CTX_RENAME))
-                        .icon(IconName::Pencil)
-                        .disabled(locked)
-                        .on_click(move |_, window, cx| {
-                            let locale = locale_rename.clone();
-                            let path = path_rename.clone();
-                            view_rename.update(cx, |studio, cx| {
-                                studio
-                                    .open_rename_file_dialog(project_ix, locale, path, window, cx);
-                            });
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new(t(keys::TREE_CTX_DELETE))
-                        .icon(IconName::Trash)
-                        .danger()
-                        .disabled(locked)
-                        .on_click(move |_, window, cx| {
-                            let locale = locale_delete.clone();
-                            let path = path.clone();
-                            view_delete.update(cx, |studio, cx| {
-                                studio
-                                    .open_delete_file_dialog(project_ix, locale, path, window, cx);
-                            });
-                        }),
-                )
-                .separator();
-            append_standard_project_menu_items(menu, &view, project_ix, Some(locale), window, cx)
-        }
+        } => append_standard_project_menu_items(
+            menu,
+            &view,
+            project_ix,
+            Some(locale),
+            Some(path),
+            window,
+            cx,
+        ),
         TreeNodeKind::OutputGroup {
             project_ix,
             group,
@@ -7065,7 +7043,7 @@ fn build_tree_context_menu(
                         }),
                 )
                 .separator();
-            append_standard_project_menu_items(menu, &view, project_ix, None, window, cx)
+            append_standard_project_menu_items(menu, &view, project_ix, None, None, window, cx)
         }
         TreeNodeKind::OutputFile {
             project_ix,
@@ -7105,7 +7083,7 @@ fn build_tree_context_menu(
                     )
                     .separator();
             }
-            append_standard_project_menu_items(menu, &view, project_ix, None, window, cx)
+            append_standard_project_menu_items(menu, &view, project_ix, None, None, window, cx)
         }
     }
 }
@@ -7143,6 +7121,7 @@ fn append_standard_project_menu_items(
     view: &Entity<PolyglotStudio>,
     project_ix: usize,
     explicit_locale: Option<String>,
+    file_path: Option<PathBuf>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
@@ -7160,15 +7139,16 @@ fn append_standard_project_menu_items(
     };
     let target_locale = explicit_locale.or(source_locale);
 
-    // 1. Creation / edit actions: New File, Add Language, Add Target
+    // 1. File actions: New File, plus Rename & Delete when right-clicking a source file
     let new_file_disabled = !is_configured || locked || target_locale.is_none();
     let view_new_file = view.clone();
+    let new_file_locale = target_locale.clone();
     menu = menu.item(
         PopupMenuItem::new(t(keys::TREE_CTX_NEW_FILE))
             .icon(IconName::FilePlus)
             .disabled(new_file_disabled)
             .on_click(move |_, window, cx| {
-                if let Some(locale) = target_locale.clone() {
+                if let Some(locale) = new_file_locale.clone() {
                     view_new_file.update(cx, |studio, cx| {
                         studio.open_new_file_dialog(project_ix, locale, window, cx);
                     });
@@ -7176,6 +7156,42 @@ fn append_standard_project_menu_items(
             }),
     );
 
+    if let (Some(locale), Some(path)) = (target_locale, file_path) {
+        let view_rename = view.clone();
+        let view_delete = view.clone();
+        let locale_rename = locale.clone();
+        let path_rename = path.clone();
+        menu = menu
+            .item(
+                PopupMenuItem::new(t(keys::TREE_CTX_RENAME))
+                    .icon(IconName::Pencil)
+                    .disabled(locked)
+                    .on_click(move |_, window, cx| {
+                        let locale = locale_rename.clone();
+                        let path = path_rename.clone();
+                        view_rename.update(cx, |studio, cx| {
+                            studio.open_rename_file_dialog(project_ix, locale, path, window, cx);
+                        });
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(t(keys::TREE_CTX_DELETE))
+                    .icon(IconName::Trash)
+                    .danger()
+                    .disabled(locked)
+                    .on_click(move |_, window, cx| {
+                        let locale = locale.clone();
+                        let path = path.clone();
+                        view_delete.update(cx, |studio, cx| {
+                            studio.open_delete_file_dialog(project_ix, locale, path, window, cx);
+                        });
+                    }),
+            );
+    }
+
+    menu = menu.separator();
+
+    // 2. Project structure actions: Add Language, Add Target
     if is_configured && !locked {
         let view_lang = view.clone();
         menu = menu.submenu_with_icon(
