@@ -849,6 +849,84 @@ impl WorkspaceModel {
         Ok(replacement)
     }
 
+    /// Removes a non-source target locale from `polyglot.toml`, deletes its localization files
+    /// from disk (`<source_dir>/<locale>/` directory and/or `<source_dir>/<locale>.<ext>` files),
+    /// reloads the project, and returns a fallback active file path if the deleted locale was open.
+    pub fn delete_target_locale(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+    ) -> Result<Option<PathBuf>> {
+        let proj = self
+            .projects
+            .get(project_ix)
+            .ok_or_else(|| anyhow::anyhow!("project index {project_ix} not found"))?;
+        if proj
+            .draft
+            .project
+            .source_locale
+            .as_deref()
+            .is_some_and(|src| src.eq_ignore_ascii_case(locale))
+            || proj
+                .config
+                .project
+                .source_locale
+                .eq_ignore_ascii_case(locale)
+        {
+            bail!("cannot delete the source locale '{locale}'");
+        }
+
+        let root_dir = proj.root_dir.clone();
+        let config_path = proj.config_path.clone();
+        let source_root = root_dir.join(&proj.config.project.source_dir);
+        let source_exts: Vec<&'static str> =
+            proj.config.project.source_format.extensions().to_vec();
+        let was_viewing_deleted_locale = proj
+            .active_file
+            .as_deref()
+            .and_then(|p| proj.locale_for_file(p))
+            .is_some_and(|loc| loc.eq_ignore_ascii_case(locale));
+        let mut draft = proj.draft.clone();
+
+        // 1. Delete `<source_dir>/<locale>/` directory if it exists.
+        let locale_dir = source_root.join(locale);
+        if locale_dir.is_dir() {
+            std::fs::remove_dir_all(&locale_dir)
+                .with_context(|| format!("failed to delete {}", locale_dir.display()))?;
+        }
+
+        // 2. Delete any single-file `<source_dir>/<locale>.<ext>` files if they exist.
+        for ext in &source_exts {
+            let single_file = source_root.join(format!("{locale}.{ext}"));
+            if single_file.is_file() {
+                std::fs::remove_file(&single_file)
+                    .with_context(|| format!("failed to delete {}", single_file.display()))?;
+            }
+        }
+
+        // 3. Remove locale from `polyglot.toml` and write back to disk.
+        draft
+            .project
+            .locales
+            .retain(|l| !l.eq_ignore_ascii_case(locale));
+        let toml_text = draft
+            .to_toml_string()
+            .context("failed to serialize updated polyglot.toml")?;
+        std::fs::write(&config_path, &toml_text)
+            .with_context(|| format!("failed to write {}", config_path.display()))?;
+
+        self.reload_project(project_ix)?;
+
+        let mut replacement = None;
+        if was_viewing_deleted_locale && let Some(proj) = self.projects.get_mut(project_ix) {
+            let fallback = proj.default_open_file();
+            let loc = proj.locale_for_file(&fallback);
+            proj.set_active_source(fallback.clone(), loc);
+            replacement = Some(fallback);
+        }
+        Ok(replacement)
+    }
+
     /// Reloads a project's configuration and file list from disk.
     pub fn reload_project(&mut self, project_ix: usize) -> Result<()> {
         let Some(proj) = self.projects.get_mut(project_ix) else {
@@ -1625,5 +1703,42 @@ members = ["app", "web"]
         assert_eq!(model.projects.len(), 1);
         assert_eq!(model.projects[0].config.project.name, "Standalone");
         assert_eq!(model.active_project_ix, Some(0));
+    }
+
+    #[test]
+    fn deletes_target_locale_and_files_while_protecting_source_locale() {
+        let dir = TempTestDir::new("locale_del");
+        let cfg_path = dir.0.join("polyglot.toml");
+        std::fs::write(
+            &cfg_path,
+            r#"[project]
+name = "LocaleDel"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "es"]
+source_dir = "locales"
+"#,
+        )
+        .unwrap();
+        let en_dir = dir.0.join("locales/en");
+        let es_dir = dir.0.join("locales/es");
+        std::fs::create_dir_all(&en_dir).unwrap();
+        std::fs::create_dir_all(&es_dir).unwrap();
+        std::fs::write(en_dir.join("app.mf2"), "hello = Hello\n").unwrap();
+        std::fs::write(es_dir.join("app.mf2"), "hello = Hola\n").unwrap();
+
+        let mut model = WorkspaceModel::new();
+        model.open_path(&cfg_path).unwrap();
+
+        // Source locale must be protected.
+        assert!(model.delete_target_locale(0, "en").is_err());
+        assert!(en_dir.exists());
+
+        // Deleting target locale removes its directory on disk and removes it from polyglot.toml.
+        model.delete_target_locale(0, "es").unwrap();
+        assert!(!es_dir.exists());
+        assert_eq!(model.projects[0].config.project.locales, vec!["en"]);
+        let saved_toml = std::fs::read_to_string(&cfg_path).unwrap();
+        assert!(!saved_toml.contains("\"es\""));
     }
 }

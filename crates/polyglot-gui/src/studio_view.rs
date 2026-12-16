@@ -3097,6 +3097,147 @@ impl PolyglotStudio {
         }
     }
 
+    fn open_delete_locale_dialog(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(proj) = self.model.projects.get(project_ix) else {
+            return;
+        };
+        if self.is_project_ai_running(&proj.config_path)
+            || proj
+                .config
+                .project
+                .source_locale
+                .eq_ignore_ascii_case(&locale)
+        {
+            return;
+        }
+        let project_name = proj.config.project.name.clone();
+        self.file_dialog_error = None;
+        let studio_entity = cx.entity().clone();
+        let message = tf(
+            keys::DIALOG_DELETE_LOCALE_MESSAGE,
+            &[
+                ("locale", locale.as_str().into()),
+                ("project", project_name.as_str().into()),
+            ],
+        );
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let err_msg = studio_entity.read(cx).file_dialog_error.clone();
+            let studio_delete = studio_entity.clone();
+            let locale_delete = locale.clone();
+            dialog
+                .title(t(keys::DIALOG_DELETE_LOCALE_TITLE))
+                .w(px(440.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().foreground)
+                                .child(message.clone()),
+                        )
+                        .when_some(err_msg, |col, err| {
+                            col.child(div().text_xs().text_color(cx.theme().danger).child(err))
+                        }),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("delete-locale-cancel-btn")
+                                .accessibility_id("dialog.delete-locale.cancel")
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .tooltip(t(keys::TOOLTIP_DIALOG_CANCEL))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("delete-locale-confirm-btn")
+                                .accessibility_id("dialog.delete-locale.confirm")
+                                .small()
+                                .danger()
+                                .icon(IconName::Trash)
+                                .label(t(keys::DIALOG_DELETE_LOCALE_BTN))
+                                .tooltip(t(keys::TOOLTIP_DIALOG_DELETE_LOCALE_CONFIRM))
+                                .on_click(move |_, window, cx| {
+                                    studio_delete.update(cx, |s, cx| {
+                                        s.confirm_delete_target_locale(
+                                            project_ix,
+                                            &locale_delete,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    fn confirm_delete_target_locale(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.model.delete_target_locale(project_ix, locale) {
+            Ok(fallback) => {
+                self.file_dialog_error = None;
+                window.close_dialog(cx);
+
+                if let Some(next_path) = fallback
+                    && self.model.active_project_ix == Some(project_ix)
+                    && !self.model.is_viewing_output()
+                {
+                    self.load_file_into_editor(&next_path, window, cx);
+                }
+                if self.model.active_project_ix == Some(project_ix)
+                    && let Some(cfg_path) = self
+                        .model
+                        .projects
+                        .get(project_ix)
+                        .map(|p| p.config_path.clone())
+                {
+                    if self.model.active_file().is_some_and(|p| p == &cfg_path) {
+                        self.load_file_into_editor(&cfg_path, window, cx);
+                    } else {
+                        self.config_editor.update(cx, |cfg, cx| {
+                            cfg.load_from_path(&cfg_path, window, cx);
+                        });
+                        self.sync_config_editor_readonly(cx);
+                    }
+                }
+                self.refresh_tree(cx);
+                self.rebuild_watchers(window, cx);
+                self.persist_session(cx);
+                self.schedule_compile(
+                    project_ix,
+                    Duration::from_millis(COMPILE_DEBOUNCE_MS),
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.file_dialog_error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
     fn open_remove_target_dialog(
         &mut self,
         project_ix: usize,
@@ -7542,18 +7683,41 @@ fn build_tree_context_menu(
         }
         TreeNodeKind::LocaleFolder { project_ix, locale } => {
             let (_, locked) = project_flags(project_ix, cx);
+            let is_source_locale = view
+                .read(cx)
+                .model
+                .projects
+                .get(project_ix)
+                .is_some_and(|p| p.config.project.source_locale.eq_ignore_ascii_case(&locale));
             let view_new = view.clone();
-            menu.item(
+            let locale_new = locale.clone();
+            menu = menu.item(
                 PopupMenuItem::new(t(keys::TREE_CTX_NEW_FILE))
                     .icon(IconName::FilePlus)
                     .disabled(locked)
                     .on_click(move |_, window, cx| {
-                        let locale = locale.clone();
+                        let locale = locale_new.clone();
                         view_new.update(cx, |studio, cx| {
                             studio.open_new_file_dialog(project_ix, locale, window, cx);
                         });
                     }),
-            )
+            );
+            if !is_source_locale {
+                let view_delete = view.clone();
+                menu = menu.separator().item(
+                    PopupMenuItem::new(t(keys::TREE_CTX_DELETE_LOCALE))
+                        .icon(IconName::Trash)
+                        .danger()
+                        .disabled(locked)
+                        .on_click(move |_, window, cx| {
+                            let locale = locale.clone();
+                            view_delete.update(cx, |studio, cx| {
+                                studio.open_delete_locale_dialog(project_ix, locale, window, cx);
+                            });
+                        }),
+                );
+            }
+            menu
         }
         TreeNodeKind::SourceFile {
             project_ix,
@@ -7922,6 +8086,7 @@ mod tests {
             keys::TREE_CTX_ADD_TARGET,
             keys::TREE_CTX_RENAME,
             keys::TREE_CTX_DELETE,
+            keys::TREE_CTX_DELETE_LOCALE,
             keys::TREE_CTX_CLOSE_PROJECT,
             keys::TREE_CTX_CLOSE_WORKSPACE,
             keys::TREE_CTX_REMOVE_TARGET,
