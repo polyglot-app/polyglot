@@ -33,7 +33,7 @@ impl PolyglotLanguage {
             "toml" => Self::Toml,
             "json" | "xcstrings" | "icu_v1" | "icu_v2" | "i18next" | "next_intl" => Self::Json,
             "xml" | "stringsdict" | "xlf" | "xliff" | "ts" | "qt_ts_id" | "qt_ts_context"
-            | "wxl" => Self::Xml,
+            | "wxl" | "xaml" => Self::Xml,
             "apple_strings" | "strings" => Self::AppleStrings,
             "gettext_po" | "po" => Self::GettextPo,
             "csv" => Self::Csv,
@@ -119,7 +119,8 @@ impl PolyglotLanguage {
             | TargetFormat::XliffV2
             | TargetFormat::QtTsId
             | TargetFormat::QtTsContext
-            | TargetFormat::WixWxl => Self::Xml,
+            | TargetFormat::WixWxl
+            | TargetFormat::WpfXaml => Self::Xml,
             TargetFormat::Csv => Self::Csv,
             TargetFormat::Tsv => Self::Tsv,
             TargetFormat::GettextPo => Self::GettextPo,

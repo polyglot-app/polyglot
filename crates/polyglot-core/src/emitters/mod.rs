@@ -12,6 +12,7 @@ pub mod resjson;
 pub mod tabular;
 pub mod windows_rc;
 pub mod wix;
+pub mod xaml;
 pub mod xliff;
 
 use crate::config::{TargetConfig, TargetFormat};
@@ -44,5 +45,6 @@ pub fn compile_target(
         TargetFormat::WindowsResjson => resjson::emit_windows_resjson(catalog, target),
         TargetFormat::WindowsRc => Ok(windows_rc::emit_windows_rc(catalog, target)),
         TargetFormat::WixWxl => wix::emit_wix_wxl(catalog, target),
+        TargetFormat::WpfXaml => xaml::emit_wpf_xaml(catalog, target),
     }
 }

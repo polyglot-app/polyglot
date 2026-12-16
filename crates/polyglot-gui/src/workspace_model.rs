@@ -121,6 +121,7 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::WindowsResjson | TargetFormat::WindowsRc | TargetFormat::WixWxl => {
             keys::OUTPUT_GROUP_WINDOWS
         }
+        TargetFormat::WpfXaml => keys::OUTPUT_GROUP_DOTNET,
     };
     t(key)
 }

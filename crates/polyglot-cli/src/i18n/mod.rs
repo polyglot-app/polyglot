@@ -60,6 +60,7 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::WindowsResjson => keys::TARGET_FORMAT_WINDOWS_RESJSON,
         TargetFormat::WindowsRc => keys::TARGET_FORMAT_WINDOWS_RC,
         TargetFormat::WixWxl => keys::TARGET_FORMAT_WIX_WXL,
+        TargetFormat::WpfXaml => keys::TARGET_FORMAT_WPF_XAML,
     };
     t(key)
 }

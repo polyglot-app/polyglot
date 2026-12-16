@@ -461,6 +461,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("resjson", TargetFormat::WindowsResjson),
         target("windows_rc", TargetFormat::WindowsRc),
         target("wix", TargetFormat::WixWxl),
+        target("wpf_xaml", TargetFormat::WpfXaml),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -1591,6 +1592,90 @@ fn emits_valid_wix_wxl_with_culture_escaping_and_warnings() {
         es_wxl
             .content
             .contains(r#"<String Id="greeting" Value="¡Bienvenido a Polyglot, [user]!"/>"#)
+    );
+
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedTermDefinition)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::FlattenedAttribute)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::LossyFunctionCall)
+    );
+}
+
+#[test]
+fn emits_valid_wpf_xaml_with_markup_extension_escaping_and_warnings() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![target("wpf_xaml", TargetFormat::WpfXaml)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+    assert_eq!(res.format, TargetFormat::WpfXaml);
+    assert_eq!(res.files.len(), 2);
+
+    let en_xaml = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("Strings.en.xaml"))
+        .expect("Strings.en.xaml must exist");
+    let es_xaml = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("Strings.es.xaml"))
+        .expect("Strings.es.xaml must exist");
+
+    assert_valid_xml(&en_xaml.content);
+    assert_valid_xml(&es_xaml.content);
+
+    assert!(en_xaml.content.contains(
+        r#"<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=mscorlib">"#
+    ));
+    assert!(
+        en_xaml
+            .content
+            .contains("<!-- Greeting with term and attribute -->")
+    );
+    assert!(
+        en_xaml
+            .content
+            .contains(r#"<sys:String x:Key="greeting">Welcome to Polyglot, {0}!</sys:String>"#)
+    );
+    assert!(
+        en_xaml.content.contains(
+            r#"<sys:String x:Key="greeting.tooltip">Open Polyglot settings</sys:String>"#
+        )
+    );
+    // Leading `{` must be escaped with `{}` so XAML does not parse `{0} messages` as a MarkupExtension.
+    assert!(
+        en_xaml
+            .content
+            .contains(r#"<sys:String x:Key="inbox-count">{}{0} messages</sys:String>"#)
+    );
+    assert!(
+        es_xaml
+            .content
+            .contains(r#"<sys:String x:Key="greeting">¡Bienvenido a Polyglot, {0}!</sys:String>"#)
+    );
+    assert!(
+        es_xaml
+            .content
+            .contains(r#"<sys:String x:Key="inbox-count">{}{0} mensajes</sys:String>"#)
     );
 
     assert!(

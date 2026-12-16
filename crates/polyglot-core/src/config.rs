@@ -112,6 +112,7 @@ pub enum TargetFormat {
     WindowsResjson,
     WindowsRc,
     WixWxl,
+    WpfXaml,
 }
 
 impl TargetFormat {
@@ -134,6 +135,7 @@ impl TargetFormat {
         Self::WindowsResjson,
         Self::WindowsRc,
         Self::WixWxl,
+        Self::WpfXaml,
         Self::Csv,
         Self::Tsv,
     ];
@@ -160,6 +162,7 @@ impl TargetFormat {
             Self::WindowsResjson => "Windows RESJSON (.resjson)",
             Self::WindowsRc => "Windows RC (.rc)",
             Self::WixWxl => "WiX Localization (.wxl)",
+            Self::WpfXaml => "WPF XAML (.xaml)",
         }
     }
 
@@ -185,6 +188,7 @@ impl TargetFormat {
             Self::WindowsResjson => "windows_resjson",
             Self::WindowsRc => "windows_rc",
             Self::WixWxl => "wix",
+            Self::WpfXaml => "wpf_xaml",
         }
     }
 
@@ -210,6 +214,7 @@ impl TargetFormat {
             Self::WindowsResjson => "build/resjson",
             Self::WindowsRc => "build/rc",
             Self::WixWxl => "build/wix",
+            Self::WpfXaml => "build/xaml",
         })
     }
 
