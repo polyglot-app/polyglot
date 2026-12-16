@@ -7089,7 +7089,8 @@ fn append_standard_project_menu_items(
     };
     let target_locale = explicit_locale.or_else(|| source_locale.clone());
 
-    // 1. File actions: New File, plus Rename & Delete (on source files).
+    // 1. Item actions: New File, plus context-specific actions (Delete Target, Delete Language,
+    //    or Rename & Delete for source files).
     let new_file_disabled = !is_configured || locked || target_locale.is_none();
     let view_new_file = view.clone();
     let new_file_locale = target_locale;
@@ -7106,22 +7107,52 @@ fn append_standard_project_menu_items(
             }),
     );
 
-    let mut delete_locale: Option<String> = None;
-    let mut delete_target: Option<(String, Vec<String>)> = None;
     match item_ctx {
         ProjectMenuContext::Project => {}
         ProjectMenuContext::Target {
             display_name,
             target_ids,
         } => {
-            delete_target = Some((display_name, target_ids));
+            let view_remove = view.clone();
+            let disabled = locked || target_ids.is_empty();
+            menu = menu.item(
+                PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
+                    .icon(IconName::Trash)
+                    .danger()
+                    .disabled(disabled)
+                    .on_click(move |_, window, cx| {
+                        let display_name = display_name.clone();
+                        let target_ids = target_ids.clone();
+                        view_remove.update(cx, |studio, cx| {
+                            studio.open_remove_target_dialog(
+                                project_ix,
+                                display_name,
+                                target_ids,
+                                window,
+                                cx,
+                            );
+                        });
+                    }),
+            );
         }
         ProjectMenuContext::LocaleFolder { locale } => {
             let is_source_locale = source_locale
                 .as_deref()
                 .is_some_and(|src| src.eq_ignore_ascii_case(&locale));
             if !is_source_locale {
-                delete_locale = Some(locale);
+                let view_delete = view.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(t(keys::TREE_CTX_DELETE_LOCALE))
+                        .icon(IconName::Trash)
+                        .danger()
+                        .disabled(locked)
+                        .on_click(move |_, window, cx| {
+                            let locale = locale.clone();
+                            view_delete.update(cx, |studio, cx| {
+                                studio.open_delete_locale_dialog(project_ix, locale, window, cx);
+                            });
+                        }),
+                );
             }
         }
         ProjectMenuContext::SourceFile { locale, path } => {
@@ -7162,7 +7193,7 @@ fn append_standard_project_menu_items(
 
     menu = menu.separator();
 
-    // 2. Project structure actions: Add/Delete Language, Add/Delete Target
+    // 2. Project structure actions: Add Language, Add Target
     if is_configured && !locked {
         let view_lang = view.clone();
         menu = menu.submenu_with_icon(
@@ -7176,22 +7207,6 @@ fn append_standard_project_menu_items(
         );
     }
 
-    if let Some(locale) = delete_locale {
-        let view_delete = view.clone();
-        menu = menu.item(
-            PopupMenuItem::new(t(keys::TREE_CTX_DELETE_LOCALE))
-                .icon(IconName::Trash)
-                .danger()
-                .disabled(locked)
-                .on_click(move |_, window, cx| {
-                    let locale = locale.clone();
-                    view_delete.update(cx, |studio, cx| {
-                        studio.open_delete_locale_dialog(project_ix, locale, window, cx);
-                    });
-                }),
-        );
-    }
-
     if !locked {
         let view_target = view.clone();
         menu = menu.submenu_with_icon(
@@ -7202,30 +7217,6 @@ fn append_standard_project_menu_items(
             move |sub, window, cx| {
                 build_add_target_submenu(&view_target, project_ix, sub, window, cx)
             },
-        );
-    }
-
-    if let Some((display_name, target_ids)) = delete_target {
-        let view_remove = view.clone();
-        let disabled = locked || target_ids.is_empty();
-        menu = menu.item(
-            PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
-                .icon(IconName::Trash)
-                .danger()
-                .disabled(disabled)
-                .on_click(move |_, window, cx| {
-                    let display_name = display_name.clone();
-                    let target_ids = target_ids.clone();
-                    view_remove.update(cx, |studio, cx| {
-                        studio.open_remove_target_dialog(
-                            project_ix,
-                            display_name,
-                            target_ids,
-                            window,
-                            cx,
-                        );
-                    });
-                }),
         );
     }
 
@@ -7803,17 +7794,7 @@ fn tree_node_icon(kind: Option<&TreeNodeKind>, expanded: bool) -> IconName {
 }
 
 fn project_tab_label(proj: &crate::workspace_model::LoadedProject) -> String {
-    if proj.config.project.source_locale.is_empty() {
-        proj.config.project.name.clone()
-    } else {
-        tf(
-            keys::TAB_PROJECT_LABEL,
-            &[
-                ("name", proj.config.project.name.as_str().into()),
-                ("locale", proj.config.project.source_locale.as_str().into()),
-            ],
-        )
-    }
+    proj.config.project.name.clone()
 }
 
 fn collect_watcher_batch(
