@@ -1,0 +1,4 @@
+# Allow `.unwrap()` and `.expect()` inside `#[cfg(test)]` unit tests while keeping
+# production code strict under `[workspace.lints.clippy]`.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

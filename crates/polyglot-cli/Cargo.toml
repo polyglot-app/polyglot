@@ -32,3 +32,6 @@ tempfile.workspace = true
 assets = [
   { source = "target/release/polyglot", dest = "/usr/bin/polyglot", mode = "0755" },
 ]
+
+[lints]
+workspace = true

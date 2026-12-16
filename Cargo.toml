@@ -63,3 +63,11 @@ pretty_assertions = "1.4.1"
 insta = { version = "1.49.0", features = ["json"] }
 assert_cmd = "2.2.2"
 predicates = "3.1.4"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+

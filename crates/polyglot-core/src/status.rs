@@ -276,9 +276,9 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
     let mut all_extra_items = Vec::new();
 
     for loc_str in &target_locales {
-        let loc_items = target_items_by_locale
-            .get(loc_str)
-            .expect("target locale items inserted");
+        let Some(loc_items) = target_items_by_locale.get(loc_str) else {
+            continue;
+        };
         let loc_dups = target_dups_by_locale
             .get(loc_str)
             .cloned()

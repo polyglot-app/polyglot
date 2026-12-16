@@ -55,3 +55,6 @@ assets = [
   { source = "scripts/packaging/linux/polyglot.desktop", dest = "/usr/share/applications/polyglot.desktop", mode = "0644" },
   { source = "icons/logo.png", dest = "/usr/share/icons/hicolor/512x512/apps/polyglot.png", mode = "0644" },
 ]
+
+[lints]
+workspace = true

@@ -1,10 +1,9 @@
 use polyglot_core::{TargetFormat, compile_project};
 use std::path::{Path, PathBuf};
 
-fn main() {
-    let manifest_dir =
-        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set"));
-    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR must be set"));
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
     let config_path = manifest_dir.join("polyglot.toml");
 
     println!("cargo:rerun-if-changed={}", config_path.display());
@@ -30,7 +29,7 @@ fn main() {
                 for file in &target.files {
                     let dest = fluent_dir.join(&file.relative_path);
                     if let Some(parent) = dest.parent() {
-                        std::fs::create_dir_all(parent).expect("create OUT_DIR fluent dir");
+                        std::fs::create_dir_all(parent)?;
                     }
                     std::fs::write(&dest, &file.content)
                         .unwrap_or_else(|err| panic!("failed to write {}: {err}", dest.display()));
@@ -41,7 +40,7 @@ fn main() {
                     let raw_dest = i18n_out.join("keys.rs");
                     let items_dest = i18n_out.join("keys_items.rs");
                     if let Some(parent) = raw_dest.parent() {
-                        std::fs::create_dir_all(parent).expect("create OUT_DIR i18n dir");
+                        std::fs::create_dir_all(parent)?;
                     }
                     std::fs::write(&raw_dest, &file.content).unwrap_or_else(|err| {
                         panic!("failed to write {}: {err}", raw_dest.display())
@@ -56,6 +55,7 @@ fn main() {
             _ => {}
         }
     }
+    Ok(())
 }
 
 fn emit_rerun_for_dir(dir: &Path) {

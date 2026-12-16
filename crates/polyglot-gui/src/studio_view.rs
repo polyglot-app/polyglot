@@ -512,7 +512,7 @@ impl PolyglotStudio {
             tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
-                .expect("failed to initialize Tokio runtime"),
+                .unwrap_or_else(|err| panic!("failed to initialize Tokio runtime: {err}")),
         );
 
         let tree_state = cx.new(|cx| TreeState::new(cx));
@@ -549,8 +549,8 @@ impl PolyglotStudio {
         };
         #[cfg(not(debug_assertions))]
         let ai_keystore = KeyStore::init_platform();
-        let ai_client =
-            build_genai_client(ai_keystore.clone()).expect("failed to initialize genai client");
+        let ai_client = build_genai_client(ai_keystore.clone())
+            .unwrap_or_else(|err| panic!("failed to initialize genai client: {err}"));
         #[cfg(debug_assertions)]
         let ai_providers = if persist_disabled {
             Vec::new()

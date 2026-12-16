@@ -132,7 +132,7 @@ impl KeyStore {
         let mut next = self.snapshot();
         next.insert(env_name.to_string(), value.to_string());
         persist_map_to_store(store, self.require_user_presence, &next)?;
-        *self.cache.write().expect("keystore lock poisoned") = next;
+        *self.cache.write().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
     }
 
@@ -150,7 +150,7 @@ impl KeyStore {
         let mut next = self.snapshot();
         next.remove(env_name);
         persist_map_to_store(store, self.require_user_presence, &next)?;
-        *self.cache.write().expect("keystore lock poisoned") = next;
+        *self.cache.write().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
     }
 
@@ -158,7 +158,7 @@ impl KeyStore {
     pub fn get_keyring_key(&self, env_name: &str) -> Option<String> {
         self.cache
             .read()
-            .expect("keystore lock poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .get(env_name)
             .cloned()
     }
@@ -197,7 +197,7 @@ impl KeyStore {
     }
 
     fn snapshot(&self) -> BTreeMap<String, String> {
-        self.cache.read().expect("keystore lock poisoned").clone()
+        self.cache.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 

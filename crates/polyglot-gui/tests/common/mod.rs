@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 use gpui_kit::{
     AppContext as _, Context, Entity, Pixels, Size, TestAppContext, Window, WindowHandle,

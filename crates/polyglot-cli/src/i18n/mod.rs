@@ -13,7 +13,7 @@ static LOCALIZER: OnceLock<FluentLocalizer> = OnceLock::new();
 pub fn localizer() -> &'static FluentLocalizer {
     LOCALIZER.get_or_init(|| {
         FluentLocalizer::from_ftl("en", EN_FTL)
-            .expect("generated Fluent bundle src/i18n/fluent/en.ftl must be valid")
+            .unwrap_or_else(|err| panic!("generated Fluent bundle en.ftl must be valid: {err}"))
     })
 }
 

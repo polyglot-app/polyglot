@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use polyglot_core::config::{
     AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat,
 };

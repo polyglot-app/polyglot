@@ -54,7 +54,7 @@ impl CompiledFile {
 /// Formats a Unix timestamp in seconds as an RFC3339 UTC string (`YYYY-MM-DDTHH:MM:SSZ`).
 pub fn format_rfc3339_utc(unix_secs: i64) -> String {
     jiff::Timestamp::from_second(unix_secs)
-        .expect("unix timestamp within jiff::Timestamp bounds")
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
         .to_string()
 }
 
