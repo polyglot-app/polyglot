@@ -15,8 +15,6 @@ use unic_langid::LanguageIdentifier;
 pub struct CompiledFile {
     pub relative_path: PathBuf,
     pub content: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binary_content: Option<Vec<u8>>,
 }
 
 impl CompiledFile {
@@ -25,29 +23,7 @@ impl CompiledFile {
         Self {
             relative_path: relative_path.into(),
             content: content.into(),
-            binary_content: None,
         }
-    }
-
-    /// Creates a raw binary compiled output file.
-    pub fn binary(relative_path: impl Into<PathBuf>, bytes: Vec<u8>) -> Self {
-        Self {
-            relative_path: relative_path.into(),
-            content: String::new(),
-            binary_content: Some(bytes),
-        }
-    }
-
-    /// Returns the raw byte slice to write to disk (binary bytes if present, otherwise UTF-8 text).
-    pub fn as_bytes(&self) -> &[u8] {
-        self.binary_content
-            .as_deref()
-            .unwrap_or(self.content.as_bytes())
-    }
-
-    /// Returns `true` when this artifact contains binary bytes rather than UTF-8 text.
-    pub fn is_binary(&self) -> bool {
-        self.binary_content.is_some()
     }
 }
 

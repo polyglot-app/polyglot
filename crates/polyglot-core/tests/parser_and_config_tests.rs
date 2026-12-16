@@ -99,7 +99,6 @@ fn resolver_detects_cycles_and_strips_bidi_isolation_with_warnings() {
         format: TargetFormat::IcuV1,
         output: PathBuf::from("out"),
         plural_style: AndroidPluralStyle::default(),
-        plist_format: Default::default(),
         include_comments: false,
     }];
 

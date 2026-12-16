@@ -124,7 +124,6 @@ pub fn emit_apple_xcstrings(
         files: vec![CompiledFile {
             relative_path: PathBuf::from("Localizable.xcstrings"),
             content: format!("{json}\n"),
-            binary_content: None,
         }],
         diagnostics,
     })
@@ -205,7 +204,6 @@ pub fn emit_apple_strings(
         files.push(CompiledFile {
             relative_path: PathBuf::from(&lproj).join("Localizable.strings"),
             content: strings_buf,
-            binary_content: None,
         });
 
         if !dict_root.is_empty() {
@@ -221,7 +219,6 @@ pub fn emit_apple_strings(
             files.push(CompiledFile {
                 relative_path: PathBuf::from(&lproj).join("Localizable.stringsdict"),
                 content: xml_str,
-                binary_content: None,
             });
         }
     }
@@ -234,14 +231,11 @@ pub fn emit_apple_strings(
     })
 }
 
-/// Emits Apple Property List files (`<locale>.lproj/Localizable.plist`) in either XML 1.0 or
-/// binary (`bplist00`) format depending on `target.plist_format`.
+/// Emits Apple Property List files (`<locale>.lproj/Localizable.plist`) in XML 1.0 format.
 pub fn emit_apple_plist(
     catalog: &ProjectCatalog,
     target: &TargetConfig,
 ) -> Result<TargetCompileResult, PolyglotError> {
-    use crate::config::PlistFormat;
-
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
     warn_missing_locale_messages(catalog, target, &mut diagnostics);
@@ -341,25 +335,16 @@ pub fn emit_apple_plist(
 
         let rel_path = PathBuf::from(&lproj).join("Localizable.plist");
         let plist_value = plist::Value::Dictionary(dict);
-        match target.plist_format {
-            PlistFormat::Xml => {
-                let mut xml_bytes = Vec::new();
-                plist::to_writer_xml(&mut xml_bytes, &plist_value)?;
-                let raw_xml = String::from_utf8_lossy(&xml_bytes).into_owned();
-                let comment = format!("<!-- {} -->\n", generated_preamble());
-                let xml_str = if let Some(idx) = raw_xml.find("<plist") {
-                    format!("{}{comment}{}", &raw_xml[..idx], &raw_xml[idx..])
-                } else {
-                    format!("{comment}{raw_xml}")
-                };
-                files.push(CompiledFile::text(rel_path, xml_str));
-            }
-            PlistFormat::Binary => {
-                let mut bin_bytes = Vec::new();
-                plist::to_writer_binary(&mut bin_bytes, &plist_value)?;
-                files.push(CompiledFile::binary(rel_path, bin_bytes));
-            }
-        }
+        let mut xml_bytes = Vec::new();
+        plist::to_writer_xml(&mut xml_bytes, &plist_value)?;
+        let raw_xml = String::from_utf8_lossy(&xml_bytes).into_owned();
+        let comment = format!("<!-- {} -->\n", generated_preamble());
+        let xml_str = if let Some(idx) = raw_xml.find("<plist") {
+            format!("{}{comment}{}", &raw_xml[..idx], &raw_xml[idx..])
+        } else {
+            format!("{comment}{raw_xml}")
+        };
+        files.push(CompiledFile::text(rel_path, xml_str));
     }
 
     Ok(TargetCompileResult {

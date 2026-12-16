@@ -145,7 +145,6 @@ pub fn emit_flutter_arb(
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("app_{arb_locale}.arb")),
             content: format!("{json}\n"),
-            binary_content: None,
         });
     }
 

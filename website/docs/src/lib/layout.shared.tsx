@@ -4,7 +4,7 @@ import { appName, docsRoute, gitConfig } from './shared';
 export function baseOptions(): BaseLayoutProps {
   return {
     nav: {
-      url: docsRoute,
+      url: '/',
       title: (
         <span className="inline-flex items-center gap-2.5 font-semibold tracking-tight text-fd-foreground">
           <img
@@ -18,12 +18,6 @@ export function baseOptions(): BaseLayoutProps {
         </span>
       ),
     },
-    links: [
-      {
-        text: 'Website',
-        url: '/',
-      },
-    ],
     githubUrl: `https://github.com/${gitConfig.user}/${gitConfig.repo}`,
   };
 }

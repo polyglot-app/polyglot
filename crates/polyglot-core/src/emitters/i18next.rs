@@ -66,7 +66,6 @@ pub fn emit_i18next(
         files.push(CompiledFile {
             relative_path: PathBuf::from(&locale_str).join("translation.json"),
             content: format!("{json}\n"),
-            binary_content: None,
         });
     }
 

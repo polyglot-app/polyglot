@@ -113,7 +113,6 @@ pub fn emit_apple_xcloc(
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("{locale_str}.xcloc/contents.json")),
             content: format!("{contents_json}\n"),
-            binary_content: None,
         });
 
         // 2. `<locale>.xcloc/Localized Contents/<locale>.xliff` (XLIFF 1.2)
@@ -206,7 +205,6 @@ pub fn emit_apple_xcloc(
                 "{locale_str}.xcloc/Localized Contents/{locale_str}.xliff"
             )),
             content: format!("{xliff_xml}\n"),
-            binary_content: None,
         });
     }
 

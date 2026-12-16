@@ -21,7 +21,7 @@ Polyglot is a cross-platform localization studio and CLI inspired by [langcodec]
 
 One source catalog compiles to 28 native output formats:
 
-- **Apple (macOS / iOS)**: String Catalogs (`.xcstrings`), `.strings` / `.stringsdict`, Xcode Localization Catalogs (`.xcloc`), and Property Lists (XML & binary `.plist`)
+- **Apple (macOS / iOS)**: String Catalogs (`.xcstrings`), `.strings` / `.stringsdict`, Xcode Localization Catalogs (`.xcloc`), and Property Lists (XML `.plist`)
 - **Android & Kotlin Multiplatform**: Android `strings.xml` (ICU `MessageFormat` or `<plurals>` XML) and Compose Resources (`values/strings.xml`)
 - **Windows & .NET**: Windows RESJSON (`.resjson`), Native Win32 RC (`.rc` + `resource.h`), WiX Localization (`.wxl`), and WPF XAML ResourceDictionary (`.xaml`)
 - **Web**: i18next JSON v4 (`.json`), next-intl JSON (`.json`), and Vue I18n (`.json` & `.yaml`)

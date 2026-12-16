@@ -101,7 +101,6 @@ pub fn emit_wix_wxl(
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("{locale_str}.wxl")),
             content: format!("{xml}\n"),
-            binary_content: None,
         });
     }
 

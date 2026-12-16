@@ -158,7 +158,6 @@ pub fn emit_xliff_v2(
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("{locale_str}.xlf")),
             content: xml,
-            binary_content: None,
         });
     }
 

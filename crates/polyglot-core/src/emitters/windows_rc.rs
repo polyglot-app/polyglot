@@ -68,7 +68,6 @@ pub fn emit_windows_rc(catalog: &ProjectCatalog, target: &TargetConfig) -> Targe
     files.push(CompiledFile {
         relative_path: PathBuf::from("resource.h"),
         content: header,
-        binary_content: None,
     });
 
     // 2. Emit per-locale `<locale>.rc`
@@ -116,7 +115,6 @@ pub fn emit_windows_rc(catalog: &ProjectCatalog, target: &TargetConfig) -> Targe
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("{locale_str}.rc")),
             content: rc,
-            binary_content: None,
         });
     }
 

@@ -27,7 +27,6 @@ pub fn emit_fluent(catalog: &ProjectCatalog, target: &TargetConfig) -> TargetCom
         files.push(CompiledFile {
             relative_path: rel,
             content,
-            binary_content: None,
         });
     }
 
@@ -104,7 +103,6 @@ pub fn emit_rust_keys(catalog: &ProjectCatalog, target: &TargetConfig) -> Target
         files: vec![CompiledFile {
             relative_path: PathBuf::from("rust_keys.rs"),
             content: out,
-            binary_content: None,
         }],
         diagnostics,
     }

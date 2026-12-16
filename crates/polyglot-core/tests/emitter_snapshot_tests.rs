@@ -92,7 +92,6 @@ fn target(id: &str, format: TargetFormat) -> TargetConfig {
         format,
         output: PathBuf::from(format!("build/{id}")),
         plural_style: AndroidPluralStyle::Icu,
-        plist_format: Default::default(),
         include_comments: true,
     }
 }
@@ -1812,11 +1811,9 @@ fn emits_valid_apple_xcloc_bundle_with_contents_json_and_xliff_1_2() {
 }
 
 #[test]
-fn emits_valid_apple_plist_xml_and_binary_with_warnings() {
-    use polyglot_core::config::PlistFormat;
+fn emits_valid_apple_plist_xml_with_warnings() {
     use std::io::Cursor;
 
-    // 1. XML Property List (default)
     let (cfg, catalog) =
         sample_catalog_and_config(vec![target("apple_plist", TargetFormat::ApplePlist)]);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -1829,9 +1826,8 @@ fn emits_valid_apple_plist_xml_and_binary_with_warnings() {
         .iter()
         .find(|f| f.relative_path == Path::new("en.lproj/Localizable.plist"))
         .expect("en.lproj/Localizable.plist must exist");
-    assert!(!en_plist.is_binary());
     assert_valid_xml(&en_plist.content);
-    let parsed_xml = plist::Value::from_reader(Cursor::new(en_plist.as_bytes()))
+    let parsed_xml = plist::Value::from_reader(Cursor::new(en_plist.content.as_bytes()))
         .expect("XML plist must parse cleanly");
     let dict = parsed_xml.as_dictionary().expect("root must be dict");
     assert_eq!(
@@ -1857,29 +1853,6 @@ fn emits_valid_apple_plist_xml_and_binary_with_warnings() {
         res.diagnostics
             .iter()
             .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
-    );
-
-    // 2. Binary Property List (`bplist00`)
-    let mut bin_target = target("apple_plist_bin", TargetFormat::ApplePlist);
-    bin_target.plist_format = PlistFormat::Binary;
-    let (bin_cfg, bin_catalog) = sample_catalog_and_config(vec![bin_target]);
-    let bin_report = compile_catalog(&bin_cfg, &bin_catalog, None).unwrap();
-    let bin_en = bin_report.targets[0]
-        .files
-        .iter()
-        .find(|f| f.relative_path == Path::new("en.lproj/Localizable.plist"))
-        .expect("binary en.lproj/Localizable.plist must exist");
-    assert!(bin_en.is_binary());
-    assert!(
-        bin_en.as_bytes().starts_with(b"bplist00"),
-        "binary plist must start with bplist00 header"
-    );
-    let parsed_bin = plist::Value::from_reader(Cursor::new(bin_en.as_bytes()))
-        .expect("binary plist must parse cleanly");
-    let bin_dict = parsed_bin.as_dictionary().expect("root must be dict");
-    assert_eq!(
-        bin_dict.get("greeting").and_then(plist::Value::as_string),
-        Some("Welcome to Polyglot, %@!")
     );
 }
 

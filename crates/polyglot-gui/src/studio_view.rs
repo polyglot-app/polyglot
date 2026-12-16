@@ -62,7 +62,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions,
     Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, deferred, div, px, rgb, uniform_list,
+    Task, Window, deferred, div, px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
@@ -2396,7 +2396,6 @@ impl PolyglotStudio {
             format,
             output: format.default_output(),
             plural_style: AndroidPluralStyle::default(),
-            plist_format: Default::default(),
             include_comments: true,
         });
 
@@ -5745,12 +5744,6 @@ impl PolyglotStudio {
         let is_config_file = !is_workspace_summary && self.is_active_config_file();
         let config_mode = self.effective_config_editor_mode();
 
-        let active_binary_output: Option<Arc<[u8]>> = self
-            .model
-            .active_output_file()
-            .and_then(|(_, file)| file.binary_content.as_deref())
-            .map(Arc::from);
-
         let (status_path, status_locale, status_language, output_format_label) = if let Some(ws_ix) =
             self.model.active_workspace_summary_ix
             && let Some(ws) = self.model.workspaces.get(ws_ix)
@@ -5804,12 +5797,8 @@ impl PolyglotStudio {
                 .active_project()
                 .map(|p| p.output_display_path(target, file))
                 .unwrap_or_else(|| file.relative_path.display().to_string());
-            let lang_label = if file.is_binary() {
-                t(keys::STATUS_BINARY)
-            } else {
-                PolyglotLanguage::from_target_file(target.format, &file.relative_path)
-                    .display_name()
-            };
+            let lang_label = PolyglotLanguage::from_target_file(target.format, &file.relative_path)
+                .display_name();
             (
                 path,
                 None,
@@ -5903,23 +5892,19 @@ impl PolyglotStudio {
                     .child(self.project_summary.clone())
                     .into_any_element()
             } else if is_output {
-                if let Some(bytes) = active_binary_output {
-                    render_binary_hex_viewer(bytes, cx)
-                } else {
-                    div()
-                        .id("editor-output-wrap")
-                        .accessibility_id("editor.output")
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            Editor::new(&self.output_editor)
-                                .aria_label(t(keys::TOOLTIP_EDITOR_OUTPUT))
-                                .readonly(true)
-                                .bordered(false)
-                                .size_full(),
-                        )
-                        .into_any_element()
-                }
+                div()
+                    .id("editor-output-wrap")
+                    .accessibility_id("editor.output")
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        Editor::new(&self.output_editor)
+                            .aria_label(t(keys::TOOLTIP_EDITOR_OUTPUT))
+                            .readonly(true)
+                            .bordered(false)
+                            .size_full(),
+                    )
+                    .into_any_element()
             } else if is_config_file && config_mode == ConfigEditorMode::Gui {
                 div()
                     .flex_1()
@@ -7969,112 +7954,6 @@ fn parse_hex_color(hex: &str) -> Hsla {
     rgb(0x888888).into()
 }
 
-/// Formats one 16-byte row for the virtualized binary hex viewer:
-/// `(offset_hex, hex_octets, ascii_preview)`.
-fn format_hex_row(offset: usize, chunk: &[u8]) -> (String, String, String) {
-    let offset_str = format!("{offset:08X}");
-    let mut hex = String::with_capacity(49);
-    let mut ascii = String::with_capacity(16);
-
-    for i in 0..16 {
-        if i == 8 {
-            hex.push(' ');
-        }
-        if let Some(&b) = chunk.get(i) {
-            if i > 0 {
-                hex.push(' ');
-            }
-            hex.push_str(&format!("{b:02X}"));
-            ascii.push(if (0x20..=0x7E).contains(&b) {
-                b as char
-            } else {
-                '.'
-            });
-        } else {
-            if i > 0 {
-                hex.push(' ');
-            }
-            hex.push_str("  ");
-            ascii.push(' ');
-        }
-    }
-
-    (offset_str, hex, ascii)
-}
-
-/// Renders a read-only virtualized hex octet viewer (16 bytes per row) for binary outputs.
-fn render_binary_hex_viewer(bytes: Arc<[u8]>, cx: &mut Context<PolyglotStudio>) -> AnyElement {
-    let total_bytes = bytes.len();
-    let row_count = total_bytes.div_ceil(16);
-    let size_badge = tf(keys::EDITOR_BINARY_BYTES, &[("count", total_bytes.into())]);
-
-    v_flex()
-        .id("editor-output-binary-wrap")
-        .accessibility_id("editor.output.binary")
-        .aria_label(t(keys::EDITOR_BINARY_HEX_LABEL))
-        .flex_1()
-        .min_h_0()
-        .size_full()
-        .bg(cx.theme().background)
-        .font_family(cx.theme().mono_font_family.clone())
-        .child(
-            h_flex()
-                .px_3()
-                .py_1p5()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().tab_bar)
-                .items_center()
-                .justify_between()
-                .gap_4()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_4()
-                        .child(div().w(px(72.)).child("OFFSET"))
-                        .child(
-                            div()
-                                .w(px(368.))
-                                .child("00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F"),
-                        )
-                        .child("ASCII"),
-                )
-                .child(Tag::secondary().small().child(size_badge)),
-        )
-        .child(
-            uniform_list("editor-binary-hex-list", row_count, move |range, _, cx| {
-                let muted = cx.theme().muted_foreground;
-                let fg = cx.theme().foreground;
-                let accent = cx.theme().accent_foreground;
-                let stripe = cx.theme().tab_bar.opacity(0.45);
-                range
-                    .map(|row_ix| {
-                        let offset = row_ix * 16;
-                        let end = (offset + 16).min(bytes.len());
-                        let (offset_str, hex_str, ascii_str) =
-                            format_hex_row(offset, &bytes[offset..end]);
-                        h_flex()
-                            .id(("hex-row", row_ix))
-                            .px_3()
-                            .h(px(22.))
-                            .items_center()
-                            .gap_4()
-                            .text_xs()
-                            .when(row_ix % 2 == 1, |row| row.bg(stripe))
-                            .child(div().w(px(72.)).text_color(muted).child(offset_str))
-                            .child(div().w(px(368.)).text_color(fg).child(hex_str))
-                            .child(div().text_color(accent).child(ascii_str))
-                    })
-                    .collect()
-            })
-            .flex_1()
-            .size_full(),
-        )
-        .into_any_element()
-}
-
 fn forward_watched_event(res: notify::Result<Event>, tx: &mpsc::UnboundedSender<PathBuf>) {
     let Ok(event) = res else {
         return;
@@ -8220,14 +8099,6 @@ fn seed_new_target_locales(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn formats_hex_row_for_binary_plist_header() {
-        let (offset, hex, ascii) = format_hex_row(0, b"bplist00\x00\x01\xff");
-        assert_eq!(offset, "00000000");
-        assert_eq!(hex, "62 70 6C 69 73 74 30 30  00 01 FF               ");
-        assert_eq!(ascii, "bplist00...     ");
-    }
 
     #[test]
     fn all_tree_context_menu_labels_resolve_non_empty() {

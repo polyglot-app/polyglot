@@ -1590,7 +1590,6 @@ mod tests {
             output: PathBuf::from("build/arb"),
             include_comments: true,
             plural_style: Default::default(),
-            plist_format: Default::default(),
         });
         assert!(draft.is_complete());
 

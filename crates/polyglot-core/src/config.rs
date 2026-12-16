@@ -85,8 +85,6 @@ pub struct TargetConfig {
     pub output: PathBuf,
     #[serde(default)]
     pub plural_style: AndroidPluralStyle,
-    #[serde(default)]
-    pub plist_format: PlistFormat,
     #[serde(default = "default_true")]
     pub include_comments: bool,
 }
@@ -287,17 +285,6 @@ pub enum AndroidPluralStyle {
     PluralsXml,
 }
 
-/// Serialization format for Apple Property List (`.plist`) outputs.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
-#[serde(rename_all = "snake_case")]
-pub enum PlistFormat {
-    /// Human-readable XML 1.0 property list.
-    #[default]
-    Xml,
-    /// Compact Apple binary property list (`bplist00`).
-    Binary,
-}
-
 fn default_version() -> u32 {
     1
 }
@@ -364,7 +351,6 @@ impl PolyglotConfig {
                 format: TargetFormat::AppleXcstrings,
                 output: PathBuf::from("build/apple/Localizable.xcstrings"),
                 plural_style: AndroidPluralStyle::default(),
-                plist_format: Default::default(),
                 include_comments: true,
             },
             TargetConfig {
@@ -372,7 +358,6 @@ impl PolyglotConfig {
                 format: TargetFormat::AndroidXml,
                 output: PathBuf::from("build/android/res"),
                 plural_style: AndroidPluralStyle::Icu,
-                plist_format: Default::default(),
                 include_comments: true,
             },
             TargetConfig {
@@ -380,7 +365,6 @@ impl PolyglotConfig {
                 format: TargetFormat::FlutterArb,
                 output: PathBuf::from("build/arb"),
                 plural_style: AndroidPluralStyle::default(),
-                plist_format: Default::default(),
                 include_comments: true,
             },
             TargetConfig {
@@ -388,7 +372,6 @@ impl PolyglotConfig {
                 format: TargetFormat::Csv,
                 output: PathBuf::from("build/export/strings.csv"),
                 plural_style: AndroidPluralStyle::default(),
-                plist_format: Default::default(),
                 include_comments: true,
             },
             TargetConfig {
@@ -396,7 +379,6 @@ impl PolyglotConfig {
                 format: TargetFormat::IcuV2,
                 output: PathBuf::from("build/icu2"),
                 plural_style: AndroidPluralStyle::default(),
-                plist_format: Default::default(),
                 include_comments: true,
             },
             TargetConfig {
@@ -404,7 +386,6 @@ impl PolyglotConfig {
                 format: TargetFormat::GettextPo,
                 output: PathBuf::from("build/po"),
                 plural_style: AndroidPluralStyle::default(),
-                plist_format: Default::default(),
                 include_comments: true,
             },
         ];
@@ -414,7 +395,6 @@ impl PolyglotConfig {
                 format: TargetFormat::Fluent,
                 output: PathBuf::from("build/fluent"),
                 plural_style: AndroidPluralStyle::default(),
-                plist_format: Default::default(),
                 include_comments: true,
             });
         }
