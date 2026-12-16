@@ -5920,22 +5920,12 @@ impl PolyglotStudio {
                                                                                 .collect()
                                                                         })
                                                                         .unwrap_or_default();
-                                                                    let remaining: Vec<
-                                                                        TargetFormat,
-                                                                    > = TargetFormat::ALL
-                                                                        .iter()
-                                                                        .copied()
-                                                                        .filter(|fmt| {
-                                                                            !used.contains(fmt)
-                                                                        })
-                                                                        .collect();
-                                                                    if remaining.is_empty() {
-                                                                        return menu;
-                                                                    }
                                                                     menu = menu
                                                                         .scrollable(true)
                                                                         .max_h(px(320.));
-                                                                    for fmt in remaining {
+                                                                    for &fmt in TargetFormat::ALL {
+                                                                        let is_configured =
+                                                                            used.contains(&fmt);
                                                                         let view_click =
                                                                             view_for_menu.clone();
                                                                         menu = menu.item(
@@ -5944,10 +5934,14 @@ impl PolyglotStudio {
                                                                                     fmt,
                                                                                 ),
                                                                             )
+                                                                            .disabled(is_configured)
                                                                             .on_click(
                                                                                 move |_,
                                                                                       window,
                                                                                       cx| {
+                                                                                    if is_configured {
+                                                                                        return;
+                                                                                    }
                                                                                     view_click
                                                                                         .update(
                                                                                             cx,
@@ -7601,19 +7595,14 @@ fn build_tree_context_menu(
         }
         TreeNodeKind::OutputRoot { project_ix } => {
             let (is_configured, locked) = project_flags(project_ix, cx);
-            let remaining_formats: Vec<TargetFormat> = {
+            let used_formats: HashSet<TargetFormat> = {
                 let studio = view.read(cx);
-                let used: HashSet<TargetFormat> = studio
+                studio
                     .model
                     .projects
                     .get(project_ix)
                     .map(|p| p.draft.targets.iter().map(|t| t.format).collect())
-                    .unwrap_or_default();
-                TargetFormat::ALL
-                    .iter()
-                    .copied()
-                    .filter(|fmt| !used.contains(fmt))
-                    .collect()
+                    .unwrap_or_default()
             };
 
             let view_build = view.clone();
@@ -7628,7 +7617,7 @@ fn build_tree_context_menu(
                     }),
             );
 
-            if !locked && !remaining_formats.is_empty() {
+            if !locked {
                 let view_sub = view.clone();
                 menu = menu.submenu_with_icon(
                     Some(Icon::new(IconName::Plus)),
@@ -7637,16 +7626,21 @@ fn build_tree_context_menu(
                     cx,
                     move |mut sub, _window, _cx| {
                         sub = sub.scrollable(true).max_h(px(320.));
-                        for fmt in &remaining_formats {
-                            let fmt = *fmt;
+                        for &fmt in TargetFormat::ALL {
+                            let already_configured = used_formats.contains(&fmt);
                             let view_click = view_sub.clone();
-                            sub = sub.item(PopupMenuItem::new(target_format_label(fmt)).on_click(
-                                move |_, window, cx| {
-                                    view_click.update(cx, |studio, cx| {
-                                        studio.add_output_target(project_ix, fmt, window, cx);
-                                    });
-                                },
-                            ));
+                            sub = sub.item(
+                                PopupMenuItem::new(target_format_label(fmt))
+                                    .disabled(already_configured)
+                                    .on_click(move |_, window, cx| {
+                                        if already_configured {
+                                            return;
+                                        }
+                                        view_click.update(cx, |studio, cx| {
+                                            studio.add_output_target(project_ix, fmt, window, cx);
+                                        });
+                                    }),
+                            );
                         }
                         sub
                     },
