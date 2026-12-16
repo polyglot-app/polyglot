@@ -27,19 +27,13 @@ use crate::workspace_model::{
 use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::base::actions::{
-    Confirm as TreeConfirm, SelectDown as TreeSelectDown, SelectLeft as TreeSelectLeft,
-    SelectRight as TreeSelectRight, SelectUp as TreeSelectUp,
-};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{
-    Editor, EditorState, Enter as InputEnter, Escape as InputEscape, Input, InputEvent, InputState,
-    MoveDown as InputMoveDown, MoveUp as InputMoveUp, Position as EditorPosition, Textarea,
-    TextareaState,
+    Editor, EditorState, Escape as InputEscape, Input, InputEvent, InputState,
+    Position as EditorPosition, Textarea, TextareaState,
 };
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
 use gpui_kit::component::select::{
@@ -411,10 +405,6 @@ pub struct PolyglotStudio {
     suppress_tree_sync: bool,
     project_tabs_scroll: ScrollHandle,
     project_tabs_overflow: bool,
-    tree_locale_search: Entity<InputState>,
-    tree_locale_popover_project: Option<usize>,
-    tree_locale_selected_ix: usize,
-    tree_locale_scroll: ScrollHandle,
     node_meta: HashMap<String, TreeNodeKind>,
     source_editor: Entity<EditorState>,
     output_editor: Entity<EditorState>,
@@ -532,9 +522,6 @@ impl PolyglotStudio {
         });
         let config_editor = cx.new(|cx| ConfigEditorView::new(window, cx));
         let project_summary = cx.new(|cx| ProjectSummaryView::new(window, cx));
-        let tree_locale_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t(keys::TREE_ADD_LOCALE_SEARCH_PLACEHOLDER))
-        });
         let chat_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(t(keys::AI_CHAT_INPUT_PLACEHOLDER))
@@ -570,17 +557,6 @@ impl PolyglotStudio {
         let summary_sub = cx.subscribe_in(&project_summary, window, Self::on_project_summary_event);
         let tree_event_sub = cx.subscribe_in(&tree_state, window, Self::on_tree_event);
         let tree_observe_sub = cx.observe_in(&tree_state, window, Self::on_tree_state_changed);
-        let tree_locale_search_sub = cx.subscribe_in(
-            &tree_locale_search,
-            window,
-            |this, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.tree_locale_selected_ix = 0;
-                    this.tree_locale_scroll.scroll_to_item(0);
-                    cx.notify();
-                }
-            },
-        );
         let chat_sub = cx.subscribe_in(&chat_input, window, Self::on_chat_input_event);
         let model_sub = cx.subscribe_in(&model_select, window, Self::on_model_select_event);
         let weak = cx.entity().downgrade();
@@ -646,10 +622,6 @@ impl PolyglotStudio {
             suppress_tree_sync: false,
             project_tabs_scroll: ScrollHandle::new(),
             project_tabs_overflow: false,
-            tree_locale_search,
-            tree_locale_popover_project: None,
-            tree_locale_selected_ix: 0,
-            tree_locale_scroll: ScrollHandle::new(),
             node_meta: HashMap::new(),
             source_editor,
             output_editor,
@@ -696,7 +668,6 @@ impl PolyglotStudio {
                 summary_sub,
                 tree_event_sub,
                 tree_observe_sub,
-                tree_locale_search_sub,
                 chat_sub,
                 model_sub,
                 appearance_sub,
@@ -1993,83 +1964,6 @@ impl PolyglotStudio {
                 }
             }
         }
-    }
-
-    fn filtered_available_locales(
-        &self,
-        project_ix: usize,
-        query: &str,
-    ) -> Vec<&'static SupportedLocale> {
-        let query_lower = query.trim().to_ascii_lowercase();
-        let used: HashSet<String> = self
-            .model
-            .projects
-            .get(project_ix)
-            .map(|p| {
-                let mut set: HashSet<String> = p
-                    .draft
-                    .project
-                    .locales
-                    .iter()
-                    .map(|l| l.to_ascii_lowercase())
-                    .collect();
-                if let Some(src) = &p.draft.project.source_locale {
-                    set.insert(src.to_ascii_lowercase());
-                }
-                set
-            })
-            .unwrap_or_default();
-
-        SUPPORTED_LOCALES
-            .iter()
-            .filter(|loc| !used.contains(&loc.tag.to_ascii_lowercase()))
-            .filter(|loc| {
-                query_lower.is_empty()
-                    || loc.tag.to_ascii_lowercase().contains(&query_lower)
-                    || loc.english_name.to_ascii_lowercase().contains(&query_lower)
-                    || loc.native_name.to_ascii_lowercase().contains(&query_lower)
-            })
-            .collect()
-    }
-
-    fn tree_locale_move_selection(
-        &mut self,
-        project_ix: usize,
-        delta: isize,
-        cx: &mut Context<Self>,
-    ) {
-        let query = self.tree_locale_search.read(cx).value().to_string();
-        let len = self.filtered_available_locales(project_ix, &query).len();
-        if len == 0 {
-            return;
-        }
-        let cur = self.tree_locale_selected_ix.min(len - 1);
-        let next = if delta >= 0 {
-            (cur + delta as usize) % len
-        } else {
-            let back = delta.unsigned_abs() % len;
-            (cur + len - back) % len
-        };
-        self.tree_locale_selected_ix = next;
-        self.tree_locale_scroll.scroll_to_item(next);
-        cx.notify();
-    }
-
-    fn tree_locale_confirm_selection(
-        &mut self,
-        project_ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let query = self.tree_locale_search.read(cx).value().to_string();
-        let list = self.filtered_available_locales(project_ix, &query);
-        if list.is_empty() {
-            return false;
-        }
-        let idx = self.tree_locale_selected_ix.min(list.len() - 1);
-        let tag = list[idx].tag.to_string();
-        self.add_target_locale(project_ix, tag, window, cx);
-        true
     }
 
     fn add_target_locale(
@@ -5364,39 +5258,6 @@ impl PolyglotStudio {
     fn render_left_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().clone();
         let view_ctx = cx.entity().clone();
-        let ai_locked_projects: HashSet<usize> = self
-            .model
-            .projects
-            .iter()
-            .enumerate()
-            .filter_map(|(ix, p)| self.is_project_ai_running(&p.config_path).then_some(ix))
-            .collect();
-        let enabled_formats_by_project: Vec<HashSet<TargetFormat>> = self
-            .model
-            .projects
-            .iter()
-            .map(|p| p.draft.targets.iter().map(|t| t.format).collect())
-            .collect();
-        let configured_locales_by_project: Vec<(bool, HashSet<String>)> = self
-            .model
-            .projects
-            .iter()
-            .map(|p| {
-                let mut used: HashSet<String> = p
-                    .draft
-                    .project
-                    .locales
-                    .iter()
-                    .map(|l| l.to_ascii_lowercase())
-                    .collect();
-                if let Some(src) = &p.draft.project.source_locale {
-                    used.insert(src.to_ascii_lowercase());
-                }
-                (p.is_configured, used)
-            })
-            .collect();
-        let tree_locale_search = self.tree_locale_search.clone();
-        let open_locale_popover_project = self.tree_locale_popover_project;
         let watcher_paused = self
             .model
             .active_project()
@@ -5499,33 +5360,13 @@ impl PolyglotStudio {
                                 None => item_label.clone(),
                             };
                             let icon = tree_node_icon(kind, entry.is_expanded());
-                            let project_add_locale = match kind {
-                                Some(TreeNodeKind::ProjectRoot { project_ix }) => Some(*project_ix),
-                                _ => None,
-                            };
-                            let locale_add_target = match kind {
-                                Some(TreeNodeKind::LocaleFolder { project_ix, locale }) => {
-                                    Some((*project_ix, locale.clone()))
-                                }
-                                _ => None,
-                            };
-                            let output_add_project = match kind {
-                                Some(TreeNodeKind::OutputRoot { project_ix }) => Some(*project_ix),
-                                _ => None,
-                            };
                             let indent = px((entry.depth() as f32) * 14.0 + 6.0);
-                            let row_group = SharedString::from(format!("tree-row-{ix}"));
                             let view_handle = view.clone();
-                            let view_for_locale_menu = view.clone();
-                            let view_for_add = view.clone();
-                            let view_for_output = view.clone();
-                            let locale_search_entity = tree_locale_search.clone();
                             let clicked_id = item_id.clone();
 
                             ListItem::new(ix)
                                 .accessibility_id(format!("sidebar.tree.item.{item_id}"))
                                 .accessibility_label(row_a11y_label)
-                                .group(row_group.clone())
                                 .h(px(26.))
                                 .pl(indent)
                                 .pr_1p5()
@@ -5541,65 +5382,23 @@ impl PolyglotStudio {
                                 .child(
                                     h_flex()
                                         .w_full()
+                                        .min_w_0()
                                         .items_center()
-                                        .justify_between()
-                                        .gap_1()
+                                        .gap_1p5()
+                                        .child(Icon::new(icon).size_3p5().text_color(
+                                            if is_workspace_root {
+                                                cx.theme().primary
+                                            } else {
+                                                cx.theme().muted_foreground
+                                            },
+                                        ))
                                         .child(
-                                            h_flex()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(Icon::new(icon).size_3p5().text_color(
-                                                    if is_workspace_root {
-                                                        cx.theme().primary
-                                                    } else {
-                                                        cx.theme().muted_foreground
-                                                    },
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .when(is_workspace_root, |d| {
-                                                            d.font_semibold()
-                                                        })
-                                                        .truncate()
-                                                        .child(entry.item().label.clone()),
-                                                ),
-                                        )
-                                        .when_some(project_add_locale, |row, proj_ix| {
-                                            row.child(Self::render_project_add_locale_button(
-                                                ix,
-                                                proj_ix,
-                                                &row_group,
-                                                ai_locked_projects.contains(&proj_ix),
-                                                &configured_locales_by_project,
-                                                open_locale_popover_project == Some(proj_ix),
-                                                &view_for_locale_menu,
-                                                &locale_search_entity,
-                                                cx,
-                                            ))
-                                        })
-                                        .when_some(locale_add_target, |row, (proj_ix, loc)| {
-                                            row.child(Self::render_locale_add_file_button(
-                                                ix,
-                                                proj_ix,
-                                                loc,
-                                                &row_group,
-                                                ai_locked_projects.contains(&proj_ix),
-                                                &view_for_add,
-                                            ))
-                                        })
-                                        .when_some(output_add_project, |row, proj_ix| {
-                                            row.child(Self::render_output_add_target_button(
-                                                ix,
-                                                proj_ix,
-                                                &row_group,
-                                                ai_locked_projects.contains(&proj_ix),
-                                                &enabled_formats_by_project,
-                                                &view_for_output,
-                                            ))
-                                        }),
+                                            div()
+                                                .text_xs()
+                                                .when(is_workspace_root, |d| d.font_semibold())
+                                                .truncate()
+                                                .child(entry.item().label.clone()),
+                                        ),
                                 )
                         })
                         .context_menu(
@@ -5631,456 +5430,6 @@ impl PolyglotStudio {
         if stop {
             cx.stop_propagation();
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_project_add_locale_button(
-        ix: usize,
-        proj_ix: usize,
-        row_group: &SharedString,
-        locked: bool,
-        configured_locales_by_project: &[(bool, HashSet<String>)],
-        is_popover_open: bool,
-        view: &Entity<Self>,
-        locale_search_entity: &Entity<InputState>,
-        cx: &App,
-    ) -> impl IntoElement {
-        let (configured, has_available) = configured_locales_by_project
-            .get(proj_ix)
-            .map(|(cfg, used)| {
-                let avail = SUPPORTED_LOCALES
-                    .iter()
-                    .any(|loc| !used.contains(&loc.tag.to_ascii_lowercase()));
-                (*cfg, avail)
-            })
-            .unwrap_or((false, false));
-        let disabled = locked || !configured || !has_available;
-        let hover_group = row_group.clone();
-
-        let button = if disabled {
-            Button::new(("project-add-locale-btn", ix))
-                .accessibility_id(format!("sidebar.project.{proj_ix}.add-locale"))
-                .accessibility_label(t(keys::TOOLTIP_TREE_ADD_LOCALE))
-                .xsmall()
-                .ghost()
-                .disabled(true)
-                .icon(IconName::Plus)
-                .into_any_element()
-        } else {
-            let view_for_open = view.clone();
-            let view_for_content = view.clone();
-            let search_for_open = locale_search_entity.clone();
-            let search_for_content = locale_search_entity.clone();
-            let search_focus = locale_search_entity.focus_handle(cx);
-
-            Popover::new(("project-add-locale-popover", ix))
-                .track_focus(&search_focus)
-                .w(px(280.))
-                .p_1p5()
-                .trigger(
-                    Button::new(("project-add-locale-btn", ix))
-                        .accessibility_id(format!("sidebar.project.{proj_ix}.add-locale"))
-                        .accessibility_label(t(keys::TOOLTIP_TREE_ADD_LOCALE))
-                        .xsmall()
-                        .ghost()
-                        .icon(IconName::Plus),
-                )
-                .on_open_change(move |open, window, cx| {
-                    Self::handle_locale_popover_open_change(
-                        *open,
-                        proj_ix,
-                        &search_for_open,
-                        &view_for_open,
-                        window,
-                        cx,
-                    );
-                })
-                .content(move |_, _window, cx| {
-                    let popover_entity = cx.entity();
-                    Self::render_locale_popover_content(
-                        proj_ix,
-                        &view_for_content,
-                        &search_for_content,
-                        &popover_entity,
-                        cx,
-                    )
-                })
-                .into_any_element()
-        };
-
-        div()
-            .id(("project-add-locale-wrap", ix))
-            .tooltip(text_tooltip(t(keys::TOOLTIP_TREE_ADD_LOCALE)))
-            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-            .when(!is_popover_open, |d| {
-                d.opacity(0.).group_hover(hover_group, |s| s.opacity(1.))
-            })
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(button)
-    }
-
-    fn handle_locale_popover_open_change(
-        is_open: bool,
-        proj_ix: usize,
-        search_input: &Entity<InputState>,
-        view: &Entity<Self>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        search_input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
-            if is_open {
-                input.focus(window, cx);
-            }
-        });
-        if is_open {
-            // Re-focus once the popover content mounts the search Input into the
-            // rendered frame so keyboard input always targets the menu.
-            let search_defer = search_input.clone();
-            window.defer(cx, move |window, cx| {
-                search_defer.update(cx, |input, cx| {
-                    input.focus(window, cx);
-                });
-            });
-        }
-        view.update(cx, |studio, cx| {
-            studio.tree_locale_popover_project = is_open.then_some(proj_ix);
-            studio.tree_locale_selected_ix = 0;
-            studio.tree_locale_scroll.scroll_to_item(0);
-            cx.notify();
-        });
-    }
-
-    fn render_locale_popover_content(
-        proj_ix: usize,
-        view: &Entity<Self>,
-        search_input: &Entity<InputState>,
-        popover_entity: &Entity<PopoverState>,
-        cx: &App,
-    ) -> AnyElement {
-        let raw_query = search_input.read(cx).value().to_string();
-        let has_query = !raw_query.is_empty();
-
-        let (matches, selected_ix, scroll_handle) = {
-            let studio = view.read(cx);
-            let list = studio.filtered_available_locales(proj_ix, &raw_query);
-            let sel = if list.is_empty() {
-                0
-            } else {
-                studio.tree_locale_selected_ix.min(list.len() - 1)
-            };
-            (list, sel, studio.tree_locale_scroll.clone())
-        };
-
-        let search_for_clear = search_input.clone();
-        let search_for_focus = search_input.clone();
-        let view_down = view.clone();
-        let view_up = view.clone();
-        let view_enter = view.clone();
-        let pop_enter = popover_entity.clone();
-        let pop_esc = popover_entity.clone();
-        let view_tree_down = view.clone();
-        let view_tree_up = view.clone();
-        let view_confirm = view.clone();
-        let pop_confirm = popover_entity.clone();
-
-        let suffix = if has_query {
-            with_tooltip(
-                "tree-locale-search-clear-tip",
-                t(keys::TOOLTIP_TREE_ADD_LOCALE_CLEAR),
-                Button::new("tree-locale-search-clear")
-                    .accessibility_id(format!("sidebar.project.{proj_ix}.locale-search.clear"))
-                    .accessibility_label(t(keys::TOOLTIP_TREE_ADD_LOCALE_CLEAR))
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::X)
-                    .on_click(move |_, window, cx| {
-                        search_for_clear.update(cx, |input, cx| {
-                            input.set_value("", window, cx);
-                        });
-                    }),
-            )
-            .into_any_element()
-        } else {
-            div().into_any_element()
-        };
-
-        let body = if matches.is_empty() {
-            div()
-                .px_2()
-                .py_3()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(t(keys::TREE_ADD_LOCALE_SEARCH_EMPTY))
-                .into_any_element()
-        } else {
-            div()
-                .relative()
-                .w_full()
-                .child(
-                    v_flex()
-                        .id(("tree-locale-menu-scroll", proj_ix))
-                        .w_full()
-                        .max_h(px(260.))
-                        .gap_0p5()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll_handle)
-                        .children(matches.into_iter().enumerate().map(|(loc_ix, loc)| {
-                            Self::render_locale_option_row(
-                                proj_ix,
-                                loc_ix,
-                                loc,
-                                loc_ix == selected_ix,
-                                view,
-                                popover_entity,
-                                cx,
-                            )
-                        })),
-                )
-                .vertical_scrollbar(&scroll_handle)
-                .into_any_element()
-        };
-
-        v_flex()
-            .w_full()
-            .gap_1p5()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                search_for_focus.update(cx, |input, cx| {
-                    input.focus(window, cx);
-                });
-                window.prevent_default();
-            })
-            .capture_action(move |_: &InputMoveDown, _, cx| {
-                cx.stop_propagation();
-                view_down.update(cx, |studio, cx| {
-                    studio.tree_locale_move_selection(proj_ix, 1, cx);
-                });
-            })
-            .capture_action(move |_: &InputMoveUp, _, cx| {
-                cx.stop_propagation();
-                view_up.update(cx, |studio, cx| {
-                    studio.tree_locale_move_selection(proj_ix, -1, cx);
-                });
-            })
-            .capture_action(move |action: &InputEnter, window, cx| {
-                if action.shift {
-                    return;
-                }
-                cx.stop_propagation();
-                Self::confirm_locale_popover_selection(
-                    proj_ix,
-                    &view_enter,
-                    &pop_enter,
-                    window,
-                    cx,
-                );
-            })
-            .capture_action(move |_: &InputEscape, window, cx| {
-                cx.stop_propagation();
-                pop_esc.update(cx, |st, cx| st.dismiss(window, cx));
-            })
-            .on_action(move |_: &TreeSelectDown, _, cx| {
-                view_tree_down.update(cx, |studio, cx| {
-                    studio.tree_locale_move_selection(proj_ix, 1, cx);
-                });
-            })
-            .on_action(move |_: &TreeSelectUp, _, cx| {
-                view_tree_up.update(cx, |studio, cx| {
-                    studio.tree_locale_move_selection(proj_ix, -1, cx);
-                });
-            })
-            .on_action(|_: &TreeSelectLeft, _, _| {})
-            .on_action(|_: &TreeSelectRight, _, _| {})
-            .on_action(move |_: &TreeConfirm, window, cx| {
-                Self::confirm_locale_popover_selection(
-                    proj_ix,
-                    &view_confirm,
-                    &pop_confirm,
-                    window,
-                    cx,
-                );
-            })
-            .child(
-                Input::new(search_input)
-                    .accessibility_id(format!("sidebar.project.{proj_ix}.locale-search"))
-                    .aria_label(t(keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH))
-                    .small()
-                    .suffix(suffix),
-            )
-            .child(body)
-            .into_any_element()
-    }
-
-    fn confirm_locale_popover_selection(
-        proj_ix: usize,
-        view: &Entity<Self>,
-        popover: &Entity<PopoverState>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let confirmed = view.update(cx, |studio, cx| {
-            studio.tree_locale_confirm_selection(proj_ix, window, cx)
-        });
-        if confirmed {
-            popover.update(cx, |st, cx| st.dismiss(window, cx));
-        }
-    }
-
-    fn render_locale_option_row(
-        proj_ix: usize,
-        loc_ix: usize,
-        loc: &'static SupportedLocale,
-        is_highlighted: bool,
-        view: &Entity<Self>,
-        popover_entity: &Entity<PopoverState>,
-        cx: &App,
-    ) -> impl IntoElement {
-        let view_click = view.clone();
-        let pop_close = popover_entity.clone();
-        let tag = loc.tag.to_string();
-        let show_native = !loc.native_name.eq_ignore_ascii_case(loc.english_name);
-        let opt_tip = tf(
-            keys::TOOLTIP_TREE_ADD_LOCALE_OPTION,
-            &[("name", loc.english_name.into()), ("tag", loc.tag.into())],
-        );
-        let display_name = if show_native {
-            SharedString::from(format!("{} ({})", loc.english_name, loc.native_name))
-        } else {
-            SharedString::from(loc.english_name)
-        };
-
-        h_flex()
-            .id(("tree-locale-option", loc_ix))
-            .accessibility_id(format!(
-                "sidebar.project.{proj_ix}.locale-option.{}",
-                loc.tag
-            ))
-            .aria_label(opt_tip.clone())
-            .tooltip(text_tooltip(opt_tip))
-            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-            .w_full()
-            .px_2()
-            .py_1()
-            .gap_2()
-            .items_center()
-            .rounded(cx.theme().radius * 0.75)
-            .when(is_highlighted, |d| d.bg(cx.theme().accent))
-            .cursor_pointer()
-            .hover(|s| s.bg(cx.theme().accent))
-            .on_click(move |_, window, cx| {
-                let tag = tag.clone();
-                view_click.update(cx, |studio, cx| {
-                    studio.add_target_locale(proj_ix, tag, window, cx);
-                });
-                pop_close.update(cx, |st, cx| {
-                    st.dismiss(window, cx);
-                });
-            })
-            .child(
-                div()
-                    .w(px(56.))
-                    .flex_shrink_0()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(cx.theme().foreground)
-                    .child(SharedString::from(loc.tag)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_xs()
-                    .text_color(cx.theme().foreground)
-                    .truncate()
-                    .child(display_name),
-            )
-    }
-
-    fn render_locale_add_file_button(
-        ix: usize,
-        proj_ix: usize,
-        loc: String,
-        row_group: &SharedString,
-        locked: bool,
-        view: &Entity<Self>,
-    ) -> impl IntoElement {
-        let hover_group = row_group.clone();
-        let add_file_tip = tf(
-            keys::TOOLTIP_TREE_ADD_FILE,
-            &[("locale", loc.as_str().into())],
-        );
-        let loc_a11y = loc.clone();
-        let view_for_add = view.clone();
-        div()
-            .id(("locale-add-file-wrap", ix))
-            .tooltip(text_tooltip(add_file_tip.clone()))
-            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-            .opacity(0.)
-            .group_hover(hover_group, |s| s.opacity(1.))
-            .child(
-                Button::new(("locale-add-file-btn", ix))
-                    .accessibility_id(format!("sidebar.locale.{proj_ix}.{loc_a11y}.add-file"))
-                    .accessibility_label(add_file_tip)
-                    .xsmall()
-                    .ghost()
-                    .disabled(locked)
-                    .icon(IconName::Plus)
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        let loc = loc.clone();
-                        view_for_add.update(cx, |studio, cx| {
-                            studio.open_new_file_dialog(proj_ix, loc, window, cx);
-                        });
-                    }),
-            )
-    }
-
-    fn render_output_add_target_button(
-        ix: usize,
-        proj_ix: usize,
-        row_group: &SharedString,
-        locked: bool,
-        enabled_formats_by_project: &[HashSet<TargetFormat>],
-        view: &Entity<Self>,
-    ) -> impl IntoElement {
-        let has_available = enabled_formats_by_project
-            .get(proj_ix)
-            .is_some_and(|used| TargetFormat::ALL.iter().any(|fmt| !used.contains(fmt)));
-        let disabled = locked || !has_available;
-        let hover_group = row_group.clone();
-
-        let button = if disabled {
-            Button::new(("output-add-target-btn", ix))
-                .accessibility_id(format!("sidebar.output.{proj_ix}.add-target"))
-                .accessibility_label(t(keys::TOOLTIP_TREE_ADD_TARGET))
-                .xsmall()
-                .ghost()
-                .disabled(true)
-                .icon(IconName::Plus)
-                .into_any_element()
-        } else {
-            let view_for_menu = view.clone();
-            Button::new(("output-add-target-btn", ix))
-                .accessibility_id(format!("sidebar.output.{proj_ix}.add-target"))
-                .accessibility_label(t(keys::TOOLTIP_TREE_ADD_TARGET))
-                .xsmall()
-                .ghost()
-                .icon(IconName::Plus)
-                .dropdown_menu(move |menu, _window, cx| {
-                    build_add_target_menu(&view_for_menu, proj_ix, menu, cx)
-                })
-                .into_any_element()
-        };
-
-        div()
-            .id(("output-add-target-wrap", ix))
-            .tooltip(text_tooltip(t(keys::TOOLTIP_TREE_ADD_TARGET)))
-            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-            .opacity(0.)
-            .group_hover(hover_group, |s| s.opacity(1.))
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(button)
     }
 
     fn render_center_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -7643,119 +6992,12 @@ fn build_tree_context_menu(
 
     match kind {
         TreeNodeKind::WorkspaceRoot { workspace_ix } => {
-            let view_overview = view.clone();
-            let view_close = view.clone();
-            menu.item(
-                compact_menu_item(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
-                    .icon(IconName::Boxes)
-                    .on_click(move |_, window, cx| {
-                        view_overview.update(cx, |studio, cx| {
-                            studio.open_workspace_overview(workspace_ix, window, cx);
-                        });
-                    }),
-            )
-            .separator()
-            .item(
-                compact_menu_item(t(keys::TREE_CTX_CLOSE_WORKSPACE))
-                    .icon(IconName::X)
-                    .on_click(move |_, window, cx| {
-                        view_close.update(cx, |studio, cx| {
-                            studio.close_workspace(workspace_ix, window, cx);
-                        });
-                    }),
-            )
+            build_workspace_context_menu(view, workspace_ix, menu)
         }
-        TreeNodeKind::ProjectRoot { project_ix } => {
-            let (is_configured, locked) = project_flags(project_ix, cx);
-            if is_configured {
-                let view_overview = view.clone();
-                menu = menu.item(
-                    compact_menu_item(t(keys::TREE_CTX_OPEN_OVERVIEW))
-                        .icon(IconName::Languages)
-                        .on_click(move |_, window, cx| {
-                            view_overview.update(cx, |studio, cx| {
-                                studio.open_project_overview(project_ix, window, cx);
-                            });
-                        }),
-                );
-            }
-            let view_config = view.clone();
-            let view_build = view.clone();
-            let view_close = view.clone();
-            menu.item(
-                compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG))
-                    .icon(IconName::FileCog)
-                    .on_click(move |_, window, cx| {
-                        view_config.update(cx, |studio, cx| {
-                            studio.open_project_config_file(project_ix, None, window, cx);
-                        });
-                    }),
-            )
-            .item(
-                compact_menu_item(t(keys::TREE_CTX_BUILD_PROJECT))
-                    .icon(IconName::RefreshCw)
-                    .disabled(!is_configured || locked)
-                    .on_click(move |_, window, cx| {
-                        view_build.update(cx, |studio, cx| {
-                            studio.schedule_compile(project_ix, Duration::ZERO, window, cx);
-                        });
-                    }),
-            )
-            .separator()
-            .item(
-                compact_menu_item(t(keys::TREE_CTX_CLOSE_PROJECT))
-                    .icon(IconName::X)
-                    .on_click(move |_, window, cx| {
-                        view_close.update(cx, |studio, cx| {
-                            studio.close_project_tab(project_ix, window, cx);
-                        });
-                    }),
-            )
-        }
-        TreeNodeKind::ConfigFile { project_ix, .. } => {
-            let (is_configured, locked) = project_flags(project_ix, cx);
-            let view_gui = view.clone();
-            let view_toml = view.clone();
-            let view_build = view.clone();
-            menu.item(
-                compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG_GUI))
-                    .icon(IconName::FileCog)
-                    .on_click(move |_, window, cx| {
-                        view_gui.update(cx, |studio, cx| {
-                            studio.open_project_config_file(
-                                project_ix,
-                                Some(ConfigEditorMode::Gui),
-                                window,
-                                cx,
-                            );
-                        });
-                    }),
-            )
-            .item(
-                compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG_TOML))
-                    .icon(IconName::FileCode)
-                    .on_click(move |_, window, cx| {
-                        view_toml.update(cx, |studio, cx| {
-                            studio.open_project_config_file(
-                                project_ix,
-                                Some(ConfigEditorMode::Toml),
-                                window,
-                                cx,
-                            );
-                        });
-                    }),
-            )
-            .separator()
-            .item(
-                compact_menu_item(t(keys::TREE_CTX_BUILD_PROJECT))
-                    .icon(IconName::RefreshCw)
-                    .disabled(!is_configured || locked)
-                    .on_click(move |_, window, cx| {
-                        view_build.update(cx, |studio, cx| {
-                            studio.schedule_compile(project_ix, Duration::ZERO, window, cx);
-                        });
-                    }),
-            )
+        TreeNodeKind::ProjectRoot { project_ix }
+        | TreeNodeKind::ConfigFile { project_ix, .. }
+        | TreeNodeKind::OutputRoot { project_ix } => {
+            append_standard_project_menu_items(menu, &view, project_ix, None, window, cx)
         }
         TreeNodeKind::LocaleFolder { project_ix, locale } => {
             let (_, locked) = project_flags(project_ix, cx);
@@ -7765,37 +7007,27 @@ fn build_tree_context_menu(
                 .projects
                 .get(project_ix)
                 .is_some_and(|p| p.config.project.source_locale.eq_ignore_ascii_case(&locale));
-            let view_new = view.clone();
-            let locale_new = locale.clone();
-            menu = menu.item(
-                compact_menu_item(t(keys::TREE_CTX_NEW_FILE))
-                    .icon(IconName::FilePlus)
-                    .disabled(locked)
-                    .on_click(move |_, window, cx| {
-                        let locale = locale_new.clone();
-                        view_new.update(cx, |studio, cx| {
-                            studio.open_new_file_dialog(project_ix, locale, window, cx);
-                        });
-                    }),
-            );
             if !is_source_locale {
                 let view_delete = view.clone();
-                menu = menu.separator().item(
-                    compact_danger_menu_item(
-                        t(keys::TREE_CTX_DELETE_LOCALE),
-                        IconName::Trash,
-                        locked,
-                        cx,
+                let locale_delete = locale.clone();
+                menu = menu
+                    .item(
+                        compact_danger_menu_item(
+                            t(keys::TREE_CTX_DELETE_LOCALE),
+                            IconName::Trash,
+                            locked,
+                            cx,
+                        )
+                        .on_click(move |_, window, cx| {
+                            let locale = locale_delete.clone();
+                            view_delete.update(cx, |studio, cx| {
+                                studio.open_delete_locale_dialog(project_ix, locale, window, cx);
+                            });
+                        }),
                     )
-                    .on_click(move |_, window, cx| {
-                        let locale = locale.clone();
-                        view_delete.update(cx, |studio, cx| {
-                            studio.open_delete_locale_dialog(project_ix, locale, window, cx);
-                        });
-                    }),
-                );
+                    .separator();
             }
-            menu
+            append_standard_project_menu_items(menu, &view, project_ix, Some(locale), window, cx)
         }
         TreeNodeKind::SourceFile {
             project_ix,
@@ -7806,67 +7038,36 @@ fn build_tree_context_menu(
             let view_rename = view.clone();
             let view_delete = view.clone();
             let locale_rename = locale.clone();
+            let locale_delete = locale.clone();
             let path_rename = path.clone();
 
-            menu.item(
-                compact_menu_item(t(keys::TREE_CTX_RENAME))
-                    .icon(IconName::Pencil)
-                    .disabled(locked)
-                    .on_click(move |_, window, cx| {
-                        let locale = locale_rename.clone();
-                        let path = path_rename.clone();
-                        view_rename.update(cx, |studio, cx| {
-                            studio.open_rename_file_dialog(project_ix, locale, path, window, cx);
-                        });
-                    }),
-            )
-            .separator()
-            .item(
-                compact_danger_menu_item(t(keys::TREE_CTX_DELETE), IconName::Trash, locked, cx)
-                    .on_click(move |_, window, cx| {
-                        let locale = locale.clone();
-                        let path = path.clone();
-                        view_delete.update(cx, |studio, cx| {
-                            studio.open_delete_file_dialog(project_ix, locale, path, window, cx);
-                        });
-                    }),
-            )
-        }
-        TreeNodeKind::OutputRoot { project_ix } => {
-            let (is_configured, locked) = project_flags(project_ix, cx);
-            let view_build = view.clone();
-            menu = menu.item(
-                compact_menu_item(t(keys::TREE_CTX_BUILD_ALL_TARGETS))
-                    .icon(IconName::RefreshCw)
-                    .disabled(!is_configured || locked)
-                    .on_click(move |_, window, cx| {
-                        view_build.update(cx, |studio, cx| {
-                            studio.schedule_compile(project_ix, Duration::ZERO, window, cx);
-                        });
-                    }),
-            );
-
-            if !locked {
-                let view_sub = view.clone();
-                menu = menu.submenu_with_icon(
-                    Some(Icon::new(IconName::Plus)),
-                    t(keys::TREE_CTX_ADD_TARGET),
-                    window,
-                    cx,
-                    move |sub, _window, cx| build_add_target_menu(&view_sub, project_ix, sub, cx),
-                );
-            }
-
-            let view_config = view.clone();
-            menu.separator().item(
-                compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG))
-                    .icon(IconName::FileCog)
-                    .on_click(move |_, window, cx| {
-                        view_config.update(cx, |studio, cx| {
-                            studio.open_project_config_file(project_ix, None, window, cx);
-                        });
-                    }),
-            )
+            menu = menu
+                .item(
+                    compact_menu_item(t(keys::TREE_CTX_RENAME))
+                        .icon(IconName::Pencil)
+                        .disabled(locked)
+                        .on_click(move |_, window, cx| {
+                            let locale = locale_rename.clone();
+                            let path = path_rename.clone();
+                            view_rename.update(cx, |studio, cx| {
+                                studio
+                                    .open_rename_file_dialog(project_ix, locale, path, window, cx);
+                            });
+                        }),
+                )
+                .item(
+                    compact_danger_menu_item(t(keys::TREE_CTX_DELETE), IconName::Trash, locked, cx)
+                        .on_click(move |_, window, cx| {
+                            let locale = locale_delete.clone();
+                            let path = path.clone();
+                            view_delete.update(cx, |studio, cx| {
+                                studio
+                                    .open_delete_file_dialog(project_ix, locale, path, window, cx);
+                            });
+                        }),
+                )
+                .separator();
+            append_standard_project_menu_items(menu, &view, project_ix, Some(locale), window, cx)
         }
         TreeNodeKind::OutputGroup {
             project_ix,
@@ -7876,21 +7077,26 @@ fn build_tree_context_menu(
             let (_, locked) = project_flags(project_ix, cx);
             let view_remove = view.clone();
             let disabled = locked || target_ids.is_empty();
-            menu.item(
-                compact_danger_menu_item(
-                    t(keys::TREE_CTX_REMOVE_TARGET),
-                    IconName::Trash,
-                    disabled,
-                    cx,
+            menu = menu
+                .item(
+                    compact_danger_menu_item(
+                        t(keys::TREE_CTX_REMOVE_TARGET),
+                        IconName::Trash,
+                        disabled,
+                        cx,
+                    )
+                    .on_click(move |_, window, cx| {
+                        let group = group.clone();
+                        let target_ids = target_ids.clone();
+                        view_remove.update(cx, |studio, cx| {
+                            studio.open_remove_target_dialog(
+                                project_ix, group, target_ids, window, cx,
+                            );
+                        });
+                    }),
                 )
-                .on_click(move |_, window, cx| {
-                    let group = group.clone();
-                    let target_ids = target_ids.clone();
-                    view_remove.update(cx, |studio, cx| {
-                        studio.open_remove_target_dialog(project_ix, group, target_ids, window, cx);
-                    });
-                }),
-            )
+                .separator();
+            append_standard_project_menu_items(menu, &view, project_ix, None, window, cx)
         }
         TreeNodeKind::OutputFile {
             project_ix,
@@ -7906,41 +7112,308 @@ fn build_tree_context_menu(
                 .and_then(|p| p.report.as_ref())
                 .and_then(|r| r.targets.get(target_ix))
                 .map(|t| (t.target_id.clone(), target_format_label(t.format)));
-            let Some((target_id, display_name)) = target_info else {
-                let view_config = view.clone();
-                return menu.item(
-                    compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG))
-                        .icon(IconName::FileCog)
+            if let Some((target_id, display_name)) = target_info {
+                let view_remove = view.clone();
+                menu = menu
+                    .item(
+                        compact_danger_menu_item(
+                            t(keys::TREE_CTX_REMOVE_TARGET),
+                            IconName::Trash,
+                            locked,
+                            cx,
+                        )
                         .on_click(move |_, window, cx| {
-                            view_config.update(cx, |studio, cx| {
-                                studio.open_project_config_file(project_ix, None, window, cx);
+                            let display_name = display_name.clone();
+                            let target_id = target_id.clone();
+                            view_remove.update(cx, |studio, cx| {
+                                studio.open_remove_target_dialog(
+                                    project_ix,
+                                    display_name,
+                                    vec![target_id],
+                                    window,
+                                    cx,
+                                );
                             });
                         }),
-                );
-            };
-            let view_remove = view.clone();
-            menu.item(
-                compact_danger_menu_item(
-                    t(keys::TREE_CTX_REMOVE_TARGET),
-                    IconName::Trash,
-                    locked,
-                    cx,
-                )
+                    )
+                    .separator();
+            }
+            append_standard_project_menu_items(menu, &view, project_ix, None, window, cx)
+        }
+    }
+}
+
+fn build_workspace_context_menu(
+    view: Entity<PolyglotStudio>,
+    workspace_ix: usize,
+    menu: PopupMenu,
+) -> PopupMenu {
+    let view_overview = view.clone();
+    let view_close = view;
+    menu.item(
+        compact_menu_item(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
+            .icon(IconName::Boxes)
+            .on_click(move |_, window, cx| {
+                view_overview.update(cx, |studio, cx| {
+                    studio.open_workspace_overview(workspace_ix, window, cx);
+                });
+            }),
+    )
+    .separator()
+    .item(
+        compact_menu_item(t(keys::TREE_CTX_CLOSE_WORKSPACE))
+            .icon(IconName::X)
+            .on_click(move |_, window, cx| {
+                view_close.update(cx, |studio, cx| {
+                    studio.close_workspace(workspace_ix, window, cx);
+                });
+            }),
+    )
+}
+
+fn append_standard_project_menu_items(
+    mut menu: PopupMenu,
+    view: &Entity<PolyglotStudio>,
+    project_ix: usize,
+    explicit_locale: Option<String>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let (is_configured, locked, source_locale) = {
+        let studio = view.read(cx);
+        match studio.model.projects.get(project_ix) {
+            Some(proj) => (
+                proj.is_configured,
+                studio.is_project_ai_running(&proj.config_path),
+                (!proj.config.project.source_locale.is_empty())
+                    .then(|| proj.config.project.source_locale.clone()),
+            ),
+            None => (false, false, None),
+        }
+    };
+    let target_locale = explicit_locale.or(source_locale);
+
+    // 1. Creation / edit actions: New File, Add Language, Add Target
+    let new_file_disabled = !is_configured || locked || target_locale.is_none();
+    let view_new_file = view.clone();
+    menu = menu.item(
+        compact_menu_item(t(keys::TREE_CTX_NEW_FILE))
+            .icon(IconName::FilePlus)
+            .disabled(new_file_disabled)
+            .on_click(move |_, window, cx| {
+                if let Some(locale) = target_locale.clone() {
+                    view_new_file.update(cx, |studio, cx| {
+                        studio.open_new_file_dialog(project_ix, locale, window, cx);
+                    });
+                }
+            }),
+    );
+
+    if is_configured && !locked {
+        let view_lang = view.clone();
+        menu = menu.submenu_with_icon(
+            Some(Icon::new(IconName::Languages)),
+            t(keys::TREE_CTX_ADD_LANGUAGE),
+            window,
+            cx,
+            move |sub, window, cx| {
+                build_add_language_submenu(&view_lang, project_ix, sub, window, cx)
+            },
+        );
+    }
+
+    if !locked {
+        let view_target = view.clone();
+        menu = menu.submenu_with_icon(
+            Some(Icon::new(IconName::Plus)),
+            t(keys::TREE_CTX_ADD_TARGET),
+            window,
+            cx,
+            move |sub, _window, cx| build_add_target_menu(&view_target, project_ix, sub, cx),
+        );
+    }
+
+    menu = menu.separator();
+
+    // 2. Navigation & build actions: Open Overview, Open Configuration, Build Project
+    if is_configured {
+        let view_overview = view.clone();
+        menu = menu.item(
+            compact_menu_item(t(keys::TREE_CTX_OPEN_OVERVIEW))
+                .icon(IconName::Languages)
                 .on_click(move |_, window, cx| {
-                    let display_name = display_name.clone();
-                    let target_id = target_id.clone();
-                    view_remove.update(cx, |studio, cx| {
-                        studio.open_remove_target_dialog(
-                            project_ix,
-                            display_name,
-                            vec![target_id],
-                            window,
-                            cx,
-                        );
+                    view_overview.update(cx, |studio, cx| {
+                        studio.open_project_overview(project_ix, window, cx);
                     });
                 }),
-            )
-        }
+        );
+    }
+
+    let view_config = view.clone();
+    let view_build = view.clone();
+    let view_close = view.clone();
+    menu.item(
+        compact_menu_item(t(keys::TREE_CTX_OPEN_CONFIG))
+            .icon(IconName::FileCog)
+            .on_click(move |_, window, cx| {
+                view_config.update(cx, |studio, cx| {
+                    studio.open_project_config_file(project_ix, None, window, cx);
+                });
+            }),
+    )
+    .item(
+        compact_menu_item(t(keys::TREE_CTX_BUILD_PROJECT))
+            .icon(IconName::RefreshCw)
+            .disabled(!is_configured || locked)
+            .on_click(move |_, window, cx| {
+                view_build.update(cx, |studio, cx| {
+                    studio.schedule_compile(project_ix, Duration::ZERO, window, cx);
+                });
+            }),
+    )
+    .separator()
+    // 3. Project lifecycle: Close Project
+    .item(
+        compact_menu_item(t(keys::TREE_CTX_CLOSE_PROJECT))
+            .icon(IconName::X)
+            .on_click(move |_, window, cx| {
+                view_close.update(cx, |studio, cx| {
+                    studio.close_project_tab(project_ix, window, cx);
+                });
+            }),
+    )
+}
+
+fn build_add_language_submenu(
+    view: &Entity<PolyglotStudio>,
+    project_ix: usize,
+    sub: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let search_input = cx.new(|cx| {
+        InputState::new(window, cx).placeholder(t(keys::TREE_ADD_LOCALE_SEARCH_PLACEHOLDER))
+    });
+    let view_sub = view.clone();
+    let input_for_rebuild = search_input.clone();
+    cx.subscribe_in(
+        &search_input,
+        window,
+        move |menu, state, event: &InputEvent, window, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            let query = state.read(cx).value().to_string();
+            let view_inner = view_sub.clone();
+            let input_inner = input_for_rebuild.clone();
+            menu.rebuild(window, cx, move |m, _w, cx| {
+                populate_add_language_submenu(m, &view_inner, project_ix, &input_inner, &query, cx)
+            });
+        },
+    )
+    .detach();
+
+    populate_add_language_submenu(sub, view, project_ix, &search_input, "", cx)
+}
+
+fn populate_add_language_submenu(
+    mut menu: PopupMenu,
+    view: &Entity<PolyglotStudio>,
+    project_ix: usize,
+    search_input: &Entity<InputState>,
+    query: &str,
+    cx: &App,
+) -> PopupMenu {
+    let query_lower = query.trim().to_ascii_lowercase();
+    let used: HashSet<String> = view
+        .read(cx)
+        .model
+        .projects
+        .get(project_ix)
+        .map(|p| {
+            let mut set: HashSet<String> = p
+                .draft
+                .project
+                .locales
+                .iter()
+                .map(|l| l.to_ascii_lowercase())
+                .collect();
+            if let Some(src) = &p.draft.project.source_locale {
+                set.insert(src.to_ascii_lowercase());
+            }
+            set
+        })
+        .unwrap_or_default();
+
+    menu = menu.scrollable(true).min_w(px(260.)).max_h(px(320.));
+
+    let search_for_item = search_input.clone();
+    let search_for_focus = search_input.clone();
+    menu = menu
+        .item(
+            PopupMenuItem::element(move |_, _| {
+                let focus_input = search_for_focus.clone();
+                div()
+                    .id("ctx-add-lang-search-wrap")
+                    .w_full()
+                    .py_0p5()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        focus_input.update(cx, |input, cx| input.focus(window, cx));
+                    })
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        Input::new(&search_for_item)
+                            .accessibility_id(format!(
+                                "sidebar.ctx.{project_ix}.add-language.search"
+                            ))
+                            .aria_label(t(keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH))
+                            .xsmall(),
+                    )
+            })
+            .accessibility_label(t(keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH)),
+        )
+        .separator();
+
+    let matches: Vec<&'static SupportedLocale> = SUPPORTED_LOCALES
+        .iter()
+        .filter(|loc| {
+            query_lower.is_empty()
+                || loc.tag.to_ascii_lowercase().contains(&query_lower)
+                || loc.english_name.to_ascii_lowercase().contains(&query_lower)
+                || loc.native_name.to_ascii_lowercase().contains(&query_lower)
+        })
+        .collect();
+
+    if matches.is_empty() {
+        return menu.item(compact_menu_item(t(keys::TREE_ADD_LOCALE_SEARCH_EMPTY)).disabled(true));
+    }
+
+    for loc in matches {
+        let is_configured = used.contains(&loc.tag.to_ascii_lowercase());
+        let label = format_locale_menu_label(loc);
+        let tag = loc.tag.to_string();
+        let view_click = view.clone();
+        menu = menu.item(compact_menu_item(label).disabled(is_configured).on_click(
+            move |_, window, cx| {
+                if is_configured {
+                    return;
+                }
+                let tag = tag.clone();
+                view_click.update(cx, |studio, cx| {
+                    studio.add_target_locale(project_ix, tag, window, cx);
+                });
+            },
+        ));
+    }
+    menu
+}
+
+fn format_locale_menu_label(loc: &SupportedLocale) -> String {
+    if loc.native_name.eq_ignore_ascii_case(loc.english_name) {
+        format!("{} — {}", loc.tag, loc.english_name)
+    } else {
+        format!("{} — {} ({})", loc.tag, loc.english_name, loc.native_name)
     }
 }
 
@@ -8332,11 +7805,9 @@ mod tests {
         let all_keys = [
             keys::TREE_CTX_OPEN_OVERVIEW,
             keys::TREE_CTX_OPEN_CONFIG,
-            keys::TREE_CTX_OPEN_CONFIG_GUI,
-            keys::TREE_CTX_OPEN_CONFIG_TOML,
             keys::TREE_CTX_BUILD_PROJECT,
-            keys::TREE_CTX_BUILD_ALL_TARGETS,
             keys::TREE_CTX_NEW_FILE,
+            keys::TREE_CTX_ADD_LANGUAGE,
             keys::TREE_CTX_ADD_TARGET,
             keys::TREE_CTX_RENAME,
             keys::TREE_CTX_DELETE,
