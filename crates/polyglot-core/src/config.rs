@@ -109,6 +109,7 @@ pub enum TargetFormat {
     XliffV2,
     QtTsId,
     QtTsContext,
+    WindowsResjson,
 }
 
 impl TargetFormat {
@@ -128,6 +129,7 @@ impl TargetFormat {
         Self::XliffV2,
         Self::QtTsId,
         Self::QtTsContext,
+        Self::WindowsResjson,
         Self::Csv,
         Self::Tsv,
     ];
@@ -151,6 +153,7 @@ impl TargetFormat {
             Self::XliffV2 => "XLIFF 2.0 (.xlf)",
             Self::QtTsId => "Qt Linguist ID-based (.ts)",
             Self::QtTsContext => "Qt Linguist Context-based (.ts)",
+            Self::WindowsResjson => "Windows RESJSON (.resjson)",
         }
     }
 
@@ -173,6 +176,7 @@ impl TargetFormat {
             Self::XliffV2 => "xliff",
             Self::QtTsId => "qt_ts_id",
             Self::QtTsContext => "qt_ts_context",
+            Self::WindowsResjson => "windows_resjson",
         }
     }
 
@@ -195,6 +199,7 @@ impl TargetFormat {
             Self::XliffV2 => "build/xliff",
             Self::QtTsId => "build/qt_id",
             Self::QtTsContext => "build/qt_context",
+            Self::WindowsResjson => "build/resjson",
         })
     }
 

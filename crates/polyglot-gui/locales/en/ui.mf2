@@ -69,6 +69,7 @@ output-group-tsv = TSV
 output-group-gettext = Gettext
 output-group-xliff = XLIFF
 output-group-qt = Qt
+output-group-windows = Windows
 
 # Tabs, Editor, Empty State & Status Bar
 tab-project-label = {$name} ({$locale})
@@ -115,6 +116,7 @@ target-format-gettext-po = GNU gettext (.po)
 target-format-xliff-v2 = XLIFF 2.0 (.xlf)
 target-format-qt-ts-id = Qt Linguist ID-based (.ts)
 target-format-qt-ts-context = Qt Linguist Context-based (.ts)
+target-format-windows-resjson = Windows RESJSON (.resjson)
 
 # Source Format Display Names
 source-format-icu-v2 = ICU MessageFormat v2 (.mf2)

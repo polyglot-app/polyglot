@@ -42,6 +42,7 @@ target-format-gettext-po = GNU gettext (.po)
 target-format-xliff-v2 = XLIFF 2.0 (.xlf)
 target-format-qt-ts-id = Qt Linguist ID-based (.ts)
 target-format-qt-ts-context = Qt Linguist Context-based (.ts)
+target-format-windows-resjson = Windows RESJSON (.resjson)
 
 # Init Command Output
 init-already-exists = {$path} already exists (pass --force to overwrite)

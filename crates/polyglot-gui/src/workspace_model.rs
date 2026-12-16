@@ -118,6 +118,7 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::GettextPo => keys::OUTPUT_GROUP_GETTEXT,
         TargetFormat::XliffV2 => keys::OUTPUT_GROUP_XLIFF,
         TargetFormat::QtTsId | TargetFormat::QtTsContext => keys::OUTPUT_GROUP_QT,
+        TargetFormat::WindowsResjson => keys::OUTPUT_GROUP_WINDOWS,
     };
     t(key)
 }

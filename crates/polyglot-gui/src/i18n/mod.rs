@@ -46,6 +46,7 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::XliffV2 => keys::TARGET_FORMAT_XLIFF_V2,
         TargetFormat::QtTsId => keys::TARGET_FORMAT_QT_TS_ID,
         TargetFormat::QtTsContext => keys::TARGET_FORMAT_QT_TS_CONTEXT,
+        TargetFormat::WindowsResjson => keys::TARGET_FORMAT_WINDOWS_RESJSON,
     };
     t(key)
 }
