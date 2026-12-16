@@ -118,6 +118,7 @@ target-format-qt-ts-id = Qt Linguist ID-based (.ts)
 target-format-qt-ts-context = Qt Linguist Context-based (.ts)
 target-format-windows-resjson = Windows RESJSON (.resjson)
 target-format-windows-rc = Windows RC (.rc)
+target-format-wix-wxl = WiX Localization (.wxl)
 
 # Source Format Display Names
 source-format-icu-v2 = ICU MessageFormat v2 (.mf2)

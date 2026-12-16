@@ -460,6 +460,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("qt_ts_context", TargetFormat::QtTsContext),
         target("resjson", TargetFormat::WindowsResjson),
         target("windows_rc", TargetFormat::WindowsRc),
+        target("wix", TargetFormat::WixWxl),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -1500,6 +1501,96 @@ fn emits_valid_windows_rc_and_resource_header_with_escaping_and_warnings() {
         es_rc
             .content
             .contains("    IDS_GREETING \"¡Bienvenido a Polyglot, {user}!\"\n")
+    );
+
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedTermDefinition)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::FlattenedAttribute)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::LossyFunctionCall)
+    );
+}
+
+#[test]
+fn emits_valid_wix_wxl_with_culture_escaping_and_warnings() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![target("wix", TargetFormat::WixWxl)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+    assert_eq!(res.format, TargetFormat::WixWxl);
+    assert_eq!(res.files.len(), 2);
+
+    let en_wxl = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.wxl"))
+        .expect("en.wxl must exist");
+    let es_wxl = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es.wxl"))
+        .expect("es.wxl must exist");
+
+    assert_valid_xml(&en_wxl.content);
+    assert_valid_xml(&es_wxl.content);
+
+    assert!(en_wxl.content.contains(
+        r#"<WixLocalization Culture="en" xmlns="http://wixtoolset.org/schemas/v4/wxl">"#
+    ));
+    assert!(
+        en_wxl
+            .content
+            .contains("<!-- Greeting with term and attribute -->")
+    );
+    assert!(
+        en_wxl
+            .content
+            .contains(r#"<String Id="greeting" Value="Welcome to Polyglot, [user]!"/>"#)
+    );
+    assert!(
+        en_wxl
+            .content
+            .contains(r#"<String Id="greeting.tooltip" Value="Open Polyglot settings"/>"#)
+    );
+    // Hyphens in keys are sanitized to underscores for valid WiX String/@Id.
+    assert!(
+        en_wxl
+            .content
+            .contains(r#"<String Id="inbox_count" Value="[count] messages"/>"#)
+    );
+    assert!(
+        en_wxl.content.contains(
+            r#"<String Id="special_chars" Value="It&apos;s &quot;@quoted&quot; on [date]."/>"#
+        ) || en_wxl.content.contains(
+            r#"<String Id="special_chars" Value="It's &quot;@quoted&quot; on [date]."/>"#
+        )
+    );
+
+    assert!(es_wxl.content.contains(
+        r#"<WixLocalization Culture="es" xmlns="http://wixtoolset.org/schemas/v4/wxl">"#
+    ));
+    assert!(
+        es_wxl
+            .content
+            .contains(r#"<String Id="greeting" Value="¡Bienvenido a Polyglot, [user]!"/>"#)
     );
 
     assert!(

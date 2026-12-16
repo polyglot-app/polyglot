@@ -111,6 +111,7 @@ pub enum TargetFormat {
     QtTsContext,
     WindowsResjson,
     WindowsRc,
+    WixWxl,
 }
 
 impl TargetFormat {
@@ -132,6 +133,7 @@ impl TargetFormat {
         Self::QtTsContext,
         Self::WindowsResjson,
         Self::WindowsRc,
+        Self::WixWxl,
         Self::Csv,
         Self::Tsv,
     ];
@@ -157,6 +159,7 @@ impl TargetFormat {
             Self::QtTsContext => "Qt Linguist Context-based (.ts)",
             Self::WindowsResjson => "Windows RESJSON (.resjson)",
             Self::WindowsRc => "Windows RC (.rc)",
+            Self::WixWxl => "WiX Localization (.wxl)",
         }
     }
 
@@ -181,6 +184,7 @@ impl TargetFormat {
             Self::QtTsContext => "qt_ts_context",
             Self::WindowsResjson => "windows_resjson",
             Self::WindowsRc => "windows_rc",
+            Self::WixWxl => "wix",
         }
     }
 
@@ -205,6 +209,7 @@ impl TargetFormat {
             Self::QtTsContext => "build/qt_context",
             Self::WindowsResjson => "build/resjson",
             Self::WindowsRc => "build/rc",
+            Self::WixWxl => "build/wix",
         })
     }
 

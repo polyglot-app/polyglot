@@ -59,6 +59,7 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::QtTsContext => keys::TARGET_FORMAT_QT_TS_CONTEXT,
         TargetFormat::WindowsResjson => keys::TARGET_FORMAT_WINDOWS_RESJSON,
         TargetFormat::WindowsRc => keys::TARGET_FORMAT_WINDOWS_RC,
+        TargetFormat::WixWxl => keys::TARGET_FORMAT_WIX_WXL,
     };
     t(key)
 }
