@@ -81,101 +81,58 @@ const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
 const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
 const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
 
-/// Deterministic GUI scene used by automated website screenshot capture (`--screenshot-scene`).
+/// Serializable AI model item for loading deterministic AI panel state in tests.
 #[cfg(debug_assertions)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScreenshotScene {
-    Overview,
-    Summary,
-    Editor,
-    Config,
-    Ai,
-    Themes,
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AiModelFixture {
+    pub provider_label: String,
+    pub model: String,
+    pub spec: String,
 }
 
+/// Serializable AI provider group for loading deterministic AI panel state in tests.
 #[cfg(debug_assertions)]
-impl ScreenshotScene {
-    pub fn from_arg(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "overview" | "studio-overview" => Some(Self::Overview),
-            "summary" | "feature-summary" => Some(Self::Summary),
-            "editor" | "feature-editor" => Some(Self::Editor),
-            "config" | "feature-config" => Some(Self::Config),
-            "ai" | "feature-ai" => Some(Self::Ai),
-            "themes" | "settings" | "feature-themes" => Some(Self::Themes),
-            _ => None,
-        }
-    }
-
-    pub fn default_window_size(self) -> (f32, f32) {
-        match self {
-            Self::Overview => (1280.0, 780.0),
-            Self::Summary | Self::Editor | Self::Config | Self::Ai | Self::Themes => {
-                (1160.0, 740.0)
-            }
-        }
-    }
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AiModelGroupFixture {
+    pub title: String,
+    pub items: Vec<AiModelFixture>,
 }
 
-/// Isolated launch configuration for automated website screenshot capture.
+/// Serializable chat entry for loading deterministic AI panel transcripts in tests.
 #[cfg(debug_assertions)]
-#[derive(Debug, Clone, PartialEq)]
-pub struct ScreenshotConfig {
-    pub scene: ScreenshotScene,
-    pub theme: ThemePreference,
-    pub palette: ThemePalette,
-    pub width: f32,
-    pub height: f32,
-    pub ready_file: Option<PathBuf>,
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AiChatEntryFixture {
+    User {
+        content: String,
+    },
+    ToolCall {
+        call_id: String,
+        name: String,
+        summary: String,
+        #[serde(default)]
+        status: String,
+        #[serde(default)]
+        detail: Option<String>,
+    },
+    Assistant {
+        provider_label: String,
+        content: String,
+    },
+    Notice {
+        #[serde(default)]
+        is_error: bool,
+        content: String,
+    },
 }
 
+/// Serializable AI panel state (models + transcript) for isolated tests.
 #[cfg(debug_assertions)]
-impl ScreenshotConfig {
-    pub fn build_settings(&self) -> GuiSettings {
-        let mut settings = GuiSettings {
-            theme: self.theme,
-            palette: self.palette,
-            config_editor_mode: ConfigEditorMode::Gui,
-            ..GuiSettings::default()
-        };
-        match self.scene {
-            ScreenshotScene::Overview => {
-                settings.layout.show_diagnostics = true;
-                settings.layout.show_ai_chat = true;
-                settings.layout.left_sidebar_width = Some(236.0);
-                settings.layout.ai_panel_width = Some(350.0);
-                settings.layout.diagnostics_height = Some(185.0);
-            }
-            ScreenshotScene::Summary => {
-                settings.layout.show_diagnostics = false;
-                settings.layout.show_ai_chat = false;
-                settings.layout.left_sidebar_width = Some(232.0);
-            }
-            ScreenshotScene::Editor => {
-                settings.layout.show_diagnostics = true;
-                settings.layout.show_ai_chat = false;
-                settings.layout.left_sidebar_width = Some(228.0);
-                settings.layout.diagnostics_height = Some(250.0);
-            }
-            ScreenshotScene::Config => {
-                settings.layout.show_diagnostics = false;
-                settings.layout.show_ai_chat = false;
-                settings.layout.left_sidebar_width = Some(232.0);
-            }
-            ScreenshotScene::Ai => {
-                settings.layout.show_diagnostics = false;
-                settings.layout.show_ai_chat = true;
-                settings.layout.left_sidebar_width = Some(220.0);
-                settings.layout.ai_panel_width = Some(460.0);
-            }
-            ScreenshotScene::Themes => {
-                settings.layout.show_diagnostics = false;
-                settings.layout.show_ai_chat = false;
-                settings.layout.left_sidebar_width = Some(228.0);
-            }
-        }
-        settings
-    }
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AiChatStateFixture {
+    pub selected_model: String,
+    pub groups: Vec<AiModelGroupFixture>,
+    pub entries: Vec<AiChatEntryFixture>,
 }
 
 /// Aborts a spawned Tokio task immediately when the owning GPUI task is dropped (e.g. on Stop).
@@ -475,8 +432,6 @@ pub struct PolyglotStudio {
     restoring_session: bool,
     #[cfg(debug_assertions)]
     persist_disabled: bool,
-    #[cfg(debug_assertions)]
-    screenshot_ready_task: Option<Task<()>>,
     chat_input: Entity<TextareaState>,
     ai_keystore: Arc<KeyStore>,
     ai_client: genai::Client,
@@ -513,25 +468,21 @@ impl PolyglotStudio {
     }
 
     #[cfg(debug_assertions)]
-    pub fn new_for_screenshot(
-        initial_paths: Vec<PathBuf>,
-        screenshot: ScreenshotConfig,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let settings = screenshot.build_settings();
-        let mut studio = Self::build_studio(settings, true, window, cx);
-        studio.setup_screenshot_scene(initial_paths, screenshot, window, cx);
-        studio
-    }
-
-    #[cfg(debug_assertions)]
     pub fn new_isolated(
         initial_paths: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let settings = GuiSettings::default();
+        Self::new_isolated_with_settings(GuiSettings::default(), initial_paths, window, cx)
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn new_isolated_with_settings(
+        settings: GuiSettings,
+        initial_paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut studio = Self::build_studio(settings, true, window, cx);
         for path in initial_paths {
             if let Err(err) = studio.open_project_path(&path, window, cx) {
@@ -716,8 +667,6 @@ impl PolyglotStudio {
             restoring_session: false,
             #[cfg(debug_assertions)]
             persist_disabled,
-            #[cfg(debug_assertions)]
-            screenshot_ready_task: None,
             chat_input,
             ai_keystore,
             ai_client,
@@ -767,265 +716,146 @@ impl PolyglotStudio {
         false
     }
 
+    /// Compiles all loaded configured projects synchronously (used by deterministic tests).
     #[cfg(debug_assertions)]
-    fn setup_screenshot_scene(
-        &mut self,
-        initial_paths: Vec<PathBuf>,
-        shot: ScreenshotConfig,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.restoring_session = true;
-
-        for path in initial_paths {
-            match self.model.open_path(&path) {
-                Ok(opened) => {
-                    let indices = match opened {
-                        OpenPathResult::Project(ix) => vec![ix],
-                        OpenPathResult::Workspace {
-                            project_indices, ..
-                        } => project_indices,
-                    };
-                    for proj_ix in indices {
-                        if let Some(proj) = self.model.projects.get(proj_ix) {
-                            let key = canonical_config_key(&proj.config_path);
-                            self.ai_sessions
-                                .entry(key)
-                                .or_insert_with(ProjectAiSession::new);
-                            if proj.is_configured {
-                                let cfg_path = proj.config_path.clone();
-                                match self
-                                    .tokio_rt
-                                    .block_on(compile_and_write_async(cfg_path, true))
-                                {
-                                    Ok((cfg, report)) => {
-                                        self.model.apply_compile_result(proj_ix, cfg, report);
-                                    }
-                                    Err(err) => {
-                                        warn!(
-                                            error = %err,
-                                            "screenshot demo project failed to compile"
-                                        );
-                                    }
-                                }
-                            }
-                        }
+    pub fn compile_all_projects_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.model.projects.len();
+        for proj_ix in 0..count {
+            if let Some(proj) = self.model.projects.get(proj_ix)
+                && proj.is_configured
+            {
+                let cfg_path = proj.config_path.clone();
+                match self
+                    .tokio_rt
+                    .block_on(compile_and_write_async(cfg_path, true))
+                {
+                    Ok((cfg, report)) => {
+                        self.model.apply_compile_result(proj_ix, cfg, report);
                     }
-                }
-                Err(err) => {
-                    warn!(error = %err, path = %path.display(), "failed to open screenshot project");
+                    Err(err) => {
+                        warn!(error = %err, "isolated project failed to compile");
+                    }
                 }
             }
         }
-
         if !self.model.projects.is_empty() {
-            self.model.select_project(0);
-            self.activate_project_ui(0, window, cx);
-
-            let active_config = self.model.projects[0].config_path.clone();
-            let preferred_source = self.model.projects[0]
-                .root_dir
-                .join("locales")
-                .join("en-US")
-                .join("checkout.mf2");
-
-            match shot.scene {
-                ScreenshotScene::Summary => {
-                    self.model.projects[0].set_active_project_summary();
-                    self.sync_project_summary_view(true, window, cx);
-                }
-                ScreenshotScene::Config => {
-                    self.settings.config_editor_mode = ConfigEditorMode::Gui;
-                    self.load_file_into_editor(&active_config, window, cx);
-                }
-                ScreenshotScene::Overview
-                | ScreenshotScene::Editor
-                | ScreenshotScene::Ai
-                | ScreenshotScene::Themes => {
-                    if preferred_source.is_file() {
-                        self.load_file_into_editor(&preferred_source, window, cx);
-                    }
-                }
-            }
-
-            if matches!(shot.scene, ScreenshotScene::Overview | ScreenshotScene::Ai) {
-                self.seed_screenshot_ai_state(shot.scene, window, cx);
-            }
+            let active = self
+                .model
+                .active_project_ix
+                .unwrap_or(0)
+                .min(self.model.projects.len() - 1);
+            self.model.select_project(active);
+            self.activate_project_ui(active, window, cx);
         }
-
         self.refresh_tree(cx);
-        self.sync_app_menus(cx);
-        self.restoring_session = false;
-
-        cx.activate(true);
-        window.activate_window();
         cx.notify();
+    }
 
-        let open_settings_after_mount = shot.scene == ScreenshotScene::Themes;
-        let ready_file = shot.ready_file;
-        if open_settings_after_mount || ready_file.is_some() {
-            self.screenshot_ready_task = Some(cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(200))
-                    .await;
-                let _ = this.update_in(cx, |studio, window, cx| {
-                    cx.activate(true);
-                    window.activate_window();
-                    if open_settings_after_mount {
-                        studio.open_settings_dialog(0, window, cx);
-                    }
-                    cx.notify();
-                });
-                cx.background_executor()
-                    .timer(Duration::from_millis(450))
-                    .await;
-                let _ = this.update_in(cx, |_, window, cx| {
-                    cx.activate(true);
-                    window.activate_window();
-                    cx.notify();
-                });
-                cx.background_executor()
-                    .timer(Duration::from_millis(150))
-                    .await;
-                if let Some(ready_path) = ready_file {
-                    if let Some(parent) = ready_path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    let _ = std::fs::write(&ready_path, "ready\n");
-                }
-            }));
+    /// Loads a file into the editor pane (used by deterministic tests).
+    #[cfg(debug_assertions)]
+    pub fn open_editor_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_file_into_editor(path, window, cx);
+        self.refresh_tree(cx);
+        cx.notify();
+    }
+
+    /// Switches the active project to its Project Summary view (used by deterministic tests).
+    #[cfg(debug_assertions)]
+    pub fn open_active_project_summary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(proj) = self.model.active_project_mut() {
+            proj.set_active_project_summary();
+            self.sync_project_summary_view(true, window, cx);
+            self.refresh_tree(cx);
+            cx.notify();
         }
     }
 
+    /// Opens the Settings dialog to the given tab index (used by deterministic tests).
     #[cfg(debug_assertions)]
-    fn seed_screenshot_ai_state(
+    pub fn open_settings(&mut self, tab_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_dialog(tab_ix, window, cx);
+        cx.notify();
+    }
+
+    /// Loads a deterministic AI model list and chat transcript into the active project's AI panel.
+    #[cfg(debug_assertions)]
+    pub fn load_ai_chat_state(
         &mut self,
-        scene: ScreenshotScene,
+        state: AiChatStateFixture,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let groups = vec![
-            SelectGroup::new("OpenRouter (Keyring)").items(vec![
-                ModelOption {
-                    provider_label: SharedString::new_static("OpenRouter"),
-                    model: SharedString::new_static("deepseek/deepseek-v4.1-flash-1214"),
-                    spec: SharedString::new_static("openrouter::deepseek/deepseek-v4.1-flash-1214"),
-                    disabled: false,
-                },
-                ModelOption {
-                    provider_label: SharedString::new_static("OpenRouter"),
-                    model: SharedString::new_static("deepseek/deepseek-v4-pro-0813"),
-                    spec: SharedString::new_static("openrouter::deepseek/deepseek-v4-pro-0813"),
-                    disabled: false,
-                },
-            ]),
-            SelectGroup::new("Anthropic (Keyring)").items(vec![ModelOption {
-                provider_label: SharedString::new_static("Anthropic"),
-                model: SharedString::new_static("claude-sonnet-4-5"),
-                spec: SharedString::new_static("anthropic::claude-sonnet-4-5"),
-                disabled: false,
-            }]),
-            SelectGroup::new("Ollama (Local)").items(vec![ModelOption {
-                provider_label: SharedString::new_static("Ollama"),
-                model: SharedString::new_static("qwen2.5:14b"),
-                spec: SharedString::new_static("ollama::qwen2.5:14b"),
-                disabled: false,
-            }]),
-        ];
+        let groups: Vec<SelectGroup<ModelOption>> = state
+            .groups
+            .into_iter()
+            .map(|group| {
+                let items: Vec<ModelOption> = group
+                    .items
+                    .into_iter()
+                    .map(|item| ModelOption {
+                        provider_label: SharedString::from(item.provider_label),
+                        model: SharedString::from(item.model),
+                        spec: SharedString::from(item.spec),
+                        disabled: false,
+                    })
+                    .collect();
+                SelectGroup::new(group.title).items(items)
+            })
+            .collect();
 
-        let default_spec =
-            SharedString::new_static("openrouter::deepseek/deepseek-v4.1-flash-1214");
+        let selected = SharedString::from(state.selected_model);
         self.model_select.update(cx, |select, cx| {
             select.set_items(ModelSelectDelegate::new(groups), window, cx);
-            select.set_selected_value(&default_spec, window, cx);
+            select.set_selected_value(&selected, window, cx);
         });
-        self.selected_model = Some(default_spec.to_string());
+        self.selected_model = Some(selected.to_string());
         self.ai_has_models = true;
         self.ai_models_loading = false;
 
-        let entries = match scene {
-            ScreenshotScene::Ai => vec![
-                ChatEntry::User {
-                    content: "Translate the missing checkout keys into Spanish and verify that all targets compile cleanly.".to_string(),
+        let entries: Vec<ChatEntry> = state
+            .entries
+            .into_iter()
+            .map(|entry| match entry {
+                AiChatEntryFixture::User { content } => ChatEntry::User { content },
+                AiChatEntryFixture::ToolCall {
+                    call_id,
+                    name,
+                    summary,
+                    status,
+                    detail,
+                } => ChatEntry::ToolCall {
+                    call_id,
+                    name,
+                    summary,
+                    status: match status.as_str() {
+                        "preparing" => ToolCallStatus::Preparing,
+                        "running" => ToolCallStatus::Running,
+                        "error" => ToolCallStatus::Error,
+                        _ => ToolCallStatus::Done,
+                    },
+                    detail,
                 },
-                ChatEntry::ToolCall {
-                    call_id: "shot-1".to_string(),
-                    name: "list_project_files".to_string(),
-                    summary: "Listed source files (3 locales, 6 files)".to_string(),
-                    status: ToolCallStatus::Done,
-                    detail: None,
-                },
-                ChatEntry::ToolCall {
-                    call_id: "shot-2".to_string(),
-                    name: "read_locale_file".to_string(),
-                    summary: "Read locales/en-US/checkout.mf2".to_string(),
-                    status: ToolCallStatus::Done,
-                    detail: None,
-                },
-                ChatEntry::ToolCall {
-                    call_id: "shot-3".to_string(),
-                    name: "write_locale_file".to_string(),
-                    summary: "Wrote locales/es/checkout.mf2".to_string(),
-                    status: ToolCallStatus::Done,
-                    detail: None,
-                },
-                ChatEntry::ToolCall {
-                    call_id: "shot-4".to_string(),
-                    name: "compile_project".to_string(),
-                    summary: "Compiled (0 errors, 2 warnings)".to_string(),
-                    status: ToolCallStatus::Done,
-                    detail: None,
-                },
-                ChatEntry::Assistant {
-                    provider_label: SharedString::new_static(
-                        "OpenRouter · deepseek/deepseek-v4.1-flash-1214",
-                    ),
-                    content: "Updated `locales/es/checkout.mf2` with the missing checkout strings:\n\n- Kept `{$customer}`, `{$count :number}`, and `{$limit}` placeholders matching `en-US`\n- Preserved `{#strong}` inline markup in `cart.promo`\n- Recompiled Apple, Android, next-intl, i18next, XLIFF, and gettext targets with 0 errors".to_string(),
+                AiChatEntryFixture::Assistant {
+                    provider_label,
+                    content,
+                } => ChatEntry::Assistant {
+                    provider_label: SharedString::from(provider_label),
+                    content,
                     streaming: false,
                     stopped: false,
                 },
-            ],
-            _ => vec![
-                ChatEntry::User {
-                    content: "Translate the new checkout keys into Spanish and check that everything builds.".to_string(),
-                },
-                ChatEntry::ToolCall {
-                    call_id: "shot-1".to_string(),
-                    name: "read_locale_file".to_string(),
-                    summary: "Read locales/es/checkout.mf2".to_string(),
-                    status: ToolCallStatus::Done,
-                    detail: None,
-                },
-                ChatEntry::ToolCall {
-                    call_id: "shot-2".to_string(),
-                    name: "write_locale_file".to_string(),
-                    summary: "Wrote locales/es/checkout.mf2".to_string(),
-                    status: ToolCallStatus::Done,
-                    detail: None,
-                },
-                ChatEntry::ToolCall {
-                    call_id: "shot-3".to_string(),
-                    name: "compile_project".to_string(),
-                    summary: "Compiled (0 errors, 2 warnings)".to_string(),
-                    status: ToolCallStatus::Done,
-                    detail: None,
-                },
-                ChatEntry::Assistant {
-                    provider_label: SharedString::new_static(
-                        "OpenRouter · deepseek/deepseek-v4.1-flash-1214",
-                    ),
-                    content: "Added Spanish translations to `locales/es/checkout.mf2`:\n\n- Kept `{$customer}`, `{$count}`, and `{$limit}` placeholders matching `en-US`\n- Preserved `{#strong}` markup in `cart.promo`\n- Recompiled all targets cleanly".to_string(),
-                    streaming: false,
-                    stopped: false,
-                },
-            ],
-        };
+                AiChatEntryFixture::Notice { is_error, content } => {
+                    ChatEntry::Notice { is_error, content }
+                }
+            })
+            .collect();
 
         if let Some(key) = self.active_project_key()
             && let Some(session) = self.ai_sessions.get_mut(&key)
         {
             session.entries = entries;
         }
+        cx.notify();
     }
 
     fn restore_saved_session(

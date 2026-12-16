@@ -89,9 +89,9 @@ build-i18n: build-gui-i18n build-cli-i18n
 build-website-i18n:
     cargo run --locked -p polyglot-cli -- build --config website/polyglot.toml
 
-# Capture real desktop app screenshots for the marketing website (run in a desktop session)
+# Capture real app screenshots headlessly for the marketing website (no visible windows)
 capture-website-screenshots *args:
-    ./scripts/capture-website-screenshots.sh {{args}}
+    cargo test --locked -p polyglot-gui --test capture_screenshots -- {{args}}
 
 # Run full verification suite (check, test, clippy)
 verify: check test clippy

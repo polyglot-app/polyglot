@@ -1,0 +1,38 @@
+[project]
+name = "ShopApp"
+source_format = "icu_v2"
+source_locale = "en-US"
+locales = ["en-US", "es", "fr", "de"]
+source_dir = "locales"
+strict = false
+
+[[targets]]
+id = "apple"
+format = "apple_xcstrings"
+output = "build/apple/Localizable.xcstrings"
+
+[[targets]]
+id = "android"
+format = "android_xml"
+output = "build/android/res"
+plural_style = "icu"
+
+[[targets]]
+id = "web"
+format = "next_intl"
+output = "build/next_intl"
+
+[[targets]]
+id = "i18next"
+format = "i18next"
+output = "build/i18next"
+
+[[targets]]
+id = "xliff"
+format = "xliff_v2"
+output = "build/xliff"
+
+[[targets]]
+id = "gettext"
+format = "gettext_po"
+output = "build/gettext"

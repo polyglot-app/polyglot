@@ -1,0 +1,14 @@
+### Chaînes de paiement et panier (ICU MF2)
+
+cart.title = Votre panier
+cart.greeting = Prêt à commander, {$customer} ?
+
+cart.items =
+    .input {$count :number}
+    .match $count
+    0   {{Votre panier est vide}}
+    one {{{$count :number} article dans votre panier}}
+    *   {{{$count :number} articles dans votre panier}}
+
+cart.promo = Livraison gratuite dès {#strong}{$limit}{/strong} d'achat
+cart.express_hint = Livré demain pour toute commande avant {$cutoff}.

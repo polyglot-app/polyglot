@@ -1,0 +1,7 @@
+### Allgemeine Beschriftungen
+
+nav.home = Startseite
+nav.orders = Bestellungen
+nav.settings = Einstellungen
+action.save = Save changes
+action.cancel = Abbrechen

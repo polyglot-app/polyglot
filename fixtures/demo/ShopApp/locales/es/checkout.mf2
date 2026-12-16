@@ -1,0 +1,14 @@
+### Cadenas de pago y carrito (ICU MF2)
+
+cart.title = Tu bolsa
+cart.greeting = ¿Listo para pagar, {$customer}?
+
+cart.items =
+    .input {$count :number}
+    .match $count
+    0   {{Tu bolsa está vacía}}
+    one {{{$count :number} artículo en tu bolsa}}
+    *   {{{$count :number} artículos en tu bolsa}}
+
+cart.promo = Envío gratis en pedidos mayores a {#strong}{$limit}{/strong}
+cart.legacy_coupon = Aplicar código promocional

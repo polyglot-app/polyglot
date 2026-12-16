@@ -1,0 +1,7 @@
+### Etiquetas comunes
+
+nav.home = Inicio
+nav.orders = Pedidos
+nav.settings = Ajustes
+action.save = Guardar cambios
+action.cancel = Cancelar

@@ -14,3 +14,9 @@
 /website/node_modules
 /website/dist
 /website/.astro
+
+# Generated website screenshots (rebuilt via `just capture-website-screenshots`)
+/website/public/screenshots/
+
+# Demo fixture compiled target outputs
+/fixtures/demo/**/build/
