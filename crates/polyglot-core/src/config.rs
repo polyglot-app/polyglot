@@ -110,6 +110,7 @@ pub enum TargetFormat {
     QtTsId,
     QtTsContext,
     WindowsResjson,
+    WindowsRc,
 }
 
 impl TargetFormat {
@@ -130,6 +131,7 @@ impl TargetFormat {
         Self::QtTsId,
         Self::QtTsContext,
         Self::WindowsResjson,
+        Self::WindowsRc,
         Self::Csv,
         Self::Tsv,
     ];
@@ -154,6 +156,7 @@ impl TargetFormat {
             Self::QtTsId => "Qt Linguist ID-based (.ts)",
             Self::QtTsContext => "Qt Linguist Context-based (.ts)",
             Self::WindowsResjson => "Windows RESJSON (.resjson)",
+            Self::WindowsRc => "Windows RC (.rc)",
         }
     }
 
@@ -177,6 +180,7 @@ impl TargetFormat {
             Self::QtTsId => "qt_ts_id",
             Self::QtTsContext => "qt_ts_context",
             Self::WindowsResjson => "windows_resjson",
+            Self::WindowsRc => "windows_rc",
         }
     }
 
@@ -200,6 +204,7 @@ impl TargetFormat {
             Self::QtTsId => "build/qt_id",
             Self::QtTsContext => "build/qt_context",
             Self::WindowsResjson => "build/resjson",
+            Self::WindowsRc => "build/rc",
         })
     }
 

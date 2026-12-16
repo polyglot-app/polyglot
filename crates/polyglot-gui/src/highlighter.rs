@@ -123,6 +123,7 @@ impl PolyglotLanguage {
             TargetFormat::Csv => Self::Csv,
             TargetFormat::Tsv => Self::Tsv,
             TargetFormat::GettextPo => Self::GettextPo,
+            TargetFormat::WindowsRc => Self::PlainText,
         }
     }
 }

@@ -459,6 +459,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("qt_ts_id", TargetFormat::QtTsId),
         target("qt_ts_context", TargetFormat::QtTsContext),
         target("resjson", TargetFormat::WindowsResjson),
+        target("windows_rc", TargetFormat::WindowsRc),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -1431,4 +1432,99 @@ fn emits_valid_windows_resjson_with_comments_flattened_attributes_and_warnings()
     let nc_en: serde_json::Value =
         serde_json::from_str(&nc_report.targets[0].files[0].content).unwrap();
     assert!(nc_en.get("_greeting.comment").is_none());
+}
+
+#[test]
+fn emits_valid_windows_rc_and_resource_header_with_escaping_and_warnings() {
+    let (cfg, catalog) =
+        sample_catalog_and_config(vec![target("windows_rc", TargetFormat::WindowsRc)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+    assert_eq!(res.format, TargetFormat::WindowsRc);
+    assert_eq!(res.files.len(), 3);
+
+    let header = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("resource.h"))
+        .expect("resource.h must exist");
+    let en_rc = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.rc"))
+        .expect("en.rc must exist");
+    let es_rc = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("es.rc"))
+        .expect("es.rc must exist");
+
+    assert!(header.content.contains("#pragma once"));
+    assert!(header.content.contains("#define IDS_GREETING 101"));
+    assert!(header.content.contains("#define IDS_GREETING_TOOLTIP 102"));
+    assert!(header.content.contains("#define IDS_INBOX_COUNT 103"));
+    assert!(header.content.contains("#define IDS_SPECIAL_CHARS"));
+
+    assert!(en_rc.content.contains("#pragma code_page(65001)"));
+    assert!(en_rc.content.contains("#include \"resource.h\""));
+    assert!(
+        en_rc
+            .content
+            .contains("LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US")
+    );
+    assert!(en_rc.content.contains("STRINGTABLE\nBEGIN\n"));
+    assert!(
+        en_rc
+            .content
+            .contains("    // Greeting with term and attribute\n")
+    );
+    assert!(
+        en_rc
+            .content
+            .contains("    IDS_GREETING \"Welcome to Polyglot, {user}!\"\n")
+    );
+    // Double quotes inside Win32 RC literals must be doubled (`""`).
+    assert!(
+        en_rc
+            .content
+            .contains("    IDS_SPECIAL_CHARS \"It's \"\"@quoted\"\" on {date}.\"\n")
+    );
+    assert!(en_rc.content.ends_with("END\n"));
+
+    assert!(
+        es_rc
+            .content
+            .contains("LANGUAGE LANG_SPANISH, SUBLANG_SPANISH_MODERN")
+    );
+    assert!(
+        es_rc
+            .content
+            .contains("    IDS_GREETING \"¡Bienvenido a Polyglot, {user}!\"\n")
+    );
+
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedTermDefinition)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::FlattenedAttribute)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::LossyFunctionCall)
+    );
 }
