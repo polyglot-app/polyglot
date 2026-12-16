@@ -1046,7 +1046,7 @@ impl WorkspaceModel {
             children.push(TreeDescriptor {
                 id: loc_id,
                 label: loc_label,
-                expanded: is_active_proj,
+                expanded: true,
                 children: file_nodes,
             });
         }
@@ -1152,7 +1152,7 @@ impl WorkspaceModel {
             children.push(TreeDescriptor {
                 id: out_root_id,
                 label: t(keys::TREE_OUTPUT_HEADING),
-                expanded: is_active_proj && !group_nodes.is_empty(),
+                expanded: !group_nodes.is_empty(),
                 children: group_nodes,
             });
         }

@@ -50,7 +50,7 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::tree::{TreeItem, TreeState, tree};
+use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, Size as ComponentSize,
     StyleSized as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex,
@@ -449,6 +449,9 @@ pub struct PolyglotStudio {
     model: WorkspaceModel,
     settings: GuiSettings,
     tree_state: Entity<TreeState>,
+    tree_expanded_state: HashMap<String, bool>,
+    last_observed_tree_selection: Option<String>,
+    suppress_tree_sync: bool,
     tree_locale_search: Entity<InputState>,
     tree_locale_popover_project: Option<usize>,
     tree_locale_selected_ix: usize,
@@ -588,6 +591,8 @@ impl PolyglotStudio {
         let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
         let config_sub = cx.subscribe_in(&config_editor, window, Self::on_config_editor_event);
         let summary_sub = cx.subscribe_in(&project_summary, window, Self::on_project_summary_event);
+        let tree_event_sub = cx.subscribe_in(&tree_state, window, Self::on_tree_event);
+        let tree_observe_sub = cx.observe_in(&tree_state, window, Self::on_tree_state_changed);
         let tree_locale_search_sub = cx.subscribe_in(
             &tree_locale_search,
             window,
@@ -657,6 +662,9 @@ impl PolyglotStudio {
             model: WorkspaceModel::new(),
             settings,
             tree_state,
+            tree_expanded_state: HashMap::new(),
+            last_observed_tree_selection: None,
+            suppress_tree_sync: false,
             tree_locale_search,
             tree_locale_popover_project: None,
             tree_locale_selected_ix: 0,
@@ -707,6 +715,8 @@ impl PolyglotStudio {
                 sub,
                 config_sub,
                 summary_sub,
+                tree_event_sub,
+                tree_observe_sub,
                 tree_locale_search_sub,
                 chat_sub,
                 model_sub,
@@ -1426,7 +1436,7 @@ impl PolyglotStudio {
         }
         self.save_active_chat_draft(cx);
         if self.model.select_project(proj_ix).is_some() {
-            self.activate_project_ui(proj_ix, window, cx);
+            self.activate_project_ui_with_tree(proj_ix, false, window, cx);
             self.restore_active_chat_draft(window, cx);
             self.persist_session(cx);
             if self.model.active_project().is_some_and(|p| {
@@ -1446,6 +1456,7 @@ impl PolyglotStudio {
             self.compile_tasks.remove(&key);
             self.force_gui_config_paths.remove(&key);
             self.pending_output_restore.remove(&key);
+            self.clear_project_tree_expanded_state(&key);
         }
         let next_active = self.model.close_project(proj_ix);
         if let Some(active_ix) = next_active {
@@ -1476,6 +1487,10 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         self.save_active_chat_draft(cx);
+        if let Some(ws) = self.model.workspaces.get(workspace_ix) {
+            let ws_key = format!("ws:{}", canonical_config_key(&ws.root_dir).display());
+            self.tree_expanded_state.remove(&ws_key);
+        }
         let member_indices = self.model.workspace_member_project_indices(workspace_ix);
         for proj_ix in member_indices {
             if let Some(proj) = self.model.projects.get(proj_ix) {
@@ -1484,6 +1499,7 @@ impl PolyglotStudio {
                 self.compile_tasks.remove(&key);
                 self.force_gui_config_paths.remove(&key);
                 self.pending_output_restore.remove(&key);
+                self.clear_project_tree_expanded_state(&key);
             }
         }
         let next_active = self.model.close_workspace(workspace_ix);
@@ -1509,6 +1525,16 @@ impl PolyglotStudio {
     }
 
     fn activate_project_ui(&mut self, proj_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.activate_project_ui_with_tree(proj_ix, true, window, cx);
+    }
+
+    fn activate_project_ui_with_tree(
+        &mut self,
+        proj_ix: usize,
+        rebuild_tree: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let active_doc = self
             .model
             .projects
@@ -1528,7 +1554,11 @@ impl PolyglotStudio {
         }
         self.sync_project_summary_view(false, window, cx);
         self.sync_config_editor_readonly(cx);
-        self.refresh_tree(cx);
+        if rebuild_tree {
+            self.refresh_tree(cx);
+        } else {
+            self.sync_tree_selection_to_active_doc(cx);
+        }
         self.rebuild_watchers(window, cx);
         cx.notify();
     }
@@ -1583,7 +1613,7 @@ impl PolyglotStudio {
                     .map(|p| p.config_path.clone())
                 {
                     self.load_file_into_editor(&cfg_path, window, cx);
-                    self.refresh_tree(cx);
+                    self.sync_tree_selection_to_active_doc(cx);
                     self.persist_session(cx);
                 }
             }
@@ -1612,16 +1642,169 @@ impl PolyglotStudio {
                 editor.set_cursor_position(EditorPosition::new(row, col), window, cx);
             });
         }
-        self.refresh_tree(cx);
+        self.sync_tree_selection_to_active_doc(cx);
         self.persist_session(cx);
     }
 
+    fn stable_tree_node_key(&self, node_id: &str) -> Option<String> {
+        let kind = self.node_meta.get(node_id)?;
+        match kind {
+            TreeNodeKind::WorkspaceRoot { workspace_ix } => self
+                .model
+                .workspaces
+                .get(*workspace_ix)
+                .map(|ws| format!("ws:{}", canonical_config_key(&ws.root_dir).display())),
+            TreeNodeKind::ProjectRoot { project_ix } => self
+                .model
+                .projects
+                .get(*project_ix)
+                .map(|p| format!("proj:{}", canonical_config_key(&p.config_path).display())),
+            TreeNodeKind::LocaleFolder { project_ix, locale } => {
+                self.model.projects.get(*project_ix).map(|p| {
+                    format!(
+                        "loc:{}:{locale}",
+                        canonical_config_key(&p.config_path).display()
+                    )
+                })
+            }
+            TreeNodeKind::OutputRoot { project_ix } => self
+                .model
+                .projects
+                .get(*project_ix)
+                .map(|p| format!("out-root:{}", canonical_config_key(&p.config_path).display())),
+            TreeNodeKind::OutputGroup {
+                project_ix, group, ..
+            } => self.model.projects.get(*project_ix).map(|p| {
+                format!(
+                    "out-group:{}:{group}",
+                    canonical_config_key(&p.config_path).display()
+                )
+            }),
+            TreeNodeKind::ConfigFile { .. }
+            | TreeNodeKind::SourceFile { .. }
+            | TreeNodeKind::OutputFile { .. } => None,
+        }
+    }
+
+    fn clear_project_tree_expanded_state(&mut self, canonical_config: &Path) {
+        let needle = canonical_config.display().to_string();
+        let proj_key = format!("proj:{needle}");
+        let loc_prefix = format!("loc:{needle}:");
+        let out_root_key = format!("out-root:{needle}");
+        let out_group_prefix = format!("out-group:{needle}:");
+        self.tree_expanded_state.retain(|k, _| {
+            k != &proj_key
+                && !k.starts_with(&loc_prefix)
+                && k != &out_root_key
+                && !k.starts_with(&out_group_prefix)
+        });
+    }
+
+    fn capture_tree_expanded_state(&mut self, cx: &App) {
+        let entries: Vec<(String, bool)> = {
+            let tree = self.tree_state.read(cx);
+            let mut out = Vec::new();
+            let mut ix = 0;
+            while let Some(entry) = tree.entry(ix) {
+                if entry.is_folder() {
+                    out.push((entry.item().id.to_string(), entry.is_expanded()));
+                }
+                ix += 1;
+            }
+            out
+        };
+        for (node_id, expanded) in entries {
+            if let Some(key) = self.stable_tree_node_key(&node_id) {
+                self.tree_expanded_state.insert(key, expanded);
+            }
+        }
+    }
+
+    fn apply_tree_expanded_state(&mut self, nodes: &mut [TreeDescriptor]) {
+        for node in nodes {
+            if let Some(key) = self.stable_tree_node_key(&node.id) {
+                if let Some(&saved) = self.tree_expanded_state.get(&key) {
+                    node.expanded = saved;
+                } else {
+                    self.tree_expanded_state.insert(key, node.expanded);
+                }
+            }
+            if !node.children.is_empty() {
+                self.apply_tree_expanded_state(&mut node.children);
+            }
+        }
+    }
+
+    fn is_tree_node_expanded(&self, node_id: &str, cx: &App) -> bool {
+        let tree = self.tree_state.read(cx);
+        let id = SharedString::from(node_id.to_string());
+        tree.index_of(&id)
+            .and_then(|ix| tree.entry(ix))
+            .is_some_and(|entry| entry.is_expanded())
+    }
+
+    fn select_tree_node_without_rebuild(&mut self, node_id: &str, cx: &mut Context<Self>) {
+        self.suppress_tree_sync = true;
+        self.last_observed_tree_selection = Some(node_id.to_string());
+        self.tree_state.update(cx, |tree, cx| {
+            let target = TreeItem::new(node_id.to_string(), "");
+            tree.set_selected_item(Some(&target), cx);
+        });
+        self.suppress_tree_sync = false;
+    }
+
+    fn sync_tree_selection_to_active_doc(&mut self, cx: &mut Context<Self>) {
+        let Some(selected_id) = self.find_tree_id_for_active_doc() else {
+            return;
+        };
+        self.select_tree_node_without_rebuild(&selected_id, cx);
+    }
+
+    fn on_tree_event(
+        &mut self,
+        _tree: &Entity<TreeState>,
+        event: &TreeEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        let (id, expanded) = match event {
+            TreeEvent::Expanded(id) => (id.as_ref(), true),
+            TreeEvent::Collapsed(id) => (id.as_ref(), false),
+        };
+        if let Some(key) = self.stable_tree_node_key(id) {
+            self.tree_expanded_state.insert(key, expanded);
+        }
+    }
+
+    fn on_tree_state_changed(
+        &mut self,
+        tree: Entity<TreeState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.suppress_tree_sync {
+            return;
+        }
+        let selected_id = tree.read(cx).selected_item().map(|item| item.id.to_string());
+        if selected_id == self.last_observed_tree_selection {
+            return;
+        }
+        self.last_observed_tree_selection = selected_id.clone();
+        if let Some(id) = selected_id {
+            self.sync_focus_from_tree_selection(&id, window, cx);
+        }
+    }
+
     fn refresh_tree(&mut self, cx: &mut Context<Self>) {
-        let descriptors = self.model.build_tree_descriptors();
+        self.capture_tree_expanded_state(cx);
+        let mut descriptors = self.model.build_tree_descriptors();
         self.node_meta = self.model.node_lookup.clone();
+        self.apply_tree_expanded_state(&mut descriptors);
         let items: Vec<TreeItem> = descriptors.iter().map(descriptor_to_tree_item).collect();
         let selected_id = self.find_tree_id_for_active_doc();
 
+        self.suppress_tree_sync = true;
+        self.last_observed_tree_selection = selected_id.clone();
         self.tree_state.update(cx, |tree, cx| {
             tree.set_items(items, cx);
             if let Some(id) = selected_id {
@@ -1629,6 +1812,7 @@ impl PolyglotStudio {
                 tree.set_selected_item(Some(&target), cx);
             }
         });
+        self.suppress_tree_sync = false;
     }
 
     fn find_tree_id_for_active_doc(&self) -> Option<String> {
@@ -3837,9 +4021,122 @@ impl PolyglotStudio {
         });
     }
 
-    /// Handles clicking a tree row. Returns `true` when the tree was rebuilt (e.g. switching
-    /// projects), signaling the caller to stop click propagation so `TreeState`'s outer click
-    /// handler does not toggle-collapse the newly expanded project with a stale row index.
+    /// Switches the active project (and top tab bar) to `project_ix` without rebuilding or
+    /// collapsing any other expanded projects in the tree view.
+    fn focus_project_from_tree(
+        &mut self,
+        project_ix: usize,
+        load_active_doc: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.model.active_project_ix == Some(project_ix) {
+            return false;
+        }
+        self.save_active_chat_draft(cx);
+        if self.model.select_project(project_ix).is_none() {
+            return false;
+        }
+        self.restore_active_chat_draft(window, cx);
+        if load_active_doc {
+            let active_doc = self
+                .model
+                .projects
+                .get(project_ix)
+                .and_then(|p| p.active_doc.clone());
+            match active_doc {
+                Some(ActiveDocument::ProjectSummary) => {
+                    self.sync_project_summary_view(true, window, cx);
+                }
+                Some(ActiveDocument::Source { path, .. }) => {
+                    self.load_file_into_editor(&path, window, cx);
+                }
+                Some(ActiveDocument::Output { target_ix, file_ix }) => {
+                    self.load_output_into_editor(target_ix, file_ix, window, cx);
+                }
+                None => {}
+            }
+        }
+        self.sync_project_summary_view(false, window, cx);
+        self.sync_config_editor_readonly(cx);
+        self.rebuild_watchers(window, cx);
+        if self.model.active_project().is_some_and(|p| {
+            p.is_configured && p.report.is_none() && !self.is_project_ai_running(&p.config_path)
+        }) {
+            self.schedule_compile(project_ix, Duration::from_millis(10), window, cx);
+        }
+        true
+    }
+
+    /// Synchronizes active project focus, tabs, and editor content when the tree selection
+    /// changes via keyboard navigation (`Up`/`Down`).
+    fn sync_focus_from_tree_selection(
+        &mut self,
+        node_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kind) = self.node_meta.get(node_id).cloned() else {
+            return;
+        };
+        match kind {
+            TreeNodeKind::WorkspaceRoot { .. } => {}
+            TreeNodeKind::ProjectRoot { project_ix } => {
+                let is_configured = self
+                    .model
+                    .projects
+                    .get(project_ix)
+                    .is_some_and(|p| p.is_configured);
+                let switched =
+                    self.focus_project_from_tree(project_ix, !is_configured, window, cx);
+                if is_configured {
+                    if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                        proj.set_active_project_summary();
+                    }
+                    self.sync_project_summary_view(switched, window, cx);
+                }
+                self.persist_session(cx);
+            }
+            TreeNodeKind::ConfigFile { project_ix, path } => {
+                self.focus_project_from_tree(project_ix, false, window, cx);
+                self.load_file_into_editor(&path, window, cx);
+                self.persist_session(cx);
+            }
+            TreeNodeKind::SourceFile {
+                project_ix,
+                locale,
+                path,
+            } => {
+                self.focus_project_from_tree(project_ix, false, window, cx);
+                if let Some(proj) = self.model.active_project_mut() {
+                    proj.set_active_source(path.clone(), Some(locale));
+                }
+                self.load_file_into_editor(&path, window, cx);
+                self.persist_session(cx);
+            }
+            TreeNodeKind::OutputFile {
+                project_ix,
+                target_ix,
+                file_ix,
+            } => {
+                self.focus_project_from_tree(project_ix, false, window, cx);
+                self.load_output_into_editor(target_ix, file_ix, window, cx);
+                self.persist_session(cx);
+            }
+            TreeNodeKind::LocaleFolder { project_ix, .. }
+            | TreeNodeKind::OutputRoot { project_ix }
+            | TreeNodeKind::OutputGroup { project_ix, .. } => {
+                if self.focus_project_from_tree(project_ix, true, window, cx) {
+                    self.persist_session(cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Handles clicking a tree row. Preserves expansion state across all projects so multiple
+    /// projects can remain expanded simultaneously, while focusing the clicked item's project
+    /// and keeping the top project tabs in sync.
     fn on_tree_item_activated(
         &mut self,
         node_id: &str,
@@ -3853,56 +4150,43 @@ impl PolyglotStudio {
         match kind {
             TreeNodeKind::WorkspaceRoot { .. } => {}
             TreeNodeKind::ProjectRoot { project_ix } => {
+                let already_expanded = self.is_tree_node_expanded(node_id, cx);
+                let is_configured = self
+                    .model
+                    .projects
+                    .get(project_ix)
+                    .is_some_and(|p| p.is_configured);
                 let switched = self.model.active_project_ix != Some(project_ix);
                 let already_summary = !switched && self.model.is_viewing_project_summary();
                 if switched {
-                    self.save_active_chat_draft(cx);
-                    self.model.select_project(project_ix);
-                    self.restore_active_chat_draft(window, cx);
+                    self.focus_project_from_tree(project_ix, !is_configured, window, cx);
                 }
-                if let Some(proj) = self.model.projects.get_mut(project_ix)
-                    && proj.is_configured
+                if is_configured
+                    && let Some(proj) = self.model.projects.get_mut(project_ix)
                 {
                     proj.set_active_project_summary();
                 }
-                if switched {
-                    self.activate_project_ui(project_ix, window, cx);
-                    if self.model.active_project().is_some_and(|p| {
-                        p.is_configured
-                            && p.report.is_none()
-                            && !self.is_project_ai_running(&p.config_path)
-                    }) {
-                        self.schedule_compile(project_ix, Duration::from_millis(10), window, cx);
+                if switched || (is_configured && !already_summary) {
+                    if is_configured {
+                        self.sync_project_summary_view(switched, window, cx);
                     }
-                    stop_propagation = true;
-                } else if !already_summary {
-                    self.sync_project_summary_view(false, window, cx);
-                    self.refresh_tree(cx);
-                    stop_propagation = true;
+                    if already_expanded {
+                        // Keep the project expanded when clicking it to focus / open summary;
+                        // a subsequent click on the already-focused summary toggles collapse.
+                        self.select_tree_node_without_rebuild(node_id, cx);
+                        stop_propagation = true;
+                    } else {
+                        self.last_observed_tree_selection = Some(node_id.to_string());
+                    }
+                } else {
+                    self.last_observed_tree_selection = Some(node_id.to_string());
                 }
                 self.persist_session(cx);
-                cx.notify();
             }
             TreeNodeKind::ConfigFile { project_ix, path } => {
-                let switched = self.model.active_project_ix != Some(project_ix);
-                if switched {
-                    self.save_active_chat_draft(cx);
-                    self.model.select_project(project_ix);
-                    self.restore_active_chat_draft(window, cx);
-                }
+                self.focus_project_from_tree(project_ix, false, window, cx);
                 self.load_file_into_editor(&path, window, cx);
-                if switched {
-                    self.refresh_tree(cx);
-                    self.rebuild_watchers(window, cx);
-                    if self.model.active_project().is_some_and(|p| {
-                        p.is_configured
-                            && p.report.is_none()
-                            && !self.is_project_ai_running(&p.config_path)
-                    }) {
-                        self.schedule_compile(project_ix, Duration::from_millis(10), window, cx);
-                    }
-                    stop_propagation = true;
-                }
+                self.last_observed_tree_selection = Some(node_id.to_string());
                 self.persist_session(cx);
             }
             TreeNodeKind::SourceFile {
@@ -3910,28 +4194,12 @@ impl PolyglotStudio {
                 locale,
                 path,
             } => {
-                let switched = self.model.active_project_ix != Some(project_ix);
-                if switched {
-                    self.save_active_chat_draft(cx);
-                    self.model.select_project(project_ix);
-                    self.restore_active_chat_draft(window, cx);
-                }
+                self.focus_project_from_tree(project_ix, false, window, cx);
                 if let Some(proj) = self.model.active_project_mut() {
                     proj.set_active_source(path.clone(), Some(locale));
                 }
                 self.load_file_into_editor(&path, window, cx);
-                if switched {
-                    self.refresh_tree(cx);
-                    self.rebuild_watchers(window, cx);
-                    if self.model.active_project().is_some_and(|p| {
-                        p.is_configured
-                            && p.report.is_none()
-                            && !self.is_project_ai_running(&p.config_path)
-                    }) {
-                        self.schedule_compile(project_ix, Duration::from_millis(10), window, cx);
-                    }
-                    stop_propagation = true;
-                }
+                self.last_observed_tree_selection = Some(node_id.to_string());
                 self.persist_session(cx);
             }
             TreeNodeKind::OutputFile {
@@ -3939,27 +4207,18 @@ impl PolyglotStudio {
                 target_ix,
                 file_ix,
             } => {
-                let switched = self.model.active_project_ix != Some(project_ix);
-                if switched {
-                    self.save_active_chat_draft(cx);
-                    self.model.select_project(project_ix);
-                    self.restore_active_chat_draft(window, cx);
-                }
+                self.focus_project_from_tree(project_ix, false, window, cx);
                 self.load_output_into_editor(target_ix, file_ix, window, cx);
-                if switched {
-                    self.refresh_tree(cx);
-                    self.rebuild_watchers(window, cx);
-                    stop_propagation = true;
-                }
+                self.last_observed_tree_selection = Some(node_id.to_string());
                 self.persist_session(cx);
             }
             TreeNodeKind::LocaleFolder { project_ix, .. }
             | TreeNodeKind::OutputRoot { project_ix }
             | TreeNodeKind::OutputGroup { project_ix, .. } => {
-                if self.model.active_project_ix != Some(project_ix) {
-                    self.switch_project_tab(project_ix, window, cx);
-                    stop_propagation = true;
+                if self.focus_project_from_tree(project_ix, true, window, cx) {
+                    self.persist_session(cx);
                 }
+                self.last_observed_tree_selection = Some(node_id.to_string());
             }
         }
         cx.notify();
