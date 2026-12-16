@@ -262,6 +262,14 @@ status-watcher-paused = Watcher paused
 banner-ai-control-message = AI Assistant is editing this project — source files are read-only and file watching is paused until the turn completes.
 
 # Tree File Actions & Context Menu
+tree-ctx-open-overview = Open Overview
+tree-ctx-open-config = Open Configuration
+tree-ctx-open-config-gui = Open Visual Editor
+tree-ctx-open-config-toml = Open Raw TOML
+tree-ctx-build-project = Build Project
+tree-ctx-build-all-targets = Build All Targets
+tree-ctx-new-file = New File…
+tree-ctx-add-target = Add Target
 tree-ctx-rename = Rename…
 tree-ctx-delete = Delete…
 tree-ctx-close-project = Close Project

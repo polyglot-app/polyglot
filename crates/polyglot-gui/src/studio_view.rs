@@ -37,7 +37,7 @@ use gpui_kit::component::input::{
     TextareaState,
 };
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{
     ResizableState, h_resizable, resizable_panel, v_resizable,
@@ -1758,6 +1758,7 @@ impl PolyglotStudio {
             tree.set_selected_item(Some(&target), cx);
         });
         self.suppress_tree_sync = false;
+        cx.notify();
     }
 
     fn sync_tree_selection_to_active_doc(&mut self, cx: &mut Context<Self>) {
@@ -1820,6 +1821,7 @@ impl PolyglotStudio {
             }
         });
         self.suppress_tree_sync = false;
+        cx.notify();
     }
 
     fn find_tree_id_for_active_doc(&self) -> Option<String> {
@@ -4233,6 +4235,55 @@ impl PolyglotStudio {
         stop_propagation
     }
 
+    fn open_project_overview(
+        &mut self,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_configured = self
+            .model
+            .projects
+            .get(project_ix)
+            .is_some_and(|p| p.is_configured);
+        if !is_configured {
+            return;
+        }
+        let switched = self.focus_project_from_tree(project_ix, false, window, cx);
+        if let Some(proj) = self.model.projects.get_mut(project_ix) {
+            proj.set_active_project_summary();
+        }
+        self.sync_project_summary_view(switched, window, cx);
+        self.sync_tree_selection_to_active_doc(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    fn open_project_config_file(
+        &mut self,
+        project_ix: usize,
+        mode: Option<ConfigEditorMode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(config_path) = self
+            .model
+            .projects
+            .get(project_ix)
+            .map(|p| p.config_path.clone())
+        else {
+            return;
+        };
+        self.focus_project_from_tree(project_ix, false, window, cx);
+        self.load_file_into_editor(&config_path, window, cx);
+        if let Some(mode) = mode {
+            self.set_config_editor_mode(mode, window, cx);
+        }
+        self.sync_tree_selection_to_active_doc(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
     fn set_diagnostics_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_diagnostics = visible;
         self.sync_app_menus(cx);
@@ -5197,8 +5248,6 @@ impl PolyglotStudio {
     fn render_left_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().clone();
         let view_ctx = cx.entity().clone();
-        let node_meta = self.node_meta.clone();
-        let node_meta_ctx = self.node_meta.clone();
         let ai_locked_projects: HashSet<usize> = self
             .model
             .projects
@@ -5232,7 +5281,6 @@ impl PolyglotStudio {
             .collect();
         let tree_locale_search = self.tree_locale_search.clone();
         let open_locale_popover_project = self.tree_locale_popover_project;
-        let ai_locked_ctx = ai_locked_projects.clone();
         let watcher_paused = self
             .model
             .active_project()
@@ -5290,12 +5338,15 @@ impl PolyglotStudio {
                     .id("sidebar-tree-wrap")
                     .accessibility_id("sidebar.tree")
                     .flex_1()
+                    .min_h_0()
+                    .size_full()
                     .p_1()
                     .child(
                         tree(&self.tree_state, move |ix, entry, selected, _, cx| {
                             let item_id = entry.item().id.to_string();
                             let item_label = entry.item().label.to_string();
-                            let kind = node_meta.get(&item_id);
+                            let kind = view.read(cx).node_meta.get(&item_id).cloned();
+                            let kind = kind.as_ref();
                             let is_workspace_root =
                                 matches!(kind, Some(TreeNodeKind::WorkspaceRoot { .. }));
                             let row_a11y_label = match kind {
@@ -6090,152 +6141,9 @@ impl PolyglotStudio {
                                         }),
                                 )
                         })
-                        .context_menu(move |_, entry, menu, _window, cx| {
+                        .context_menu(move |_, entry, menu, window, cx| {
                             let item_id = entry.item().id.to_string();
-                            let Some(kind) = node_meta_ctx.get(&item_id).cloned() else {
-                                return menu;
-                            };
-
-                            match kind {
-                                TreeNodeKind::WorkspaceRoot { workspace_ix } => {
-                                    let view_close = view_ctx.clone();
-                                    menu.item(
-                                        PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_WORKSPACE))
-                                            .icon(IconName::X)
-                                            .on_click(move |_, window, cx| {
-                                                view_close.update(cx, |studio, cx| {
-                                                    studio.close_workspace(
-                                                        workspace_ix, window, cx,
-                                                    );
-                                                });
-                                            }),
-                                    )
-                                }
-                                TreeNodeKind::ProjectRoot { project_ix } => {
-                                    let view_close = view_ctx.clone();
-                                    menu.item(
-                                        PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_PROJECT))
-                                            .icon(IconName::X)
-                                            .on_click(move |_, window, cx| {
-                                                view_close.update(cx, |studio, cx| {
-                                                    studio.close_project_tab(
-                                                        project_ix, window, cx,
-                                                    );
-                                                });
-                                            }),
-                                    )
-                                }
-                                TreeNodeKind::SourceFile {
-                                    project_ix,
-                                    locale,
-                                    path,
-                                } => {
-                                    let locked = ai_locked_ctx.contains(&project_ix);
-                                    let view_rename = view_ctx.clone();
-                                    let view_delete = view_ctx.clone();
-                                    let locale_rename = locale.clone();
-                                    let path_rename = path.clone();
-
-                                    menu.item(
-                                        PopupMenuItem::new(t(keys::TREE_CTX_RENAME))
-                                            .icon(IconName::Pencil)
-                                            .disabled(locked)
-                                            .on_click(move |_, window, cx| {
-                                                let locale = locale_rename.clone();
-                                                let path = path_rename.clone();
-                                                view_rename.update(cx, |studio, cx| {
-                                                    studio.open_rename_file_dialog(
-                                                        project_ix, locale, path, window, cx,
-                                                    );
-                                                });
-                                            }),
-                                    )
-                                    .separator()
-                                    .item(
-                                        PopupMenuItem::new(t(keys::TREE_CTX_DELETE))
-                                            .icon(IconName::Trash)
-                                            .danger()
-                                            .disabled(locked)
-                                            .on_click(move |_, window, cx| {
-                                                let locale = locale.clone();
-                                                let path = path.clone();
-                                                view_delete.update(cx, |studio, cx| {
-                                                    studio.open_delete_file_dialog(
-                                                        project_ix, locale, path, window, cx,
-                                                    );
-                                                });
-                                            }),
-                                    )
-                                }
-                                TreeNodeKind::OutputGroup {
-                                    project_ix,
-                                    group,
-                                    target_ids,
-                                } => {
-                                    let locked = ai_locked_ctx.contains(&project_ix);
-                                    let view_remove = view_ctx.clone();
-                                    menu.item(
-                                        PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
-                                            .icon(IconName::Trash)
-                                            .danger()
-                                            .disabled(locked || target_ids.is_empty())
-                                            .on_click(move |_, window, cx| {
-                                                let group = group.clone();
-                                                let target_ids = target_ids.clone();
-                                                view_remove.update(cx, |studio, cx| {
-                                                    studio.open_remove_target_dialog(
-                                                        project_ix,
-                                                        group,
-                                                        target_ids,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                });
-                                            }),
-                                    )
-                                }
-                                TreeNodeKind::OutputFile {
-                                    project_ix,
-                                    target_ix,
-                                    ..
-                                } => {
-                                    let locked = ai_locked_ctx.contains(&project_ix);
-                                    let target_info = view_ctx
-                                        .read(cx)
-                                        .model
-                                        .projects
-                                        .get(project_ix)
-                                        .and_then(|p| p.report.as_ref())
-                                        .and_then(|r| r.targets.get(target_ix))
-                                        .map(|t| {
-                                            (t.target_id.clone(), target_format_label(t.format))
-                                        });
-                                    let Some((target_id, display_name)) = target_info else {
-                                        return menu;
-                                    };
-                                    let view_remove = view_ctx.clone();
-                                    menu.item(
-                                        PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
-                                            .icon(IconName::Trash)
-                                            .danger()
-                                            .disabled(locked)
-                                            .on_click(move |_, window, cx| {
-                                                let display_name = display_name.clone();
-                                                let target_id = target_id.clone();
-                                                view_remove.update(cx, |studio, cx| {
-                                                    studio.open_remove_target_dialog(
-                                                        project_ix,
-                                                        display_name,
-                                                        vec![target_id],
-                                                        window,
-                                                        cx,
-                                                    );
-                                                });
-                                            }),
-                                    )
-                                }
-                                _ => menu,
-                            }
+                            build_tree_context_menu(view_ctx.clone(), &item_id, menu, window, cx)
                         }),
                     )
                     .into_any_element()
@@ -7663,6 +7571,327 @@ impl Render for PolyglotStudio {
     }
 }
 
+fn build_tree_context_menu(
+    view: Entity<PolyglotStudio>,
+    item_id: &str,
+    mut menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let kind = {
+        let studio = view.read(cx);
+        studio.node_meta.get(item_id).cloned()
+    };
+    let Some(kind) = kind else {
+        return menu;
+    };
+
+    let project_flags = |project_ix: usize, cx: &App| -> (bool, bool) {
+        let studio = view.read(cx);
+        match studio.model.projects.get(project_ix) {
+            Some(proj) => (proj.is_configured, studio.is_project_ai_running(&proj.config_path)),
+            None => (false, false),
+        }
+    };
+
+    match kind {
+        TreeNodeKind::WorkspaceRoot { workspace_ix } => {
+            let view_close = view.clone();
+            menu.item(
+                PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_WORKSPACE))
+                    .icon(IconName::X)
+                    .on_click(move |_, window, cx| {
+                        view_close.update(cx, |studio, cx| {
+                            studio.close_workspace(workspace_ix, window, cx);
+                        });
+                    }),
+            )
+        }
+        TreeNodeKind::ProjectRoot { project_ix } => {
+            let (is_configured, locked) = project_flags(project_ix, cx);
+            if is_configured {
+                let view_overview = view.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(t(keys::TREE_CTX_OPEN_OVERVIEW))
+                        .icon(IconName::Languages)
+                        .on_click(move |_, window, cx| {
+                            view_overview.update(cx, |studio, cx| {
+                                studio.open_project_overview(project_ix, window, cx);
+                            });
+                        }),
+                );
+            }
+            let view_config = view.clone();
+            let view_build = view.clone();
+            let view_close = view.clone();
+            menu.item(
+                PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG))
+                    .icon(IconName::FileCog)
+                    .on_click(move |_, window, cx| {
+                        view_config.update(cx, |studio, cx| {
+                            studio.open_project_config_file(project_ix, None, window, cx);
+                        });
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(t(keys::TREE_CTX_BUILD_PROJECT))
+                    .icon(IconName::RefreshCw)
+                    .disabled(!is_configured || locked)
+                    .on_click(move |_, window, cx| {
+                        view_build.update(cx, |studio, cx| {
+                            studio.schedule_compile(project_ix, Duration::ZERO, window, cx);
+                        });
+                    }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(t(keys::TREE_CTX_CLOSE_PROJECT))
+                    .icon(IconName::X)
+                    .on_click(move |_, window, cx| {
+                        view_close.update(cx, |studio, cx| {
+                            studio.close_project_tab(project_ix, window, cx);
+                        });
+                    }),
+            )
+        }
+        TreeNodeKind::ConfigFile { project_ix, .. } => {
+            let (is_configured, locked) = project_flags(project_ix, cx);
+            let view_gui = view.clone();
+            let view_toml = view.clone();
+            let view_build = view.clone();
+            menu.item(
+                PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG_GUI))
+                    .icon(IconName::FileCog)
+                    .on_click(move |_, window, cx| {
+                        view_gui.update(cx, |studio, cx| {
+                            studio.open_project_config_file(
+                                project_ix,
+                                Some(ConfigEditorMode::Gui),
+                                window,
+                                cx,
+                            );
+                        });
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG_TOML))
+                    .icon(IconName::FileCode)
+                    .on_click(move |_, window, cx| {
+                        view_toml.update(cx, |studio, cx| {
+                            studio.open_project_config_file(
+                                project_ix,
+                                Some(ConfigEditorMode::Toml),
+                                window,
+                                cx,
+                            );
+                        });
+                    }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(t(keys::TREE_CTX_BUILD_PROJECT))
+                    .icon(IconName::RefreshCw)
+                    .disabled(!is_configured || locked)
+                    .on_click(move |_, window, cx| {
+                        view_build.update(cx, |studio, cx| {
+                            studio.schedule_compile(project_ix, Duration::ZERO, window, cx);
+                        });
+                    }),
+            )
+        }
+        TreeNodeKind::LocaleFolder { project_ix, locale } => {
+            let (_, locked) = project_flags(project_ix, cx);
+            let view_new = view.clone();
+            menu.item(
+                PopupMenuItem::new(t(keys::TREE_CTX_NEW_FILE))
+                    .icon(IconName::FilePlus)
+                    .disabled(locked)
+                    .on_click(move |_, window, cx| {
+                        let locale = locale.clone();
+                        view_new.update(cx, |studio, cx| {
+                            studio.open_new_file_dialog(project_ix, locale, window, cx);
+                        });
+                    }),
+            )
+        }
+        TreeNodeKind::SourceFile {
+            project_ix,
+            locale,
+            path,
+        } => {
+            let (_, locked) = project_flags(project_ix, cx);
+            let view_rename = view.clone();
+            let view_delete = view.clone();
+            let locale_rename = locale.clone();
+            let path_rename = path.clone();
+
+            menu.item(
+                PopupMenuItem::new(t(keys::TREE_CTX_RENAME))
+                    .icon(IconName::Pencil)
+                    .disabled(locked)
+                    .on_click(move |_, window, cx| {
+                        let locale = locale_rename.clone();
+                        let path = path_rename.clone();
+                        view_rename.update(cx, |studio, cx| {
+                            studio.open_rename_file_dialog(project_ix, locale, path, window, cx);
+                        });
+                    }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(t(keys::TREE_CTX_DELETE))
+                    .icon(IconName::Trash)
+                    .danger()
+                    .disabled(locked)
+                    .on_click(move |_, window, cx| {
+                        let locale = locale.clone();
+                        let path = path.clone();
+                        view_delete.update(cx, |studio, cx| {
+                            studio.open_delete_file_dialog(project_ix, locale, path, window, cx);
+                        });
+                    }),
+            )
+        }
+        TreeNodeKind::OutputRoot { project_ix } => {
+            let (is_configured, locked) = project_flags(project_ix, cx);
+            let remaining_formats: Vec<TargetFormat> = {
+                let studio = view.read(cx);
+                let used: HashSet<TargetFormat> = studio
+                    .model
+                    .projects
+                    .get(project_ix)
+                    .map(|p| p.draft.targets.iter().map(|t| t.format).collect())
+                    .unwrap_or_default();
+                TargetFormat::ALL
+                    .iter()
+                    .copied()
+                    .filter(|fmt| !used.contains(fmt))
+                    .collect()
+            };
+
+            let view_build = view.clone();
+            menu = menu.item(
+                PopupMenuItem::new(t(keys::TREE_CTX_BUILD_ALL_TARGETS))
+                    .icon(IconName::RefreshCw)
+                    .disabled(!is_configured || locked)
+                    .on_click(move |_, window, cx| {
+                        view_build.update(cx, |studio, cx| {
+                            studio.schedule_compile(project_ix, Duration::ZERO, window, cx);
+                        });
+                    }),
+            );
+
+            if !locked && !remaining_formats.is_empty() {
+                let view_sub = view.clone();
+                menu = menu.submenu_with_icon(
+                    Some(Icon::new(IconName::Plus)),
+                    t(keys::TREE_CTX_ADD_TARGET),
+                    window,
+                    cx,
+                    move |mut sub, _window, _cx| {
+                        sub = sub.scrollable(true).max_h(px(320.));
+                        for fmt in &remaining_formats {
+                            let fmt = *fmt;
+                            let view_click = view_sub.clone();
+                            sub = sub.item(
+                                PopupMenuItem::new(target_format_label(fmt)).on_click(
+                                    move |_, window, cx| {
+                                        view_click.update(cx, |studio, cx| {
+                                            studio.add_output_target(project_ix, fmt, window, cx);
+                                        });
+                                    },
+                                ),
+                            );
+                        }
+                        sub
+                    },
+                );
+            }
+
+            let view_config = view.clone();
+            menu.separator().item(
+                PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG))
+                    .icon(IconName::FileCog)
+                    .on_click(move |_, window, cx| {
+                        view_config.update(cx, |studio, cx| {
+                            studio.open_project_config_file(project_ix, None, window, cx);
+                        });
+                    }),
+            )
+        }
+        TreeNodeKind::OutputGroup {
+            project_ix,
+            group,
+            target_ids,
+        } => {
+            let (_, locked) = project_flags(project_ix, cx);
+            let view_remove = view.clone();
+            menu.item(
+                PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
+                    .icon(IconName::Trash)
+                    .danger()
+                    .disabled(locked || target_ids.is_empty())
+                    .on_click(move |_, window, cx| {
+                        let group = group.clone();
+                        let target_ids = target_ids.clone();
+                        view_remove.update(cx, |studio, cx| {
+                            studio.open_remove_target_dialog(
+                                project_ix, group, target_ids, window, cx,
+                            );
+                        });
+                    }),
+            )
+        }
+        TreeNodeKind::OutputFile {
+            project_ix,
+            target_ix,
+            ..
+        } => {
+            let (_, locked) = project_flags(project_ix, cx);
+            let target_info = view
+                .read(cx)
+                .model
+                .projects
+                .get(project_ix)
+                .and_then(|p| p.report.as_ref())
+                .and_then(|r| r.targets.get(target_ix))
+                .map(|t| (t.target_id.clone(), target_format_label(t.format)));
+            let Some((target_id, display_name)) = target_info else {
+                let view_config = view.clone();
+                return menu.item(
+                    PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG))
+                        .icon(IconName::FileCog)
+                        .on_click(move |_, window, cx| {
+                            view_config.update(cx, |studio, cx| {
+                                studio.open_project_config_file(project_ix, None, window, cx);
+                            });
+                        }),
+                );
+            };
+            let view_remove = view.clone();
+            menu.item(
+                PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
+                    .icon(IconName::Trash)
+                    .danger()
+                    .disabled(locked)
+                    .on_click(move |_, window, cx| {
+                        let display_name = display_name.clone();
+                        let target_id = target_id.clone();
+                        view_remove.update(cx, |studio, cx| {
+                            studio.open_remove_target_dialog(
+                                project_ix,
+                                display_name,
+                                vec![target_id],
+                                window,
+                                cx,
+                            );
+                        });
+                    }),
+            )
+        }
+    }
+}
+
 fn descriptor_to_tree_item(desc: &TreeDescriptor) -> TreeItem {
     TreeItem::new(desc.id.clone(), desc.label.clone())
         .expanded(desc.expanded)
@@ -7721,4 +7950,35 @@ fn parse_hex_color(hex: &str) -> Hsla {
         return rgb(val).into();
     }
     rgb(0x888888).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_tree_context_menu_labels_resolve_non_empty() {
+        let all_keys = [
+            keys::TREE_CTX_OPEN_OVERVIEW,
+            keys::TREE_CTX_OPEN_CONFIG,
+            keys::TREE_CTX_OPEN_CONFIG_GUI,
+            keys::TREE_CTX_OPEN_CONFIG_TOML,
+            keys::TREE_CTX_BUILD_PROJECT,
+            keys::TREE_CTX_BUILD_ALL_TARGETS,
+            keys::TREE_CTX_NEW_FILE,
+            keys::TREE_CTX_ADD_TARGET,
+            keys::TREE_CTX_RENAME,
+            keys::TREE_CTX_DELETE,
+            keys::TREE_CTX_CLOSE_PROJECT,
+            keys::TREE_CTX_CLOSE_WORKSPACE,
+            keys::TREE_CTX_REMOVE_TARGET,
+        ];
+        for key in all_keys {
+            let resolved = t(key);
+            assert!(
+                !resolved.trim().is_empty() && resolved != key,
+                "context menu key {key} should resolve to localized text, got {resolved:?}"
+            );
+        }
+    }
 }
