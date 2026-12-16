@@ -87,6 +87,7 @@ pub fn emit_android_xml(
         files.push(CompiledFile {
             relative_path: PathBuf::from(values_dir).join("strings.xml"),
             content: xml,
+            binary_content: None,
         });
     }
 

@@ -105,9 +105,10 @@ pub enum ActiveDocument {
 /// Groups target output formats under concise headings in the left Output tree.
 pub fn output_group_name(format: TargetFormat) -> String {
     let key = match format {
-        TargetFormat::AppleXcstrings | TargetFormat::AppleStrings | TargetFormat::AppleXcloc => {
-            keys::OUTPUT_GROUP_APPLE
-        }
+        TargetFormat::AppleXcstrings
+        | TargetFormat::AppleStrings
+        | TargetFormat::AppleXcloc
+        | TargetFormat::ApplePlist => keys::OUTPUT_GROUP_APPLE,
         TargetFormat::AndroidXml => keys::OUTPUT_GROUP_ANDROID,
         TargetFormat::FlutterArb => keys::OUTPUT_GROUP_FLUTTER,
         TargetFormat::Fluent => keys::OUTPUT_GROUP_FLUENT,
@@ -1427,6 +1428,7 @@ mod tests {
             output: PathBuf::from("build/arb"),
             include_comments: true,
             plural_style: Default::default(),
+            plist_format: Default::default(),
         });
         assert!(draft.is_complete());
 

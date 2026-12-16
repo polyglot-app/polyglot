@@ -49,6 +49,7 @@ pub fn emit_windows_resjson(
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("{locale_str}/resources.resjson")),
             content: format!("{content}\n"),
+            binary_content: None,
         });
     }
 

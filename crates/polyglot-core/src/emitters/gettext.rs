@@ -72,6 +72,7 @@ pub fn emit_gettext_po(
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("{locale_str}.po")),
             content,
+            binary_content: None,
         });
     }
 
@@ -209,6 +210,7 @@ fn source_flat_or_key(source_entry: Option<&FlattenedEntry>, fallback_key: &str)
         format: TargetFormat::GettextPo,
         output: PathBuf::new(),
         plural_style: Default::default(),
+        plist_format: Default::default(),
         include_comments: false,
     };
     format_po_pattern(&src.pattern, src, "source", &dummy_target, &mut dummy)
@@ -227,6 +229,7 @@ fn extract_source_plural(
         format: TargetFormat::GettextPo,
         output: PathBuf::new(),
         plural_style: Default::default(),
+        plist_format: Default::default(),
         include_comments: false,
     };
     if let Some((prefix, _sel, variants, suffix)) = find_primary_select(&src.pattern) {

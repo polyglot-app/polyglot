@@ -120,6 +120,7 @@ pub fn emit_tabular(
         files: vec![CompiledFile {
             relative_path: PathBuf::from(filename),
             content,
+            binary_content: None,
         }],
         diagnostics,
     })

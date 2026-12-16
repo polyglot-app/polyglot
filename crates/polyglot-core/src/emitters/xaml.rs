@@ -100,6 +100,7 @@ pub fn emit_wpf_xaml(
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("Strings.{locale_str}.xaml")),
             content: format!("{xml}\n"),
+            binary_content: None,
         });
     }
 

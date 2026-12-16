@@ -84,6 +84,7 @@ pub fn emit_next_intl(
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("{locale_str}.json")),
             content: format!("{json}\n"),
+            binary_content: None,
         });
     }
 

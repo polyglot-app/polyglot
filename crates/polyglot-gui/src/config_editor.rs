@@ -690,6 +690,7 @@ impl ConfigEditorView {
             format: next_format,
             output: next_format.default_output(),
             plural_style: AndroidPluralStyle::default(),
+            plist_format: Default::default(),
             include_comments: true,
         });
         let targets_clone = draft.targets.clone();

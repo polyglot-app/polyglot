@@ -159,6 +159,7 @@ fn emit_qt_ts(
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("{qt_locale}.ts")),
             content: xml,
+            binary_content: None,
         });
     }
 

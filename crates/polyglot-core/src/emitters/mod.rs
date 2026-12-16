@@ -32,6 +32,7 @@ pub fn compile_target(
         TargetFormat::AppleXcstrings => apple::emit_apple_xcstrings(catalog, target),
         TargetFormat::AppleStrings => apple::emit_apple_strings(catalog, target),
         TargetFormat::AppleXcloc => xcloc::emit_apple_xcloc(catalog, target),
+        TargetFormat::ApplePlist => apple::emit_apple_plist(catalog, target),
         TargetFormat::AndroidXml => android::emit_android_xml(catalog, target),
         TargetFormat::FlutterArb => flutter::emit_flutter_arb(catalog, target),
         TargetFormat::Csv => tabular::emit_tabular(catalog, target, b','),

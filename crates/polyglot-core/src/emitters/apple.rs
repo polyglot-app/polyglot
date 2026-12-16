@@ -124,6 +124,7 @@ pub fn emit_apple_xcstrings(
         files: vec![CompiledFile {
             relative_path: PathBuf::from("Localizable.xcstrings"),
             content: format!("{json}\n"),
+            binary_content: None,
         }],
         diagnostics,
     })
@@ -221,6 +222,7 @@ pub fn emit_apple_strings(
         files.push(CompiledFile {
             relative_path: PathBuf::from(&lproj).join("Localizable.strings"),
             content: strings_buf,
+            binary_content: None,
         });
 
         if !dict_root.is_empty() {
@@ -236,6 +238,7 @@ pub fn emit_apple_strings(
             files.push(CompiledFile {
                 relative_path: PathBuf::from(&lproj).join("Localizable.stringsdict"),
                 content: xml_str,
+                binary_content: None,
             });
         }
     }
@@ -243,6 +246,142 @@ pub fn emit_apple_strings(
     Ok(TargetCompileResult {
         target_id: target.id.clone(),
         format: TargetFormat::AppleStrings,
+        files,
+        diagnostics,
+    })
+}
+
+/// Emits Apple Property List files (`<locale>.lproj/Localizable.plist`) in either XML 1.0 or
+/// binary (`bplist00`) format depending on `target.plist_format`.
+pub fn emit_apple_plist(
+    catalog: &ProjectCatalog,
+    target: &TargetConfig,
+) -> Result<TargetCompileResult, PolyglotError> {
+    use crate::config::PlistFormat;
+
+    let mut diagnostics = Vec::new();
+    warn_standalone_terms(catalog, target, &mut diagnostics);
+    warn_missing_locale_messages(catalog, target, &mut diagnostics);
+
+    let mut files = Vec::new();
+
+    for (locale, resource) in &catalog.locales {
+        let locale_str = locale.to_string();
+        let lproj = apple_lproj_dir(locale);
+        let entries = resolve_locale_entries(resource, target, ".", &mut diagnostics);
+
+        let mut dict = plist::Dictionary::new();
+        for entry in &entries {
+            if target.include_comments
+                && let Some(comment) = &entry.comment
+                && !comment.trim().is_empty()
+            {
+                diagnostics.push(
+                    CompilerDiagnostic::warning(
+                        WarningCode::UnsupportedComment,
+                        format!(
+                            "translator comment on '{}' cannot be preserved in {}",
+                            entry.key,
+                            target.format.display_name()
+                        ),
+                    )
+                    .with_target(&target.id, target.format)
+                    .with_locale(&locale_str)
+                    .with_message_id(&entry.key)
+                    .with_location(
+                        entry.span.file.clone(),
+                        entry.span.line,
+                        entry.span.column,
+                    ),
+                );
+            }
+
+            let ordered_vars = collect_ordered_vars(&entry.pattern);
+            let var_positions: HashMap<String, usize> = ordered_vars
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (v.clone(), i + 1))
+                .collect();
+
+            let formatted = if let Some((prefix, _selector, variants, suffix)) =
+                find_primary_select(&entry.pattern)
+            {
+                let has_numeric = variants
+                    .iter()
+                    .any(|v| matches!(v.key, crate::ir::VariantKey::Number(_)));
+                diagnostics.push(
+                    CompilerDiagnostic::warning(
+                        if has_numeric {
+                            WarningCode::UnsupportedExactNumericSelector
+                        } else {
+                            WarningCode::UnsupportedSelector
+                        },
+                        format!(
+                            "select/plural expression in '{}' is not natively supported by {}; emitting default variant",
+                            entry.key,
+                            target.format.display_name()
+                        ),
+                    )
+                    .with_target(&target.id, target.format)
+                    .with_locale(&locale_str)
+                    .with_message_id(&entry.key)
+                    .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
+                );
+                let mut combined = crate::ir::Pattern {
+                    elements: prefix.to_vec(),
+                };
+                if let Some(def) = default_variant(variants) {
+                    combined.elements.extend(def.pattern.elements.clone());
+                }
+                combined.elements.extend_from_slice(suffix);
+                format_apple_flat_pattern(
+                    &combined,
+                    entry,
+                    &locale_str,
+                    target,
+                    &var_positions,
+                    &mut diagnostics,
+                )
+            } else {
+                format_apple_flat_pattern(
+                    &entry.pattern,
+                    entry,
+                    &locale_str,
+                    target,
+                    &var_positions,
+                    &mut diagnostics,
+                )
+            };
+
+            dict.insert(entry.key.clone(), plist::Value::String(formatted));
+        }
+
+        let rel_path = PathBuf::from(&lproj).join("Localizable.plist");
+        let plist_value = plist::Value::Dictionary(dict);
+        match target.plist_format {
+            PlistFormat::Xml => {
+                let mut xml_bytes = Vec::new();
+                plist::to_writer_xml(&mut xml_bytes, &plist_value)?;
+                let raw_xml = String::from_utf8_lossy(&xml_bytes).into_owned();
+                let comment = format!("<!-- {} -->\n", generated_preamble());
+                let xml_str = if let Some(idx) = raw_xml.find("<plist") {
+                    format!("{}{comment}{}", &raw_xml[..idx], &raw_xml[idx..])
+                } else {
+                    format!("{comment}{raw_xml}")
+                };
+                files.push(CompiledFile::text(rel_path, xml_str));
+            }
+            PlistFormat::Binary => {
+                let mut bin_bytes = Vec::new();
+                plist::to_writer_binary(&mut bin_bytes, &plist_value)?;
+                files.push(CompiledFile::binary(rel_path, bin_bytes));
+            }
+        }
+    }
+
+    Ok(TargetCompileResult {
+        target_id: target.id.clone(),
+        format: TargetFormat::ApplePlist,
         files,
         diagnostics,
     })

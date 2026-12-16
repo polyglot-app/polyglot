@@ -393,7 +393,7 @@ pub fn write_build_outputs(
                     source,
                 })?;
             }
-            std::fs::write(&dest, &file.content).map_err(|source| PolyglotError::Io {
+            std::fs::write(&dest, file.as_bytes()).map_err(|source| PolyglotError::Io {
                 path: dest.clone(),
                 source,
             })?;
@@ -424,7 +424,7 @@ pub async fn write_build_outputs_async(
                         source,
                     })?;
             }
-            tokio::fs::write(&dest, &file.content)
+            tokio::fs::write(&dest, file.as_bytes())
                 .await
                 .map_err(|source| PolyglotError::Io {
                     path: dest.clone(),

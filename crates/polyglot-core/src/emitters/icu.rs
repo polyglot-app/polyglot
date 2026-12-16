@@ -96,6 +96,7 @@ fn emit_icu_common(
         files.push(CompiledFile {
             relative_path: PathBuf::from(format!("{locale_str}.json")),
             content: format!("{json}\n"),
+            binary_content: None,
         });
     }
 
