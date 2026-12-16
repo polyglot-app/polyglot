@@ -66,6 +66,7 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::MozillaDtd => keys::TARGET_FORMAT_MOZILLA_DTD,
         TargetFormat::GoI18nJson => keys::TARGET_FORMAT_GO_I18N_JSON,
         TargetFormat::GoI18nToml => keys::TARGET_FORMAT_GO_I18N_TOML,
+        TargetFormat::ComposeResources => keys::TARGET_FORMAT_COMPOSE_RESOURCES,
     };
     t(key)
 }

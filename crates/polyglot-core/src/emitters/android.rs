@@ -99,7 +99,7 @@ pub fn emit_android_xml(
     })
 }
 
-fn emit_android_legacy_entry(
+pub(crate) fn emit_android_legacy_entry(
     writer: &mut Writer<Cursor<Vec<u8>>>,
     xml_name: &str,
     entry: &FlattenedEntry,
@@ -245,7 +245,9 @@ fn format_android_printf(
     render_flat_pattern(pattern, target, locale, entry, diagnostics, &formatter)
 }
 
-fn write_xml_declaration(writer: &mut Writer<Cursor<Vec<u8>>>) -> Result<(), PolyglotError> {
+pub(crate) fn write_xml_declaration(
+    writer: &mut Writer<Cursor<Vec<u8>>>,
+) -> Result<(), PolyglotError> {
     writer
         .write_event(Event::Decl(quick_xml::events::BytesDecl::new(
             "1.0",

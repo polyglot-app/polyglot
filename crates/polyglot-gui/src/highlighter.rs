@@ -131,7 +131,8 @@ impl PolyglotLanguage {
             | TargetFormat::WixWxl
             | TargetFormat::WpfXaml
             | TargetFormat::ApplePlist
-            | TargetFormat::MozillaDtd => Self::Xml,
+            | TargetFormat::MozillaDtd
+            | TargetFormat::ComposeResources => Self::Xml,
             TargetFormat::Csv => Self::Csv,
             TargetFormat::Tsv => Self::Tsv,
             TargetFormat::GettextPo => Self::GettextPo,

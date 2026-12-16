@@ -51,6 +51,7 @@ target-format-wpf-xaml = WPF XAML (.xaml)
 target-format-mozilla-dtd = Mozilla DTD (.dtd)
 target-format-go-i18n-json = Go go-i18n (.json)
 target-format-go-i18n-toml = Go go-i18n (.toml)
+target-format-compose-resources = Compose Resources (.xml)
 
 # Init Command Output
 init-already-exists = {$path} already exists (pass --force to overwrite)

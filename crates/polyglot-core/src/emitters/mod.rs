@@ -1,6 +1,7 @@
 pub mod android;
 pub mod apple;
 pub mod common;
+pub mod compose;
 pub mod fluent;
 pub mod flutter;
 pub mod gettext;
@@ -54,5 +55,6 @@ pub fn compile_target(
         TargetFormat::MozillaDtd => Ok(mozilla_dtd::emit_mozilla_dtd(catalog, target)),
         TargetFormat::GoI18nJson => go_i18n::emit_go_i18n_json(catalog, target),
         TargetFormat::GoI18nToml => go_i18n::emit_go_i18n_toml(catalog, target),
+        TargetFormat::ComposeResources => compose::emit_compose_resources(catalog, target),
     }
 }

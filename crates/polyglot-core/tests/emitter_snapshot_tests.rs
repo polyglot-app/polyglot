@@ -468,6 +468,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("mozilla_dtd", TargetFormat::MozillaDtd),
         target("go_i18n_json", TargetFormat::GoI18nJson),
         target("go_i18n_toml", TargetFormat::GoI18nToml),
+        target("compose_resources", TargetFormat::ComposeResources),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -2046,5 +2047,72 @@ fn emits_valid_go_i18n_json_and_toml_with_plurals_and_descriptions() {
             .diagnostics
             .iter()
             .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
+    );
+}
+
+#[test]
+fn emits_valid_compose_resources_xml_with_plurals_and_sanitized_ids() {
+    let (cfg, catalog) =
+        sample_catalog_and_config(vec![target("compose", TargetFormat::ComposeResources)]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+    assert_eq!(res.format, TargetFormat::ComposeResources);
+    assert_eq!(res.files.len(), 2);
+
+    let en_xml = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("values/strings.xml"))
+        .expect("values/strings.xml must exist");
+    let es_xml = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("values-es/strings.xml"))
+        .expect("values-es/strings.xml must exist");
+
+    assert_valid_xml(&en_xml.content);
+    assert_valid_xml(&es_xml.content);
+
+    assert!(
+        en_xml
+            .content
+            .contains(r#"<string name="greeting">Welcome to Polyglot, %1$s!</string>"#)
+    );
+    assert!(
+        en_xml
+            .content
+            .contains(r#"<string name="greeting_tooltip">Open Polyglot settings</string>"#)
+    );
+    assert!(en_xml.content.contains(r#"<plurals name="inbox_count">"#));
+    assert!(
+        en_xml
+            .content
+            .contains(r#"<item quantity="one">%1$d message</item>"#)
+    );
+    assert!(
+        en_xml
+            .content
+            .contains(r#"<item quantity="other">%1$d messages</item>"#)
+    );
+    assert!(
+        es_xml
+            .content
+            .contains(r#"<string name="greeting">¡Bienvenido a Polyglot, %1$s!</string>"#)
+    );
+    assert!(
+        es_xml
+            .content
+            .contains(r#"<item quantity="other">%1$d mensajes</item>"#)
+    );
+
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
+    );
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
     );
 }

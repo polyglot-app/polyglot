@@ -120,6 +120,7 @@ pub enum TargetFormat {
     MozillaDtd,
     GoI18nJson,
     GoI18nToml,
+    ComposeResources,
 }
 
 impl TargetFormat {
@@ -148,6 +149,7 @@ impl TargetFormat {
         Self::MozillaDtd,
         Self::GoI18nJson,
         Self::GoI18nToml,
+        Self::ComposeResources,
         Self::Csv,
         Self::Tsv,
     ];
@@ -180,6 +182,7 @@ impl TargetFormat {
             Self::MozillaDtd => "Mozilla DTD (.dtd)",
             Self::GoI18nJson => "Go go-i18n (.json)",
             Self::GoI18nToml => "Go go-i18n (.toml)",
+            Self::ComposeResources => "Compose Resources (.xml)",
         }
     }
 
@@ -211,6 +214,7 @@ impl TargetFormat {
             Self::MozillaDtd => "mozilla_dtd",
             Self::GoI18nJson => "go_i18n_json",
             Self::GoI18nToml => "go_i18n_toml",
+            Self::ComposeResources => "compose_resources",
         }
     }
 
@@ -242,6 +246,7 @@ impl TargetFormat {
             Self::MozillaDtd => "build/dtd",
             Self::GoI18nJson => "build/go_i18n_json",
             Self::GoI18nToml => "build/go_i18n_toml",
+            Self::ComposeResources => "build/composeResources",
         })
     }
 
