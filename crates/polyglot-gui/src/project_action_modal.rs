@@ -1,0 +1,919 @@
+use crate::command_palette::step_selection;
+use crate::i18n::{keys, t, target_format_label, tf};
+use crate::{text_tooltip, with_tooltip};
+use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, px,
+};
+use polyglot_core::TargetFormat;
+use std::collections::HashSet;
+
+const MODAL_WIDTH_PX: f32 = 520.0;
+const LIST_MAX_HEIGHT_PX: f32 = 340.0;
+
+/// Returns all [`TargetFormat`] variants matching `query`, sorted alphabetically by localized label.
+///
+/// Reused by both the tree view context menu and the floating Add Target modal.
+pub fn sorted_filtered_target_formats(query: &str) -> Vec<(TargetFormat, String)> {
+    let query_lower = query.trim().to_ascii_lowercase();
+    let mut sorted_formats: Vec<(TargetFormat, String)> = TargetFormat::ALL
+        .iter()
+        .copied()
+        .map(|fmt| (fmt, target_format_label(fmt)))
+        .filter(|(fmt, label)| {
+            query_lower.is_empty()
+                || label.to_ascii_lowercase().contains(&query_lower)
+                || fmt.default_id().to_ascii_lowercase().contains(&query_lower)
+        })
+        .collect();
+    sorted_formats.sort_by(|(_, a), (_, b)| {
+        a.to_ascii_lowercase()
+            .cmp(&b.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    sorted_formats
+}
+
+/// Renders the shared form body for creating a new source file.
+///
+/// Reused by both the tree view New File dialog and the floating New Source File modal.
+pub fn render_new_file_form_body(
+    name_input: &Entity<InputState>,
+    hint: String,
+    err_msg: Option<String>,
+    cx: &App,
+) -> AnyElement {
+    v_flex()
+        .gap_2()
+        .py_1()
+        .child(
+            div()
+                .text_xs()
+                .font_medium()
+                .text_color(cx.theme().foreground)
+                .child(t(keys::DIALOG_NEW_FILE_LABEL)),
+        )
+        .child(
+            div()
+                .id("dialog-new-file-input-wrap")
+                .tooltip(text_tooltip(t(keys::TOOLTIP_DIALOG_NEW_FILE_INPUT)))
+                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                .child(
+                    Input::new(name_input)
+                        .accessibility_id("dialog.new-file.name")
+                        .aria_label(t(keys::DIALOG_NEW_FILE_LABEL))
+                        .small(),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(hint),
+        )
+        .when_some(err_msg, |col, err| {
+            col.child(div().text_xs().text_color(cx.theme().danger).child(err))
+        })
+        .into_any_element()
+}
+
+/// Renders the shared Cancel / Create footer for the new source file view.
+///
+/// Reused by both the tree view New File dialog and the floating New Source File modal.
+pub fn render_new_file_form_footer(
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_create: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    h_flex()
+        .w_full()
+        .justify_end()
+        .gap_2()
+        .child(with_tooltip(
+            "new-file-cancel-tip",
+            t(keys::TOOLTIP_DIALOG_CANCEL),
+            Button::new("new-file-cancel-btn")
+                .accessibility_id("dialog.new-file.cancel")
+                .small()
+                .outline()
+                .label(t(keys::DIALOG_CANCEL_BTN))
+                .on_click(move |_, window, cx| on_cancel(window, cx)),
+        ))
+        .child(with_tooltip(
+            "new-file-create-tip",
+            t(keys::TOOLTIP_DIALOG_NEW_FILE_CREATE),
+            Button::new("new-file-create-btn")
+                .accessibility_id("dialog.new-file.create")
+                .small()
+                .primary()
+                .icon(IconName::FilePlus)
+                .label(t(keys::DIALOG_NEW_FILE_BTN))
+                .on_click(move |_, window, cx| on_create(window, cx)),
+        ))
+        .into_any_element()
+}
+
+/// Which two-step project action flow the floating modal is hosting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectActionKind {
+    NewSourceFile,
+    AddTarget,
+}
+
+/// Snapshot of an open project presented in Step 1 of [`ProjectActionModal`].
+#[derive(Clone, Debug)]
+pub struct ProjectOption {
+    pub project_ix: usize,
+    pub display_name: String,
+    pub source_locale: String,
+    pub is_configured: bool,
+    pub is_locked: bool,
+    pub source_ext: String,
+    pub used_targets: HashSet<TargetFormat>,
+}
+
+impl ProjectOption {
+    pub fn is_selectable(&self) -> bool {
+        self.is_configured && !self.is_locked
+    }
+}
+
+/// Events emitted by [`ProjectActionModal`] to [`crate::PolyglotStudio`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectActionModalEvent {
+    Closed,
+    OpenProject,
+    NewProject,
+    SubmitNewSourceFile {
+        project_ix: usize,
+        locale: String,
+        raw_name: String,
+    },
+    SelectOutputTarget {
+        project_ix: usize,
+        format: TargetFormat,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModalStep {
+    SelectProject,
+    Action(usize),
+}
+
+/// Centered modal floating window for two-step project actions
+/// (`New source file` and `Add target`), positioned identically to the command palette.
+pub struct ProjectActionModal {
+    focus_handle: FocusHandle,
+    kind: ProjectActionKind,
+    step: ModalStep,
+    projects: Vec<ProjectOption>,
+    selected_project_pos: usize,
+    project_scroll: ScrollHandle,
+    file_name_input: Entity<InputState>,
+    file_error: Option<String>,
+    target_search_input: Entity<InputState>,
+    filtered_targets: Vec<(TargetFormat, String)>,
+    selected_target_ix: usize,
+    target_scroll: ScrollHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<ProjectActionModalEvent> for ProjectActionModal {}
+
+impl Focusable for ProjectActionModal {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl ProjectActionModal {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let file_name_input = cx.new(|cx| InputState::new(window, cx));
+        let file_sub = cx.subscribe_in(&file_name_input, window, Self::on_file_input_event);
+
+        let target_placeholder = t(keys::TREE_ADD_TARGET_SEARCH_PLACEHOLDER);
+        let target_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(target_placeholder));
+        let target_sub =
+            cx.subscribe_in(&target_search_input, window, Self::on_target_search_event);
+
+        Self {
+            focus_handle: cx.focus_handle(),
+            kind: ProjectActionKind::NewSourceFile,
+            step: ModalStep::SelectProject,
+            projects: Vec::new(),
+            selected_project_pos: 0,
+            project_scroll: ScrollHandle::new(),
+            file_name_input,
+            file_error: None,
+            target_search_input,
+            filtered_targets: sorted_filtered_target_formats(""),
+            selected_target_ix: 0,
+            target_scroll: ScrollHandle::new(),
+            _subscriptions: vec![file_sub, target_sub],
+        }
+    }
+
+    /// Opens the modal on Step 1 (Select Project) for `kind`.
+    pub fn open(
+        &mut self,
+        kind: ProjectActionKind,
+        projects: Vec<ProjectOption>,
+        active_project_ix: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.kind = kind;
+        self.step = ModalStep::SelectProject;
+        self.selected_project_pos = active_project_ix
+            .and_then(|active| projects.iter().position(|p| p.project_ix == active))
+            .unwrap_or(0);
+        self.projects = projects;
+        self.file_error = None;
+        self.project_scroll
+            .scroll_to_item(self.selected_project_pos);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Sets an inline validation error message on the New Source File step.
+    pub fn set_file_error(&mut self, err: Option<String>, cx: &mut Context<Self>) {
+        self.file_error = err;
+        cx.notify();
+    }
+
+    /// Returns which action kind is currently loaded (for tests).
+    pub fn kind(&self) -> ProjectActionKind {
+        self.kind
+    }
+
+    /// Returns whether the modal is currently on Step 1 (project selection).
+    pub fn is_selecting_project(&self) -> bool {
+        matches!(self.step, ModalStep::SelectProject)
+    }
+
+    fn current_project(&self) -> Option<&ProjectOption> {
+        let ModalStep::Action(pos) = self.step else {
+            return None;
+        };
+        self.projects.get(pos)
+    }
+
+    fn enter_action_step(&mut self, pos: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(proj) = self.projects.get(pos).cloned() else {
+            return;
+        };
+        if !proj.is_selectable() {
+            return;
+        }
+        self.step = ModalStep::Action(pos);
+        self.file_error = None;
+
+        match self.kind {
+            ProjectActionKind::NewSourceFile => {
+                let placeholder = tf(
+                    keys::DIALOG_NEW_FILE_PLACEHOLDER,
+                    &[("ext", proj.source_ext.as_str().into())],
+                );
+                self.file_name_input.update(cx, |input, cx| {
+                    input.set_placeholder(placeholder, window, cx);
+                    input.set_value("", window, cx);
+                    input.focus(window, cx);
+                });
+            }
+            ProjectActionKind::AddTarget => {
+                self.filtered_targets = sorted_filtered_target_formats("");
+                self.selected_target_ix = 0;
+                self.target_scroll.scroll_to_item(0);
+                self.target_search_input.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                    input.focus(window, cx);
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn return_to_project_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.step = ModalStep::SelectProject;
+        self.file_error = None;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        cx.emit(ProjectActionModalEvent::Closed);
+        cx.notify();
+    }
+
+    fn submit_new_file(&mut self, cx: &mut Context<Self>) {
+        let Some(proj) = self.current_project().cloned() else {
+            return;
+        };
+        let raw_name = self.file_name_input.read(cx).value().to_string();
+        cx.emit(ProjectActionModalEvent::SubmitNewSourceFile {
+            project_ix: proj.project_ix,
+            locale: proj.source_locale,
+            raw_name,
+        });
+    }
+
+    fn select_target_at(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(proj) = self.current_project().cloned() else {
+            return;
+        };
+        let Some(&(format, _)) = self.filtered_targets.get(ix) else {
+            return;
+        };
+        if proj.used_targets.contains(&format) {
+            return;
+        }
+        cx.emit(ProjectActionModalEvent::SelectOutputTarget {
+            project_ix: proj.project_ix,
+            format,
+        });
+    }
+
+    fn on_file_input_event(
+        &mut self,
+        _state: &Entity<InputState>,
+        event: &InputEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change => {
+                if self.file_error.is_some() {
+                    self.file_error = None;
+                    cx.notify();
+                }
+            }
+            InputEvent::PressEnter { .. } if self.kind == ProjectActionKind::NewSourceFile => {
+                self.submit_new_file(cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn on_target_search_event(
+        &mut self,
+        state: &Entity<InputState>,
+        event: &InputEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        let query = state.read(cx).value().to_string();
+        self.filtered_targets = sorted_filtered_target_formats(&query);
+        self.selected_target_ix = 0;
+        self.target_scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mods = event.keystroke.modifiers;
+        if mods.control || mods.alt || mods.platform || mods.function {
+            return;
+        }
+
+        if event.keystroke.key.as_str() == "escape" {
+            self.cancel(cx);
+            cx.stop_propagation();
+            return;
+        }
+
+        match (self.step, self.kind) {
+            (ModalStep::SelectProject, _) => self.handle_project_list_key(event, window, cx),
+            (ModalStep::Action(_), ProjectActionKind::AddTarget) => {
+                self.handle_target_list_key(event, cx);
+            }
+            (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {}
+        }
+    }
+
+    fn handle_project_list_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let len = self.projects.len();
+        if len == 0 {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "down" => {
+                self.selected_project_pos = step_selection(self.selected_project_pos, 1, len);
+                self.project_scroll
+                    .scroll_to_item(self.selected_project_pos);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "up" => {
+                self.selected_project_pos = step_selection(self.selected_project_pos, -1, len);
+                self.project_scroll
+                    .scroll_to_item(self.selected_project_pos);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "enter" => {
+                self.enter_action_step(self.selected_project_pos, window, cx);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_target_list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let len = self.filtered_targets.len();
+        if len == 0 {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "down" => {
+                self.selected_target_ix = step_selection(self.selected_target_ix, 1, len);
+                self.target_scroll.scroll_to_item(self.selected_target_ix);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "up" => {
+                self.selected_target_ix = step_selection(self.selected_target_ix, -1, len);
+                self.target_scroll.scroll_to_item(self.selected_target_ix);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "enter" => {
+                self.select_target_at(self.selected_target_ix, cx);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    fn header_title(&self) -> String {
+        match (self.step, self.kind) {
+            (ModalStep::SelectProject, ProjectActionKind::NewSourceFile) => {
+                t(keys::MODAL_SELECT_PROJECT_NEW_FILE)
+            }
+            (ModalStep::SelectProject, ProjectActionKind::AddTarget) => {
+                t(keys::MODAL_SELECT_PROJECT_ADD_TARGET)
+            }
+            (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {
+                let locale = self
+                    .current_project()
+                    .map(|p| p.source_locale.as_str())
+                    .unwrap_or_default();
+                tf(keys::DIALOG_NEW_FILE_TITLE, &[("locale", locale.into())])
+            }
+            (ModalStep::Action(_), ProjectActionKind::AddTarget) => {
+                let project = self
+                    .current_project()
+                    .map(|p| p.display_name.as_str())
+                    .unwrap_or_default();
+                tf(keys::MODAL_ADD_TARGET_TITLE, &[("project", project.into())])
+            }
+        }
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let show_back = matches!(self.step, ModalStep::Action(_));
+        h_flex()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .min_w_0()
+                    .when(show_back, |row| {
+                        row.child(with_tooltip(
+                            "project-action-back-tip",
+                            t(keys::TOOLTIP_MODAL_BACK),
+                            Button::new("project-action-back-btn")
+                                .accessibility_id("project-action-modal.back")
+                                .accessibility_label(t(keys::TOOLTIP_MODAL_BACK))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::ArrowLeft)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.return_to_project_selection(window, cx);
+                                })),
+                        ))
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(self.header_title()),
+                    ),
+            )
+            .child(with_tooltip(
+                "project-action-close-tip",
+                t(keys::TOOLTIP_MODAL_CLOSE),
+                Button::new("project-action-close-btn")
+                    .accessibility_id("project-action-modal.close")
+                    .accessibility_label(t(keys::TOOLTIP_MODAL_CLOSE))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cancel(cx);
+                    })),
+            ))
+    }
+
+    fn render_no_projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .id("project-action-empty")
+            .test_support()
+            .accessibility_id("project-action-modal.empty")
+            .px_5()
+            .py_8()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(
+                Icon::new(IconName::FolderOpen)
+                    .size_6()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                v_flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(t(keys::MODAL_NO_OPEN_PROJECTS)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::MODAL_NO_OPEN_PROJECTS_HINT)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .pt_1()
+                    .child(
+                        Button::new("project-action-empty-new-btn")
+                            .accessibility_id("project-action-modal.empty.new-project")
+                            .small()
+                            .primary()
+                            .icon(IconName::Plus)
+                            .label(t(keys::EDITOR_EMPTY_NEW_BTN))
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(ProjectActionModalEvent::NewProject);
+                            })),
+                    )
+                    .child(
+                        Button::new("project-action-empty-open-btn")
+                            .accessibility_id("project-action-modal.empty.open-project")
+                            .small()
+                            .outline()
+                            .icon(IconName::FolderOpen)
+                            .label(t(keys::EDITOR_EMPTY_OPEN_BTN))
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(ProjectActionModalEvent::OpenProject);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_project_row(
+        &self,
+        pos: usize,
+        proj: &ProjectOption,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_selected = pos == self.selected_project_pos;
+        let selectable = proj.is_selectable();
+        let row_id = SharedString::from(format!("project-action-project-{pos}"));
+        let a11y_id = format!("project-action-modal.project.{pos}");
+        let label = SharedString::from(proj.display_name.clone());
+        let locale_tag = proj.source_locale.clone();
+        let unconfigured = !proj.is_configured;
+
+        h_flex()
+            .id(row_id)
+            .test_support()
+            .accessibility_id(a11y_id)
+            .aria_label(label.clone())
+            .w_full()
+            .px_2p5()
+            .py_2()
+            .rounded(cx.theme().radius)
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .when(selectable, |row| row.cursor_pointer())
+            .when(!selectable, |row| row.opacity(0.5))
+            .when(is_selected && selectable, |row| {
+                row.bg(cx.theme().list_active)
+                    .text_color(cx.theme().foreground)
+            })
+            .when(!is_selected && selectable, |row| {
+                row.text_color(cx.theme().popover_foreground)
+                    .hover(|s| s.bg(cx.theme().list_hover))
+            })
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if selectable && this.selected_project_pos != pos {
+                    this.selected_project_pos = pos;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.enter_action_step(pos, window, cx);
+            }))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2p5()
+                    .child(Icon::new(IconName::Folder).size_4().text_color(
+                        if is_selected && selectable {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().muted_foreground
+                        },
+                    ))
+                    .child(div().text_sm().truncate().child(label)),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .when(unconfigured, |row| {
+                        row.child(
+                            Tag::warning()
+                                .small()
+                                .outline()
+                                .child(t(keys::MODAL_PROJECT_NOT_CONFIGURED)),
+                        )
+                    })
+                    .when(!unconfigured && !locale_tag.is_empty(), |row| {
+                        row.child(Tag::secondary().small().child(locale_tag))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn render_project_picker(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.projects.is_empty() {
+            return self.render_no_projects_empty(cx);
+        }
+
+        let mut rows = Vec::with_capacity(self.projects.len());
+        for (pos, proj) in self.projects.iter().enumerate() {
+            rows.push(self.render_project_row(pos, proj, cx));
+        }
+
+        v_flex()
+            .id("project-action-project-list")
+            .accessibility_id("project-action-modal.project-list")
+            .max_h(px(LIST_MAX_HEIGHT_PX))
+            .overflow_y_scroll()
+            .track_scroll(&self.project_scroll)
+            .p_1p5()
+            .gap_0p5()
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn render_new_source_file_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ext = self
+            .current_project()
+            .map(|p| p.source_ext.as_str())
+            .unwrap_or("mf2");
+        let hint = tf(keys::DIALOG_NEW_FILE_HINT, &[("ext", ext.into())]);
+        let modal_cancel = cx.entity().clone();
+        let modal_create = cx.entity().clone();
+
+        v_flex()
+            .id("project-action-new-file-body")
+            .test_support()
+            .p_3()
+            .gap_3()
+            .child(render_new_file_form_body(
+                &self.file_name_input,
+                hint,
+                self.file_error.clone(),
+                cx,
+            ))
+            .child(render_new_file_form_footer(
+                move |_, cx| {
+                    modal_cancel.update(cx, |m, cx| m.cancel(cx));
+                },
+                move |_, cx| {
+                    modal_create.update(cx, |m, cx| m.submit_new_file(cx));
+                },
+            ))
+            .into_any_element()
+    }
+
+    fn render_target_row(
+        &self,
+        ix: usize,
+        format: TargetFormat,
+        label: &str,
+        is_configured: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_selected = ix == self.selected_target_ix;
+        let row_id = SharedString::from(format!("project-action-target-{}", format.default_id()));
+        let a11y_id = format!("project-action-modal.target.{}", format.default_id());
+        let label_shared = SharedString::from(label.to_string());
+
+        h_flex()
+            .id(row_id)
+            .test_support()
+            .accessibility_id(a11y_id)
+            .aria_label(label_shared.clone())
+            .w_full()
+            .px_2p5()
+            .py_2()
+            .rounded(cx.theme().radius)
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .when(!is_configured, |row| row.cursor_pointer())
+            .when(is_configured, |row| row.opacity(0.5))
+            .when(is_selected && !is_configured, |row| {
+                row.bg(cx.theme().list_active)
+                    .text_color(cx.theme().foreground)
+            })
+            .when(!is_selected && !is_configured, |row| {
+                row.text_color(cx.theme().popover_foreground)
+                    .hover(|s| s.bg(cx.theme().list_hover))
+            })
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if !is_configured && this.selected_target_ix != ix {
+                    this.selected_target_ix = ix;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_target_at(ix, cx);
+            }))
+            .child(div().text_sm().truncate().child(label_shared))
+            .when(is_configured, |row| {
+                row.child(
+                    Tag::secondary()
+                        .small()
+                        .child(t(keys::MODAL_TARGET_ALREADY_ADDED)),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_add_target_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let used = self
+            .current_project()
+            .map(|p| &p.used_targets)
+            .cloned()
+            .unwrap_or_default();
+
+        let list = if self.filtered_targets.is_empty() {
+            div()
+                .px_4()
+                .py_8()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(keys::TREE_ADD_TARGET_SEARCH_EMPTY))
+                .into_any_element()
+        } else {
+            let mut rows = Vec::with_capacity(self.filtered_targets.len());
+            for (ix, (fmt, label)) in self.filtered_targets.iter().enumerate() {
+                rows.push(self.render_target_row(ix, *fmt, label, used.contains(fmt), cx));
+            }
+            v_flex()
+                .id("project-action-target-list")
+                .accessibility_id("project-action-modal.target-list")
+                .max_h(px(LIST_MAX_HEIGHT_PX))
+                .overflow_y_scroll()
+                .track_scroll(&self.target_scroll)
+                .p_1p5()
+                .gap_0p5()
+                .children(rows)
+                .into_any_element()
+        };
+
+        v_flex()
+            .id("project-action-add-target-body")
+            .test_support()
+            .child(
+                div()
+                    .px_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        Input::new(&self.target_search_input)
+                            .accessibility_id("project-action-modal.target-search")
+                            .aria_label(t(keys::TOOLTIP_TREE_ADD_TARGET_SEARCH))
+                            .prefix(
+                                Icon::new(IconName::Search)
+                                    .size_4()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .appearance(false)
+                            .p_0(),
+                    ),
+            )
+            .child(list)
+            .into_any_element()
+    }
+}
+
+impl Render for ProjectActionModal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport_w = f32::from(window.viewport_size().width);
+        let panel_w = MODAL_WIDTH_PX.min((viewport_w - 32.0).max(280.0));
+
+        let body = match (self.step, self.kind) {
+            (ModalStep::SelectProject, _) => self.render_project_picker(cx),
+            (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {
+                self.render_new_source_file_step(cx)
+            }
+            (ModalStep::Action(_), ProjectActionKind::AddTarget) => self.render_add_target_step(cx),
+        };
+
+        div()
+            .id("project-action-overlay")
+            .accessibility_id("project-action-modal.overlay")
+            .absolute()
+            .inset_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(cx.theme().background.opacity(0.45))
+            .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.cancel(cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_scroll(|_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(
+                v_flex()
+                    .id("project-action-panel")
+                    .test_support()
+                    .accessibility_id("project-action-modal.panel")
+                    .w(px(panel_w))
+                    .overflow_hidden()
+                    .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .text_color(cx.theme().popover_foreground)
+                    .shadow_xl()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(self.render_header(cx))
+                    .child(body),
+            )
+    }
+}

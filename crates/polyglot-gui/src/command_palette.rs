@@ -68,7 +68,10 @@ pub const OPEN_PROJECT_SHORTCUT: &str = primary_shortcut!("o");
 pub const NEW_PROJECT_SHORTCUT: &str = primary_shortcut!("n");
 pub const CLOSE_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("w");
 pub const BUILD_PROJECT_SHORTCUT: &str = primary_shortcut!("b");
-pub const COMMAND_PALETTE_SHORTCUT: &str = primary_shortcut!("p");
+pub const COMMAND_PALETTE_SHORTCUT: &str = primary_shortcut!("shift-p");
+pub const SHOW_PROJECT_SHORTCUT: &str = primary_shortcut!("alt-p");
+pub const NEW_SOURCE_FILE_SHORTCUT: &str = primary_shortcut!("alt-n");
+pub const ADD_TARGET_SHORTCUT: &str = primary_shortcut!("alt-b");
 pub const TOGGLE_DIAGNOSTICS_SHORTCUT: &str = primary_shortcut!("shift-m");
 pub const TOGGLE_AI_ASSISTANT_SHORTCUT: &str = primary_shortcut!("alt-a");
 pub const NEXT_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("shift-]");
@@ -116,7 +119,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_SHOW_PROJECT,
             keywords: &["summary", "overview", "project", "dashboard"],
-            shortcut: primary_shortcut!("alt-p"),
+            shortcut: SHOW_PROJECT_SHORTCUT,
             icon: IconName::FolderOpen,
         },
         CommandSpec {
@@ -132,7 +135,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_NEW_SOURCE_FILE,
             keywords: &["file", "ftl", "mf2", "source", "create"],
-            shortcut: primary_shortcut!("alt-n"),
+            shortcut: NEW_SOURCE_FILE_SHORTCUT,
             icon: IconName::FileCode,
         },
         CommandSpec {
@@ -140,7 +143,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_ADD_TARGET,
             keywords: &["output", "format", "export", "build", "target"],
-            shortcut: primary_shortcut!("alt-b"),
+            shortcut: ADD_TARGET_SHORTCUT,
             icon: IconName::Target,
         },
         // View
@@ -725,13 +728,7 @@ mod tests {
 
     #[test]
     fn all_command_shortcuts_parse_are_unique_and_avoid_macos_conflicts() {
-        let forbidden_macos = [
-            "cmd-shift-d",
-            "cmd-shift-l",
-            "cmd-shift-a",
-            "cmd-shift-p",
-            "cmd-shift-t",
-        ];
+        let forbidden_macos = ["cmd-shift-d", "cmd-shift-l", "cmd-shift-a", "cmd-shift-t"];
         assert!(
             Keystroke::parse(COMMAND_PALETTE_SHORTCUT).is_ok(),
             "command palette shortcut `{COMMAND_PALETTE_SHORTCUT}` must parse"

@@ -15,6 +15,12 @@
 /website/dist
 /website/.astro
 
+# Website docs (Fumadocs / Astro) build outputs & dependencies
+/website/docs/node_modules
+/website/docs/dist
+/website/docs/.astro
+/website/public/docs/
+
 # Generated website screenshots (rebuilt via `just capture-website-screenshots`)
 /website/public/screenshots/
 

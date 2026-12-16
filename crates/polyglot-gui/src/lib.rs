@@ -4,6 +4,7 @@ pub mod command_palette;
 mod config_editor;
 mod highlighter;
 mod i18n;
+pub mod project_action_modal;
 mod project_summary;
 pub mod settings;
 pub mod studio_view;

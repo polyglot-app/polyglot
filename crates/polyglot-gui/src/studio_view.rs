@@ -7,9 +7,10 @@ use crate::ai::providers::{
 };
 use crate::ai::tools::{ProjectHandle, ToolUiEffect};
 use crate::app_menu::{
-    BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow, NewProject, NextProjectTab,
-    OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab, ToggleAiChatPanel,
-    ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
+    AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow, NewProject,
+    NewSourceFile, NextProjectTab, OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab,
+    ShowProject, ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow,
+    abbreviate_home, set_app_menus,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, kbd_for_shortcut,
@@ -17,6 +18,10 @@ use crate::command_palette::{
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
+use crate::project_action_modal::{
+    ProjectActionKind, ProjectActionModal, ProjectActionModalEvent, ProjectOption,
+    render_new_file_form_body, render_new_file_form_footer, sorted_filtered_target_formats,
+};
 use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView, WorkspaceProjectSlice};
 use crate::settings::{
     ConfigEditorMode, GuiSettings, SavedActiveDocument, SavedProjectSession, SavedWindowBounds,
@@ -415,6 +420,8 @@ pub struct PolyglotStudio {
     project_summary: Entity<ProjectSummaryView>,
     command_palette: Entity<CommandPaletteView>,
     command_palette_open: bool,
+    project_action_modal: Entity<ProjectActionModal>,
+    project_action_modal_open: bool,
     last_synced_source_text: Option<(PathBuf, String)>,
     force_gui_config_paths: HashSet<PathBuf>,
     show_diagnostics: bool,
@@ -500,6 +507,14 @@ impl PolyglotStudio {
         self.command_palette_open
     }
 
+    pub fn is_project_action_modal_open(&self) -> bool {
+        self.project_action_modal_open
+    }
+
+    pub fn is_project_action_modal_selecting_project(&self, cx: &App) -> bool {
+        self.project_action_modal.read(cx).is_selecting_project()
+    }
+
     pub fn is_diagnostics_visible(&self) -> bool {
         self.show_diagnostics
     }
@@ -520,6 +535,7 @@ impl PolyglotStudio {
         if self.command_palette_open {
             self.close_command_palette(window, cx);
         } else {
+            self.project_action_modal_open = false;
             self.command_palette_open = true;
             self.command_palette.update(cx, |palette, cx| {
                 palette.open(window, cx);
@@ -535,6 +551,125 @@ impl PolyglotStudio {
         self.command_palette_open = false;
         self.focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    fn open_project_action_modal(
+        &mut self,
+        kind: ProjectActionKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.command_palette_open = false;
+        let options: Vec<ProjectOption> = self
+            .model
+            .projects
+            .iter()
+            .enumerate()
+            .map(|(ix, proj)| ProjectOption {
+                project_ix: ix,
+                display_name: if !proj.draft.project.name.trim().is_empty() {
+                    proj.draft.project.name.clone()
+                } else {
+                    proj.root_dir
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| proj.root_dir.display().to_string())
+                },
+                source_locale: proj.draft.project.source_locale.clone().unwrap_or_default(),
+                is_configured: proj.is_configured,
+                is_locked: self.is_project_ai_running(&proj.config_path),
+                source_ext: self
+                    .model
+                    .project_source_extension(ix)
+                    .unwrap_or("mf2")
+                    .to_string(),
+                used_targets: proj.draft.targets.iter().map(|t| t.format).collect(),
+            })
+            .collect();
+        let active_ix = self.model.active_project_ix;
+        self.project_action_modal_open = true;
+        self.project_action_modal.update(cx, |modal, cx| {
+            modal.open(kind, options, active_ix, window, cx);
+        });
+        cx.notify();
+    }
+
+    fn close_project_action_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.project_action_modal_open {
+            return;
+        }
+        self.project_action_modal_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn on_project_action_modal_event(
+        &mut self,
+        _modal: &Entity<ProjectActionModal>,
+        event: &ProjectActionModalEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ProjectActionModalEvent::Closed => {
+                self.close_project_action_modal(window, cx);
+            }
+            ProjectActionModalEvent::OpenProject => {
+                self.close_project_action_modal(window, cx);
+                self.on_open_project_click(window, cx);
+            }
+            ProjectActionModalEvent::NewProject => {
+                self.close_project_action_modal(window, cx);
+                self.on_new_project_click(window, cx);
+            }
+            ProjectActionModalEvent::SubmitNewSourceFile {
+                project_ix,
+                locale,
+                raw_name,
+            } => {
+                self.submit_new_locale_file(*project_ix, locale, raw_name, window, cx);
+                if let Some(err) = self.file_dialog_error.clone() {
+                    self.project_action_modal.update(cx, |modal, cx| {
+                        modal.set_file_error(Some(err), cx);
+                    });
+                } else {
+                    self.close_project_action_modal(window, cx);
+                }
+            }
+            ProjectActionModalEvent::SelectOutputTarget { project_ix, format } => {
+                self.close_project_action_modal(window, cx);
+                self.add_output_target(*project_ix, *format, window, cx);
+            }
+        }
+    }
+
+    fn build_active_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.model.active_project_ix
+            && !self.is_active_project_ai_locked()
+        {
+            self.schedule_compile(ix, Duration::ZERO, window, cx);
+        }
+    }
+
+    fn show_active_project_summary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project_ix) = self.model.active_project_ix else {
+            return;
+        };
+        self.model.clear_workspace_summary();
+        let is_configured = self
+            .model
+            .projects
+            .get(project_ix)
+            .is_some_and(|p| p.is_configured);
+        if is_configured {
+            if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                proj.set_active_project_summary();
+            }
+            self.sync_project_summary_view(false, window, cx);
+            self.sync_tree_selection_to_active_doc(cx);
+            self.persist_session(cx);
+            cx.notify();
+        }
     }
 
     fn on_command_palette_event(
@@ -562,6 +697,24 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         match command_id {
+            "new-project" => {
+                self.on_new_project_click(window, cx);
+            }
+            "open-project" => {
+                self.on_open_project_click(window, cx);
+            }
+            "show-project" => {
+                self.show_active_project_summary(window, cx);
+            }
+            "build-project" => {
+                self.build_active_project(window, cx);
+            }
+            "new-source-file" => {
+                self.open_project_action_modal(ProjectActionKind::NewSourceFile, window, cx);
+            }
+            "add-target" => {
+                self.open_project_action_modal(ProjectActionKind::AddTarget, window, cx);
+            }
             "toggle-diagnostics" => {
                 self.set_diagnostics_visible(!self.show_diagnostics, cx);
             }
@@ -718,6 +871,12 @@ impl PolyglotStudio {
         let command_palette = cx.new(|cx| CommandPaletteView::new(window, cx));
         let command_palette_sub =
             cx.subscribe_in(&command_palette, window, Self::on_command_palette_event);
+        let project_action_modal = cx.new(|cx| ProjectActionModal::new(window, cx));
+        let project_action_modal_sub = cx.subscribe_in(
+            &project_action_modal,
+            window,
+            Self::on_project_action_modal_event,
+        );
 
         Self {
             focus_handle,
@@ -736,6 +895,8 @@ impl PolyglotStudio {
             project_summary,
             command_palette,
             command_palette_open: false,
+            project_action_modal,
+            project_action_modal_open: false,
             last_synced_source_text: None,
             force_gui_config_paths: HashSet::new(),
             show_diagnostics,
@@ -784,6 +945,7 @@ impl PolyglotStudio {
                 bounds_sub,
                 quit_sub,
                 command_palette_sub,
+                project_action_modal_sub,
             ],
         }
     }
@@ -2529,7 +2691,7 @@ impl PolyglotStudio {
     }
 
     fn rebuild_watchers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.projects.is_empty() {
+        if self.is_persist_disabled() || self.model.projects.is_empty() {
             self._watcher = None;
             self.watch_task = None;
             return;
@@ -2812,79 +2974,23 @@ impl PolyglotStudio {
             dialog
                 .title(title.clone())
                 .w(px(420.))
-                .child(
-                    v_flex()
-                        .gap_2()
-                        .py_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_medium()
-                                .text_color(cx.theme().foreground)
-                                .child(t(keys::DIALOG_NEW_FILE_LABEL)),
-                        )
-                        .child(
-                            div()
-                                .id("dialog-new-file-input-wrap")
-                                .tooltip(text_tooltip(t(keys::TOOLTIP_DIALOG_NEW_FILE_INPUT)))
-                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                .child(
-                                    Input::new(&name_input)
-                                        .accessibility_id("dialog.new-file.name")
-                                        .aria_label(t(keys::DIALOG_NEW_FILE_LABEL))
-                                        .small(),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(hint.clone()),
-                        )
-                        .when_some(err_msg, |col, err| {
-                            col.child(div().text_xs().text_color(cx.theme().danger).child(err))
-                        }),
-                )
-                .footer(
-                    h_flex()
-                        .w_full()
-                        .justify_end()
-                        .gap_2()
-                        .child(with_tooltip(
-                            "new-file-cancel-tip",
-                            t(keys::TOOLTIP_DIALOG_CANCEL),
-                            Button::new("new-file-cancel-btn")
-                                .accessibility_id("dialog.new-file.cancel")
-                                .small()
-                                .outline()
-                                .label(t(keys::DIALOG_CANCEL_BTN))
-                                .on_click(|_, window, cx| {
-                                    window.close_dialog(cx);
-                                }),
-                        ))
-                        .child(with_tooltip(
-                            "new-file-create-tip",
-                            t(keys::TOOLTIP_DIALOG_NEW_FILE_CREATE),
-                            Button::new("new-file-create-btn")
-                                .accessibility_id("dialog.new-file.create")
-                                .small()
-                                .primary()
-                                .icon(IconName::FilePlus)
-                                .label(t(keys::DIALOG_NEW_FILE_BTN))
-                                .on_click(move |_, window, cx| {
-                                    let raw = input_create.read(cx).value().to_string();
-                                    studio_create.update(cx, |s, cx| {
-                                        s.submit_new_locale_file(
-                                            project_ix,
-                                            &locale_create,
-                                            &raw,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                }),
-                        )),
-                )
+                .child(render_new_file_form_body(
+                    &name_input,
+                    hint.clone(),
+                    err_msg,
+                    cx,
+                ))
+                .footer(render_new_file_form_footer(
+                    |window, cx| {
+                        window.close_dialog(cx);
+                    },
+                    move |window, cx| {
+                        let raw = input_create.read(cx).value().to_string();
+                        studio_create.update(cx, |s, cx| {
+                            s.submit_new_locale_file(project_ix, &locale_create, &raw, window, cx);
+                        });
+                    },
+                ))
         });
     }
 
@@ -7059,11 +7165,16 @@ impl Render for PolyglotStudio {
                 }
             }))
             .on_action(cx.listener(|this, _: &BuildProject, window, cx| {
-                if let Some(ix) = this.model.active_project_ix
-                    && !this.is_active_project_ai_locked()
-                {
-                    this.schedule_compile(ix, Duration::ZERO, window, cx);
-                }
+                this.build_active_project(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowProject, window, cx| {
+                this.show_active_project_summary(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewSourceFile, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::NewSourceFile, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AddTarget, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::AddTarget, window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.on_open_settings_click(window, cx);
@@ -7124,6 +7235,12 @@ impl Render for PolyglotStudio {
             .when(self.command_palette_open, |root| {
                 root.child(
                     deferred(self.command_palette.clone().into_any_element()).with_priority(10),
+                )
+            })
+            .when(self.project_action_modal_open, |root| {
+                root.child(
+                    deferred(self.project_action_modal.clone().into_any_element())
+                        .with_priority(10),
                 )
             })
     }
@@ -7737,7 +7854,6 @@ fn populate_add_target_submenu(
     query: &str,
     cx: &App,
 ) -> PopupMenu {
-    let query_lower = query.trim().to_ascii_lowercase();
     let used: HashSet<TargetFormat> = view
         .read(cx)
         .model
@@ -7758,21 +7874,7 @@ fn populate_add_target_submenu(
         ))
         .separator();
 
-    let mut sorted_formats: Vec<(TargetFormat, String)> = TargetFormat::ALL
-        .iter()
-        .copied()
-        .map(|fmt| (fmt, target_format_label(fmt)))
-        .filter(|(fmt, label)| {
-            query_lower.is_empty()
-                || label.to_ascii_lowercase().contains(&query_lower)
-                || fmt.default_id().to_ascii_lowercase().contains(&query_lower)
-        })
-        .collect();
-    sorted_formats.sort_by(|(_, a), (_, b)| {
-        a.to_ascii_lowercase()
-            .cmp(&b.to_ascii_lowercase())
-            .then_with(|| a.cmp(b))
-    });
+    let sorted_formats = sorted_filtered_target_formats(query);
 
     if sorted_formats.is_empty() {
         return menu.item(PopupMenuItem::new(t(keys::TREE_ADD_TARGET_SEARCH_EMPTY)).disabled(true));

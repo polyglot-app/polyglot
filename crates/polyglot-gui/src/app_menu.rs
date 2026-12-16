@@ -1,7 +1,9 @@
 use crate::command_palette::{
-    BUILD_PROJECT_SHORTCUT, CLOSE_PROJECT_TAB_SHORTCUT, COMMAND_PALETTE_SHORTCUT,
-    NEW_PROJECT_SHORTCUT, NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT,
-    PREV_PROJECT_TAB_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT, TOGGLE_DIAGNOSTICS_SHORTCUT,
+    ADD_TARGET_SHORTCUT, BUILD_PROJECT_SHORTCUT, CLOSE_PROJECT_TAB_SHORTCUT,
+    COMMAND_PALETTE_SHORTCUT, NEW_PROJECT_SHORTCUT, NEW_SOURCE_FILE_SHORTCUT,
+    NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT,
+    PREV_PROJECT_TAB_SHORTCUT, SHOW_PROJECT_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT,
+    TOGGLE_DIAGNOSTICS_SHORTCUT,
 };
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -17,6 +19,9 @@ gpui_kit::actions!(
         ClearRecentProjects,
         NoRecentProjects,
         BuildProject,
+        ShowProject,
+        NewSourceFile,
+        AddTarget,
         OpenSettings,
         ToggleCommandPalette,
         ToggleDiagnosticsPanel,
@@ -52,6 +57,9 @@ pub fn init_app_menu(
         KeyBinding::new(NEW_PROJECT_SHORTCUT, NewProject, None),
         KeyBinding::new(CLOSE_PROJECT_TAB_SHORTCUT, CloseProjectTab, None),
         KeyBinding::new(BUILD_PROJECT_SHORTCUT, BuildProject, None),
+        KeyBinding::new(SHOW_PROJECT_SHORTCUT, ShowProject, None),
+        KeyBinding::new(NEW_SOURCE_FILE_SHORTCUT, NewSourceFile, None),
+        KeyBinding::new(ADD_TARGET_SHORTCUT, AddTarget, None),
         KeyBinding::new(COMMAND_PALETTE_SHORTCUT, ToggleCommandPalette, None),
         KeyBinding::new(TOGGLE_DIAGNOSTICS_SHORTCUT, ToggleDiagnosticsPanel, None),
         KeyBinding::new(TOGGLE_AI_ASSISTANT_SHORTCUT, ToggleAiChatPanel, None),
