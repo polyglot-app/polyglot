@@ -9,7 +9,10 @@ use crate::ai::tools::{ProjectHandle, ToolUiEffect};
 use crate::app_menu::{
     BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow, NewProject, NextProjectTab,
     OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab, ToggleAiChatPanel,
-    ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
+    ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
+};
+use crate::command_palette::{
+    COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, kbd_for_shortcut,
 };
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
@@ -26,7 +29,7 @@ use crate::workspace_model::{
 };
 use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::{ElementExt as _, TestSupportExt as _};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{
     Editor, EditorState, Escape as InputEscape, Input, InputEvent, InputState,
@@ -40,6 +43,7 @@ use gpui_kit::component::select::{
     Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
 };
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
@@ -54,7 +58,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions,
     Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, div, px, rgb, uniform_list,
+    Task, Window, deferred, div, px, rgb, uniform_list,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
@@ -410,6 +414,8 @@ pub struct PolyglotStudio {
     output_editor: Entity<EditorState>,
     config_editor: Entity<ConfigEditorView>,
     project_summary: Entity<ProjectSummaryView>,
+    command_palette: Entity<CommandPaletteView>,
+    command_palette_open: bool,
     last_synced_source_text: Option<(PathBuf, String)>,
     force_gui_config_paths: HashSet<PathBuf>,
     show_diagnostics: bool,
@@ -488,6 +494,53 @@ impl PolyglotStudio {
 
     pub fn open_project_count(&self) -> usize {
         self.model.projects.len()
+    }
+
+    pub fn is_command_palette_open(&self) -> bool {
+        self.command_palette_open
+    }
+
+    pub fn last_selected_command_id(&self, cx: &App) -> Option<&'static str> {
+        self.command_palette.read(cx).last_selected_command_id()
+    }
+
+    pub fn command_palette_filtered_count(&self, cx: &App) -> usize {
+        self.command_palette.read(cx).filtered_count()
+    }
+
+    pub fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.command_palette_open {
+            self.close_command_palette(window, cx);
+        } else {
+            self.command_palette_open = true;
+            self.command_palette.update(cx, |palette, cx| {
+                palette.open(window, cx);
+            });
+            cx.notify();
+        }
+    }
+
+    fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.command_palette_open {
+            return;
+        }
+        self.command_palette_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn on_command_palette_event(
+        &mut self,
+        _palette: &Entity<CommandPaletteView>,
+        event: &CommandPaletteEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            CommandPaletteEvent::Closed | CommandPaletteEvent::Selected { .. } => {
+                self.close_command_palette(window, cx);
+            }
+        }
     }
 
     fn build_studio(
@@ -612,6 +665,10 @@ impl PolyglotStudio {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
+        let command_palette = cx.new(|cx| CommandPaletteView::new(window, cx));
+        let command_palette_sub =
+            cx.subscribe_in(&command_palette, window, Self::on_command_palette_event);
+
         Self {
             focus_handle,
             model: WorkspaceModel::new(),
@@ -627,6 +684,8 @@ impl PolyglotStudio {
             output_editor,
             config_editor,
             project_summary,
+            command_palette,
+            command_palette_open: false,
             last_synced_source_text: None,
             force_gui_config_paths: HashSet::new(),
             show_diagnostics,
@@ -673,6 +732,7 @@ impl PolyglotStudio {
                 appearance_sub,
                 bounds_sub,
                 quit_sub,
+                command_palette_sub,
             ],
         }
     }
@@ -5439,6 +5499,50 @@ impl PolyglotStudio {
                     )
                     .into_any_element()
             })
+            .child(self.render_sidebar_status_bar(cx))
+    }
+
+    fn render_sidebar_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("sidebar-status-bar")
+            .accessibility_id("sidebar.status-bar")
+            .child(
+                StatusBar::new().px_2().py_1().child(
+                    div()
+                        .id("sidebar-command-palette-hint")
+                        .test_support()
+                        .accessibility_id("sidebar.status-bar.command-palette")
+                        .aria_label(t(keys::TOOLTIP_SIDEBAR_COMMAND_PALETTE))
+                        .tooltip(text_tooltip(t(keys::TOOLTIP_SIDEBAR_COMMAND_PALETTE)))
+                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                        .w_full()
+                        .px_1()
+                        .py_0p5()
+                        .rounded(cx.theme().radius)
+                        .cursor_pointer()
+                        .hover(|s| {
+                            s.bg(cx.theme().list_hover)
+                                .text_color(cx.theme().foreground)
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_command_palette(window, cx);
+                        }))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .truncate()
+                                        .child(t(keys::SIDEBAR_STATUS_COMMAND_PALETTE)),
+                                )
+                                .child(kbd_for_shortcut(COMMAND_PALETTE_SHORTCUT)),
+                        ),
+                ),
+            )
     }
 
     fn handle_tree_item_click(
@@ -6893,6 +6997,9 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.on_open_settings_click(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+                this.toggle_command_palette(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleDiagnosticsPanel, _, cx| {
                 this.set_diagnostics_visible(!this.show_diagnostics, cx);
             }))
@@ -6951,6 +7058,11 @@ impl Render for PolyglotStudio {
                                 .size_range(px(260.)..px(560.))
                                 .child(self.render_ai_chat_panel(cx)),
                         ),
+                )
+            })
+            .when(self.command_palette_open, |root| {
+                root.child(
+                    deferred(self.command_palette.clone().into_any_element()).with_priority(10),
                 )
             })
     }

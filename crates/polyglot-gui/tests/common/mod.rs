@@ -14,7 +14,10 @@ pub fn open_studio_window(
     size: Size<Pixels>,
     initial_paths: Vec<PathBuf>,
 ) -> (WindowHandle<Root>, Entity<PolyglotStudio>) {
-    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        polyglot_gui::app_menu::init_app_menu(false, false, &[], cx);
+    });
     let mut studio = None;
     let window = cx.open_window(size, |window: &mut Window, cx: &mut Context<Root>| {
         let view = cx.new(|cx| PolyglotStudio::new_isolated(initial_paths, window, cx));

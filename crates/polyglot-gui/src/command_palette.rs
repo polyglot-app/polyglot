@@ -1,0 +1,641 @@
+use crate::i18n::{keys, t};
+use crate::with_tooltip;
+use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, MouseButton, ParentElement as _,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, px,
+};
+use tracing::debug;
+
+const PANEL_WIDTH_PX: f32 = 520.0;
+const LIST_MAX_HEIGHT_PX: f32 = 340.0;
+
+/// Descriptor for a mocked command entry displayed in the command palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandSpec {
+    pub id: &'static str,
+    pub label_key: &'static str,
+    pub keywords: &'static [&'static str],
+    pub shortcut: &'static str,
+    pub icon: IconName,
+}
+
+#[cfg(target_os = "macos")]
+pub const COMMAND_PALETTE_SHORTCUT: &str = "cmd-p";
+#[cfg(not(target_os = "macos"))]
+pub const COMMAND_PALETTE_SHORTCUT: &str = "ctrl-p";
+
+#[cfg(target_os = "macos")]
+macro_rules! primary_shortcut {
+    ($rest:literal) => {
+        concat!("cmd-", $rest)
+    };
+}
+
+#[cfg(not(target_os = "macos"))]
+macro_rules! primary_shortcut {
+    ($rest:literal) => {
+        concat!("ctrl-", $rest)
+    };
+}
+
+/// Returns the mocked catalog of commands shown in the command palette.
+pub fn mock_commands() -> &'static [CommandSpec] {
+    &[
+        CommandSpec {
+            id: "add-language",
+            label_key: keys::COMMAND_ADD_LANGUAGE,
+            keywords: &["locale", "language", "i18n", "bcp47"],
+            shortcut: primary_shortcut!("shift-l"),
+            icon: IconName::Languages,
+        },
+        CommandSpec {
+            id: "add-target",
+            label_key: keys::COMMAND_ADD_TARGET,
+            keywords: &["output", "format", "export", "build", "target"],
+            shortcut: primary_shortcut!("shift-t"),
+            icon: IconName::Boxes,
+        },
+        CommandSpec {
+            id: "show-project",
+            label_key: keys::COMMAND_SHOW_PROJECT,
+            keywords: &["summary", "overview", "project", "dashboard"],
+            shortcut: primary_shortcut!("shift-p"),
+            icon: IconName::FolderOpen,
+        },
+        CommandSpec {
+            id: "add-translation",
+            label_key: keys::COMMAND_ADD_TRANSLATION,
+            keywords: &["message", "key", "string", "translation", "entry"],
+            shortcut: primary_shortcut!("shift-n"),
+            icon: IconName::FilePlus,
+        },
+        CommandSpec {
+            id: "new-source-file",
+            label_key: keys::COMMAND_NEW_SOURCE_FILE,
+            keywords: &["file", "ftl", "mf2", "source", "create"],
+            shortcut: primary_shortcut!("alt-n"),
+            icon: IconName::FileCode,
+        },
+        CommandSpec {
+            id: "open-project",
+            label_key: keys::COMMAND_OPEN_PROJECT,
+            keywords: &["folder", "workspace", "open", "toml"],
+            shortcut: primary_shortcut!("o"),
+            icon: IconName::Folder,
+        },
+        CommandSpec {
+            id: "new-project",
+            label_key: keys::COMMAND_NEW_PROJECT,
+            keywords: &["create", "init", "project"],
+            shortcut: primary_shortcut!("n"),
+            icon: IconName::Plus,
+        },
+        CommandSpec {
+            id: "build-project",
+            label_key: keys::COMMAND_BUILD_PROJECT,
+            keywords: &["compile", "generate", "targets", "build"],
+            shortcut: primary_shortcut!("b"),
+            icon: IconName::RefreshCw,
+        },
+        CommandSpec {
+            id: "open-config",
+            label_key: keys::COMMAND_OPEN_CONFIG,
+            keywords: &["polyglot.toml", "config", "manifest"],
+            shortcut: primary_shortcut!("shift-c"),
+            icon: IconName::FileCog,
+        },
+        CommandSpec {
+            id: "toggle-diagnostics",
+            label_key: keys::COMMAND_TOGGLE_DIAGNOSTICS,
+            keywords: &["warnings", "errors", "problems", "diagnostics"],
+            shortcut: primary_shortcut!("shift-d"),
+            icon: IconName::CircleAlert,
+        },
+        CommandSpec {
+            id: "toggle-ai-assistant",
+            label_key: keys::COMMAND_TOGGLE_AI_ASSISTANT,
+            keywords: &["ai", "chat", "assistant", "translate"],
+            shortcut: primary_shortcut!("shift-a"),
+            icon: IconName::Bot,
+        },
+        CommandSpec {
+            id: "next-project",
+            label_key: keys::COMMAND_NEXT_PROJECT,
+            keywords: &["tab", "switch", "next", "project"],
+            shortcut: primary_shortcut!("shift-]"),
+            icon: IconName::ChevronRight,
+        },
+        CommandSpec {
+            id: "prev-project",
+            label_key: keys::COMMAND_PREV_PROJECT,
+            keywords: &["tab", "switch", "previous", "project"],
+            shortcut: primary_shortcut!("shift-["),
+            icon: IconName::ChevronRight,
+        },
+        CommandSpec {
+            id: "open-settings",
+            label_key: keys::COMMAND_OPEN_SETTINGS,
+            keywords: &["preferences", "theme", "keys", "settings"],
+            shortcut: primary_shortcut!(","),
+            icon: IconName::Settings2,
+        },
+    ]
+}
+
+/// Filters `commands` by case-insensitive multi-token substring match against
+/// each command's localized label and keywords.
+pub fn filter_commands(query: &str, commands: &[CommandSpec]) -> Vec<usize> {
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .map(|part| part.to_lowercase())
+        .collect();
+
+    if tokens.is_empty() {
+        return (0..commands.len()).collect();
+    }
+
+    commands
+        .iter()
+        .enumerate()
+        .filter(|(_, cmd)| {
+            let label = t(cmd.label_key).to_lowercase();
+            tokens.iter().all(|token| {
+                label.contains(token.as_str())
+                    || cmd
+                        .keywords
+                        .iter()
+                        .any(|kw| kw.to_lowercase().contains(token.as_str()))
+            })
+        })
+        .map(|(ix, _)| ix)
+        .collect()
+}
+
+/// Computes the next highlighted index with wrap-around when moving by `delta`.
+pub fn step_selection(current: usize, delta: isize, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let len_isize = len as isize;
+    let cur = (current.min(len - 1)) as isize;
+    (cur + delta).rem_euclid(len_isize) as usize
+}
+
+/// Parses a GPUI shortcut string (such as `"secondary-p"`) into a platform-formatted [`Kbd`].
+pub fn kbd_for_shortcut(shortcut: &'static str) -> Kbd {
+    match Keystroke::parse(shortcut) {
+        Ok(stroke) => Kbd::new(stroke),
+        Err(_) => Kbd::label(shortcut),
+    }
+}
+
+/// Events emitted by [`CommandPaletteView`] to its parent studio view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandPaletteEvent {
+    Closed,
+    Selected { command_id: &'static str },
+}
+
+/// Centered modal floating panel displaying a filterable list of mocked commands.
+pub struct CommandPaletteView {
+    focus_handle: FocusHandle,
+    filter_input: Entity<InputState>,
+    commands: Vec<CommandSpec>,
+    filtered_indices: Vec<usize>,
+    selected_ix: usize,
+    scroll_handle: ScrollHandle,
+    last_selected_command_id: Option<&'static str>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<CommandPaletteEvent> for CommandPaletteView {}
+
+impl Focusable for CommandPaletteView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl CommandPaletteView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let placeholder = t(keys::COMMAND_PALETTE_PLACEHOLDER);
+        let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let input_sub = cx.subscribe_in(&filter_input, window, Self::on_filter_input_event);
+
+        let commands = mock_commands().to_vec();
+        let filtered_indices = (0..commands.len()).collect();
+
+        Self {
+            focus_handle: cx.focus_handle(),
+            filter_input,
+            commands,
+            filtered_indices,
+            selected_ix: 0,
+            scroll_handle: ScrollHandle::new(),
+            last_selected_command_id: None,
+            _subscriptions: vec![input_sub],
+        }
+    }
+
+    /// Resets the filter query and selection and focuses the filter input.
+    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        self.filtered_indices = (0..self.commands.len()).collect();
+        self.selected_ix = 0;
+        self.scroll_handle.scroll_to_item(0);
+        cx.notify();
+    }
+
+    /// Returns the ID of the most recently confirmed mocked command.
+    pub fn last_selected_command_id(&self) -> Option<&'static str> {
+        self.last_selected_command_id
+    }
+
+    /// Returns the ID of the currently highlighted command, if any.
+    pub fn highlighted_command_id(&self) -> Option<&'static str> {
+        self.filtered_indices
+            .get(self.selected_ix)
+            .and_then(|&ix| self.commands.get(ix))
+            .map(|cmd| cmd.id)
+    }
+
+    /// Returns the number of commands currently matching the filter query.
+    pub fn filtered_count(&self) -> usize {
+        self.filtered_indices.len()
+    }
+
+    fn on_filter_input_event(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        let query = input.read(cx).value().to_string();
+        self.filtered_indices = filter_commands(&query, &self.commands);
+        self.selected_ix = 0;
+        self.scroll_handle.scroll_to_item(0);
+        cx.notify();
+    }
+
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let len = self.filtered_indices.len();
+        if len == 0 {
+            return;
+        }
+        self.selected_ix = step_selection(self.selected_ix, delta, len);
+        self.scroll_handle.scroll_to_item(self.selected_ix);
+        cx.notify();
+    }
+
+    fn confirm_at(&mut self, filtered_ix: usize, cx: &mut Context<Self>) {
+        let Some(&cmd_ix) = self.filtered_indices.get(filtered_ix) else {
+            return;
+        };
+        let Some(cmd) = self.commands.get(cmd_ix) else {
+            return;
+        };
+        let command_id = cmd.id;
+        self.last_selected_command_id = Some(command_id);
+        debug!(command_id, "Mock command palette item selected");
+        cx.emit(CommandPaletteEvent::Selected { command_id });
+        cx.notify();
+    }
+
+    fn confirm_selected(&mut self, cx: &mut Context<Self>) {
+        self.confirm_at(self.selected_ix, cx);
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        cx.emit(CommandPaletteEvent::Closed);
+        cx.notify();
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mods = event.keystroke.modifiers;
+        let has_modifiers = mods.control || mods.alt || mods.platform || mods.function;
+        if has_modifiers {
+            return;
+        }
+
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                self.cancel(cx);
+                cx.stop_propagation();
+            }
+            "down" => {
+                self.move_selection(1, cx);
+                cx.stop_propagation();
+            }
+            "up" => {
+                self.move_selection(-1, cx);
+                cx.stop_propagation();
+            }
+            "enter" => {
+                self.confirm_selected(cx);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::COMMAND_PALETTE_TITLE)),
+            )
+            .child(with_tooltip(
+                "command-palette-close-tip",
+                t(keys::TOOLTIP_COMMAND_PALETTE_CLOSE),
+                Button::new("command-palette-close-btn")
+                    .accessibility_id("command-palette.close")
+                    .accessibility_label(t(keys::TOOLTIP_COMMAND_PALETTE_CLOSE))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cancel(cx);
+                    })),
+            ))
+    }
+
+    fn render_filter_input(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_1p5()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                Input::new(&self.filter_input)
+                    .accessibility_id("command-palette.filter-input")
+                    .aria_label(t(keys::TOOLTIP_COMMAND_PALETTE_FILTER))
+                    .prefix(
+                        Icon::new(IconName::Search)
+                            .size_4()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .appearance(false)
+                    .p_0(),
+            )
+    }
+
+    fn render_command_row(
+        &self,
+        filtered_ix: usize,
+        cmd: CommandSpec,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let is_selected = filtered_ix == self.selected_ix;
+        let label: SharedString = t(cmd.label_key).into();
+        let row_id = SharedString::from(format!("command-palette-item-{}", cmd.id));
+        let a11y_id = format!("command-palette.item.{}", cmd.id);
+
+        h_flex()
+            .id(row_id)
+            .test_support()
+            .accessibility_id(a11y_id)
+            .aria_label(label.clone())
+            .w_full()
+            .px_2p5()
+            .py_2()
+            .rounded(cx.theme().radius)
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .cursor_pointer()
+            .when(is_selected, |row| {
+                row.bg(cx.theme().list_active)
+                    .text_color(cx.theme().foreground)
+            })
+            .when(!is_selected, |row| {
+                row.text_color(cx.theme().popover_foreground)
+                    .hover(|s| s.bg(cx.theme().list_hover))
+            })
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.selected_ix != filtered_ix {
+                    this.selected_ix = filtered_ix;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.confirm_at(filtered_ix, cx);
+            }))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2p5()
+                    .child(Icon::new(cmd.icon).size_4().text_color(if is_selected {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().muted_foreground
+                    }))
+                    .child(div().text_sm().truncate().child(label)),
+            )
+            .child(kbd_for_shortcut(cmd.shortcut))
+    }
+
+    fn render_command_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.filtered_indices.is_empty() {
+            return div()
+                .id("command-palette-empty")
+                .accessibility_id("command-palette.empty")
+                .px_4()
+                .py_8()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(keys::COMMAND_PALETTE_EMPTY))
+                .into_any_element();
+        }
+
+        let mut rows = Vec::with_capacity(self.filtered_indices.len());
+        for (filtered_ix, &cmd_ix) in self.filtered_indices.iter().enumerate() {
+            if let Some(&cmd) = self.commands.get(cmd_ix) {
+                rows.push(self.render_command_row(filtered_ix, cmd, cx));
+            }
+        }
+
+        v_flex()
+            .id("command-palette-list")
+            .accessibility_id("command-palette.list")
+            .max_h(px(LIST_MAX_HEIGHT_PX))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll_handle)
+            .p_1p5()
+            .gap_0p5()
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let hint = |keys_label: &'static str, text: String| {
+            h_flex()
+                .items_center()
+                .gap_1()
+                .child(Kbd::label(keys_label))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(text),
+                )
+        };
+
+        h_flex()
+            .px_3()
+            .py_1p5()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .items_center()
+            .gap_4()
+            .child(hint("↑↓", t(keys::COMMAND_PALETTE_FOOTER_NAVIGATE)))
+            .child(hint("↵", t(keys::COMMAND_PALETTE_FOOTER_SELECT)))
+            .child(hint("Esc", t(keys::COMMAND_PALETTE_FOOTER_CLOSE)))
+    }
+}
+
+impl Render for CommandPaletteView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport_w = f32::from(window.viewport_size().width);
+        let panel_w = PANEL_WIDTH_PX.min((viewport_w - 32.0).max(280.0));
+
+        div()
+            .id("command-palette-overlay")
+            .accessibility_id("command-palette.overlay")
+            .absolute()
+            .inset_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(cx.theme().background.opacity(0.45))
+            .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_scroll(|_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(
+                v_flex()
+                    .id("command-palette-panel")
+                    .test_support()
+                    .accessibility_id("command-palette.panel")
+                    .w(px(panel_w))
+                    .overflow_hidden()
+                    .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .text_color(cx.theme().popover_foreground)
+                    .shadow_xl()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(self.render_header(cx))
+                    .child(self.render_filter_input(cx))
+                    .child(self.render_command_list(cx))
+                    .child(self.render_footer(cx)),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_query_returns_all_commands() {
+        let commands = mock_commands();
+        let matched = filter_commands("", commands);
+        assert_eq!(matched.len(), commands.len());
+    }
+
+    #[test]
+    fn filter_matches_labels_and_keywords_case_insensitively() {
+        let commands = mock_commands();
+
+        let add_lang = filter_commands("LANGUAGE", commands);
+        assert!(add_lang.iter().any(|&ix| commands[ix].id == "add-language"));
+
+        let by_keyword = filter_commands("locale", commands);
+        assert!(
+            by_keyword
+                .iter()
+                .any(|&ix| commands[ix].id == "add-language")
+        );
+
+        let multi_token = filter_commands("add tar", commands);
+        assert_eq!(multi_token.len(), 1);
+        assert_eq!(commands[multi_token[0]].id, "add-target");
+
+        let none = filter_commands("nonexistent-xyz", commands);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn step_selection_wraps_around_cleanly() {
+        assert_eq!(step_selection(0, 1, 4), 1);
+        assert_eq!(step_selection(3, 1, 4), 0);
+        assert_eq!(step_selection(0, -1, 4), 3);
+        assert_eq!(step_selection(2, -1, 4), 1);
+        assert_eq!(step_selection(0, 1, 0), 0);
+    }
+
+    #[test]
+    fn all_command_shortcuts_parse_as_valid_keystrokes() {
+        assert!(
+            Keystroke::parse(COMMAND_PALETTE_SHORTCUT).is_ok(),
+            "command palette shortcut `{COMMAND_PALETTE_SHORTCUT}` must parse"
+        );
+        for cmd in mock_commands() {
+            assert!(
+                Keystroke::parse(cmd.shortcut).is_ok(),
+                "command `{}` shortcut `{}` must parse",
+                cmd.id,
+                cmd.shortcut
+            );
+        }
+    }
+}

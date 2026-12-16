@@ -13,6 +13,7 @@ gpui_kit::actions!(
         NoRecentProjects,
         BuildProject,
         OpenSettings,
+        ToggleCommandPalette,
         ToggleDiagnosticsPanel,
         ToggleAiChatPanel,
         NextProjectTab,
@@ -46,6 +47,11 @@ pub fn init_app_menu(
         KeyBinding::new("cmd-n", NewProject, None),
         KeyBinding::new("cmd-w", CloseProjectTab, None),
         KeyBinding::new("cmd-b", BuildProject, None),
+        KeyBinding::new(
+            crate::command_palette::COMMAND_PALETTE_SHORTCUT,
+            ToggleCommandPalette,
+            None,
+        ),
         KeyBinding::new("cmd-shift-d", ToggleDiagnosticsPanel, None),
         KeyBinding::new("cmd-shift-a", ToggleAiChatPanel, None),
         KeyBinding::new("cmd-shift-]", NextProjectTab, None),
@@ -127,6 +133,8 @@ pub fn set_app_menus(
             MenuItem::action(t(keys::MENU_PREV_PROJECT_TAB), PrevProjectTab),
         ]),
         Menu::new(t(keys::MENU_VIEW)).items([
+            MenuItem::action(t(keys::MENU_VIEW_COMMAND_PALETTE), ToggleCommandPalette),
+            MenuItem::separator(),
             MenuItem::action(t(keys::MENU_VIEW_DIAGNOSTICS), ToggleDiagnosticsPanel)
                 .checked(show_diagnostics),
             MenuItem::action(t(keys::MENU_VIEW_AI_ASSISTANT), ToggleAiChatPanel)
