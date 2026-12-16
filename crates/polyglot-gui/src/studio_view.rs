@@ -25,6 +25,7 @@ use crate::workspace_model::{
     compile_and_write_async, create_empty_project,
 };
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::actions::{
     Confirm as TreeConfirm, SelectDown as TreeSelectDown, SelectLeft as TreeSelectLeft,
     SelectRight as TreeSelectRight, SelectUp as TreeSelectUp,
@@ -41,7 +42,7 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{
     ResizableState, h_resizable, resizable_panel, v_resizable,
 };
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
 use gpui_kit::component::select::{
     Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
 };
@@ -52,13 +53,14 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, Size as ComponentSize,
-    StyleSized as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IndexPath, InteractiveElementExt as _, Sizable as _,
+    Size as ComponentSize, StyleSized as _, StyledExt as _, TitleBar, WindowExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions,
+    Anchor, AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions,
     Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     Task, Window, div, px, rgb,
 };
@@ -452,6 +454,8 @@ pub struct PolyglotStudio {
     tree_expanded_state: HashMap<String, bool>,
     last_observed_tree_selection: Option<String>,
     suppress_tree_sync: bool,
+    project_tabs_scroll: ScrollHandle,
+    project_tabs_overflow: bool,
     tree_locale_search: Entity<InputState>,
     tree_locale_popover_project: Option<usize>,
     tree_locale_selected_ix: usize,
@@ -665,6 +669,8 @@ impl PolyglotStudio {
             tree_expanded_state: HashMap::new(),
             last_observed_tree_selection: None,
             suppress_tree_sync: false,
+            project_tabs_scroll: ScrollHandle::new(),
+            project_tabs_overflow: false,
             tree_locale_search,
             tree_locale_popover_project: None,
             tree_locale_selected_ix: 0,
@@ -1554,6 +1560,7 @@ impl PolyglotStudio {
         }
         self.sync_project_summary_view(false, window, cx);
         self.sync_config_editor_readonly(cx);
+        self.project_tabs_scroll.scroll_to_item(proj_ix);
         if rebuild_tree {
             self.refresh_tree(cx);
         } else {
@@ -4059,6 +4066,7 @@ impl PolyglotStudio {
         }
         self.sync_project_summary_view(false, window, cx);
         self.sync_config_editor_readonly(cx);
+        self.project_tabs_scroll.scroll_to_item(project_ix);
         self.rebuild_watchers(window, cx);
         if self.model.active_project().is_some_and(|p| {
             p.is_configured && p.report.is_none() && !self.is_project_ai_running(&p.config_path)
@@ -4834,13 +4842,16 @@ impl PolyglotStudio {
         );
         let is_ai_locked = self.is_active_project_ai_locked();
 
-        TitleBar::new().child(
+        TitleBar::new().w_full().overflow_hidden().child(
             h_flex()
+                .flex_1()
                 .w_full()
+                .min_w_0()
                 .h_full()
                 .self_stretch()
                 .items_stretch()
                 .justify_between()
+                .overflow_hidden()
                 .pr_3()
                 .child(self.render_project_tabs(cx))
                 .child(
@@ -4885,6 +4896,14 @@ impl PolyglotStudio {
 
     fn render_project_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let active_ix = self.model.active_project_ix;
+        let has_projects = !self.model.projects.is_empty();
+        let tab_scroll = self.project_tabs_scroll.clone();
+        let scroll_for_prepaint = self.project_tabs_scroll.clone();
+        let scroll_for_menu = self.project_tabs_scroll.clone();
+        let view_for_prepaint = cx.entity().downgrade();
+        let view_for_menu = cx.entity().clone();
+        let show_overflow_btn = has_projects
+            && (self.project_tabs_overflow || self.project_tabs_scroll.max_offset().x > px(1.));
 
         h_flex()
             .flex_1()
@@ -4892,141 +4911,252 @@ impl PolyglotStudio {
             .h_full()
             .items_stretch()
             .overflow_hidden()
+            .when(has_projects, |bar| {
+                bar.border_l_1().border_color(cx.theme().border)
+            })
             .child(
-                h_flex()
-                    .flex_none()
-                    .h_full()
-                    .items_center()
-                    .px_1p5()
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        Button::new("add-project-tab-btn")
-                            .accessibility_id("toolbar.open-project")
-                            .accessibility_label(t(keys::TOOLTIP_TOOLBAR_OPEN_PROJECT))
-                            .tooltip(t(keys::TOOLTIP_TOOLBAR_OPEN_PROJECT))
-                            .xsmall()
-                            .ghost()
-                            .icon(IconName::Plus)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.on_open_project_click(window, cx);
-                            })),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .id("open-projects-tab-bar")
+                div()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .items_stretch()
-                    .overflow_x_scroll()
-                    .children(self.model.projects.iter().enumerate().map(|(ix, proj)| {
-                        let is_active = active_ix == Some(ix);
-                        let is_ai_running = self.is_project_ai_running(&proj.config_path);
-                        let status_icon = status_icon_for(proj.status, cx);
-                        let tab_bg = if is_active {
-                            cx.theme().tab_active
-                        } else {
-                            cx.theme().transparent
-                        };
-                        let tab_fg = if is_active {
-                            cx.theme().tab_active_foreground
-                        } else {
-                            cx.theme().tab_foreground
-                        };
-                        let tab_path = abbreviate_home(&proj.root_dir);
-                        let tab_tip = tf(
-                            keys::TOOLTIP_TOOLBAR_PROJECT_TAB,
-                            &[
-                                ("name", proj.config.project.name.as_str().into()),
-                                ("path", tab_path.as_str().into()),
-                            ],
-                        );
-                        let close_tip = tf(
-                            keys::TOOLTIP_TOOLBAR_CLOSE_PROJECT,
-                            &[("name", proj.config.project.name.as_str().into())],
-                        );
-
+                    .overflow_x_hidden()
+                    .on_prepaint(move |_bounds, window, cx| {
+                        let overflows = scroll_for_prepaint.max_offset().x > px(1.);
+                        let weak = view_for_prepaint.clone();
+                        if let Some(entity) = weak.upgrade()
+                            && entity.read(cx).project_tabs_overflow != overflows
+                        {
+                            window.defer(cx, move |_, cx| {
+                                _ = weak.update(cx, |studio, cx| {
+                                    if studio.project_tabs_overflow != overflows {
+                                        studio.project_tabs_overflow = overflows;
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    })
+                    .child(
                         h_flex()
-                            .id(("project-tab", ix))
-                            .accessibility_id(format!("toolbar.project-tab.{ix}"))
-                            .aria_label(tab_tip.clone())
-                            .tooltip(text_tooltip(tab_tip))
-                            .flex_shrink_0()
-                            .h_full()
-                            .items_center()
-                            .gap_1p5()
-                            .px_2p5()
-                            .bg(tab_bg)
-                            .text_color(tab_fg)
-                            .border_r_1()
-                            .border_color(cx.theme().border)
-                            .cursor_pointer()
-                            .when(!is_active, |tab| {
-                                tab.hover(|s| {
-                                    s.bg(cx.theme().secondary_hover)
-                                        .text_color(cx.theme().tab_active_foreground)
-                                })
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.switch_project_tab(ix, window, cx);
-                            }))
-                            .child(if is_ai_running {
-                                Spinner::new()
-                                    .xsmall()
-                                    .color(cx.theme().primary)
-                                    .into_any_element()
-                            } else {
-                                status_icon.into_any_element()
-                            })
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .whitespace_nowrap()
-                                    .when(is_active, |d| d.font_medium())
-                                    .child(if proj.config.project.source_locale.is_empty() {
-                                        proj.config.project.name.clone()
-                                    } else {
-                                        tf(
-                                            keys::TAB_PROJECT_LABEL,
-                                            &[
-                                                ("name", proj.config.project.name.as_str().into()),
-                                                (
-                                                    "locale",
-                                                    proj.config
-                                                        .project
-                                                        .source_locale
-                                                        .as_str()
-                                                        .into(),
-                                                ),
-                                            ],
-                                        )
-                                    }),
-                            )
-                            .when(is_ai_running, |tab| {
-                                tab.child(
-                                    Icon::new(IconName::Bot)
-                                        .size_3()
-                                        .text_color(cx.theme().primary),
-                                )
-                            })
-                            .child(
-                                Button::new(("close-proj-tab", ix))
-                                    .accessibility_id(format!("toolbar.project-tab.{ix}.close"))
-                                    .accessibility_label(close_tip.clone())
-                                    .tooltip(close_tip)
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::X)
+                            .id("open-projects-tab-bar")
+                            .absolute()
+                            .inset_0()
+                            .items_stretch()
+                            .overflow_x_scroll()
+                            .lock_scroll_axis()
+                            .track_scroll(&tab_scroll)
+                            .children(self.model.projects.iter().enumerate().map(|(ix, proj)| {
+                                let is_active = active_ix == Some(ix);
+                                let is_ai_running = self.is_project_ai_running(&proj.config_path);
+                                let status_icon = status_icon_for(proj.status, cx);
+                                let tab_bg = if is_active {
+                                    cx.theme().tab_active
+                                } else {
+                                    cx.theme().transparent
+                                };
+                                let tab_fg = if is_active {
+                                    cx.theme().tab_active_foreground
+                                } else {
+                                    cx.theme().tab_foreground
+                                };
+                                let tab_path = abbreviate_home(&proj.root_dir);
+                                let tab_tip = tf(
+                                    keys::TOOLTIP_TOOLBAR_PROJECT_TAB,
+                                    &[
+                                        ("name", proj.config.project.name.as_str().into()),
+                                        ("path", tab_path.as_str().into()),
+                                    ],
+                                );
+                                let close_tip = tf(
+                                    keys::TOOLTIP_TOOLBAR_CLOSE_PROJECT,
+                                    &[("name", proj.config.project.name.as_str().into())],
+                                );
+
+                                h_flex()
+                                    .id(("project-tab", ix))
+                                    .accessibility_id(format!("toolbar.project-tab.{ix}"))
+                                    .aria_label(tab_tip.clone())
+                                    .tooltip(text_tooltip(tab_tip))
+                                    .flex_shrink_0()
+                                    .h_full()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .px_2p5()
+                                    .bg(tab_bg)
+                                    .text_color(tab_fg)
+                                    .border_r_1()
+                                    .border_color(cx.theme().border)
+                                    .cursor_pointer()
+                                    .when(!is_active, |tab| {
+                                        tab.hover(|s| {
+                                            s.bg(cx.theme().secondary_hover)
+                                                .text_color(cx.theme().tab_active_foreground)
+                                        })
+                                    })
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.close_project_tab(ix, window, cx);
-                                    })),
-                            )
-                    })),
+                                        this.switch_project_tab(ix, window, cx);
+                                    }))
+                                    .child(if is_ai_running {
+                                        Spinner::new()
+                                            .xsmall()
+                                            .color(cx.theme().primary)
+                                            .into_any_element()
+                                    } else {
+                                        status_icon.into_any_element()
+                                    })
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .whitespace_nowrap()
+                                            .when(is_active, |d| d.font_medium())
+                                            .child(if proj.config.project.source_locale.is_empty() {
+                                                proj.config.project.name.clone()
+                                            } else {
+                                                tf(
+                                                    keys::TAB_PROJECT_LABEL,
+                                                    &[
+                                                        (
+                                                            "name",
+                                                            proj.config.project.name.as_str().into(),
+                                                        ),
+                                                        (
+                                                            "locale",
+                                                            proj.config
+                                                                .project
+                                                                .source_locale
+                                                                .as_str()
+                                                                .into(),
+                                                        ),
+                                                    ],
+                                                )
+                                            }),
+                                    )
+                                    .when(is_ai_running, |tab| {
+                                        tab.child(
+                                            Icon::new(IconName::Bot)
+                                                .size_3()
+                                                .text_color(cx.theme().primary),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new(("close-proj-tab", ix))
+                                            .accessibility_id(format!(
+                                                "toolbar.project-tab.{ix}.close"
+                                            ))
+                                            .accessibility_label(close_tip.clone())
+                                            .tooltip(close_tip)
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(IconName::X)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.close_project_tab(ix, window, cx);
+                                            })),
+                                    )
+                            })),
+                    )
+                    .child(ScrollableMask::vertical_wheel(&self.project_tabs_scroll)),
             )
+            .when(show_overflow_btn, |bar| {
+                bar.child(
+                    h_flex()
+                        .flex_none()
+                        .h_full()
+                        .items_center()
+                        .px_1()
+                        .border_l_1()
+                        .border_r_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            Button::new("overflow-project-tabs-btn")
+                                .accessibility_id("toolbar.overflow-projects")
+                                .accessibility_label(t(keys::TOOLTIP_TOOLBAR_OVERFLOW_PROJECTS))
+                                .tooltip(t(keys::TOOLTIP_TOOLBAR_OVERFLOW_PROJECTS))
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::ChevronRight)
+                                .dropdown_menu(move |mut menu, _window, cx| {
+                                    menu = menu.scrollable(true);
+                                    let viewport = scroll_for_menu.bounds();
+                                    let (active, all_items): (Option<usize>, Vec<(usize, String, bool)>) = {
+                                        let studio = view_for_menu.read(cx);
+                                        let items = studio
+                                            .model
+                                            .projects
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(ix, proj)| {
+                                                let label = if proj
+                                                    .config
+                                                    .project
+                                                    .source_locale
+                                                    .is_empty()
+                                                {
+                                                    proj.config.project.name.clone()
+                                                } else {
+                                                    tf(
+                                                        keys::TAB_PROJECT_LABEL,
+                                                        &[
+                                                            (
+                                                                "name",
+                                                                proj.config
+                                                                    .project
+                                                                    .name
+                                                                    .as_str()
+                                                                    .into(),
+                                                            ),
+                                                            (
+                                                                "locale",
+                                                                proj.config
+                                                                    .project
+                                                                    .source_locale
+                                                                    .as_str()
+                                                                    .into(),
+                                                            ),
+                                                        ],
+                                                    )
+                                                };
+                                                let is_hidden =
+                                                    match scroll_for_menu.bounds_for_item(ix) {
+                                                        Some(item_bounds)
+                                                            if viewport.size.width > px(0.) =>
+                                                        {
+                                                            item_bounds.left()
+                                                                < viewport.left() + px(1.)
+                                                                || item_bounds.right()
+                                                                    > viewport.right() - px(1.)
+                                                        }
+                                                        _ => true,
+                                                    };
+                                                (ix, label, is_hidden)
+                                            })
+                                            .collect();
+                                        (studio.model.active_project_ix, items)
+                                    };
+
+                                    let has_hidden = all_items.iter().any(|(_, _, hidden)| *hidden);
+                                    for (ix, label, hidden) in all_items {
+                                        if has_hidden && !hidden {
+                                            continue;
+                                        }
+                                        let view_click = view_for_menu.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new(label)
+                                                .checked(active == Some(ix))
+                                                .on_click(move |_, window, cx| {
+                                                    view_click.update(cx, |studio, cx| {
+                                                        studio.switch_project_tab(ix, window, cx);
+                                                    });
+                                                }),
+                                        );
+                                    }
+                                    menu
+                                })
+                                .anchor(Anchor::TopRight),
+                        ),
+                )
+            })
     }
 
     fn build_status_badge(&self, cx: &App) -> (Icon, Tag) {

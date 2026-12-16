@@ -327,7 +327,7 @@ summary-duplicate-again = Duplicate: {$location}
 summary-locale-filter-clear = Locale: {$locale}
 
 # Tooltips & Accessibility Labels
-tooltip-toolbar-open-project = Open an existing Polyglot project or workspace
+tooltip-toolbar-overflow-projects = Show projects outside the visible tab bar
 tooltip-toolbar-project-tab = Switch to project {$name} ({$path})
 tooltip-toolbar-close-project = Close project {$name}
 tooltip-toolbar-build-status = Build status: {$status}
