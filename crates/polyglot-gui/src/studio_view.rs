@@ -1488,17 +1488,16 @@ impl PolyglotStudio {
     }
 
     fn jump_to_span(&mut self, span: &SpanInfo, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = span.file.as_ref() else {
+        let Some(path) = self
+            .model
+            .active_project()
+            .and_then(|proj| crate::project_summary::resolve_span_path(&proj.root_dir, span))
+            .or_else(|| span.file.clone())
+        else {
             return;
         };
-        let path = if file.is_absolute() {
-            file.clone()
-        } else if let Some(proj) = self.model.active_project() {
-            proj.root_dir.join(file)
-        } else {
-            file.clone()
-        };
         if !path.is_file() {
+            warn!(path = %path.display(), "jump_to_span target file does not exist");
             return;
         }
         self.load_file_into_editor(&path, window, cx);

@@ -160,7 +160,9 @@ impl LoadedProject {
     /// Supports both fully configured projects and freshly scaffolded projects whose
     /// `source_format` or `source_locale` has not been chosen yet.
     pub fn load(input_path: &Path) -> Result<Self> {
-        let (root_dir, config_path) = resolve_config_path(input_path);
+        let abs_input =
+            std::path::absolute(input_path).unwrap_or_else(|_| input_path.to_path_buf());
+        let (root_dir, config_path) = resolve_config_path(&abs_input);
         let draft = PolyglotConfigDraft::load(&config_path)
             .with_context(|| format!("failed to load {}", config_path.display()))?;
 
@@ -352,9 +354,11 @@ impl WorkspaceModel {
 
     /// Opens either a single project or a workspace `polyglot.toml` (loading all member projects).
     pub fn open_path(&mut self, input_path: &Path) -> Result<OpenPathResult> {
-        match PolyglotManifest::load(input_path)? {
+        let abs_input =
+            std::path::absolute(input_path).unwrap_or_else(|_| input_path.to_path_buf());
+        match PolyglotManifest::load(&abs_input)? {
             PolyglotManifest::Project(_) => {
-                let ix = self.open_project(input_path)?;
+                let ix = self.open_project(&abs_input)?;
                 Ok(OpenPathResult::Project(ix))
             }
             PolyglotManifest::Workspace(resolved) => {

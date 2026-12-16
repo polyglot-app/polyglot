@@ -527,6 +527,7 @@ impl ProjectSummaryView {
         let card_border = cx.theme().border;
         let radius = cx.theme().radius;
 
+        let row_source_span = source_span.clone();
         v_flex()
             .id(("summary-item-row", ix))
             .w_full()
@@ -545,7 +546,13 @@ impl ProjectSummaryView {
                 row.border_t_1().border_color(card_border).rounded_t(radius)
             })
             .when(is_last, |row| row.rounded_b(radius))
+            .cursor_pointer()
             .hover(|s| s.bg(cx.theme().secondary.opacity(0.28)))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(ProjectSummaryEvent::JumpToSpan {
+                    span: row_source_span.clone(),
+                });
+            }))
             .child(
                 h_flex()
                     .w_full()
@@ -564,6 +571,7 @@ impl ProjectSummaryView {
                             .gap_2()
                             .cursor_pointer()
                             .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
                                 cx.emit(ProjectSummaryEvent::JumpToSpan {
                                     span: source_span.clone(),
                                 });
@@ -1713,16 +1721,22 @@ impl Render for ProjectSummaryView {
     }
 }
 
-/// Ensures `path` is normalized relative to `project_root` if needed.
-#[allow(dead_code)]
+/// Resolves a [`SpanInfo`] file path against `project_root`, handling absolute paths,
+/// project-relative paths, and already-prefixed relative paths (e.g. workspace members
+/// opened from a relative path).
 pub fn resolve_span_path(project_root: &Path, span: &SpanInfo) -> Option<PathBuf> {
-    span.file.as_ref().map(|p| {
-        if p.is_absolute() {
-            p.clone()
-        } else {
-            project_root.join(p)
-        }
-    })
+    let file = span.file.as_ref()?;
+    if file.is_absolute() {
+        return Some(file.clone());
+    }
+    let joined = project_root.join(file);
+    if joined.is_file() {
+        return Some(joined);
+    }
+    if file.is_file() {
+        return Some(file.clone());
+    }
+    Some(joined)
 }
 
 #[cfg(test)]
@@ -1983,5 +1997,53 @@ mod tests {
                 is_last: true,
             }
         );
+    }
+
+    #[test]
+    fn resolve_span_path_handles_absolute_project_relative_and_prefixed_relative_paths() {
+        let base =
+            std::env::temp_dir().join(format!("polyglot-resolve-span-test-{}", std::process::id()));
+        let member_root = base.join("crates/polyglot-gui");
+        let file_path = member_root.join("locales/en/ui.mf2");
+        std::fs::create_dir_all(file_path.parent().unwrap()).unwrap();
+        std::fs::write(&file_path, "hello = Hello\n").unwrap();
+
+        // 1. Absolute path
+        let abs_span = SpanInfo {
+            file: Some(file_path.clone()),
+            line: Some(1),
+            column: Some(1),
+        };
+        assert_eq!(
+            resolve_span_path(&member_root, &abs_span).as_deref(),
+            Some(file_path.as_path())
+        );
+
+        // 2. Project-relative path
+        let rel_span = SpanInfo {
+            file: Some(PathBuf::from("locales/en/ui.mf2")),
+            line: Some(1),
+            column: Some(1),
+        };
+        assert_eq!(
+            resolve_span_path(&member_root, &rel_span).as_deref(),
+            Some(file_path.as_path())
+        );
+
+        // 3. Relative path that already includes the relative member root (existing on disk)
+        let rel_to_crate = PathBuf::from("locales/en/ui.mf2");
+        if rel_to_crate.is_file() {
+            let already_prefixed = SpanInfo {
+                file: Some(rel_to_crate.clone()),
+                line: Some(1),
+                column: Some(1),
+            };
+            let resolved =
+                resolve_span_path(Path::new("crates/polyglot-gui"), &already_prefixed).unwrap();
+            assert_eq!(resolved, rel_to_crate);
+            assert!(resolved.is_file());
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -67,7 +67,8 @@ fn default_startup(
     {
         let cwd_toml = PathBuf::from("polyglot.toml");
         if cwd_toml.exists() {
-            paths.push(cwd_toml);
+            let abs = std::path::absolute(&cwd_toml).unwrap_or(cwd_toml);
+            paths.push(abs);
         }
     }
     let bounds = saved
