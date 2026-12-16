@@ -500,10 +500,9 @@ button:focus-visible {
 /* Hero Screenshot Frame */
 .hero-shot {
   margin: 52px 0 0;
-  padding: 10px;
-  border-radius: 20px;
-  background: var(--shot-frame-bg);
-  border: 1px solid var(--shot-frame-border);
+}
+
+.hero-shot .shot-window {
   box-shadow: var(--shot-frame-shadow);
 }
 
@@ -578,6 +577,7 @@ button:focus-visible {
 
 .feature-media .shot-window {
   border-radius: 10px;
+  box-shadow: var(--feature-frame-shadow);
 }
 
 .shot-trigger {
@@ -718,11 +718,7 @@ button:focus-visible {
 }
 
 .feature-media {
-  padding: 8px;
-  border-radius: var(--radius-lg);
-  background: var(--shot-frame-bg);
-  border: 1px solid var(--shot-frame-border);
-  box-shadow: var(--feature-frame-shadow);
+  min-width: 0;
 }
 
 .feature-media img {
