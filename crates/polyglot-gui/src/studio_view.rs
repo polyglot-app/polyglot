@@ -25,10 +25,15 @@ use crate::workspace_model::{
     compile_and_write_async, create_empty_project,
 };
 use gpui_kit::assets::IconName;
+use gpui_kit::base::actions::{
+    Confirm as TreeConfirm, SelectDown as TreeSelectDown, SelectLeft as TreeSelectLeft,
+    SelectRight as TreeSelectRight, SelectUp as TreeSelectUp,
+};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{
-    Editor, EditorState, Escape as InputEscape, Input, InputEvent, InputState,
-    Position as EditorPosition, Textarea, TextareaState,
+    Editor, EditorState, Enter as InputEnter, Escape as InputEscape, Input, InputEvent, InputState,
+    MoveDown as InputMoveDown, MoveUp as InputMoveUp, Position as EditorPosition, Textarea,
+    TextareaState,
 };
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -53,7 +58,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathPromptOptions,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions,
     Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     Task, Window, div, px, rgb,
 };
@@ -1905,6 +1910,41 @@ impl PolyglotStudio {
                     || loc.native_name.to_ascii_lowercase().contains(&query_lower)
             })
             .collect()
+    }
+
+    fn tree_locale_move_selection(&mut self, project_ix: usize, delta: isize, cx: &mut Context<Self>) {
+        let query = self.tree_locale_search.read(cx).value().to_string();
+        let len = self.filtered_available_locales(project_ix, &query).len();
+        if len == 0 {
+            return;
+        }
+        let cur = self.tree_locale_selected_ix.min(len - 1);
+        let next = if delta >= 0 {
+            (cur + delta as usize) % len
+        } else {
+            let back = delta.unsigned_abs() % len;
+            (cur + len - back) % len
+        };
+        self.tree_locale_selected_ix = next;
+        self.tree_locale_scroll.scroll_to_item(next);
+        cx.notify();
+    }
+
+    fn tree_locale_confirm_selection(
+        &mut self,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let query = self.tree_locale_search.read(cx).value().to_string();
+        let list = self.filtered_available_locales(project_ix, &query);
+        if list.is_empty() {
+            return false;
+        }
+        let idx = self.tree_locale_selected_ix.min(list.len() - 1);
+        let tag = list[idx].tag.to_string();
+        self.add_target_locale(project_ix, tag, window, cx);
+        true
     }
 
     fn add_target_locale(
@@ -5087,6 +5127,22 @@ impl PolyglotStudio {
                                                                     }
                                                                 },
                                                             );
+                                                            if is_open {
+                                                                // Re-focus once the popover content
+                                                                // mounts the search Input into the
+                                                                // rendered frame so keyboard input
+                                                                // always targets the menu.
+                                                                let search_defer =
+                                                                    search_for_open.clone();
+                                                                window.defer(cx, move |window, cx| {
+                                                                    search_defer.update(
+                                                                        cx,
+                                                                        |input, cx| {
+                                                                            input.focus(window, cx);
+                                                                        },
+                                                                    );
+                                                                });
+                                                            }
                                                             view_for_open.update(cx, |studio, cx| {
                                                                 studio.tree_locale_popover_project =
                                                                     is_open.then_some(proj_ix);
@@ -5128,122 +5184,182 @@ impl PolyglotStudio {
 
                                                             let search_for_clear =
                                                                 search_for_content.clone();
-                                                            let view_for_keys =
-                                                                view_for_content.clone();
-                                                            let search_for_keys =
+                                                            let search_for_focus =
                                                                 search_for_content.clone();
-                                                            let pop_for_keys =
-                                                                popover_entity.clone();
 
                                                             v_flex()
                                                                 .w_full()
                                                                 .gap_1p5()
-                                                                .capture_key_down(
-                                                                    move |event: &KeyDownEvent,
-                                                                          window,
-                                                                          cx| {
-                                                                        let key = event
-                                                                            .keystroke
-                                                                            .key
-                                                                            .as_str();
-                                                                        let mods =
-                                                                            &event.keystroke.modifiers;
-                                                                        if mods.control
-                                                                            || mods.alt
-                                                                            || mods.platform
-                                                                            || mods.function
-                                                                        {
-                                                                            return;
-                                                                        }
-                                                                        match key {
-                                                                            "down" => {
-                                                                                cx.stop_propagation();
-                                                                                window
-                                                                                    .prevent_default();
-                                                                                let q = search_for_keys
-                                                                                    .read(cx)
-                                                                                    .value()
-                                                                                    .to_string();
-                                                                                view_for_keys.update(
-                                                                                    cx,
-                                                                                    |studio, cx| {
-                                                                                        let len = studio
-                                                                                            .filtered_available_locales(
-                                                                                                proj_ix,
-                                                                                                &q,
-                                                                                            )
-                                                                                            .len();
-                                                                                        if len > 0 {
-                                                                                            let next = (studio.tree_locale_selected_ix + 1) % len;
-                                                                                            studio.tree_locale_selected_ix = next;
-                                                                                            studio.tree_locale_scroll.scroll_to_item(next);
-                                                                                            cx.notify();
-                                                                                        }
-                                                                                    },
+                                                                .on_mouse_down(
+                                                                    MouseButton::Left,
+                                                                    move |_, window, cx| {
+                                                                        search_for_focus.update(
+                                                                            cx,
+                                                                            |input, cx| {
+                                                                                input.focus(
+                                                                                    window, cx,
                                                                                 );
-                                                                            }
-                                                                            "up" => {
-                                                                                cx.stop_propagation();
-                                                                                window
-                                                                                    .prevent_default();
-                                                                                let q = search_for_keys
-                                                                                    .read(cx)
-                                                                                    .value()
-                                                                                    .to_string();
-                                                                                view_for_keys.update(
-                                                                                    cx,
-                                                                                    |studio, cx| {
-                                                                                        let len = studio
-                                                                                            .filtered_available_locales(
-                                                                                                proj_ix,
-                                                                                                &q,
-                                                                                            )
-                                                                                            .len();
-                                                                                        if len > 0 {
-                                                                                            let cur = studio
-                                                                                                .tree_locale_selected_ix
-                                                                                                .min(len - 1);
-                                                                                            let next = if cur == 0 {
-                                                                                                len - 1
-                                                                                            } else {
-                                                                                                cur - 1
-                                                                                            };
-                                                                                            studio.tree_locale_selected_ix = next;
-                                                                                            studio.tree_locale_scroll.scroll_to_item(next);
-                                                                                            cx.notify();
-                                                                                        }
-                                                                                    },
-                                                                                );
-                                                                            }
-                                                                            "enter" if !mods.shift => {
-                                                                                cx.stop_propagation();
-                                                                                window
-                                                                                    .prevent_default();
-                                                                                let q = search_for_keys
-                                                                                    .read(cx)
-                                                                                    .value()
-                                                                                    .to_string();
-                                                                                let chosen_tag = {
-                                                                                    let studio = view_for_keys.read(cx);
-                                                                                    let list = studio.filtered_available_locales(proj_ix, &q);
-                                                                                    let idx = studio
-                                                                                        .tree_locale_selected_ix
-                                                                                        .min(list.len().saturating_sub(1));
-                                                                                    list.get(idx).map(|loc| loc.tag.to_string())
-                                                                                };
-                                                                                if let Some(tag) = chosen_tag {
-                                                                                    view_for_keys.update(cx, |studio, cx| {
-                                                                                        studio.add_target_locale(proj_ix, tag, window, cx);
-                                                                                    });
-                                                                                    pop_for_keys.update(cx, |st, cx| {
-                                                                                        st.dismiss(window, cx);
-                                                                                    });
-                                                                                }
-                                                                            }
-                                                                            _ => {}
-                                                                        }
+                                                                            },
+                                                                        );
+                                                                        window.prevent_default();
                                                                     },
                                                                 )
+                                                                .capture_action({
+                                                                    let view =
+                                                                        view_for_content.clone();
+                                                                    move |_: &InputMoveDown,
+                                                                          _,
+                                                                          cx| {
+                                                                        cx.stop_propagation();
+                                                                        view.update(
+                                                                            cx,
+                                                                            |studio, cx| {
+                                                                                studio
+                                                                                    .tree_locale_move_selection(
+                                                                                        proj_ix, 1,
+                                                                                        cx,
+                                                                                    );
+                                                                            },
+                                                                        );
+                                                                    }
+                                                                })
+                                                                .capture_action({
+                                                                    let view =
+                                                                        view_for_content.clone();
+                                                                    move |_: &InputMoveUp, _, cx| {
+                                                                        cx.stop_propagation();
+                                                                        view.update(
+                                                                            cx,
+                                                                            |studio, cx| {
+                                                                                studio
+                                                                                    .tree_locale_move_selection(
+                                                                                        proj_ix, -1,
+                                                                                        cx,
+                                                                                    );
+                                                                            },
+                                                                        );
+                                                                    }
+                                                                })
+                                                                .capture_action({
+                                                                    let view =
+                                                                        view_for_content.clone();
+                                                                    let pop =
+                                                                        popover_entity.clone();
+                                                                    move |action: &InputEnter,
+                                                                          window,
+                                                                          cx| {
+                                                                        if action.shift {
+                                                                            return;
+                                                                        }
+                                                                        cx.stop_propagation();
+                                                                        let confirmed = view.update(
+                                                                            cx,
+                                                                            |studio, cx| {
+                                                                                studio
+                                                                                    .tree_locale_confirm_selection(
+                                                                                        proj_ix,
+                                                                                        window,
+                                                                                        cx,
+                                                                                    )
+                                                                            },
+                                                                        );
+                                                                        if confirmed {
+                                                                            pop.update(
+                                                                                cx,
+                                                                                |st, cx| {
+                                                                                    st.dismiss(
+                                                                                        window, cx,
+                                                                                    );
+                                                                                },
+                                                                            );
+                                                                        }
+                                                                    }
+                                                                })
+                                                                .capture_action({
+                                                                    let pop =
+                                                                        popover_entity.clone();
+                                                                    move |_: &InputEscape,
+                                                                          window,
+                                                                          cx| {
+                                                                        cx.stop_propagation();
+                                                                        pop.update(cx, |st, cx| {
+                                                                            st.dismiss(window, cx);
+                                                                        });
+                                                                    }
+                                                                })
+                                                                .on_action({
+                                                                    let view =
+                                                                        view_for_content.clone();
+                                                                    move |_: &TreeSelectDown,
+                                                                          _,
+                                                                          cx| {
+                                                                        view.update(
+                                                                            cx,
+                                                                            |studio, cx| {
+                                                                                studio
+                                                                                    .tree_locale_move_selection(
+                                                                                        proj_ix, 1,
+                                                                                        cx,
+                                                                                    );
+                                                                            },
+                                                                        );
+                                                                    }
+                                                                })
+                                                                .on_action({
+                                                                    let view =
+                                                                        view_for_content.clone();
+                                                                    move |_: &TreeSelectUp,
+                                                                          _,
+                                                                          cx| {
+                                                                        view.update(
+                                                                            cx,
+                                                                            |studio, cx| {
+                                                                                studio
+                                                                                    .tree_locale_move_selection(
+                                                                                        proj_ix, -1,
+                                                                                        cx,
+                                                                                    );
+                                                                            },
+                                                                        );
+                                                                    }
+                                                                })
+                                                                .on_action(
+                                                                    |_: &TreeSelectLeft, _, _| {},
+                                                                )
+                                                                .on_action(
+                                                                    |_: &TreeSelectRight, _, _| {},
+                                                                )
+                                                                .on_action({
+                                                                    let view =
+                                                                        view_for_content.clone();
+                                                                    let pop =
+                                                                        popover_entity.clone();
+                                                                    move |_: &TreeConfirm,
+                                                                          window,
+                                                                          cx| {
+                                                                        let confirmed = view.update(
+                                                                            cx,
+                                                                            |studio, cx| {
+                                                                                studio
+                                                                                    .tree_locale_confirm_selection(
+                                                                                        proj_ix,
+                                                                                        window,
+                                                                                        cx,
+                                                                                    )
+                                                                            },
+                                                                        );
+                                                                        if confirmed {
+                                                                            pop.update(
+                                                                                cx,
+                                                                                |st, cx| {
+                                                                                    st.dismiss(
+                                                                                        window, cx,
+                                                                                    );
+                                                                                },
+                                                                            );
+                                                                        }
+                                                                    }
+                                                                })
                                                                 .child(
                                                                     Input::new(&search_for_content)
                                                                         .accessibility_id(format!(
