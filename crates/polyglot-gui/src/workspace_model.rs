@@ -1220,6 +1220,13 @@ impl WorkspaceModel {
                         }
                     }
 
+                    out_file_nodes.sort_by(|a, b| {
+                        a.label
+                            .to_ascii_lowercase()
+                            .cmp(&b.label.to_ascii_lowercase())
+                            .then_with(|| a.label.cmp(&b.label))
+                    });
+
                     group_nodes.push(TreeDescriptor {
                         id: group_id,
                         label: group_name,
@@ -1227,6 +1234,12 @@ impl WorkspaceModel {
                         children: out_file_nodes,
                     });
                 }
+                group_nodes.sort_by(|a, b| {
+                    a.label
+                        .to_ascii_lowercase()
+                        .cmp(&b.label.to_ascii_lowercase())
+                        .then_with(|| a.label.cmp(&b.label))
+                });
             }
         }
 

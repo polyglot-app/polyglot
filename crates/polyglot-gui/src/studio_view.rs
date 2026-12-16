@@ -6064,16 +6064,42 @@ impl PolyglotStudio {
                                                                     menu = menu
                                                                         .scrollable(true)
                                                                         .max_h(px(320.));
-                                                                    for &fmt in TargetFormat::ALL {
+                                                                    let mut sorted_formats: Vec<(
+                                                                        TargetFormat,
+                                                                        String,
+                                                                    )> = TargetFormat::ALL
+                                                                        .iter()
+                                                                        .copied()
+                                                                        .map(|fmt| {
+                                                                            (
+                                                                                fmt,
+                                                                                target_format_label(
+                                                                                    fmt,
+                                                                                ),
+                                                                            )
+                                                                        })
+                                                                        .collect();
+                                                                    sorted_formats.sort_by(
+                                                                        |(_, a), (_, b)| {
+                                                                            a.to_ascii_lowercase()
+                                                                                .cmp(
+                                                                                    &b.to_ascii_lowercase(),
+                                                                                )
+                                                                                .then_with(|| {
+                                                                                    a.cmp(b)
+                                                                                })
+                                                                        },
+                                                                    );
+                                                                    for (fmt, label) in
+                                                                        sorted_formats
+                                                                    {
                                                                         let is_configured =
                                                                             used.contains(&fmt);
                                                                         let view_click =
                                                                             view_for_menu.clone();
                                                                         menu = menu.item(
                                                                             PopupMenuItem::new(
-                                                                                target_format_label(
-                                                                                    fmt,
-                                                                                ),
+                                                                                label,
                                                                             )
                                                                             .disabled(is_configured)
                                                                             .on_click(
@@ -7790,11 +7816,21 @@ fn build_tree_context_menu(
                     cx,
                     move |mut sub, _window, _cx| {
                         sub = sub.scrollable(true).max_h(px(320.));
-                        for &fmt in TargetFormat::ALL {
+                        let mut sorted_formats: Vec<(TargetFormat, String)> = TargetFormat::ALL
+                            .iter()
+                            .copied()
+                            .map(|fmt| (fmt, target_format_label(fmt)))
+                            .collect();
+                        sorted_formats.sort_by(|(_, a), (_, b)| {
+                            a.to_ascii_lowercase()
+                                .cmp(&b.to_ascii_lowercase())
+                                .then_with(|| a.cmp(b))
+                        });
+                        for (fmt, label) in sorted_formats {
                             let already_configured = used_formats.contains(&fmt);
                             let view_click = view_sub.clone();
                             sub = sub.item(
-                                PopupMenuItem::new(target_format_label(fmt))
+                                PopupMenuItem::new(label)
                                     .disabled(already_configured)
                                     .on_click(move |_, window, cx| {
                                         if already_configured {
