@@ -702,32 +702,47 @@ impl ProjectSummaryView {
                                         .child(status_chip(label, color, cx)),
                                 )
                                 .when_some(dup_span, |wrap, d_span| {
-                                    wrap.child(
-                                        div()
-                                            .id(("summary-item-loc-dup", ix * 1024 + loc_ix))
-                                            .accessibility_id(format!(
-                                                "summary.item.{ix}.locale.{loc_code}.duplicate"
-                                            ))
-                                            .aria_label(loc_dup_tip.clone())
-                                            .tooltip(text_tooltip(loc_dup_tip))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                cx.stop_propagation();
-                                                cx.emit(ProjectSummaryEvent::JumpToSpan {
-                                                    span: d_span.clone(),
-                                                });
-                                            }))
-                                            .child(status_chip(
-                                                t(keys::SUMMARY_BADGE_DUPLICATE),
-                                                cx.theme().danger,
-                                                cx,
-                                            )),
-                                    )
+                                    wrap.child(self.render_duplicate_badge(
+                                        ix,
+                                        loc_ix,
+                                        &loc_code,
+                                        loc_dup_tip,
+                                        d_span,
+                                        cx,
+                                    ))
                                 })
                         },
                     ),
                 ))
             })
+    }
+
+    fn render_duplicate_badge(
+        &self,
+        ix: usize,
+        loc_ix: usize,
+        loc_code: &str,
+        loc_dup_tip: String,
+        d_span: SpanInfo,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .id(("summary-item-loc-dup", ix * 1024 + loc_ix))
+            .accessibility_id(format!("summary.item.{ix}.locale.{loc_code}.duplicate"))
+            .aria_label(loc_dup_tip.clone())
+            .tooltip(text_tooltip(loc_dup_tip))
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(ProjectSummaryEvent::JumpToSpan {
+                    span: d_span.clone(),
+                });
+            }))
+            .child(status_chip(
+                t(keys::SUMMARY_BADGE_DUPLICATE),
+                cx.theme().danger,
+                cx,
+            ))
     }
 
     fn render_extra_row(

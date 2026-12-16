@@ -70,4 +70,6 @@ unsafe_code = "deny"
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+cognitive_complexity = "deny"
+excessive_nesting = "deny"
 

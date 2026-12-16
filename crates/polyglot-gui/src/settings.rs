@@ -294,44 +294,47 @@ impl GuiSettings {
     fn parse_legacy_conf(raw: &str) -> Self {
         let mut settings = Self::default();
         for line in raw.lines() {
-            if let Some((k, v)) = line.split_once('=') {
-                match k.trim() {
-                    "theme" | "mode" => {
-                        settings.theme = match v.trim() {
-                            "light" => ThemePreference::Light,
-                            "dark" => ThemePreference::Dark,
-                            _ => ThemePreference::System,
-                        };
-                    }
-                    "palette" => {
-                        settings.palette = ThemePalette::from_slug(v);
-                    }
-                    "ai_model" => {
-                        let trimmed = v.trim();
-                        settings.ai_model = (!trimmed.is_empty()).then(|| trimmed.to_string());
-                    }
-                    "config_editor_mode" => {
-                        settings.config_editor_mode = match v.trim() {
-                            "toml" => ConfigEditorMode::Toml,
-                            _ => ConfigEditorMode::Gui,
-                        };
-                    }
-                    "recent_project" => {
-                        let trimmed = v.trim();
-                        if !trimmed.is_empty()
-                            && settings.recent_projects.len() < MAX_RECENT_PROJECTS
-                        {
-                            let path = PathBuf::from(trimmed);
-                            if !settings.recent_projects.contains(&path) {
-                                settings.recent_projects.push(path);
-                            }
-                        }
-                    }
-                    _ => {}
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            match k.trim() {
+                "theme" | "mode" => {
+                    settings.theme = match v.trim() {
+                        "light" => ThemePreference::Light,
+                        "dark" => ThemePreference::Dark,
+                        _ => ThemePreference::System,
+                    };
                 }
+                "palette" => {
+                    settings.palette = ThemePalette::from_slug(v);
+                }
+                "ai_model" => {
+                    let trimmed = v.trim();
+                    settings.ai_model = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                }
+                "config_editor_mode" => {
+                    settings.config_editor_mode = match v.trim() {
+                        "toml" => ConfigEditorMode::Toml,
+                        _ => ConfigEditorMode::Gui,
+                    };
+                }
+                "recent_project" => {
+                    let trimmed = v.trim();
+                    if !trimmed.is_empty() {
+                        settings.push_recent_project_if_room(PathBuf::from(trimmed));
+                    }
+                }
+                _ => {}
             }
         }
         settings
+    }
+
+    fn push_recent_project_if_room(&mut self, path: PathBuf) {
+        if self.recent_projects.len() < MAX_RECENT_PROJECTS && !self.recent_projects.contains(&path)
+        {
+            self.recent_projects.push(path);
+        }
     }
 
     /// Persists settings to the default user config path.

@@ -38,7 +38,7 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::popover::Popover;
+use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
 use gpui_kit::component::select::{
@@ -858,6 +858,126 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    fn ensure_ai_session_for_project(&mut self, proj_ix: usize) {
+        if let Some(proj) = self.model.projects.get(proj_ix) {
+            let key = canonical_config_key(&proj.config_path);
+            self.ai_sessions
+                .entry(key)
+                .or_insert_with(ProjectAiSession::new);
+        }
+    }
+
+    fn restore_saved_workspace(&mut self, saved_ws_root: &Path) {
+        if !saved_ws_root.join("polyglot.toml").exists() {
+            return;
+        }
+        match self.model.open_path(saved_ws_root) {
+            Ok(OpenPathResult::Workspace {
+                project_indices, ..
+            }) => {
+                for proj_ix in project_indices {
+                    self.ensure_ai_session_for_project(proj_ix);
+                }
+            }
+            Ok(OpenPathResult::Project(_)) => {}
+            Err(err) => {
+                warn!(
+                    error = %err,
+                    path = %saved_ws_root.display(),
+                    "skipping saved session workspace that failed to load"
+                );
+            }
+        }
+    }
+
+    fn restore_saved_project(
+        &mut self,
+        saved_proj: crate::settings::SavedProjectSession,
+        projects_to_compile: &mut Vec<usize>,
+    ) {
+        if !saved_proj.root_dir.join("polyglot.toml").exists() {
+            return;
+        }
+        let proj_ix = match self.model.open_project(&saved_proj.root_dir) {
+            Ok(ix) => ix,
+            Err(err) => {
+                warn!(
+                    error = %err,
+                    path = %saved_proj.root_dir.display(),
+                    "skipping saved session project that failed to load"
+                );
+                return;
+            }
+        };
+        let Some(proj) = self.model.projects.get_mut(proj_ix) else {
+            return;
+        };
+        let key = canonical_config_key(&proj.config_path);
+        let mut ai_sess = ProjectAiSession::new();
+        ai_sess.draft_input = saved_proj.ai_draft_prompt;
+        self.ai_sessions.insert(key.clone(), ai_sess);
+
+        match saved_proj.active_doc {
+            Some(SavedActiveDocument::ProjectSummary) if proj.is_configured => {
+                proj.set_active_project_summary();
+            }
+            Some(SavedActiveDocument::Source { path }) if path.is_file() => {
+                let locale = proj.locale_for_file(&path);
+                proj.set_active_source(path, locale);
+            }
+            Some(SavedActiveDocument::Output {
+                target_id,
+                relative_path,
+            }) => {
+                self.pending_output_restore
+                    .insert(key, (target_id, relative_path));
+                if proj.is_configured {
+                    projects_to_compile.push(proj_ix);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn open_startup_path(&mut self, path: &Path, projects_to_compile: &mut Vec<usize>) {
+        match self.model.open_path(path) {
+            Ok(OpenPathResult::Project(proj_ix)) => {
+                self.ensure_ai_session_for_project(proj_ix);
+                if let Some(root_dir) = self.model.projects.get(proj_ix).map(|p| p.root_dir.clone())
+                {
+                    self.settings.record_recent_project(&root_dir);
+                }
+            }
+            Ok(OpenPathResult::Workspace {
+                workspace_ix,
+                project_indices,
+            }) => {
+                if let Some(ws_root) = self
+                    .model
+                    .workspaces
+                    .get(workspace_ix)
+                    .map(|ws| ws.root_dir.clone())
+                {
+                    self.settings.record_recent_project(&ws_root);
+                }
+                for proj_ix in project_indices {
+                    self.ensure_ai_session_for_project(proj_ix);
+                    let is_configured = self
+                        .model
+                        .projects
+                        .get(proj_ix)
+                        .is_some_and(|p| p.is_configured);
+                    if is_configured && !projects_to_compile.contains(&proj_ix) {
+                        projects_to_compile.push(proj_ix);
+                    }
+                }
+            }
+            Err(err) => {
+                warn!(error = %err, path = %path.display(), "failed to open startup path");
+            }
+        }
+    }
+
     fn restore_saved_session(
         &mut self,
         initial_paths: Vec<PathBuf>,
@@ -868,76 +988,12 @@ impl PolyglotStudio {
         let saved_session = self.settings.session.clone();
         let mut projects_to_compile = Vec::new();
 
-        for saved_ws_root in saved_session.open_workspaces {
-            if !saved_ws_root.join("polyglot.toml").exists() {
-                continue;
-            }
-            match self.model.open_path(&saved_ws_root) {
-                Ok(OpenPathResult::Workspace {
-                    project_indices, ..
-                }) => {
-                    for proj_ix in project_indices {
-                        if let Some(proj) = self.model.projects.get(proj_ix) {
-                            let key = canonical_config_key(&proj.config_path);
-                            self.ai_sessions
-                                .entry(key)
-                                .or_insert_with(ProjectAiSession::new);
-                        }
-                    }
-                }
-                Ok(OpenPathResult::Project(_)) => {}
-                Err(err) => {
-                    warn!(
-                        error = %err,
-                        path = %saved_ws_root.display(),
-                        "skipping saved session workspace that failed to load"
-                    );
-                }
-            }
+        for saved_ws_root in &saved_session.open_workspaces {
+            self.restore_saved_workspace(saved_ws_root);
         }
 
         for saved_proj in saved_session.open_projects {
-            if !saved_proj.root_dir.join("polyglot.toml").exists() {
-                continue;
-            }
-            match self.model.open_project(&saved_proj.root_dir) {
-                Ok(proj_ix) => {
-                    if let Some(proj) = self.model.projects.get_mut(proj_ix) {
-                        let key = canonical_config_key(&proj.config_path);
-                        let mut ai_sess = ProjectAiSession::new();
-                        ai_sess.draft_input = saved_proj.ai_draft_prompt;
-                        self.ai_sessions.insert(key.clone(), ai_sess);
-
-                        match saved_proj.active_doc {
-                            Some(SavedActiveDocument::ProjectSummary) if proj.is_configured => {
-                                proj.set_active_project_summary();
-                            }
-                            Some(SavedActiveDocument::Source { path }) if path.is_file() => {
-                                let locale = proj.locale_for_file(&path);
-                                proj.set_active_source(path, locale);
-                            }
-                            Some(SavedActiveDocument::Output {
-                                target_id,
-                                relative_path,
-                            }) => {
-                                self.pending_output_restore
-                                    .insert(key, (target_id, relative_path));
-                                if proj.is_configured {
-                                    projects_to_compile.push(proj_ix);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                Err(err) => {
-                    warn!(
-                        error = %err,
-                        path = %saved_proj.root_dir.display(),
-                        "skipping saved session project that failed to load"
-                    );
-                }
-            }
+            self.restore_saved_project(saved_proj, &mut projects_to_compile);
         }
 
         // Restore previously active project tab before applying any explicit CLI paths.
@@ -951,42 +1007,8 @@ impl PolyglotStudio {
         }
 
         // Open any explicit startup paths (projects or workspaces) on top of the restored session.
-        for path in initial_paths {
-            match self.model.open_path(&path) {
-                Ok(OpenPathResult::Project(proj_ix)) => {
-                    if let Some(proj) = self.model.projects.get(proj_ix) {
-                        let key = canonical_config_key(&proj.config_path);
-                        let root_dir = proj.root_dir.clone();
-                        self.ai_sessions
-                            .entry(key)
-                            .or_insert_with(ProjectAiSession::new);
-                        self.settings.record_recent_project(&root_dir);
-                    }
-                }
-                Ok(OpenPathResult::Workspace {
-                    workspace_ix,
-                    project_indices,
-                }) => {
-                    if let Some(ws) = self.model.workspaces.get(workspace_ix) {
-                        let ws_root = ws.root_dir.clone();
-                        self.settings.record_recent_project(&ws_root);
-                    }
-                    for proj_ix in project_indices {
-                        if let Some(proj) = self.model.projects.get(proj_ix) {
-                            let key = canonical_config_key(&proj.config_path);
-                            self.ai_sessions
-                                .entry(key)
-                                .or_insert_with(ProjectAiSession::new);
-                            if proj.is_configured && !projects_to_compile.contains(&proj_ix) {
-                                projects_to_compile.push(proj_ix);
-                            }
-                        }
-                    }
-                }
-                Err(err) => {
-                    warn!(error = %err, path = %path.display(), "failed to open startup path");
-                }
-            }
+        for path in &initial_paths {
+            self.open_startup_path(path, &mut projects_to_compile);
         }
 
         if let Some(active_ix) = self.model.active_project_ix {
@@ -1870,21 +1892,7 @@ impl PolyglotStudio {
 
                 // Seed newly added target locales with source-locale files & messages so they
                 // immediately show as untranslated in the project summary.
-                if let Ok(validated_cfg) = draft.try_into_config() {
-                    for loc in &validated_cfg.project.locales {
-                        if !prev_locales.contains(&loc.to_ascii_lowercase())
-                            && !loc.eq_ignore_ascii_case(&validated_cfg.project.source_locale)
-                            && let Err(err) =
-                                seed_target_locale_from_source(&project_root, &validated_cfg, loc)
-                        {
-                            warn!(
-                                error = %err,
-                                locale = %loc,
-                                "failed to seed target locale files from source"
-                            );
-                        }
-                    }
-                }
+                seed_new_target_locales(&project_root, draft, &prev_locales);
 
                 let _ = self.model.reload_project(project_ix);
                 self.refresh_tree(cx);
@@ -2335,52 +2343,70 @@ impl PolyglotStudio {
                 .await;
 
             let _ = this.update_in(cx, |studio, window, cx| {
-                let Some(ix) = studio.project_index_by_key(&project_key_for_task) else {
-                    return;
-                };
-                match result {
-                    Ok((cfg, report)) => {
-                        studio.model.apply_compile_result(ix, cfg, report);
-                        if let Some((target_id, rel_path)) =
-                            studio.pending_output_restore.remove(&project_key_for_task)
-                            && let Some(proj) = studio.model.projects.get_mut(ix)
-                            && let Some((t_ix, f_ix)) = proj.report.as_ref().and_then(|r| {
-                                r.targets.iter().enumerate().find_map(|(ti, t)| {
-                                    if t.target_id != target_id {
-                                        return None;
-                                    }
-                                    t.files
-                                        .iter()
-                                        .position(|f| f.relative_path == rel_path)
-                                        .map(|fi| (ti, fi))
-                                })
-                            })
-                        {
-                            proj.set_active_output(t_ix, f_ix);
-                        }
-                        studio.refresh_tree(cx);
-                        if studio.model.active_project_ix == Some(ix) {
-                            studio.sync_project_summary_view(false, window, cx);
-                            if studio.model.is_viewing_output() {
-                                studio.sync_active_output_editor(window, cx);
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        if let Some(proj) = studio.model.projects.get_mut(ix) {
-                            proj.last_compile_error = Some(err.to_string());
-                            proj.status = CompileStatus::Errors(1);
-                        }
-                        if studio.model.active_project_ix == Some(ix) {
-                            studio.sync_project_summary_view(false, window, cx);
-                        }
-                    }
-                }
-                cx.notify();
+                studio.apply_compile_task_result(&project_key_for_task, result, window, cx);
             });
         });
 
         self.compile_tasks.insert(project_key, task);
+    }
+
+    fn apply_compile_task_result(
+        &mut self,
+        project_key: &Path,
+        result: anyhow::Result<(polyglot_core::PolyglotConfig, polyglot_core::BuildReport)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.project_index_by_key(project_key) else {
+            return;
+        };
+        match result {
+            Ok((cfg, report)) => {
+                self.model.apply_compile_result(ix, cfg, report);
+                self.restore_pending_output_selection(project_key, ix);
+                self.refresh_tree(cx);
+                if self.model.active_project_ix == Some(ix) {
+                    self.sync_project_summary_view(false, window, cx);
+                    if self.model.is_viewing_output() {
+                        self.sync_active_output_editor(window, cx);
+                    }
+                }
+            }
+            Err(err) => {
+                if let Some(proj) = self.model.projects.get_mut(ix) {
+                    proj.last_compile_error = Some(err.to_string());
+                    proj.status = CompileStatus::Errors(1);
+                }
+                if self.model.active_project_ix == Some(ix) {
+                    self.sync_project_summary_view(false, window, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn restore_pending_output_selection(&mut self, project_key: &Path, ix: usize) {
+        let Some((target_id, rel_path)) = self.pending_output_restore.remove(project_key) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get_mut(ix) else {
+            return;
+        };
+        let Some(report) = proj.report.as_ref() else {
+            return;
+        };
+        let found = report.targets.iter().enumerate().find_map(|(ti, t)| {
+            if t.target_id != target_id {
+                return None;
+            }
+            t.files
+                .iter()
+                .position(|f| f.relative_path == rel_path)
+                .map(|fi| (ti, fi))
+        });
+        if let Some((t_ix, f_ix)) = found {
+            proj.set_active_output(t_ix, f_ix);
+        }
     }
 
     fn rebuild_watchers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2392,17 +2418,7 @@ impl PolyglotStudio {
         let (tx, mut rx) = mpsc::unbounded_channel::<PathBuf>();
 
         let watcher_res = notify::recommended_watcher(move |res: notify::Result<Event>| {
-            if let Ok(event) = res
-                && !event.kind.is_access()
-            {
-                for p in event.paths {
-                    if p.extension()
-                        .is_some_and(|e| e == "mf2" || e == "ftl" || e == "toml")
-                    {
-                        let _ = tx.send(p);
-                    }
-                }
-            }
+            forward_watched_event(res, &tx);
         });
 
         match watcher_res {
@@ -2428,66 +2444,89 @@ impl PolyglotStudio {
                 cx.background_executor()
                     .timer(Duration::from_millis(120))
                     .await;
-                let mut batch = vec![first_path];
-                while let Ok(p) = rx.try_recv() {
-                    if !batch.contains(&p) {
-                        batch.push(p);
-                    }
-                }
+                let batch = collect_watcher_batch(first_path, &mut rx);
 
                 let _ = this.update_in(cx, |studio, window, cx| {
-                    let mut projects_to_compile = Vec::new();
-                    for changed_path in batch {
-                        if let Some((saved_path, saved_at)) = &studio.last_self_save
-                            && saved_path == &changed_path
-                            && saved_at.elapsed() < Duration::from_millis(600)
-                        {
-                            continue;
-                        }
-                        let affected_ix = studio
-                            .model
-                            .projects
-                            .iter()
-                            .position(|p| changed_path.starts_with(&p.root_dir));
-                        if let Some(proj_ix) = affected_ix {
-                            let Some(cfg_path) = studio
-                                .model
-                                .projects
-                                .get(proj_ix)
-                                .map(|p| p.config_path.clone())
-                            else {
-                                continue;
-                            };
-                            // Ignore events belonging to any project currently under AI control
-                            // (or inside its short post-turn FSEvents grace window).
-                            if studio.is_project_watch_muted(&cfg_path) {
-                                continue;
-                            }
-                            let is_active_file = studio
-                                .model
-                                .projects
-                                .get(proj_ix)
-                                .and_then(|p| p.active_file.as_ref())
-                                == Some(&changed_path);
-                            if is_active_file
-                                && studio.model.active_project_ix == Some(proj_ix)
-                                && !studio.model.is_viewing_output()
-                            {
-                                studio.load_file_into_editor(&changed_path, window, cx);
-                            }
-                            let _ = studio.model.reload_project(proj_ix);
-                            studio.refresh_tree(cx);
-                            if !projects_to_compile.contains(&proj_ix) {
-                                projects_to_compile.push(proj_ix);
-                            }
-                        }
-                    }
-                    for proj_ix in projects_to_compile {
-                        studio.schedule_compile(proj_ix, Duration::from_millis(20), window, cx);
-                    }
+                    studio.handle_watched_paths_batch(batch, window, cx);
                 });
             }
         }));
+    }
+
+    fn handle_watched_paths_batch(
+        &mut self,
+        batch: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut projects_to_compile = Vec::new();
+        for changed_path in batch {
+            let Some(proj_ix) = self.handle_watched_path_change(&changed_path, window, cx) else {
+                continue;
+            };
+            if !projects_to_compile.contains(&proj_ix) {
+                projects_to_compile.push(proj_ix);
+            }
+        }
+        for proj_ix in projects_to_compile {
+            self.schedule_compile(proj_ix, Duration::from_millis(20), window, cx);
+        }
+    }
+
+    fn handle_watched_path_change(
+        &mut self,
+        changed_path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        if let Some((saved_path, saved_at)) = &self.last_self_save
+            && saved_path == changed_path
+            && saved_at.elapsed() < Duration::from_millis(600)
+        {
+            return None;
+        }
+        let proj_ix = self
+            .model
+            .projects
+            .iter()
+            .position(|p| changed_path.starts_with(&p.root_dir))?;
+        let cfg_path = self.model.projects.get(proj_ix)?.config_path.clone();
+        // Ignore events belonging to any project currently under AI control
+        // (or inside its short post-turn FSEvents grace window).
+        if self.is_project_watch_muted(&cfg_path) {
+            return None;
+        }
+        let is_active_file = self
+            .model
+            .projects
+            .get(proj_ix)
+            .and_then(|p| p.active_file.as_deref())
+            == Some(changed_path);
+        if is_active_file
+            && self.model.active_project_ix == Some(proj_ix)
+            && !self.model.is_viewing_output()
+        {
+            self.load_file_into_editor(changed_path, window, cx);
+        }
+        let _ = self.model.reload_project(proj_ix);
+        self.refresh_tree(cx);
+        Some(proj_ix)
+    }
+
+    fn open_error_dialog(
+        title: String,
+        detail: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.open_dialog(cx, move |dialog, _, cx| {
+            dialog.title(title.clone()).w(px(460.)).child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(detail.clone()),
+            )
+        });
     }
 
     fn on_open_project_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2502,33 +2541,27 @@ impl PolyglotStudio {
                 && let Some(dir) = paths.into_iter().next()
             {
                 let _ = this.update_in(cx, |studio, window, cx| {
-                    if let Err(err) = studio.open_project_path(&dir, window, cx) {
-                        warn!(error = %err, dir = %dir.display(), "failed to open project folder");
-                        let detail = if !dir.join("polyglot.toml").exists() {
-                            tf(
-                                keys::DIALOG_OPEN_ERROR_MISSING_CONFIG,
-                                &[("dir", dir.display().to_string().into())],
-                            )
-                        } else {
-                            err.to_string()
-                        };
-                        window.open_dialog(cx, move |dialog, _, cx| {
-                            dialog
-                                .title(t(keys::DIALOG_OPEN_ERROR_TITLE))
-                                .w(px(460.))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(cx.theme().foreground)
-                                        .child(detail.clone()),
-                                )
-                        });
-                    }
-                    cx.notify();
+                    studio.handle_open_project_dir(&dir, window, cx);
                 });
             }
         })
         .detach();
+    }
+
+    fn handle_open_project_dir(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(err) = self.open_project_path(dir, window, cx) {
+            warn!(error = %err, dir = %dir.display(), "failed to open project folder");
+            let detail = if !dir.join("polyglot.toml").exists() {
+                tf(
+                    keys::DIALOG_OPEN_ERROR_MISSING_CONFIG,
+                    &[("dir", dir.display().to_string().into())],
+                )
+            } else {
+                err.to_string()
+            };
+            Self::open_error_dialog(t(keys::DIALOG_OPEN_ERROR_TITLE), detail, window, cx);
+        }
+        cx.notify();
     }
 
     fn on_new_project_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2543,65 +2576,56 @@ impl PolyglotStudio {
                 && let Some(dir) = paths.into_iter().next()
             {
                 let _ = this.update_in(cx, |studio, window, cx| {
-                    let config_path = dir.join("polyglot.toml");
-                    let created_new = if !config_path.exists() {
-                        match create_empty_project(&dir) {
-                            Ok(_) => true,
-                            Err(err) => {
-                                warn!(error = %err, dir = %dir.display(), "failed to scaffold new project");
-                                let detail = err.to_string();
-                                window.open_dialog(cx, move |dialog, _, cx| {
-                                    dialog
-                                        .title(t(keys::DIALOG_NEW_PROJECT_ERROR_TITLE))
-                                        .w(px(460.))
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(cx.theme().foreground)
-                                                .child(detail.clone()),
-                                        )
-                                });
-                                cx.notify();
-                                return;
-                            }
-                        }
-                    } else {
-                        false
-                    };
-
-                    // Always drop the user into the GUI editor for a newly created project
-                    // without overriding their saved config editor mode preference.
-                    studio
-                        .force_gui_config_paths
-                        .insert(canonical_config_key(&config_path));
-                    if let Err(err) = studio.open_project_path(&dir, window, cx) {
-                        warn!(error = %err, dir = %dir.display(), "failed to open new project");
-                        let detail = err.to_string();
-                        window.open_dialog(cx, move |dialog, _, cx| {
-                            dialog
-                                .title(t(keys::DIALOG_NEW_PROJECT_ERROR_TITLE))
-                                .w(px(460.))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(cx.theme().foreground)
-                                        .child(detail.clone()),
-                                )
-                        });
-                    } else {
-                        if studio.model.active_file() != Some(&config_path) {
-                            studio.load_file_into_editor(&config_path, window, cx);
-                            studio.refresh_tree(cx);
-                        }
-                        if created_new {
-                            info!(dir = %dir.display(), "created new Polyglot project");
-                        }
-                    }
-                    cx.notify();
+                    studio.handle_new_project_dir(&dir, window, cx);
                 });
             }
         })
         .detach();
+    }
+
+    fn handle_new_project_dir(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let config_path = dir.join("polyglot.toml");
+        let created_new = if !config_path.exists() {
+            match create_empty_project(dir) {
+                Ok(_) => true,
+                Err(err) => {
+                    warn!(error = %err, dir = %dir.display(), "failed to scaffold new project");
+                    Self::open_error_dialog(
+                        t(keys::DIALOG_NEW_PROJECT_ERROR_TITLE),
+                        err.to_string(),
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            false
+        };
+
+        // Always drop the user into the GUI editor for a newly created project
+        // without overriding their saved config editor mode preference.
+        self.force_gui_config_paths
+            .insert(canonical_config_key(&config_path));
+        if let Err(err) = self.open_project_path(dir, window, cx) {
+            warn!(error = %err, dir = %dir.display(), "failed to open new project");
+            Self::open_error_dialog(
+                t(keys::DIALOG_NEW_PROJECT_ERROR_TITLE),
+                err.to_string(),
+                window,
+                cx,
+            );
+        } else {
+            if self.model.active_file() != Some(&config_path) {
+                self.load_file_into_editor(&config_path, window, cx);
+                self.refresh_tree(cx);
+            }
+            if created_new {
+                info!(dir = %dir.display(), "created new Polyglot project");
+            }
+        }
+        cx.notify();
     }
 
     fn on_open_settings_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3193,49 +3217,50 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.model.delete_target_locale(project_ix, locale) {
-            Ok(fallback) => {
-                self.file_dialog_error = None;
-                window.close_dialog(cx);
-
-                if let Some(next_path) = fallback
-                    && self.model.active_project_ix == Some(project_ix)
-                    && !self.model.is_viewing_output()
-                {
-                    self.load_file_into_editor(&next_path, window, cx);
-                }
-                if self.model.active_project_ix == Some(project_ix)
-                    && let Some(cfg_path) = self
-                        .model
-                        .projects
-                        .get(project_ix)
-                        .map(|p| p.config_path.clone())
-                {
-                    if self.model.active_file().is_some_and(|p| p == &cfg_path) {
-                        self.load_file_into_editor(&cfg_path, window, cx);
-                    } else {
-                        self.config_editor.update(cx, |cfg, cx| {
-                            cfg.load_from_path(&cfg_path, window, cx);
-                        });
-                        self.sync_config_editor_readonly(cx);
-                    }
-                }
-                self.refresh_tree(cx);
-                self.rebuild_watchers(window, cx);
-                self.persist_session(cx);
-                self.schedule_compile(
-                    project_ix,
-                    Duration::from_millis(COMPILE_DEBOUNCE_MS),
-                    window,
-                    cx,
-                );
-                cx.notify();
-            }
+        let fallback = match self.model.delete_target_locale(project_ix, locale) {
+            Ok(fallback) => fallback,
             Err(err) => {
                 self.file_dialog_error = Some(err.to_string());
                 cx.notify();
+                return;
+            }
+        };
+
+        self.file_dialog_error = None;
+        window.close_dialog(cx);
+
+        if let Some(next_path) = fallback
+            && self.model.active_project_ix == Some(project_ix)
+            && !self.model.is_viewing_output()
+        {
+            self.load_file_into_editor(&next_path, window, cx);
+        }
+        if self.model.active_project_ix == Some(project_ix)
+            && let Some(cfg_path) = self
+                .model
+                .projects
+                .get(project_ix)
+                .map(|p| p.config_path.clone())
+        {
+            if self.model.active_file().is_some_and(|p| p == &cfg_path) {
+                self.load_file_into_editor(&cfg_path, window, cx);
+            } else {
+                self.config_editor.update(cx, |cfg, cx| {
+                    cfg.load_from_path(&cfg_path, window, cx);
+                });
+                self.sync_config_editor_readonly(cx);
             }
         }
+        self.refresh_tree(cx);
+        self.rebuild_watchers(window, cx);
+        self.persist_session(cx);
+        self.schedule_compile(
+            project_ix,
+            Duration::from_millis(COMPILE_DEBOUNCE_MS),
+            window,
+            cx,
+        );
+        cx.notify();
     }
 
     fn open_remove_target_dialog(
@@ -3482,178 +3507,7 @@ impl PolyglotStudio {
             let studio_for_tabs = studio.clone();
 
             let tab_body = if active_tab == 0 {
-                let studio_for_mode = studio.clone();
-                v_flex()
-                    .gap_4()
-                    .child(
-                        v_flex()
-                            .gap_1p5()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_semibold()
-                                            .child(t(keys::SETTINGS_APPEARANCE_HEADING)),
-                                    )
-                                    .child(Tag::secondary().small().child(current_pref.label())),
-                            )
-                            .child(
-                                TabBar::new("settings-theme-tabs")
-                                    .segmented()
-                                    .selected_index(current_pref.index())
-                                    .children(ThemePreference::ALL.iter().map(|pref| {
-                                        let mode_label = pref.label();
-                                        let mode_tip = tf(
-                                            keys::TOOLTIP_SETTINGS_THEME_MODE,
-                                            &[("mode", mode_label.as_str().into())],
-                                        );
-                                        Tab::new()
-                                            .accessibility_id(format!(
-                                                "settings.appearance.theme.{}",
-                                                pref.slug()
-                                            ))
-                                            .aria_label(mode_label.clone())
-                                            .tooltip(text_tooltip(mode_tip))
-                                            .label(mode_label)
-                                    }))
-                                    .on_click(move |ix, window, cx| {
-                                        let chosen = ThemePreference::from_index(*ix);
-                                        studio_for_mode.update(cx, |studio, cx| {
-                                            studio.settings.theme = chosen;
-                                            chosen.apply(
-                                                studio.settings.palette,
-                                                Some(window),
-                                                cx,
-                                            );
-                                            if let Err(err) = studio.settings.save() {
-                                                warn!(error = %err, "failed to save GUI settings");
-                                            }
-                                            cx.notify();
-                                        });
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(current_pref.description()),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .gap_1p5()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_semibold()
-                                            .child(t(keys::SETTINGS_PALETTE_HEADING)),
-                                    )
-                                    .child(
-                                        Tag::secondary()
-                                            .small()
-                                            .child(current_palette.display_name()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("palette-list-scroll")
-                                    .h(px(280.))
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .rounded(cx.theme().radius)
-                                    .overflow_y_scrollbar()
-                                    .p_1()
-                                    .child(v_flex().gap_0p5().children(
-                                        ThemePalette::ALL.iter().enumerate().map(
-                                            |(ix, &palette)| {
-                                                let is_selected = palette == current_palette;
-                                                let (dark_bg, dark_acc, light_bg, light_acc) =
-                                                    palette.preview_swatches();
-                                                let studio_for_palette = studio.clone();
-                                                let palette_name = palette.display_name();
-                                                let palette_tip = tf(
-                                                    keys::TOOLTIP_SETTINGS_PALETTE,
-                                                    &[("palette", palette_name.as_str().into())],
-                                                );
-
-                                                ListItem::new(("palette-opt", ix))
-                                                    .accessibility_id(format!(
-                                                        "settings.appearance.palette.{}",
-                                                        palette.slug()
-                                                    ))
-                                                    .accessibility_label(palette_name)
-                                                    .tooltip(text_tooltip(palette_tip))
-                                                    .h(px(32.))
-                                                    .px_2()
-                                                    .rounded(cx.theme().radius)
-                                                    .selected(is_selected)
-                                                    .on_click(move |_, window, cx| {
-                                                        studio_for_palette.update(
-                                                            cx,
-                                                            |studio, cx| {
-                                                                studio.settings.palette = palette;
-                                                                studio.settings.theme.apply(
-                                                                    palette,
-                                                                    Some(window),
-                                                                    cx,
-                                                                );
-                                                                if let Err(err) =
-                                                                    studio.settings.save()
-                                                                {
-                                                                    warn!(error = %err, "failed to save GUI settings");
-                                                                }
-                                                                cx.notify();
-                                                            },
-                                                        );
-                                                    })
-                                                    .child(
-                                                        h_flex()
-                                                            .w_full()
-                                                            .items_center()
-                                                            .justify_between()
-                                                            .child(
-                                                                h_flex()
-                                                                    .items_center()
-                                                                    .gap_2p5()
-                                                                    .child(
-                                                                        h_flex()
-                                                                            .items_center()
-                                                                            .gap_1()
-                                                                            .child(swatch_dot(dark_bg, cx))
-                                                                            .child(swatch_dot(dark_acc, cx))
-                                                                            .child(swatch_dot(light_bg, cx))
-                                                                            .child(swatch_dot(light_acc, cx)),
-                                                                    )
-                                                                    .child(
-                                                                        div()
-                                                                            .text_xs()
-                                                                            .when(is_selected, |d| {
-                                                                                d.font_semibold()
-                                                                            })
-                                                                            .child(palette.display_name()),
-                                                                    ),
-                                                            )
-                                                            .when(is_selected, |row| {
-                                                                row.child(
-                                                                    Icon::new(IconName::Check)
-                                                                        .size_4()
-                                                                        .text_color(cx.theme().primary),
-                                                                )
-                                                            }),
-                                                    )
-                                            },
-                                        ),
-                                    )),
-                            ),
-                    )
-                    .into_any_element()
+                Self::render_settings_appearance_tab(&studio, current_pref, current_palette, cx)
             } else {
                 let backend_err = studio
                     .read(cx)
@@ -3669,207 +3523,13 @@ impl PolyglotStudio {
                     .into_iter()
                     .enumerate()
                     .filter_map(|(ix, provider)| {
-                        let env_name = provider.key_env?;
-                        if !search_query.is_empty()
-                            && !provider.label.to_lowercase().contains(&search_query)
-                            && !provider.kind.as_str().to_lowercase().contains(&search_query)
-                            && !env_name.to_lowercase().contains(&search_query)
-                        {
-                            return None;
-                        }
-                        let input_entity = studio
-                            .read(cx)
-                            .settings_key_inputs
-                            .get(env_name)
-                            .cloned()?;
-                        let source = studio
-                            .read(cx)
-                            .ai_keystore
-                            .key_source(env_name, process_env);
-                        let badge = match source {
-                            KeySource::Keyring => Tag::primary()
-                                .small()
-                                .child(t(keys::SETTINGS_AI_SOURCE_KEYRING)),
-                            KeySource::Env => Tag::secondary()
-                                .small()
-                                .outline()
-                                .child(t(keys::SETTINGS_AI_SOURCE_ENV)),
-                            KeySource::None => Tag::secondary()
-                                .small()
-                                .child(t(keys::SETTINGS_AI_SOURCE_NONE)),
-                        };
-                        let studio_save = studio.clone();
-                        let input_save = input_entity.clone();
-                        let studio_remove = studio.clone();
-                        let input_remove = input_entity.clone();
-                        let key_input_tip = tf(
-                            keys::TOOLTIP_SETTINGS_AI_KEY_INPUT,
-                            &[
-                                ("provider", provider.label.as_str().into()),
-                                ("env", env_name.into()),
-                            ],
-                        );
-                        let key_save_tip = tf(
-                            keys::TOOLTIP_SETTINGS_AI_KEY_SAVE,
-                            &[("provider", provider.label.as_str().into())],
-                        );
-                        let key_remove_tip = tf(
-                            keys::TOOLTIP_SETTINGS_AI_KEY_REMOVE,
-                            &[("provider", provider.label.as_str().into())],
-                        );
-
-                        Some(
-                            v_flex()
-                                .id(("ai-provider-key-row", ix))
-                                .gap_1p5()
-                                .p_2()
-                                .rounded(cx.theme().radius)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .bg(cx.theme().background)
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_semibold()
-                                                        .child(provider.label),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(cx.theme().muted_foreground)
-                                                        .child(env_name),
-                                                ),
-                                        )
-                                        .child(badge),
-                                )
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(
-                                            div()
-                                                .id(("ai-provider-key-input-wrap", ix))
-                                                .flex_1()
-                                                .min_w_0()
-                                                .tooltip(text_tooltip(key_input_tip.clone()))
-                                                .child(
-                                                    Input::new(&input_entity)
-                                                        .accessibility_id(format!(
-                                                            "settings.ai.provider.{ix}.key-input"
-                                                        ))
-                                                        .aria_label(key_input_tip)
-                                                        .small()
-                                                        .mask_toggle()
-                                                        .disabled(!keystore_writable),
-                                                ),
-                                        )
-                                        .child(
-                                            Button::new(("save-key-btn", ix))
-                                                .accessibility_id(format!(
-                                                    "settings.ai.provider.{ix}.save"
-                                                ))
-                                                .small()
-                                                .primary()
-                                                .disabled(!keystore_writable)
-                                                .label(t(keys::SETTINGS_AI_KEY_SAVE))
-                                                .tooltip(key_save_tip)
-                                                .on_click(move |_, window, cx| {
-                                                    let raw =
-                                                        input_save.read(cx).value().to_string();
-                                                    if raw.trim().is_empty() {
-                                                        return;
-                                                    }
-                                                    studio_save.update(cx, |studio, cx| {
-                                                        match studio
-                                                            .ai_keystore
-                                                            .set_key(env_name, &raw)
-                                                        {
-                                                            Ok(()) => {
-                                                                studio.settings_key_error = None;
-                                                                input_save.update(cx, |inp, cx| {
-                                                                    inp.set_value("", window, cx);
-                                                                    inp.set_placeholder(
-                                                                        t(keys::SETTINGS_AI_KEY_PLACEHOLDER_SAVED),
-                                                                        window,
-                                                                        cx,
-                                                                    );
-                                                                });
-                                                                studio.refresh_ai_models(
-                                                                    window, cx,
-                                                                );
-                                                            }
-                                                            Err(err) => {
-                                                                studio.settings_key_error =
-                                                                    Some(err.to_string());
-                                                            }
-                                                        }
-                                                        cx.notify();
-                                                    });
-                                                }),
-                                        )
-                                        .when(source == KeySource::Keyring, |row| {
-                                            row.child(
-                                                Button::new(("remove-key-btn", ix))
-                                                    .accessibility_id(format!(
-                                                        "settings.ai.provider.{ix}.remove"
-                                                    ))
-                                                    .small()
-                                                    .ghost()
-                                                    .icon(IconName::Trash)
-                                                    .label(t(keys::SETTINGS_AI_KEY_REMOVE))
-                                                    .tooltip(key_remove_tip)
-                                                    .on_click(move |_, window, cx| {
-                                                        studio_remove.update(cx, |studio, cx| {
-                                                            match studio
-                                                                .ai_keystore
-                                                                .remove_key(env_name)
-                                                            {
-                                                                Ok(()) => {
-                                                                    studio.settings_key_error =
-                                                                        None;
-                                                                    let next_src = studio
-                                                                        .ai_keystore
-                                                                        .key_source(
-                                                                            env_name,
-                                                                            process_env,
-                                                                        );
-                                                                    let next_ph = match next_src {
-                                                                        KeySource::Env => t(keys::SETTINGS_AI_KEY_PLACEHOLDER_ENV),
-                                                                        _ => t(keys::SETTINGS_AI_KEY_PLACEHOLDER),
-                                                                    };
-                                                                    input_remove.update(
-                                                                        cx,
-                                                                        |inp, cx| {
-                                                                            inp.set_placeholder(
-                                                                                next_ph, window,
-                                                                                cx,
-                                                                            );
-                                                                        },
-                                                                    );
-                                                                    studio.refresh_ai_models(
-                                                                        window, cx,
-                                                                    );
-                                                                }
-                                                                Err(err) => {
-                                                                    studio.settings_key_error =
-                                                                        Some(err.to_string());
-                                                                }
-                                                            }
-                                                            cx.notify();
-                                                        });
-                                                    }),
-                                            )
-                                        }),
-                                ),
+                        Self::render_ai_provider_key_row(
+                            &studio,
+                            ix,
+                            &provider,
+                            &search_query,
+                            keystore_writable,
+                            cx,
                         )
                     })
                     .collect();
@@ -3999,6 +3659,407 @@ impl PolyglotStudio {
                         .child(tab_body),
                 )
         });
+    }
+
+    fn apply_theme_preference(
+        &mut self,
+        chosen: ThemePreference,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.theme = chosen;
+        chosen.apply(self.settings.palette, Some(window), cx);
+        if let Err(err) = self.settings.save() {
+            warn!(error = %err, "failed to save GUI settings");
+        }
+        cx.notify();
+    }
+
+    fn apply_theme_palette(
+        &mut self,
+        palette: ThemePalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.palette = palette;
+        self.settings.theme.apply(palette, Some(window), cx);
+        if let Err(err) = self.settings.save() {
+            warn!(error = %err, "failed to save GUI settings");
+        }
+        cx.notify();
+    }
+
+    fn save_ai_provider_key(
+        &mut self,
+        env_name: &str,
+        raw: &str,
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.ai_keystore.set_key(env_name, raw) {
+            Ok(()) => {
+                self.settings_key_error = None;
+                input.update(cx, |inp, cx| {
+                    inp.set_value("", window, cx);
+                    inp.set_placeholder(t(keys::SETTINGS_AI_KEY_PLACEHOLDER_SAVED), window, cx);
+                });
+                self.refresh_ai_models(window, cx);
+            }
+            Err(err) => {
+                self.settings_key_error = Some(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    fn remove_ai_provider_key(
+        &mut self,
+        env_name: &str,
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.ai_keystore.remove_key(env_name) {
+            Ok(()) => {
+                self.settings_key_error = None;
+                let next_src = self.ai_keystore.key_source(env_name, process_env);
+                let next_ph = match next_src {
+                    KeySource::Env => t(keys::SETTINGS_AI_KEY_PLACEHOLDER_ENV),
+                    _ => t(keys::SETTINGS_AI_KEY_PLACEHOLDER),
+                };
+                input.update(cx, |inp, cx| {
+                    inp.set_placeholder(next_ph, window, cx);
+                });
+                self.refresh_ai_models(window, cx);
+            }
+            Err(err) => {
+                self.settings_key_error = Some(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_settings_appearance_tab(
+        studio: &Entity<Self>,
+        current_pref: ThemePreference,
+        current_palette: ThemePalette,
+        cx: &App,
+    ) -> AnyElement {
+        let studio_for_mode = studio.clone();
+        v_flex()
+            .gap_4()
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .child(t(keys::SETTINGS_APPEARANCE_HEADING)),
+                            )
+                            .child(Tag::secondary().small().child(current_pref.label())),
+                    )
+                    .child(
+                        TabBar::new("settings-theme-tabs")
+                            .segmented()
+                            .selected_index(current_pref.index())
+                            .children(ThemePreference::ALL.iter().map(|pref| {
+                                let mode_label = pref.label();
+                                let mode_tip = tf(
+                                    keys::TOOLTIP_SETTINGS_THEME_MODE,
+                                    &[("mode", mode_label.as_str().into())],
+                                );
+                                Tab::new()
+                                    .accessibility_id(format!(
+                                        "settings.appearance.theme.{}",
+                                        pref.slug()
+                                    ))
+                                    .aria_label(mode_label.clone())
+                                    .tooltip(text_tooltip(mode_tip))
+                                    .label(mode_label)
+                            }))
+                            .on_click(move |ix, window, cx| {
+                                let chosen = ThemePreference::from_index(*ix);
+                                studio_for_mode.update(cx, |studio, cx| {
+                                    studio.apply_theme_preference(chosen, window, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(current_pref.description()),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .child(t(keys::SETTINGS_PALETTE_HEADING)),
+                            )
+                            .child(
+                                Tag::secondary()
+                                    .small()
+                                    .child(current_palette.display_name()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("palette-list-scroll")
+                            .h(px(280.))
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .rounded(cx.theme().radius)
+                            .overflow_y_scrollbar()
+                            .p_1()
+                            .child(v_flex().gap_0p5().children(
+                                ThemePalette::ALL.iter().enumerate().map(|(ix, &palette)| {
+                                    Self::render_palette_option_row(
+                                        studio,
+                                        ix,
+                                        palette,
+                                        current_palette,
+                                        cx,
+                                    )
+                                }),
+                            )),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_palette_option_row(
+        studio: &Entity<Self>,
+        ix: usize,
+        palette: ThemePalette,
+        current_palette: ThemePalette,
+        cx: &App,
+    ) -> impl IntoElement {
+        let is_selected = palette == current_palette;
+        let (dark_bg, dark_acc, light_bg, light_acc) = palette.preview_swatches();
+        let studio_for_palette = studio.clone();
+        let palette_name = palette.display_name();
+        let palette_tip = tf(
+            keys::TOOLTIP_SETTINGS_PALETTE,
+            &[("palette", palette_name.as_str().into())],
+        );
+
+        ListItem::new(("palette-opt", ix))
+            .accessibility_id(format!("settings.appearance.palette.{}", palette.slug()))
+            .accessibility_label(palette_name)
+            .tooltip(text_tooltip(palette_tip))
+            .h(px(32.))
+            .px_2()
+            .rounded(cx.theme().radius)
+            .selected(is_selected)
+            .on_click(move |_, window, cx| {
+                studio_for_palette.update(cx, |studio, cx| {
+                    studio.apply_theme_palette(palette, window, cx);
+                });
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2p5()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(swatch_dot(dark_bg, cx))
+                                    .child(swatch_dot(dark_acc, cx))
+                                    .child(swatch_dot(light_bg, cx))
+                                    .child(swatch_dot(light_acc, cx)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .when(is_selected, |d| d.font_semibold())
+                                    .child(palette.display_name()),
+                            ),
+                    )
+                    .when(is_selected, |row| {
+                        row.child(
+                            Icon::new(IconName::Check)
+                                .size_4()
+                                .text_color(cx.theme().primary),
+                        )
+                    }),
+            )
+    }
+
+    fn render_ai_provider_key_row(
+        studio: &Entity<Self>,
+        ix: usize,
+        provider: &crate::ai::providers::ProviderInfo,
+        search_query: &str,
+        keystore_writable: bool,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let env_name = provider.key_env?;
+        if !search_query.is_empty()
+            && !provider.label.to_lowercase().contains(search_query)
+            && !provider.kind.as_str().to_lowercase().contains(search_query)
+            && !env_name.to_lowercase().contains(search_query)
+        {
+            return None;
+        }
+        let input_entity = studio.read(cx).settings_key_inputs.get(env_name).cloned()?;
+        let source = studio
+            .read(cx)
+            .ai_keystore
+            .key_source(env_name, process_env);
+        let badge = match source {
+            KeySource::Keyring => Tag::primary()
+                .small()
+                .child(t(keys::SETTINGS_AI_SOURCE_KEYRING)),
+            KeySource::Env => Tag::secondary()
+                .small()
+                .outline()
+                .child(t(keys::SETTINGS_AI_SOURCE_ENV)),
+            KeySource::None => Tag::secondary()
+                .small()
+                .child(t(keys::SETTINGS_AI_SOURCE_NONE)),
+        };
+        let studio_save = studio.clone();
+        let input_save = input_entity.clone();
+        let studio_remove = studio.clone();
+        let input_remove = input_entity.clone();
+        let key_input_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_KEY_INPUT,
+            &[
+                ("provider", provider.label.as_str().into()),
+                ("env", env_name.into()),
+            ],
+        );
+        let key_save_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_KEY_SAVE,
+            &[("provider", provider.label.as_str().into())],
+        );
+        let key_remove_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_KEY_REMOVE,
+            &[("provider", provider.label.as_str().into())],
+        );
+
+        Some(
+            v_flex()
+                .id(("ai-provider-key-row", ix))
+                .gap_1p5()
+                .p_2()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().background)
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .child(provider.label.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(env_name),
+                                ),
+                        )
+                        .child(badge),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .id(("ai-provider-key-input-wrap", ix))
+                                .flex_1()
+                                .min_w_0()
+                                .tooltip(text_tooltip(key_input_tip.clone()))
+                                .child(
+                                    Input::new(&input_entity)
+                                        .accessibility_id(format!(
+                                            "settings.ai.provider.{ix}.key-input"
+                                        ))
+                                        .aria_label(key_input_tip)
+                                        .small()
+                                        .mask_toggle()
+                                        .disabled(!keystore_writable),
+                                ),
+                        )
+                        .child(
+                            Button::new(("save-key-btn", ix))
+                                .accessibility_id(format!("settings.ai.provider.{ix}.save"))
+                                .small()
+                                .primary()
+                                .disabled(!keystore_writable)
+                                .label(t(keys::SETTINGS_AI_KEY_SAVE))
+                                .tooltip(key_save_tip)
+                                .on_click(move |_, window, cx| {
+                                    let raw = input_save.read(cx).value().to_string();
+                                    if raw.trim().is_empty() {
+                                        return;
+                                    }
+                                    studio_save.update(cx, |studio, cx| {
+                                        studio.save_ai_provider_key(
+                                            env_name,
+                                            &raw,
+                                            &input_save,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )
+                        .when(source == KeySource::Keyring, |row| {
+                            row.child(
+                                Button::new(("remove-key-btn", ix))
+                                    .accessibility_id(format!("settings.ai.provider.{ix}.remove"))
+                                    .small()
+                                    .ghost()
+                                    .icon(IconName::Trash)
+                                    .label(t(keys::SETTINGS_AI_KEY_REMOVE))
+                                    .tooltip(key_remove_tip)
+                                    .on_click(move |_, window, cx| {
+                                        studio_remove.update(cx, |studio, cx| {
+                                            studio.remove_ai_provider_key(
+                                                env_name,
+                                                &input_remove,
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    }),
+                            )
+                        }),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Switches the active project (and top tab bar) to `project_ix` without rebuilding or
@@ -4663,43 +4724,7 @@ impl PolyglotStudio {
                     detail,
                     ui_effect,
                 }) => {
-                    if let Some(ChatEntry::ToolCall {
-                        summary: s,
-                        status,
-                        detail: d,
-                        ..
-                    }) = session.entries.iter_mut().rev().find(
-                        |e| matches!(e, ChatEntry::ToolCall { call_id: id, .. } if id == &call_id),
-                    ) {
-                        *s = summary;
-                        *status = if ok {
-                            ToolCallStatus::Done
-                        } else {
-                            ToolCallStatus::Error
-                        };
-                        *d = detail;
-                    } else {
-                        session.entries.push(ChatEntry::ToolCall {
-                            call_id,
-                            name,
-                            summary,
-                            status: if ok {
-                                ToolCallStatus::Done
-                            } else {
-                                ToolCallStatus::Error
-                            },
-                            detail,
-                        });
-                    }
-                    match &ui_effect {
-                        Some(ToolUiEffect::ProjectFilesChanged { .. }) => {
-                            session.dirty_uncompiled = true;
-                        }
-                        Some(ToolUiEffect::CompileFinished { .. }) => {
-                            session.dirty_uncompiled = false;
-                        }
-                        None => {}
-                    }
+                    record_tool_finished(session, call_id, name, summary, ok, detail, &ui_effect);
                     pending_effect = ui_effect;
                 }
                 TurnChannelMsg::Event(AgentEvent::RoundLimitReached) => {
@@ -4726,35 +4751,45 @@ impl PolyglotStudio {
         if let (Some(key), Some(effect)) = (target_key, pending_effect)
             && let Some(proj_ix) = self.project_index_by_key(key)
         {
-            match effect {
-                ToolUiEffect::ProjectFilesChanged { modified_path } => {
-                    let _ = self.model.reload_project(proj_ix);
-                    self.refresh_tree(cx);
-                    if self.model.active_project_ix == Some(proj_ix)
-                        && !self.model.is_viewing_output()
-                        && let Some(mod_path) = modified_path
-                        && self.model.active_file().is_some_and(|active| {
-                            active == &mod_path
-                                || canonical_config_key(active) == canonical_config_key(&mod_path)
-                        })
-                    {
-                        self.load_file_into_editor(&mod_path, window, cx);
-                    }
+            self.apply_tool_ui_effect(proj_ix, effect, window, cx);
+        }
+
+        cx.notify();
+    }
+
+    fn apply_tool_ui_effect(
+        &mut self,
+        proj_ix: usize,
+        effect: ToolUiEffect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match effect {
+            ToolUiEffect::ProjectFilesChanged { modified_path } => {
+                let _ = self.model.reload_project(proj_ix);
+                self.refresh_tree(cx);
+                if self.model.active_project_ix == Some(proj_ix)
+                    && !self.model.is_viewing_output()
+                    && let Some(mod_path) = modified_path
+                    && self.model.active_file().is_some_and(|active| {
+                        active == &mod_path
+                            || canonical_config_key(active) == canonical_config_key(&mod_path)
+                    })
+                {
+                    self.load_file_into_editor(&mod_path, window, cx);
                 }
-                ToolUiEffect::CompileFinished { config, report } => {
-                    self.model.apply_compile_result(proj_ix, *config, *report);
-                    self.refresh_tree(cx);
-                    if self.model.active_project_ix == Some(proj_ix) {
-                        self.sync_project_summary_view(false, window, cx);
-                        if self.model.is_viewing_output() {
-                            self.sync_active_output_editor(window, cx);
-                        }
+            }
+            ToolUiEffect::CompileFinished { config, report } => {
+                self.model.apply_compile_result(proj_ix, *config, *report);
+                self.refresh_tree(cx);
+                if self.model.active_project_ix == Some(proj_ix) {
+                    self.sync_project_summary_view(false, window, cx);
+                    if self.model.is_viewing_output() {
+                        self.sync_active_output_editor(window, cx);
                     }
                 }
             }
         }
-
-        cx.notify();
     }
 
     fn stop_active_ai_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4781,19 +4816,7 @@ impl PolyglotStudio {
             }
             session.finish_open_assistant_stream(stopped_by_user);
             if stopped_by_user {
-                // Mark any still-running tool row as aborted cleanly.
-                for entry in &mut session.entries {
-                    if let ChatEntry::ToolCall { status, detail, .. } = entry
-                        && matches!(status, ToolCallStatus::Preparing | ToolCallStatus::Running)
-                    {
-                        *status = ToolCallStatus::Error;
-                        *detail = Some(t(keys::AI_CHAT_STOPPED_NOTE));
-                    }
-                }
-                session.entries.push(ChatEntry::Notice {
-                    is_error: false,
-                    content: t(keys::AI_CHAT_STOPPED_NOTE),
-                });
+                mark_running_tools_aborted(session);
             }
             session.streaming = false;
             session.task = None;
@@ -4942,19 +4965,12 @@ impl PolyglotStudio {
                     .overflow_x_hidden()
                     .on_prepaint(move |_bounds, window, cx| {
                         let overflows = scroll_for_prepaint.max_offset().x > px(1.);
-                        let weak = view_for_prepaint.clone();
-                        if let Some(entity) = weak.upgrade()
-                            && entity.read(cx).project_tabs_overflow != overflows
-                        {
-                            window.defer(cx, move |_, cx| {
-                                _ = weak.update(cx, |studio, cx| {
-                                    if studio.project_tabs_overflow != overflows {
-                                        studio.project_tabs_overflow = overflows;
-                                        cx.notify();
-                                    }
-                                });
-                            });
-                        }
+                        Self::defer_project_tabs_overflow(
+                            view_for_prepaint.clone(),
+                            overflows,
+                            window,
+                            cx,
+                        );
                     })
                     .child(
                         h_flex()
@@ -5029,33 +5045,7 @@ impl PolyglotStudio {
                                             .text_xs()
                                             .whitespace_nowrap()
                                             .when(is_active, |d| d.font_medium())
-                                            .child(
-                                                if proj.config.project.source_locale.is_empty() {
-                                                    proj.config.project.name.clone()
-                                                } else {
-                                                    tf(
-                                                        keys::TAB_PROJECT_LABEL,
-                                                        &[
-                                                            (
-                                                                "name",
-                                                                proj.config
-                                                                    .project
-                                                                    .name
-                                                                    .as_str()
-                                                                    .into(),
-                                                            ),
-                                                            (
-                                                                "locale",
-                                                                proj.config
-                                                                    .project
-                                                                    .source_locale
-                                                                    .as_str()
-                                                                    .into(),
-                                                            ),
-                                                        ],
-                                                    )
-                                                },
-                                            ),
+                                            .child(project_tab_label(proj)),
                                     )
                                     .when(is_ai_running, |tab| {
                                         tab.child(
@@ -5101,87 +5091,87 @@ impl PolyglotStudio {
                                 .xsmall()
                                 .ghost()
                                 .icon(IconName::ChevronRight)
-                                .dropdown_menu(move |mut menu, _window, cx| {
-                                    menu = menu.scrollable(true);
-                                    let viewport = scroll_for_menu.bounds();
-                                    let (active, all_items): (
-                                        Option<usize>,
-                                        Vec<(usize, String, bool)>,
-                                    ) = {
-                                        let studio = view_for_menu.read(cx);
-                                        let items = studio
-                                            .model
-                                            .projects
-                                            .iter()
-                                            .enumerate()
-                                            .map(|(ix, proj)| {
-                                                let label =
-                                                    if proj.config.project.source_locale.is_empty()
-                                                    {
-                                                        proj.config.project.name.clone()
-                                                    } else {
-                                                        tf(
-                                                            keys::TAB_PROJECT_LABEL,
-                                                            &[
-                                                                (
-                                                                    "name",
-                                                                    proj.config
-                                                                        .project
-                                                                        .name
-                                                                        .as_str()
-                                                                        .into(),
-                                                                ),
-                                                                (
-                                                                    "locale",
-                                                                    proj.config
-                                                                        .project
-                                                                        .source_locale
-                                                                        .as_str()
-                                                                        .into(),
-                                                                ),
-                                                            ],
-                                                        )
-                                                    };
-                                                let is_hidden =
-                                                    match scroll_for_menu.bounds_for_item(ix) {
-                                                        Some(item_bounds)
-                                                            if viewport.size.width > px(0.) =>
-                                                        {
-                                                            item_bounds.left()
-                                                                < viewport.left() + px(1.)
-                                                                || item_bounds.right()
-                                                                    > viewport.right() - px(1.)
-                                                        }
-                                                        _ => true,
-                                                    };
-                                                (ix, label, is_hidden)
-                                            })
-                                            .collect();
-                                        (studio.model.active_project_ix, items)
-                                    };
-
-                                    let has_hidden = all_items.iter().any(|(_, _, hidden)| *hidden);
-                                    for (ix, label, hidden) in all_items {
-                                        if has_hidden && !hidden {
-                                            continue;
-                                        }
-                                        let view_click = view_for_menu.clone();
-                                        menu = menu.item(
-                                            PopupMenuItem::new(label)
-                                                .checked(active == Some(ix))
-                                                .on_click(move |_, window, cx| {
-                                                    view_click.update(cx, |studio, cx| {
-                                                        studio.switch_project_tab(ix, window, cx);
-                                                    });
-                                                }),
-                                        );
-                                    }
-                                    menu
+                                .dropdown_menu(move |menu, _window, cx| {
+                                    Self::build_overflow_projects_menu(
+                                        &view_for_menu,
+                                        &scroll_for_menu,
+                                        menu,
+                                        cx,
+                                    )
                                 })
                                 .anchor(Anchor::TopRight),
                         ),
                 )
             })
+    }
+
+    fn defer_project_tabs_overflow(
+        weak: gpui_kit::WeakEntity<Self>,
+        overflows: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(entity) = weak.upgrade() else {
+            return;
+        };
+        if entity.read(cx).project_tabs_overflow == overflows {
+            return;
+        }
+        window.defer(cx, move |_, cx| {
+            _ = weak.update(cx, |studio, cx| {
+                if studio.project_tabs_overflow != overflows {
+                    studio.project_tabs_overflow = overflows;
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    fn build_overflow_projects_menu(
+        view: &Entity<Self>,
+        scroll: &ScrollHandle,
+        mut menu: PopupMenu,
+        cx: &App,
+    ) -> PopupMenu {
+        menu = menu.scrollable(true);
+        let viewport = scroll.bounds();
+        let studio = view.read(cx);
+        let active = studio.model.active_project_ix;
+        let all_items: Vec<(usize, String, bool)> = studio
+            .model
+            .projects
+            .iter()
+            .enumerate()
+            .map(|(ix, proj)| {
+                let label = project_tab_label(proj);
+                let is_hidden = match scroll.bounds_for_item(ix) {
+                    Some(item_bounds) if viewport.size.width > px(0.) => {
+                        item_bounds.left() < viewport.left() + px(1.)
+                            || item_bounds.right() > viewport.right() - px(1.)
+                    }
+                    _ => true,
+                };
+                (ix, label, is_hidden)
+            })
+            .collect();
+
+        let has_hidden = all_items.iter().any(|(_, _, hidden)| *hidden);
+        for (ix, label, hidden) in all_items {
+            if has_hidden && !hidden {
+                continue;
+            }
+            let view_click = view.clone();
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .checked(active == Some(ix))
+                    .on_click(move |_, window, cx| {
+                        view_click.update(cx, |studio, cx| {
+                            studio.switch_project_tab(ix, window, cx);
+                        });
+                    }),
+            );
+        }
+        menu
     }
 
     fn build_status_badge(&self, cx: &App) -> (Icon, Tag) {
@@ -5332,7 +5322,9 @@ impl PolyglotStudio {
                                     keys::TOOLTIP_TREE_PROJECT,
                                     &[("name", item_label.as_str().into())],
                                 ),
-                                Some(TreeNodeKind::ConfigFile { .. }) => t(keys::TOOLTIP_TREE_CONFIG),
+                                Some(TreeNodeKind::ConfigFile { .. }) => {
+                                    t(keys::TOOLTIP_TREE_CONFIG)
+                                }
                                 Some(TreeNodeKind::LocaleFolder { locale, .. }) => tf(
                                     keys::TOOLTIP_TREE_LOCALE,
                                     &[("locale", locale.as_str().into())],
@@ -5354,27 +5346,7 @@ impl PolyglotStudio {
                                 ),
                                 None => item_label.clone(),
                             };
-                            let icon = match kind {
-                                Some(TreeNodeKind::WorkspaceRoot { .. }) => IconName::Boxes,
-                                Some(TreeNodeKind::ProjectRoot { .. }) => IconName::Languages,
-                                Some(TreeNodeKind::ConfigFile { .. }) => IconName::FileCog,
-                                Some(
-                                    TreeNodeKind::LocaleFolder { .. }
-                                    | TreeNodeKind::OutputRoot { .. }
-                                    | TreeNodeKind::OutputGroup { .. },
-                                ) => {
-                                    if entry.is_expanded() {
-                                        IconName::FolderOpen
-                                    } else {
-                                        IconName::Folder
-                                    }
-                                }
-                                Some(
-                                    TreeNodeKind::SourceFile { .. }
-                                    | TreeNodeKind::OutputFile { .. },
-                                )
-                                | None => IconName::FileCode,
-                            };
+                            let icon = tree_node_icon(kind, entry.is_expanded());
                             let project_add_locale = match kind {
                                 Some(TreeNodeKind::ProjectRoot { project_ix }) => Some(*project_ix),
                                 _ => None,
@@ -5407,12 +5379,12 @@ impl PolyglotStudio {
                                 .pr_1p5()
                                 .selected(selected)
                                 .on_click(move |_, window, cx| {
-                                    let stop = view_handle.update(cx, |studio, cx| {
-                                        studio.on_tree_item_activated(&clicked_id, window, cx)
-                                    });
-                                    if stop {
-                                        cx.stop_propagation();
-                                    }
+                                    Self::handle_tree_item_click(
+                                        &view_handle,
+                                        &clicked_id,
+                                        window,
+                                        cx,
+                                    );
                                 })
                                 .child(
                                     h_flex()
@@ -5426,15 +5398,13 @@ impl PolyglotStudio {
                                                 .min_w_0()
                                                 .items_center()
                                                 .gap_1p5()
-                                                .child(
-                                                    Icon::new(icon).size_3p5().text_color(
-                                                        if is_workspace_root {
-                                                            cx.theme().primary
-                                                        } else {
-                                                            cx.theme().muted_foreground
-                                                        },
-                                                    ),
-                                                )
+                                                .child(Icon::new(icon).size_3p5().text_color(
+                                                    if is_workspace_root {
+                                                        cx.theme().primary
+                                                    } else {
+                                                        cx.theme().muted_foreground
+                                                    },
+                                                ))
                                                 .child(
                                                     div()
                                                         .text_xs()
@@ -5446,702 +5416,514 @@ impl PolyglotStudio {
                                                 ),
                                         )
                                         .when_some(project_add_locale, |row, proj_ix| {
-                                            let locked = ai_locked_projects.contains(&proj_ix);
-                                            let (configured, has_available) =
-                                                configured_locales_by_project
-                                                    .get(proj_ix)
-                                                    .map(|(cfg, used)| {
-                                                        (
-                                                            *cfg,
-                                                            SUPPORTED_LOCALES.iter().any(|loc| {
-                                                                !used.contains(
-                                                                    &loc.tag.to_ascii_lowercase(),
-                                                                )
-                                                            }),
-                                                        )
-                                                    })
-                                                    .unwrap_or((false, false));
-                                            let disabled = locked || !configured || !has_available;
-                                            let is_popover_open =
-                                                open_locale_popover_project == Some(proj_ix);
-                                            let hover_group = row_group.clone();
-
-                                            row.child(
-                                                div()
-                                                    .id(("project-add-locale-wrap", ix))
-                                                    .when(!is_popover_open, |d| {
-                                                        d.opacity(0.).group_hover(
-                                                            hover_group,
-                                                            |s| s.opacity(1.),
-                                                        )
-                                                    })
-                                                    .on_click(|_, _, cx| cx.stop_propagation())
-                                                    .child(if disabled {
-                                                        Button::new(("project-add-locale-btn", ix))
-                                                            .accessibility_id(format!(
-                                                                "sidebar.project.{proj_ix}.add-locale"
-                                                            ))
-                                                            .accessibility_label(t(
-                                                                keys::TOOLTIP_TREE_ADD_LOCALE,
-                                                            ))
-                                                            .xsmall()
-                                                            .ghost()
-                                                            .disabled(true)
-                                                            .icon(IconName::Plus)
-                                                            .tooltip(t(
-                                                                keys::TOOLTIP_TREE_ADD_LOCALE,
-                                                            ))
-                                                            .into_any_element()
-                                                    } else {
-                                                        let view_for_open =
-                                                            view_for_locale_menu.clone();
-                                                        let view_for_content =
-                                                            view_for_locale_menu.clone();
-                                                        let search_for_open =
-                                                            locale_search_entity.clone();
-                                                        let search_for_content =
-                                                            locale_search_entity.clone();
-                                                        let search_focus =
-                                                            locale_search_entity.focus_handle(cx);
-
-                                                        Popover::new((
-                                                            "project-add-locale-popover",
-                                                            ix,
-                                                        ))
-                                                        .track_focus(&search_focus)
-                                                        .w(px(280.))
-                                                        .p_1p5()
-                                                        .trigger(
-                                                            Button::new((
-                                                                "project-add-locale-btn",
-                                                                ix,
-                                                            ))
-                                                            .accessibility_id(format!(
-                                                                "sidebar.project.{proj_ix}.add-locale"
-                                                            ))
-                                                            .accessibility_label(t(
-                                                                keys::TOOLTIP_TREE_ADD_LOCALE,
-                                                            ))
-                                                            .xsmall()
-                                                            .ghost()
-                                                            .icon(IconName::Plus)
-                                                            .tooltip(t(
-                                                                keys::TOOLTIP_TREE_ADD_LOCALE,
-                                                            )),
-                                                        )
-                                                        .on_open_change(move |open, window, cx| {
-                                                            let is_open = *open;
-                                                            search_for_open.update(
-                                                                cx,
-                                                                |input, cx| {
-                                                                    input.set_value("", window, cx);
-                                                                    if is_open {
-                                                                        input.focus(window, cx);
-                                                                    }
-                                                                },
-                                                            );
-                                                            if is_open {
-                                                                // Re-focus once the popover content
-                                                                // mounts the search Input into the
-                                                                // rendered frame so keyboard input
-                                                                // always targets the menu.
-                                                                let search_defer =
-                                                                    search_for_open.clone();
-                                                                window.defer(cx, move |window, cx| {
-                                                                    search_defer.update(
-                                                                        cx,
-                                                                        |input, cx| {
-                                                                            input.focus(window, cx);
-                                                                        },
-                                                                    );
-                                                                });
-                                                            }
-                                                            view_for_open.update(cx, |studio, cx| {
-                                                                studio.tree_locale_popover_project =
-                                                                    is_open.then_some(proj_ix);
-                                                                studio.tree_locale_selected_ix = 0;
-                                                                studio
-                                                                    .tree_locale_scroll
-                                                                    .scroll_to_item(0);
-                                                                cx.notify();
-                                                            });
-                                                        })
-                                                        .content(move |_, _window, cx| {
-                                                            let popover_entity = cx.entity();
-                                                            let raw_query = search_for_content
-                                                                .read(cx)
-                                                                .value()
-                                                                .to_string();
-                                                            let has_query = !raw_query.is_empty();
-
-                                                            let (matches, selected_ix, scroll_handle) = {
-                                                                let studio =
-                                                                    view_for_content.read(cx);
-                                                                let list = studio
-                                                                    .filtered_available_locales(
-                                                                        proj_ix, &raw_query,
-                                                                    );
-                                                                let sel = if list.is_empty() {
-                                                                    0
-                                                                } else {
-                                                                    studio
-                                                                        .tree_locale_selected_ix
-                                                                        .min(list.len() - 1)
-                                                                };
-                                                                (
-                                                                    list,
-                                                                    sel,
-                                                                    studio.tree_locale_scroll.clone(),
-                                                                )
-                                                            };
-
-                                                            let search_for_clear =
-                                                                search_for_content.clone();
-                                                            let search_for_focus =
-                                                                search_for_content.clone();
-
-                                                            v_flex()
-                                                                .w_full()
-                                                                .gap_1p5()
-                                                                .on_mouse_down(
-                                                                    MouseButton::Left,
-                                                                    move |_, window, cx| {
-                                                                        search_for_focus.update(
-                                                                            cx,
-                                                                            |input, cx| {
-                                                                                input.focus(
-                                                                                    window, cx,
-                                                                                );
-                                                                            },
-                                                                        );
-                                                                        window.prevent_default();
-                                                                    },
-                                                                )
-                                                                .capture_action({
-                                                                    let view =
-                                                                        view_for_content.clone();
-                                                                    move |_: &InputMoveDown,
-                                                                          _,
-                                                                          cx| {
-                                                                        cx.stop_propagation();
-                                                                        view.update(
-                                                                            cx,
-                                                                            |studio, cx| {
-                                                                                studio
-                                                                                    .tree_locale_move_selection(
-                                                                                        proj_ix, 1,
-                                                                                        cx,
-                                                                                    );
-                                                                            },
-                                                                        );
-                                                                    }
-                                                                })
-                                                                .capture_action({
-                                                                    let view =
-                                                                        view_for_content.clone();
-                                                                    move |_: &InputMoveUp, _, cx| {
-                                                                        cx.stop_propagation();
-                                                                        view.update(
-                                                                            cx,
-                                                                            |studio, cx| {
-                                                                                studio
-                                                                                    .tree_locale_move_selection(
-                                                                                        proj_ix, -1,
-                                                                                        cx,
-                                                                                    );
-                                                                            },
-                                                                        );
-                                                                    }
-                                                                })
-                                                                .capture_action({
-                                                                    let view =
-                                                                        view_for_content.clone();
-                                                                    let pop =
-                                                                        popover_entity.clone();
-                                                                    move |action: &InputEnter,
-                                                                          window,
-                                                                          cx| {
-                                                                        if action.shift {
-                                                                            return;
-                                                                        }
-                                                                        cx.stop_propagation();
-                                                                        let confirmed = view.update(
-                                                                            cx,
-                                                                            |studio, cx| {
-                                                                                studio
-                                                                                    .tree_locale_confirm_selection(
-                                                                                        proj_ix,
-                                                                                        window,
-                                                                                        cx,
-                                                                                    )
-                                                                            },
-                                                                        );
-                                                                        if confirmed {
-                                                                            pop.update(
-                                                                                cx,
-                                                                                |st, cx| {
-                                                                                    st.dismiss(
-                                                                                        window, cx,
-                                                                                    );
-                                                                                },
-                                                                            );
-                                                                        }
-                                                                    }
-                                                                })
-                                                                .capture_action({
-                                                                    let pop =
-                                                                        popover_entity.clone();
-                                                                    move |_: &InputEscape,
-                                                                          window,
-                                                                          cx| {
-                                                                        cx.stop_propagation();
-                                                                        pop.update(cx, |st, cx| {
-                                                                            st.dismiss(window, cx);
-                                                                        });
-                                                                    }
-                                                                })
-                                                                .on_action({
-                                                                    let view =
-                                                                        view_for_content.clone();
-                                                                    move |_: &TreeSelectDown,
-                                                                          _,
-                                                                          cx| {
-                                                                        view.update(
-                                                                            cx,
-                                                                            |studio, cx| {
-                                                                                studio
-                                                                                    .tree_locale_move_selection(
-                                                                                        proj_ix, 1,
-                                                                                        cx,
-                                                                                    );
-                                                                            },
-                                                                        );
-                                                                    }
-                                                                })
-                                                                .on_action({
-                                                                    let view =
-                                                                        view_for_content.clone();
-                                                                    move |_: &TreeSelectUp,
-                                                                          _,
-                                                                          cx| {
-                                                                        view.update(
-                                                                            cx,
-                                                                            |studio, cx| {
-                                                                                studio
-                                                                                    .tree_locale_move_selection(
-                                                                                        proj_ix, -1,
-                                                                                        cx,
-                                                                                    );
-                                                                            },
-                                                                        );
-                                                                    }
-                                                                })
-                                                                .on_action(
-                                                                    |_: &TreeSelectLeft, _, _| {},
-                                                                )
-                                                                .on_action(
-                                                                    |_: &TreeSelectRight, _, _| {},
-                                                                )
-                                                                .on_action({
-                                                                    let view =
-                                                                        view_for_content.clone();
-                                                                    let pop =
-                                                                        popover_entity.clone();
-                                                                    move |_: &TreeConfirm,
-                                                                          window,
-                                                                          cx| {
-                                                                        let confirmed = view.update(
-                                                                            cx,
-                                                                            |studio, cx| {
-                                                                                studio
-                                                                                    .tree_locale_confirm_selection(
-                                                                                        proj_ix,
-                                                                                        window,
-                                                                                        cx,
-                                                                                    )
-                                                                            },
-                                                                        );
-                                                                        if confirmed {
-                                                                            pop.update(
-                                                                                cx,
-                                                                                |st, cx| {
-                                                                                    st.dismiss(
-                                                                                        window, cx,
-                                                                                    );
-                                                                                },
-                                                                            );
-                                                                        }
-                                                                    }
-                                                                })
-                                                                .child(
-                                                                    Input::new(&search_for_content)
-                                                                        .accessibility_id(format!(
-                                                                            "sidebar.project.{proj_ix}.locale-search"
-                                                                        ))
-                                                                        .aria_label(t(
-                                                                            keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH,
-                                                                        ))
-                                                                        .small()
-                                                                        .suffix(if has_query {
-                                                                            Button::new(
-                                                                                "tree-locale-search-clear",
-                                                                            )
-                                                                            .accessibility_id(format!(
-                                                                                "sidebar.project.{proj_ix}.locale-search.clear"
-                                                                            ))
-                                                                            .accessibility_label(t(
-                                                                                keys::TOOLTIP_TREE_ADD_LOCALE_CLEAR,
-                                                                            ))
-                                                                            .tooltip(t(
-                                                                                keys::TOOLTIP_TREE_ADD_LOCALE_CLEAR,
-                                                                            ))
-                                                                            .xsmall()
-                                                                            .ghost()
-                                                                            .icon(IconName::X)
-                                                                            .on_click(
-                                                                                move |_,
-                                                                                      window,
-                                                                                      cx| {
-                                                                                    search_for_clear
-                                                                                        .update(
-                                                                                            cx,
-                                                                                            |input,
-                                                                                             cx| {
-                                                                                                input
-                                                                                                    .set_value(
-                                                                                                        "",
-                                                                                                        window,
-                                                                                                        cx,
-                                                                                                    );
-                                                                                            },
-                                                                                        );
-                                                                                },
-                                                                            )
-                                                                            .into_any_element()
-                                                                        } else {
-                                                                            div().into_any_element()
-                                                                        }),
-                                                                )
-                                                                .child(if matches.is_empty() {
-                                                                    div()
-                                                                        .px_2()
-                                                                        .py_3()
-                                                                        .text_xs()
-                                                                        .text_color(
-                                                                            cx.theme()
-                                                                                .muted_foreground,
-                                                                        )
-                                                                        .child(t(
-                                                                            keys::TREE_ADD_LOCALE_SEARCH_EMPTY,
-                                                                        ))
-                                                                        .into_any_element()
-                                                                } else {
-                                                                    div()
-                                                                        .relative()
-                                                                        .w_full()
-                                                                        .child(
-                                                                            v_flex()
-                                                                                .id((
-                                                                                    "tree-locale-menu-scroll",
-                                                                                    proj_ix,
-                                                                                ))
-                                                                                .w_full()
-                                                                                .max_h(px(260.))
-                                                                                .gap_0p5()
-                                                                                .overflow_y_scroll()
-                                                                                .track_scroll(
-                                                                                    &scroll_handle,
-                                                                                )
-                                                                                .children(
-                                                                                    matches
-                                                                                        .into_iter()
-                                                                                        .enumerate()
-                                                                                        .map(|(loc_ix, loc)| {
-                                                                                            let view_click = view_for_content.clone();
-                                                                                            let pop_close = popover_entity.clone();
-                                                                                            let tag = loc.tag.to_string();
-                                                                                            let is_highlighted = loc_ix == selected_ix;
-                                                                                            let show_native = !loc
-                                                                                                .native_name
-                                                                                                .eq_ignore_ascii_case(loc.english_name);
-                                                                                            let opt_tip = tf(
-                                                                                                keys::TOOLTIP_TREE_ADD_LOCALE_OPTION,
-                                                                                                &[
-                                                                                                    ("name", loc.english_name.into()),
-                                                                                                    ("tag", loc.tag.into()),
-                                                                                                ],
-                                                                                            );
-
-                                                                                            h_flex()
-                                                                                                .id((
-                                                                                                    "tree-locale-option",
-                                                                                                    loc_ix,
-                                                                                                ))
-                                                                                                .accessibility_id(format!(
-                                                                                                    "sidebar.project.{proj_ix}.locale-option.{}",
-                                                                                                    loc.tag
-                                                                                                ))
-                                                                                                .aria_label(opt_tip.clone())
-                                                                                                .tooltip(text_tooltip(opt_tip))
-                                                                                                .w_full()
-                                                                                                .px_2()
-                                                                                                .py_1()
-                                                                                                .gap_2()
-                                                                                                .items_center()
-                                                                                                .rounded(cx.theme().radius * 0.75)
-                                                                                                .when(is_highlighted, |d| {
-                                                                                                    d.bg(cx.theme().accent)
-                                                                                                })
-                                                                                                .cursor_pointer()
-                                                                                                .hover(|s| s.bg(cx.theme().accent))
-                                                                                                .on_click(move |_, window, cx| {
-                                                                                                    let tag = tag.clone();
-                                                                                                    view_click.update(cx, |studio, cx| {
-                                                                                                        studio.add_target_locale(
-                                                                                                            proj_ix,
-                                                                                                            tag,
-                                                                                                            window,
-                                                                                                            cx,
-                                                                                                        );
-                                                                                                    });
-                                                                                                    pop_close.update(cx, |st, cx| {
-                                                                                                        st.dismiss(window, cx);
-                                                                                                    });
-                                                                                                })
-                                                                                                .child(
-                                                                                                    div()
-                                                                                                        .w(px(56.))
-                                                                                                        .flex_shrink_0()
-                                                                                                        .font_family(
-                                                                                                            cx.theme()
-                                                                                                                .mono_font_family
-                                                                                                                .clone(),
-                                                                                                        )
-                                                                                                        .text_xs()
-                                                                                                        .font_semibold()
-                                                                                                        .text_color(cx.theme().foreground)
-                                                                                                        .child(SharedString::from(loc.tag)),
-                                                                                                )
-                                                                                                .child(
-                                                                                                    div()
-                                                                                                        .flex_1()
-                                                                                                        .min_w_0()
-                                                                                                        .text_xs()
-                                                                                                        .text_color(cx.theme().foreground)
-                                                                                                        .truncate()
-                                                                                                        .child(if show_native {
-                                                                                                            SharedString::from(format!(
-                                                                                                                "{} ({})",
-                                                                                                                loc.english_name,
-                                                                                                                loc.native_name
-                                                                                                            ))
-                                                                                                        } else {
-                                                                                                            SharedString::from(loc.english_name)
-                                                                                                        }),
-                                                                                                )
-                                                                                        }),
-                                                                                ),
-                                                                        )
-                                                                        .vertical_scrollbar(
-                                                                            &scroll_handle,
-                                                                        )
-                                                                        .into_any_element()
-                                                                })
-                                                        })
-                                                        .into_any_element()
-                                                    }),
-                                            )
+                                            row.child(Self::render_project_add_locale_button(
+                                                ix,
+                                                proj_ix,
+                                                &row_group,
+                                                ai_locked_projects.contains(&proj_ix),
+                                                &configured_locales_by_project,
+                                                open_locale_popover_project == Some(proj_ix),
+                                                &view_for_locale_menu,
+                                                &locale_search_entity,
+                                                cx,
+                                            ))
                                         })
                                         .when_some(locale_add_target, |row, (proj_ix, loc)| {
-                                            let locked = ai_locked_projects.contains(&proj_ix);
-                                            let hover_group = row_group.clone();
-                                            let add_file_tip = tf(
-                                                keys::TOOLTIP_TREE_ADD_FILE,
-                                                &[("locale", loc.as_str().into())],
-                                            );
-                                            let loc_a11y = loc.clone();
-                                            row.child(
-                                                div()
-                                                    .id(("locale-add-file-wrap", ix))
-                                                    .opacity(0.)
-                                                    .group_hover(hover_group, |s| s.opacity(1.))
-                                                    .child(
-                                                        Button::new(("locale-add-file-btn", ix))
-                                                            .accessibility_id(format!(
-                                                                "sidebar.locale.{proj_ix}.{loc_a11y}.add-file"
-                                                            ))
-                                                            .accessibility_label(
-                                                                add_file_tip.clone(),
-                                                            )
-                                                            .tooltip(add_file_tip)
-                                                            .xsmall()
-                                                            .ghost()
-                                                            .disabled(locked)
-                                                            .icon(IconName::Plus)
-                                                            .on_click(move |_, window, cx| {
-                                                                cx.stop_propagation();
-                                                                let loc = loc.clone();
-                                                                view_for_add.update(
-                                                                    cx,
-                                                                    |studio, cx| {
-                                                                        studio
-                                                                            .open_new_file_dialog(
-                                                                                proj_ix, loc,
-                                                                                window, cx,
-                                                                            );
-                                                                    },
-                                                                );
-                                                            }),
-                                                    ),
-                                            )
+                                            row.child(Self::render_locale_add_file_button(
+                                                ix,
+                                                proj_ix,
+                                                loc,
+                                                &row_group,
+                                                ai_locked_projects.contains(&proj_ix),
+                                                &view_for_add,
+                                            ))
                                         })
                                         .when_some(output_add_project, |row, proj_ix| {
-                                            let locked = ai_locked_projects.contains(&proj_ix);
-                                            let has_available = enabled_formats_by_project
-                                                .get(proj_ix)
-                                                .is_some_and(|used| {
-                                                    TargetFormat::ALL
-                                                        .iter()
-                                                        .any(|fmt| !used.contains(fmt))
-                                                });
-                                            let disabled = locked || !has_available;
-                                            let hover_group = row_group.clone();
-
-                                            row.child(
-                                                div()
-                                                    .id(("output-add-target-wrap", ix))
-                                                    .opacity(0.)
-                                                    .group_hover(hover_group, |s| s.opacity(1.))
-                                                    .on_click(|_, _, cx| cx.stop_propagation())
-                                                    .child(if disabled {
-                                                        Button::new(("output-add-target-btn", ix))
-                                                            .accessibility_id(format!(
-                                                                "sidebar.output.{proj_ix}.add-target"
-                                                            ))
-                                                            .accessibility_label(t(
-                                                                keys::TOOLTIP_TREE_ADD_TARGET,
-                                                            ))
-                                                            .tooltip(t(
-                                                                keys::TOOLTIP_TREE_ADD_TARGET,
-                                                            ))
-                                                            .xsmall()
-                                                            .ghost()
-                                                            .disabled(true)
-                                                            .icon(IconName::Plus)
-                                                            .into_any_element()
-                                                    } else {
-                                                        let view_for_menu = view_for_output.clone();
-                                                        Button::new(("output-add-target-btn", ix))
-                                                            .accessibility_id(format!(
-                                                                "sidebar.output.{proj_ix}.add-target"
-                                                            ))
-                                                            .accessibility_label(t(
-                                                                keys::TOOLTIP_TREE_ADD_TARGET,
-                                                            ))
-                                                            .tooltip(t(
-                                                                keys::TOOLTIP_TREE_ADD_TARGET,
-                                                            ))
-                                                            .xsmall()
-                                                            .ghost()
-                                                            .icon(IconName::Plus)
-                                                            .dropdown_menu(
-                                                                move |mut menu, _window, cx| {
-                                                                    let used: HashSet<
-                                                                        TargetFormat,
-                                                                    > = view_for_menu
-                                                                        .read(cx)
-                                                                        .model
-                                                                        .projects
-                                                                        .get(proj_ix)
-                                                                        .map(|p| {
-                                                                            p.draft
-                                                                                .targets
-                                                                                .iter()
-                                                                                .map(|t| t.format)
-                                                                                .collect()
-                                                                        })
-                                                                        .unwrap_or_default();
-                                                                    menu = menu
-                                                                        .scrollable(true)
-                                                                        .max_h(px(320.));
-                                                                    let mut sorted_formats: Vec<(
-                                                                        TargetFormat,
-                                                                        String,
-                                                                    )> = TargetFormat::ALL
-                                                                        .iter()
-                                                                        .copied()
-                                                                        .map(|fmt| {
-                                                                            (
-                                                                                fmt,
-                                                                                target_format_label(
-                                                                                    fmt,
-                                                                                ),
-                                                                            )
-                                                                        })
-                                                                        .collect();
-                                                                    sorted_formats.sort_by(
-                                                                        |(_, a), (_, b)| {
-                                                                            a.to_ascii_lowercase()
-                                                                                .cmp(
-                                                                                    &b.to_ascii_lowercase(),
-                                                                                )
-                                                                                .then_with(|| {
-                                                                                    a.cmp(b)
-                                                                                })
-                                                                        },
-                                                                    );
-                                                                    for (fmt, label) in
-                                                                        sorted_formats
-                                                                    {
-                                                                        let is_configured =
-                                                                            used.contains(&fmt);
-                                                                        let view_click =
-                                                                            view_for_menu.clone();
-                                                                        menu = menu.item(
-                                                                            PopupMenuItem::new(
-                                                                                label,
-                                                                            )
-                                                                            .disabled(is_configured)
-                                                                            .on_click(
-                                                                                move |_,
-                                                                                      window,
-                                                                                      cx| {
-                                                                                    if is_configured {
-                                                                                        return;
-                                                                                    }
-                                                                                    view_click
-                                                                                        .update(
-                                                                                            cx,
-                                                                                            |studio,
-                                                                                             cx| {
-                                                                                                studio.add_output_target(
-                                                                                                    proj_ix,
-                                                                                                    fmt,
-                                                                                                    window,
-                                                                                                    cx,
-                                                                                                );
-                                                                                            },
-                                                                                        );
-                                                                                },
-                                                                            ),
-                                                                        );
-                                                                    }
-                                                                    menu
-                                                                },
-                                                            )
-                                                            .into_any_element()
-                                                    }),
-                                            )
+                                            row.child(Self::render_output_add_target_button(
+                                                ix,
+                                                proj_ix,
+                                                &row_group,
+                                                ai_locked_projects.contains(&proj_ix),
+                                                &enabled_formats_by_project,
+                                                &view_for_output,
+                                            ))
                                         }),
                                 )
                         })
-                        .context_menu(move |_, entry, menu, window, cx| {
-                            let item_id = entry.item().id.to_string();
-                            build_tree_context_menu(view_ctx.clone(), &item_id, menu, window, cx)
-                        }),
+                        .context_menu(
+                            move |_, entry, menu, window, cx| {
+                                let item_id = entry.item().id.to_string();
+                                build_tree_context_menu(
+                                    view_ctx.clone(),
+                                    &item_id,
+                                    menu,
+                                    window,
+                                    cx,
+                                )
+                            },
+                        ),
                     )
                     .into_any_element()
             })
+    }
+
+    fn handle_tree_item_click(
+        view: &Entity<Self>,
+        clicked_id: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let stop = view.update(cx, |studio, cx| {
+            studio.on_tree_item_activated(clicked_id, window, cx)
+        });
+        if stop {
+            cx.stop_propagation();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_project_add_locale_button(
+        ix: usize,
+        proj_ix: usize,
+        row_group: &SharedString,
+        locked: bool,
+        configured_locales_by_project: &[(bool, HashSet<String>)],
+        is_popover_open: bool,
+        view: &Entity<Self>,
+        locale_search_entity: &Entity<InputState>,
+        cx: &App,
+    ) -> impl IntoElement {
+        let (configured, has_available) = configured_locales_by_project
+            .get(proj_ix)
+            .map(|(cfg, used)| {
+                let avail = SUPPORTED_LOCALES
+                    .iter()
+                    .any(|loc| !used.contains(&loc.tag.to_ascii_lowercase()));
+                (*cfg, avail)
+            })
+            .unwrap_or((false, false));
+        let disabled = locked || !configured || !has_available;
+        let hover_group = row_group.clone();
+
+        let button = if disabled {
+            Button::new(("project-add-locale-btn", ix))
+                .accessibility_id(format!("sidebar.project.{proj_ix}.add-locale"))
+                .accessibility_label(t(keys::TOOLTIP_TREE_ADD_LOCALE))
+                .xsmall()
+                .ghost()
+                .disabled(true)
+                .icon(IconName::Plus)
+                .tooltip(t(keys::TOOLTIP_TREE_ADD_LOCALE))
+                .into_any_element()
+        } else {
+            let view_for_open = view.clone();
+            let view_for_content = view.clone();
+            let search_for_open = locale_search_entity.clone();
+            let search_for_content = locale_search_entity.clone();
+            let search_focus = locale_search_entity.focus_handle(cx);
+
+            Popover::new(("project-add-locale-popover", ix))
+                .track_focus(&search_focus)
+                .w(px(280.))
+                .p_1p5()
+                .trigger(
+                    Button::new(("project-add-locale-btn", ix))
+                        .accessibility_id(format!("sidebar.project.{proj_ix}.add-locale"))
+                        .accessibility_label(t(keys::TOOLTIP_TREE_ADD_LOCALE))
+                        .xsmall()
+                        .ghost()
+                        .icon(IconName::Plus)
+                        .tooltip(t(keys::TOOLTIP_TREE_ADD_LOCALE)),
+                )
+                .on_open_change(move |open, window, cx| {
+                    Self::handle_locale_popover_open_change(
+                        *open,
+                        proj_ix,
+                        &search_for_open,
+                        &view_for_open,
+                        window,
+                        cx,
+                    );
+                })
+                .content(move |_, _window, cx| {
+                    let popover_entity = cx.entity();
+                    Self::render_locale_popover_content(
+                        proj_ix,
+                        &view_for_content,
+                        &search_for_content,
+                        &popover_entity,
+                        cx,
+                    )
+                })
+                .into_any_element()
+        };
+
+        div()
+            .id(("project-add-locale-wrap", ix))
+            .when(!is_popover_open, |d| {
+                d.opacity(0.).group_hover(hover_group, |s| s.opacity(1.))
+            })
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(button)
+    }
+
+    fn handle_locale_popover_open_change(
+        is_open: bool,
+        proj_ix: usize,
+        search_input: &Entity<InputState>,
+        view: &Entity<Self>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        search_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            if is_open {
+                input.focus(window, cx);
+            }
+        });
+        if is_open {
+            // Re-focus once the popover content mounts the search Input into the
+            // rendered frame so keyboard input always targets the menu.
+            let search_defer = search_input.clone();
+            window.defer(cx, move |window, cx| {
+                search_defer.update(cx, |input, cx| {
+                    input.focus(window, cx);
+                });
+            });
+        }
+        view.update(cx, |studio, cx| {
+            studio.tree_locale_popover_project = is_open.then_some(proj_ix);
+            studio.tree_locale_selected_ix = 0;
+            studio.tree_locale_scroll.scroll_to_item(0);
+            cx.notify();
+        });
+    }
+
+    fn render_locale_popover_content(
+        proj_ix: usize,
+        view: &Entity<Self>,
+        search_input: &Entity<InputState>,
+        popover_entity: &Entity<PopoverState>,
+        cx: &App,
+    ) -> AnyElement {
+        let raw_query = search_input.read(cx).value().to_string();
+        let has_query = !raw_query.is_empty();
+
+        let (matches, selected_ix, scroll_handle) = {
+            let studio = view.read(cx);
+            let list = studio.filtered_available_locales(proj_ix, &raw_query);
+            let sel = if list.is_empty() {
+                0
+            } else {
+                studio.tree_locale_selected_ix.min(list.len() - 1)
+            };
+            (list, sel, studio.tree_locale_scroll.clone())
+        };
+
+        let search_for_clear = search_input.clone();
+        let search_for_focus = search_input.clone();
+        let view_down = view.clone();
+        let view_up = view.clone();
+        let view_enter = view.clone();
+        let pop_enter = popover_entity.clone();
+        let pop_esc = popover_entity.clone();
+        let view_tree_down = view.clone();
+        let view_tree_up = view.clone();
+        let view_confirm = view.clone();
+        let pop_confirm = popover_entity.clone();
+
+        let suffix = if has_query {
+            Button::new("tree-locale-search-clear")
+                .accessibility_id(format!("sidebar.project.{proj_ix}.locale-search.clear"))
+                .accessibility_label(t(keys::TOOLTIP_TREE_ADD_LOCALE_CLEAR))
+                .tooltip(t(keys::TOOLTIP_TREE_ADD_LOCALE_CLEAR))
+                .xsmall()
+                .ghost()
+                .icon(IconName::X)
+                .on_click(move |_, window, cx| {
+                    search_for_clear.update(cx, |input, cx| {
+                        input.set_value("", window, cx);
+                    });
+                })
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+
+        let body = if matches.is_empty() {
+            div()
+                .px_2()
+                .py_3()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(keys::TREE_ADD_LOCALE_SEARCH_EMPTY))
+                .into_any_element()
+        } else {
+            div()
+                .relative()
+                .w_full()
+                .child(
+                    v_flex()
+                        .id(("tree-locale-menu-scroll", proj_ix))
+                        .w_full()
+                        .max_h(px(260.))
+                        .gap_0p5()
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll_handle)
+                        .children(matches.into_iter().enumerate().map(|(loc_ix, loc)| {
+                            Self::render_locale_option_row(
+                                proj_ix,
+                                loc_ix,
+                                loc,
+                                loc_ix == selected_ix,
+                                view,
+                                popover_entity,
+                                cx,
+                            )
+                        })),
+                )
+                .vertical_scrollbar(&scroll_handle)
+                .into_any_element()
+        };
+
+        v_flex()
+            .w_full()
+            .gap_1p5()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                search_for_focus.update(cx, |input, cx| {
+                    input.focus(window, cx);
+                });
+                window.prevent_default();
+            })
+            .capture_action(move |_: &InputMoveDown, _, cx| {
+                cx.stop_propagation();
+                view_down.update(cx, |studio, cx| {
+                    studio.tree_locale_move_selection(proj_ix, 1, cx);
+                });
+            })
+            .capture_action(move |_: &InputMoveUp, _, cx| {
+                cx.stop_propagation();
+                view_up.update(cx, |studio, cx| {
+                    studio.tree_locale_move_selection(proj_ix, -1, cx);
+                });
+            })
+            .capture_action(move |action: &InputEnter, window, cx| {
+                if action.shift {
+                    return;
+                }
+                cx.stop_propagation();
+                Self::confirm_locale_popover_selection(
+                    proj_ix,
+                    &view_enter,
+                    &pop_enter,
+                    window,
+                    cx,
+                );
+            })
+            .capture_action(move |_: &InputEscape, window, cx| {
+                cx.stop_propagation();
+                pop_esc.update(cx, |st, cx| st.dismiss(window, cx));
+            })
+            .on_action(move |_: &TreeSelectDown, _, cx| {
+                view_tree_down.update(cx, |studio, cx| {
+                    studio.tree_locale_move_selection(proj_ix, 1, cx);
+                });
+            })
+            .on_action(move |_: &TreeSelectUp, _, cx| {
+                view_tree_up.update(cx, |studio, cx| {
+                    studio.tree_locale_move_selection(proj_ix, -1, cx);
+                });
+            })
+            .on_action(|_: &TreeSelectLeft, _, _| {})
+            .on_action(|_: &TreeSelectRight, _, _| {})
+            .on_action(move |_: &TreeConfirm, window, cx| {
+                Self::confirm_locale_popover_selection(
+                    proj_ix,
+                    &view_confirm,
+                    &pop_confirm,
+                    window,
+                    cx,
+                );
+            })
+            .child(
+                Input::new(search_input)
+                    .accessibility_id(format!("sidebar.project.{proj_ix}.locale-search"))
+                    .aria_label(t(keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH))
+                    .small()
+                    .suffix(suffix),
+            )
+            .child(body)
+            .into_any_element()
+    }
+
+    fn confirm_locale_popover_selection(
+        proj_ix: usize,
+        view: &Entity<Self>,
+        popover: &Entity<PopoverState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let confirmed = view.update(cx, |studio, cx| {
+            studio.tree_locale_confirm_selection(proj_ix, window, cx)
+        });
+        if confirmed {
+            popover.update(cx, |st, cx| st.dismiss(window, cx));
+        }
+    }
+
+    fn render_locale_option_row(
+        proj_ix: usize,
+        loc_ix: usize,
+        loc: &'static SupportedLocale,
+        is_highlighted: bool,
+        view: &Entity<Self>,
+        popover_entity: &Entity<PopoverState>,
+        cx: &App,
+    ) -> impl IntoElement {
+        let view_click = view.clone();
+        let pop_close = popover_entity.clone();
+        let tag = loc.tag.to_string();
+        let show_native = !loc.native_name.eq_ignore_ascii_case(loc.english_name);
+        let opt_tip = tf(
+            keys::TOOLTIP_TREE_ADD_LOCALE_OPTION,
+            &[("name", loc.english_name.into()), ("tag", loc.tag.into())],
+        );
+        let display_name = if show_native {
+            SharedString::from(format!("{} ({})", loc.english_name, loc.native_name))
+        } else {
+            SharedString::from(loc.english_name)
+        };
+
+        h_flex()
+            .id(("tree-locale-option", loc_ix))
+            .accessibility_id(format!(
+                "sidebar.project.{proj_ix}.locale-option.{}",
+                loc.tag
+            ))
+            .aria_label(opt_tip.clone())
+            .tooltip(text_tooltip(opt_tip))
+            .w_full()
+            .px_2()
+            .py_1()
+            .gap_2()
+            .items_center()
+            .rounded(cx.theme().radius * 0.75)
+            .when(is_highlighted, |d| d.bg(cx.theme().accent))
+            .cursor_pointer()
+            .hover(|s| s.bg(cx.theme().accent))
+            .on_click(move |_, window, cx| {
+                let tag = tag.clone();
+                view_click.update(cx, |studio, cx| {
+                    studio.add_target_locale(proj_ix, tag, window, cx);
+                });
+                pop_close.update(cx, |st, cx| {
+                    st.dismiss(window, cx);
+                });
+            })
+            .child(
+                div()
+                    .w(px(56.))
+                    .flex_shrink_0()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(SharedString::from(loc.tag)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(cx.theme().foreground)
+                    .truncate()
+                    .child(display_name),
+            )
+    }
+
+    fn render_locale_add_file_button(
+        ix: usize,
+        proj_ix: usize,
+        loc: String,
+        row_group: &SharedString,
+        locked: bool,
+        view: &Entity<Self>,
+    ) -> impl IntoElement {
+        let hover_group = row_group.clone();
+        let add_file_tip = tf(
+            keys::TOOLTIP_TREE_ADD_FILE,
+            &[("locale", loc.as_str().into())],
+        );
+        let loc_a11y = loc.clone();
+        let view_for_add = view.clone();
+        div()
+            .id(("locale-add-file-wrap", ix))
+            .opacity(0.)
+            .group_hover(hover_group, |s| s.opacity(1.))
+            .child(
+                Button::new(("locale-add-file-btn", ix))
+                    .accessibility_id(format!("sidebar.locale.{proj_ix}.{loc_a11y}.add-file"))
+                    .accessibility_label(add_file_tip.clone())
+                    .tooltip(add_file_tip)
+                    .xsmall()
+                    .ghost()
+                    .disabled(locked)
+                    .icon(IconName::Plus)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        let loc = loc.clone();
+                        view_for_add.update(cx, |studio, cx| {
+                            studio.open_new_file_dialog(proj_ix, loc, window, cx);
+                        });
+                    }),
+            )
+    }
+
+    fn render_output_add_target_button(
+        ix: usize,
+        proj_ix: usize,
+        row_group: &SharedString,
+        locked: bool,
+        enabled_formats_by_project: &[HashSet<TargetFormat>],
+        view: &Entity<Self>,
+    ) -> impl IntoElement {
+        let has_available = enabled_formats_by_project
+            .get(proj_ix)
+            .is_some_and(|used| TargetFormat::ALL.iter().any(|fmt| !used.contains(fmt)));
+        let disabled = locked || !has_available;
+        let hover_group = row_group.clone();
+
+        let button = if disabled {
+            Button::new(("output-add-target-btn", ix))
+                .accessibility_id(format!("sidebar.output.{proj_ix}.add-target"))
+                .accessibility_label(t(keys::TOOLTIP_TREE_ADD_TARGET))
+                .tooltip(t(keys::TOOLTIP_TREE_ADD_TARGET))
+                .xsmall()
+                .ghost()
+                .disabled(true)
+                .icon(IconName::Plus)
+                .into_any_element()
+        } else {
+            let view_for_menu = view.clone();
+            Button::new(("output-add-target-btn", ix))
+                .accessibility_id(format!("sidebar.output.{proj_ix}.add-target"))
+                .accessibility_label(t(keys::TOOLTIP_TREE_ADD_TARGET))
+                .tooltip(t(keys::TOOLTIP_TREE_ADD_TARGET))
+                .xsmall()
+                .ghost()
+                .icon(IconName::Plus)
+                .dropdown_menu(move |menu, _window, cx| {
+                    build_add_target_menu(&view_for_menu, proj_ix, menu, cx)
+                })
+                .into_any_element()
+        };
+
+        div()
+            .id(("output-add-target-wrap", ix))
+            .opacity(0.)
+            .group_hover(hover_group, |s| s.opacity(1.))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(button)
     }
 
     fn render_center_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -6397,60 +6179,7 @@ impl PolyglotStudio {
                                         .child(t(keys::EDITOR_EMPTY_RECENT_HEADING)),
                                 )
                                 .children(recents.into_iter().enumerate().map(|(ix, path)| {
-                                    let display_path = abbreviate_home(&path);
-                                    let name = path
-                                        .file_name()
-                                        .and_then(|n| n.to_str())
-                                        .filter(|n| !n.is_empty())
-                                        .map(str::to_owned)
-                                        .unwrap_or_else(|| display_path.clone());
-                                    let show_path = name != display_path;
-                                    let recent_tip = tf(
-                                        keys::TOOLTIP_EDITOR_EMPTY_RECENT,
-                                        &[("path", display_path.as_str().into())],
-                                    );
-
-                                    h_flex()
-                                        .id(("empty-recent-proj", ix))
-                                        .accessibility_id(format!("editor.empty.recent.{ix}"))
-                                        .aria_label(recent_tip.clone())
-                                        .tooltip(text_tooltip(recent_tip))
-                                        .w_full()
-                                        .items_center()
-                                        .gap_2()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded(cx.theme().radius)
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(cx.theme().accent))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.on_open_recent_project(&path, window, cx);
-                                        }))
-                                        .child(
-                                            Icon::new(IconName::Folder)
-                                                .size_3()
-                                                .flex_none()
-                                                .text_color(cx.theme().muted_foreground),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_medium()
-                                                .flex_none()
-                                                .text_color(cx.theme().foreground)
-                                                .child(name),
-                                        )
-                                        .when(show_path, |row| {
-                                            row.child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .truncate()
-                                                    .child(display_path),
-                                            )
-                                        })
+                                    self.render_empty_recent_project_row(ix, path, cx)
                                 })),
                         )
                     })
@@ -6509,48 +6238,113 @@ impl PolyglotStudio {
                                 )
                             })
                             .when(is_config_file, |row| {
-                                let selected_ix = match config_mode {
-                                    ConfigEditorMode::Gui => 0,
-                                    ConfigEditorMode::Toml => 1,
-                                };
-                                row.child(
-                                    TabBar::new("config-editor-mode-tabs")
-                                        .segmented()
-                                        .xsmall()
-                                        .selected_index(selected_ix)
-                                        .child(
-                                            Tab::new()
-                                                .accessibility_id("editor.config-mode.gui")
-                                                .aria_label(t(keys::CONFIG_MODE_GUI))
-                                                .tooltip(text_tooltip(t(
-                                                    keys::TOOLTIP_CONFIG_MODE_GUI,
-                                                )))
-                                                .label(t(keys::CONFIG_MODE_GUI)),
-                                        )
-                                        .child(
-                                            Tab::new()
-                                                .accessibility_id("editor.config-mode.toml")
-                                                .aria_label(t(keys::CONFIG_MODE_TOML))
-                                                .tooltip(text_tooltip(t(
-                                                    keys::TOOLTIP_CONFIG_MODE_TOML,
-                                                )))
-                                                .label(t(keys::CONFIG_MODE_TOML)),
-                                        )
-                                        .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                            let next = if *ix == 0 {
-                                                ConfigEditorMode::Gui
-                                            } else {
-                                                ConfigEditorMode::Toml
-                                            };
-                                            this.set_config_editor_mode(next, window, cx);
-                                        })),
-                                )
+                                row.child(self.render_config_mode_tabs(config_mode, cx))
                             })
                             .when_some(output_format_label, |row, label| {
                                 row.child(Tag::secondary().small().child(label))
                             }),
                     ),
             )
+    }
+
+    fn render_empty_recent_project_row(
+        &self,
+        ix: usize,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let display_path = abbreviate_home(&path);
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| display_path.clone());
+        let show_path = name != display_path;
+        let recent_tip = tf(
+            keys::TOOLTIP_EDITOR_EMPTY_RECENT,
+            &[("path", display_path.as_str().into())],
+        );
+
+        h_flex()
+            .id(("empty-recent-proj", ix))
+            .accessibility_id(format!("editor.empty.recent.{ix}"))
+            .aria_label(recent_tip.clone())
+            .tooltip(text_tooltip(recent_tip))
+            .w_full()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(cx.theme().radius)
+            .cursor_pointer()
+            .hover(|s| s.bg(cx.theme().accent))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.on_open_recent_project(&path, window, cx);
+            }))
+            .child(
+                Icon::new(IconName::Folder)
+                    .size_3()
+                    .flex_none()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_medium()
+                    .flex_none()
+                    .text_color(cx.theme().foreground)
+                    .child(name),
+            )
+            .when(show_path, |row| {
+                row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .truncate()
+                        .child(display_path),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_config_mode_tabs(
+        &self,
+        config_mode: ConfigEditorMode,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let selected_ix = match config_mode {
+            ConfigEditorMode::Gui => 0,
+            ConfigEditorMode::Toml => 1,
+        };
+        TabBar::new("config-editor-mode-tabs")
+            .segmented()
+            .xsmall()
+            .selected_index(selected_ix)
+            .child(
+                Tab::new()
+                    .accessibility_id("editor.config-mode.gui")
+                    .aria_label(t(keys::CONFIG_MODE_GUI))
+                    .tooltip(text_tooltip(t(keys::TOOLTIP_CONFIG_MODE_GUI)))
+                    .label(t(keys::CONFIG_MODE_GUI)),
+            )
+            .child(
+                Tab::new()
+                    .accessibility_id("editor.config-mode.toml")
+                    .aria_label(t(keys::CONFIG_MODE_TOML))
+                    .tooltip(text_tooltip(t(keys::TOOLTIP_CONFIG_MODE_TOML)))
+                    .label(t(keys::CONFIG_MODE_TOML)),
+            )
+            .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                let next = if *ix == 0 {
+                    ConfigEditorMode::Gui
+                } else {
+                    ConfigEditorMode::Toml
+                };
+                this.set_config_editor_mode(next, window, cx);
+            }))
     }
 
     fn render_diagnostics_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -6645,189 +6439,185 @@ impl PolyglotStudio {
                                     )
                                 })
                                 .children(diagnostics.into_iter().enumerate().map(|(ix, diag)| {
-                                    let is_err = diag.severity == Severity::Error;
-                                    let icon = if is_err {
-                                        IconName::CircleX
-                                    } else {
-                                        IconName::TriangleAlert
-                                    };
-                                    let icon_color = if is_err {
-                                        cx.theme().danger
-                                    } else {
-                                        cx.theme().warning
-                                    };
-                                    let code_label = SharedString::from(diag.code.as_str());
-                                    let target_label = diag
-                                        .target_id
-                                        .as_deref()
-                                        .map(|id| SharedString::from(format!("target:{id}")));
-                                    let locale_label = diag
-                                        .locale
-                                        .as_deref()
-                                        .map(|l| SharedString::from(l.to_string()));
-                                    let msg_id_label = diag
-                                        .message_id
-                                        .as_deref()
-                                        .map(|id| SharedString::from(id.to_string()));
-                                    let message_text = SharedString::from(diag.message.clone());
-                                    let location_text = diag.file.as_ref().map(|file| {
-                                        let rel = project_root
-                                            .as_deref()
-                                            .and_then(|root| file.strip_prefix(root).ok())
-                                            .unwrap_or(file.as_path());
-                                        let mut loc = rel.display().to_string();
-                                        if let Some(line) = diag.line {
-                                            loc.push_str(&format!(":{line}"));
-                                            if let Some(col) = diag.column {
-                                                loc.push_str(&format!(":{col}"));
-                                            }
-                                        }
-                                        SharedString::from(loc)
-                                    });
-                                    let diag_span = diag.file.as_ref().map(|file| SpanInfo {
-                                        file: Some(file.clone()),
-                                        line: diag.line,
-                                        column: diag.column,
-                                    });
-                                    let diag_tip = if let Some(ref loc) = location_text {
-                                        tf(
-                                            keys::TOOLTIP_DIAGNOSTICS_ROW,
-                                            &[("location", loc.as_ref().into())],
-                                        )
-                                    } else {
-                                        tf(
-                                            keys::TOOLTIP_DIAGNOSTICS_ROW_NO_LOCATION,
-                                            &[("code", diag.code.as_str().into())],
-                                        )
-                                    };
-
-                                    v_flex()
-                                        .id(("diag-row", ix))
-                                        .accessibility_id(format!("diagnostics.row.{ix}"))
-                                        .aria_label(diag_tip.clone())
-                                        .tooltip(text_tooltip(diag_tip))
-                                        .gap_1()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().border.opacity(0.6))
-                                        .hover(|s| s.bg(cx.theme().accent))
-                                        .when_some(diag_span, |row, span| {
-                                            row.cursor_pointer().on_click(cx.listener(
-                                                move |studio, _, window, cx| {
-                                                    studio.jump_to_span(&span, window, cx);
-                                                },
-                                            ))
-                                        })
-                                        // Line 1: severity icon, code badge, target, locale, message ID
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(
-                                                    Icon::new(icon)
-                                                        .size_3p5()
-                                                        .flex_none()
-                                                        .text_color(icon_color),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_none()
-                                                        .px_1p5()
-                                                        .py_0p5()
-                                                        .rounded(px(4.))
-                                                        .bg(icon_color.opacity(0.14))
-                                                        .font_family(
-                                                            cx.theme().mono_font_family.clone(),
-                                                        )
-                                                        .text_xs()
-                                                        .font_semibold()
-                                                        .text_color(icon_color)
-                                                        .child(code_label),
-                                                )
-                                                .when_some(target_label, |row, target| {
-                                                    row.child(
-                                                        div()
-                                                            .flex_none()
-                                                            .px_1p5()
-                                                            .py_0p5()
-                                                            .rounded(px(4.))
-                                                            .bg(cx.theme().secondary)
-                                                            .text_xs()
-                                                            .text_color(cx.theme().muted_foreground)
-                                                            .child(target),
-                                                    )
-                                                })
-                                                .when_some(locale_label, |row, loc| {
-                                                    row.child(
-                                                        div()
-                                                            .flex_none()
-                                                            .px_1p5()
-                                                            .py_0p5()
-                                                            .rounded(px(4.))
-                                                            .bg(cx.theme().secondary)
-                                                            .text_xs()
-                                                            .text_color(cx.theme().muted_foreground)
-                                                            .child(loc),
-                                                    )
-                                                })
-                                                .when_some(msg_id_label, |row, msg_id| {
-                                                    row.child(
-                                                        div()
-                                                            .flex_none()
-                                                            .font_family(
-                                                                cx.theme().mono_font_family.clone(),
-                                                            )
-                                                            .text_xs()
-                                                            .font_medium()
-                                                            .text_color(cx.theme().foreground)
-                                                            .child(msg_id),
-                                                    )
-                                                }),
-                                        )
-                                        // Line 2: human-readable diagnostic message
-                                        .child(
-                                            div()
-                                                .pl_5()
-                                                .text_xs()
-                                                .text_color(cx.theme().foreground)
-                                                .child(message_text),
-                                        )
-                                        // Line 3: relative file location (line:col)
-                                        .when_some(location_text, |col, loc| {
-                                            col.child(
-                                                div()
-                                                    .pl_5()
-                                                    .font_family(
-                                                        cx.theme().mono_font_family.clone(),
-                                                    )
-                                                    .text_xs()
-                                                    .whitespace_nowrap()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(loc),
-                                            )
-                                        })
+                                    self.render_diagnostic_row(
+                                        ix,
+                                        &diag,
+                                        project_root.as_deref(),
+                                        cx,
+                                    )
                                 })),
                         ),
                 ),
             )
     }
 
+    fn render_diagnostic_row(
+        &self,
+        ix: usize,
+        diag: &polyglot_core::CompilerDiagnostic,
+        project_root: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_err = diag.severity == Severity::Error;
+        let icon = if is_err {
+            IconName::CircleX
+        } else {
+            IconName::TriangleAlert
+        };
+        let icon_color = if is_err {
+            cx.theme().danger
+        } else {
+            cx.theme().warning
+        };
+        let code_label = SharedString::from(diag.code.as_str());
+        let target_label = diag
+            .target_id
+            .as_deref()
+            .map(|id| SharedString::from(format!("target:{id}")));
+        let locale_label = diag
+            .locale
+            .as_deref()
+            .map(|l| SharedString::from(l.to_string()));
+        let msg_id_label = diag
+            .message_id
+            .as_deref()
+            .map(|id| SharedString::from(id.to_string()));
+        let message_text = SharedString::from(diag.message.clone());
+        let location_text = diag
+            .file
+            .as_ref()
+            .map(|file| format_diagnostic_location(file, project_root, diag.line, diag.column));
+        let diag_span = diag.file.as_ref().map(|file| SpanInfo {
+            file: Some(file.clone()),
+            line: diag.line,
+            column: diag.column,
+        });
+        let diag_tip = if let Some(ref loc) = location_text {
+            tf(
+                keys::TOOLTIP_DIAGNOSTICS_ROW,
+                &[("location", loc.as_ref().into())],
+            )
+        } else {
+            tf(
+                keys::TOOLTIP_DIAGNOSTICS_ROW_NO_LOCATION,
+                &[("code", diag.code.as_str().into())],
+            )
+        };
+
+        v_flex()
+            .id(("diag-row", ix))
+            .accessibility_id(format!("diagnostics.row.{ix}"))
+            .aria_label(diag_tip.clone())
+            .tooltip(text_tooltip(diag_tip))
+            .gap_1()
+            .px_2p5()
+            .py_1p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border.opacity(0.6))
+            .hover(|s| s.bg(cx.theme().accent))
+            .when_some(diag_span, |row, span| {
+                row.cursor_pointer()
+                    .on_click(cx.listener(move |studio, _, window, cx| {
+                        studio.jump_to_span(&span, window, cx);
+                    }))
+            })
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        Icon::new(icon)
+                            .size_3p5()
+                            .flex_none()
+                            .text_color(icon_color),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(px(4.))
+                            .bg(icon_color.opacity(0.14))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(icon_color)
+                            .child(code_label),
+                    )
+                    .when_some(target_label, |row, target| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(px(4.))
+                                .bg(cx.theme().secondary)
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(target),
+                        )
+                    })
+                    .when_some(locale_label, |row, loc| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(px(4.))
+                                .bg(cx.theme().secondary)
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(loc),
+                        )
+                    })
+                    .when_some(msg_id_label, |row, msg_id| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().foreground)
+                                .child(msg_id),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .pl_5()
+                    .text_xs()
+                    .text_color(cx.theme().foreground)
+                    .child(message_text),
+            )
+            .when_some(location_text, |col, loc| {
+                col.child(
+                    div()
+                        .pl_5()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_xs()
+                        .whitespace_nowrap()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(loc),
+                )
+            })
+            .into_any_element()
+    }
+
     fn render_center_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let studio = cx.entity().clone();
         v_resizable("polyglot-center-split")
             .on_resize(move |state: &Entity<ResizableState>, window, cx| {
-                let sizes = state.read(cx).sizes().clone();
-                if let Some(&diag_px) = sizes.get(1) {
-                    let h = f32::from(diag_px);
-                    studio.update(cx, |s, cx| {
-                        if s.show_diagnostics && h >= 110.0 {
-                            s.diagnostics_height = h.clamp(110.0, 460.0);
-                            s.schedule_session_save(window, cx);
-                        }
-                    });
-                }
+                let Some(diag_px) = state.read(cx).sizes().get(1).copied() else {
+                    return;
+                };
+                let h = f32::from(diag_px);
+                studio.update(cx, |s, cx| {
+                    if s.show_diagnostics && h >= 110.0 {
+                        s.diagnostics_height = h.clamp(110.0, 460.0);
+                        s.schedule_session_save(window, cx);
+                    }
+                });
             })
             .child(resizable_panel().child(self.render_center_editor(cx)))
             .child(
@@ -6973,420 +6763,23 @@ impl PolyglotStudio {
                     .overflow_y_scrollbar()
                     .p_3()
                     .child(if !has_project {
-                        v_flex()
-                            .h_full()
-                            .items_center()
-                            .justify_center()
-                            .gap_2()
-                            .p_4()
-                            .opacity(0.7)
-                            .child(
-                                Icon::new(IconName::Bot)
-                                    .size_6()
-                                    .text_color(cx.theme().muted_foreground),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(t(keys::AI_CHAT_NO_PROJECT_TITLE)),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_center()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(t(keys::AI_CHAT_NO_PROJECT_HINT)),
-                            )
-                            .into_any_element()
+                        Self::render_ai_chat_no_project(cx)
                     } else if show_no_keys {
-                        v_flex()
-                            .gap_3()
-                            .p_3()
-                            .rounded(cx.theme().radius)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().background)
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        Icon::new(IconName::KeyRound)
-                                            .size_4()
-                                            .text_color(cx.theme().primary),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_semibold()
-                                            .child(t(keys::AI_CHAT_NO_KEYS_TITLE)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().foreground)
-                                    .child(t(keys::AI_CHAT_NO_KEYS_INTRO)),
-                            )
-                            .child(
-                                div()
-                                    .p_2()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(cx.theme().secondary.opacity(0.45))
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_xs()
-                                    .text_color(cx.theme().foreground)
-                                    .child(
-                                        "export ANTHROPIC_API_KEY=\"...\"\nexport OPENAI_API_KEY=\"...\"\nexport GEMINI_API_KEY=\"...\"\nexport OPEN_ROUTER_API_KEY=\"...\"",
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(t(keys::AI_CHAT_NO_KEYS_MACOS)),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .pt_1()
-                                    .child(
-                                        Button::new("no-keys-configure-btn")
-                                            .accessibility_id("ai.no-keys.configure")
-                                            .xsmall()
-                                            .primary()
-                                            .icon(IconName::KeyRound)
-                                            .label(t(keys::AI_CHAT_CONFIGURE_KEYS_BTN))
-                                            .tooltip(t(keys::TOOLTIP_AI_CONFIGURE_KEYS))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_settings_dialog(1, window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("no-keys-refresh-btn")
-                                            .accessibility_id("ai.no-keys.refresh")
-                                            .xsmall()
-                                            .outline()
-                                            .icon(IconName::RefreshCw)
-                                            .label(t(keys::AI_CHAT_REFRESH_MODELS_BTN))
-                                            .tooltip(t(keys::TOOLTIP_AI_REFRESH_MODELS))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.refresh_ai_models(window, cx);
-                                            })),
-                                    ),
-                            )
-                            .into_any_element()
+                        self.render_ai_chat_no_keys(cx)
                     } else {
                         v_flex()
                             .gap_2()
                             .children(session.entries.iter().enumerate().map(|(ix, entry)| {
-                                match entry {
-                                    ChatEntry::Welcome => v_flex()
-                                        .id(("chat-welcome", ix))
-                                        .gap_1p5()
-                                        .p_2p5()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .bg(cx.theme().background)
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap_1p5()
-                                                .child(
-                                                    h_flex()
-                                                        .items_center()
-                                                        .gap_1p5()
-                                                        .child(
-                                                            Icon::new(IconName::Bot)
-                                                                .size_3()
-                                                                .text_color(cx.theme().primary),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_semibold()
-                                                                .child(t(keys::AI_CHAT_HEADING)),
-                                                        ),
-                                                )
-                                                .when_some(
-                                                    active_project_format.clone(),
-                                                    |hdr, fmt| {
-                                                        hdr.child(
-                                                            Tag::secondary()
-                                                                .small()
-                                                                .outline()
-                                                                .child(fmt),
-                                                        )
-                                                    },
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().foreground)
-                                                .child(t(keys::AI_CHAT_WELCOME)),
-                                        )
-                                        .when(self.model.active_project().is_none(), |card| {
-                                            card.child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(t(keys::AI_CHAT_NO_PROJECT_HINT)),
-                                            )
-                                        })
-                                        .into_any_element(),
-                                    ChatEntry::User { content } => v_flex()
-                                        .id(("chat-user", ix))
-                                        .gap_1()
-                                        .p_2p5()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().primary.opacity(0.35))
-                                        .bg(cx.theme().primary.opacity(0.14))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_semibold()
-                                                .text_color(cx.theme().primary)
-                                                .child(t(keys::AI_CHAT_AUTHOR_YOU)),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().foreground)
-                                                .child(content.clone()),
-                                        )
-                                        .into_any_element(),
-                                    ChatEntry::Assistant {
-                                        provider_label,
-                                        content,
-                                        streaming,
-                                        ..
-                                    } => v_flex()
-                                        .id(("chat-asst", ix))
-                                        .gap_1()
-                                        .p_2p5()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .bg(cx.theme().background)
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap_1p5()
-                                                .child(
-                                                    h_flex()
-                                                        .items_center()
-                                                        .gap_1p5()
-                                                        .child(
-                                                            Icon::new(IconName::Bot)
-                                                                .size_3()
-                                                                .text_color(cx.theme().primary),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_semibold()
-                                                                .text_color(cx.theme().foreground)
-                                                                .child(provider_label.clone()),
-                                                        ),
-                                                )
-                                                .when(*streaming, |hdr| {
-                                                    hdr.child(
-                                                        h_flex()
-                                                            .items_center()
-                                                            .gap_1()
-                                                            .child(
-                                                                Spinner::new()
-                                                                    .xsmall()
-                                                                    .color(cx.theme().primary),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .text_color(
-                                                                        cx.theme().muted_foreground,
-                                                                    )
-                                                                    .child(t(
-                                                                        keys::AI_CHAT_STREAMING_STATUS,
-                                                                    )),
-                                                            ),
-                                                    )
-                                                }),
-                                        )
-                                        .child(if *streaming {
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().foreground)
-                                                .child(content.clone())
-                                                .into_any_element()
-                                        } else {
-                                            div()
-                                                .text_xs()
-                                                .child(TextView::markdown(
-                                                    ("chat-asst-md", ix),
-                                                    content.clone(),
-                                                ))
-                                                .into_any_element()
-                                        })
-                                        .into_any_element(),
-                                    ChatEntry::ToolCall {
-                                        name,
-                                        summary,
-                                        status,
-                                        detail,
-                                        ..
-                                    } => {
-                                        let status_elem = match status {
-                                            ToolCallStatus::Preparing | ToolCallStatus::Running => {
-                                                Spinner::new()
-                                                    .xsmall()
-                                                    .color(cx.theme().primary)
-                                                    .into_any_element()
-                                            }
-                                            ToolCallStatus::Done => Icon::new(IconName::CircleCheck)
-                                                .size_3p5()
-                                                .text_color(cx.theme().success)
-                                                .into_any_element(),
-                                            ToolCallStatus::Error => Icon::new(IconName::CircleX)
-                                                .size_3p5()
-                                                .text_color(cx.theme().danger)
-                                                .into_any_element(),
-                                        };
-                                        let border_col = match status {
-                                            ToolCallStatus::Error => {
-                                                cx.theme().danger.opacity(0.4)
-                                            }
-                                            ToolCallStatus::Preparing | ToolCallStatus::Running => {
-                                                cx.theme().primary.opacity(0.35)
-                                            }
-                                            ToolCallStatus::Done => cx.theme().border,
-                                        };
-
-                                        v_flex()
-                                            .id(("chat-tool", ix))
-                                            .gap_1()
-                                            .px_2p5()
-                                            .py_1p5()
-                                            .rounded(cx.theme().radius)
-                                            .border_1()
-                                            .border_color(border_col)
-                                            .bg(cx.theme().secondary.opacity(0.35))
-                                            .child(
-                                                h_flex()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .gap_1p5()
-                                                    .child(
-                                                        h_flex()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .items_center()
-                                                            .gap_1p5()
-                                                            .child(status_elem)
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .text_color(
-                                                                        cx.theme().foreground,
-                                                                    )
-                                                                    .truncate()
-                                                                    .child(summary.clone()),
-                                                            ),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(
-                                                                cx.theme().muted_foreground,
-                                                            )
-                                                            .child(name.clone()),
-                                                    ),
-                                            )
-                                            .when_some(detail.clone(), |card, d| {
-                                                card.child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(if *status == ToolCallStatus::Error {
-                                                            cx.theme().danger
-                                                        } else {
-                                                            cx.theme().muted_foreground
-                                                        })
-                                                        .child(d),
-                                                )
-                                            })
-                                            .into_any_element()
-                                    }
-                                    ChatEntry::Notice { is_error, content } => div()
-                                        .id(("chat-notice", ix))
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(if *is_error {
-                                            cx.theme().danger.opacity(0.45)
-                                        } else {
-                                            cx.theme().border
-                                        })
-                                        .bg(if *is_error {
-                                            cx.theme().danger.opacity(0.10)
-                                        } else {
-                                            cx.theme().secondary.opacity(0.35)
-                                        })
-                                        .text_xs()
-                                        .text_color(if *is_error {
-                                            cx.theme().danger
-                                        } else {
-                                            cx.theme().muted_foreground
-                                        })
-                                        .child(content.clone())
-                                        .into_any_element(),
-                                }
+                                self.render_chat_entry(
+                                    ix,
+                                    entry,
+                                    active_project_format.as_deref(),
+                                    cx,
+                                )
                             }))
                             .when(
                                 is_empty_conversation && self.ai_has_models && !is_streaming,
-                                |col| {
-                                    col.child(
-                                        v_flex()
-                                            .pt_1()
-                                            .gap_1p5()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(t(keys::AI_CHAT_QUICK_PROMPTS_LABEL)),
-                                            )
-                                            .children(quick_prompts.into_iter().enumerate().map(
-                                                |(ix, prompt)| {
-                                                    let prompt_owned = prompt.clone();
-                                                    Button::new(("chat-quick-prompt", ix))
-                                                        .accessibility_id(format!(
-                                                            "ai.quick-prompt.{ix}"
-                                                        ))
-                                                        .xsmall()
-                                                        .outline()
-                                                        .label(prompt)
-                                                        .tooltip(t(keys::TOOLTIP_AI_QUICK_PROMPT))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, window, cx| {
-                                                                this.start_ai_turn(
-                                                                    prompt_owned.clone(),
-                                                                    window,
-                                                                    cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                },
-                                            )),
-                                    )
-                                },
+                                |col| col.child(self.render_ai_quick_prompts(quick_prompts, cx)),
                             )
                             .into_any_element()
                     }),
@@ -7455,6 +6848,441 @@ impl PolyglotStudio {
                             .into_any_element()
                     })
             })
+    }
+
+    fn render_ai_chat_no_project(cx: &App) -> AnyElement {
+        v_flex()
+            .h_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .p_4()
+            .opacity(0.7)
+            .child(
+                Icon::new(IconName::Bot)
+                    .size_6()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::AI_CHAT_NO_PROJECT_TITLE)),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_center()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::AI_CHAT_NO_PROJECT_HINT)),
+            )
+            .into_any_element()
+    }
+
+    fn render_ai_chat_no_keys(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .gap_3()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        Icon::new(IconName::KeyRound)
+                            .size_4()
+                            .text_color(cx.theme().primary),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .child(t(keys::AI_CHAT_NO_KEYS_TITLE)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::AI_CHAT_NO_KEYS_INTRO)),
+            )
+            .child(
+                div()
+                    .p_2()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary.opacity(0.45))
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_xs()
+                    .text_color(cx.theme().foreground)
+                    .child(
+                        "export ANTHROPIC_API_KEY=\"...\"\nexport OPENAI_API_KEY=\"...\"\nexport GEMINI_API_KEY=\"...\"\nexport OPEN_ROUTER_API_KEY=\"...\"",
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::AI_CHAT_NO_KEYS_MACOS)),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .pt_1()
+                    .child(
+                        Button::new("no-keys-configure-btn")
+                            .accessibility_id("ai.no-keys.configure")
+                            .xsmall()
+                            .primary()
+                            .icon(IconName::KeyRound)
+                            .label(t(keys::AI_CHAT_CONFIGURE_KEYS_BTN))
+                            .tooltip(t(keys::TOOLTIP_AI_CONFIGURE_KEYS))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_settings_dialog(1, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("no-keys-refresh-btn")
+                            .accessibility_id("ai.no-keys.refresh")
+                            .xsmall()
+                            .outline()
+                            .icon(IconName::RefreshCw)
+                            .label(t(keys::AI_CHAT_REFRESH_MODELS_BTN))
+                            .tooltip(t(keys::TOOLTIP_AI_REFRESH_MODELS))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.refresh_ai_models(window, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_chat_entry(
+        &self,
+        ix: usize,
+        entry: &ChatEntry,
+        active_project_format: Option<&str>,
+        cx: &App,
+    ) -> AnyElement {
+        match entry {
+            ChatEntry::Welcome => v_flex()
+                .id(("chat-welcome", ix))
+                .gap_1p5()
+                .p_2p5()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().background)
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    Icon::new(IconName::Bot)
+                                        .size_3()
+                                        .text_color(cx.theme().primary),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .child(t(keys::AI_CHAT_HEADING)),
+                                ),
+                        )
+                        .when_some(active_project_format.map(str::to_owned), |hdr, fmt| {
+                            hdr.child(Tag::secondary().small().outline().child(fmt))
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().foreground)
+                        .child(t(keys::AI_CHAT_WELCOME)),
+                )
+                .when(self.model.active_project().is_none(), |card| {
+                    card.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::AI_CHAT_NO_PROJECT_HINT)),
+                    )
+                })
+                .into_any_element(),
+            ChatEntry::User { content } => v_flex()
+                .id(("chat-user", ix))
+                .gap_1()
+                .p_2p5()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().primary.opacity(0.35))
+                .bg(cx.theme().primary.opacity(0.14))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().primary)
+                        .child(t(keys::AI_CHAT_AUTHOR_YOU)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().foreground)
+                        .child(content.clone()),
+                )
+                .into_any_element(),
+            ChatEntry::Assistant {
+                provider_label,
+                content,
+                streaming,
+                ..
+            } => Self::render_assistant_chat_entry(ix, provider_label, content, *streaming, cx),
+            ChatEntry::ToolCall {
+                name,
+                summary,
+                status,
+                detail,
+                ..
+            } => {
+                Self::render_tool_call_chat_entry(ix, name, summary, *status, detail.as_deref(), cx)
+            }
+            ChatEntry::Notice { is_error, content } => div()
+                .id(("chat-notice", ix))
+                .px_2p5()
+                .py_1p5()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(if *is_error {
+                    cx.theme().danger.opacity(0.45)
+                } else {
+                    cx.theme().border
+                })
+                .bg(if *is_error {
+                    cx.theme().danger.opacity(0.10)
+                } else {
+                    cx.theme().secondary.opacity(0.35)
+                })
+                .text_xs()
+                .text_color(if *is_error {
+                    cx.theme().danger
+                } else {
+                    cx.theme().muted_foreground
+                })
+                .child(content.clone())
+                .into_any_element(),
+        }
+    }
+
+    fn render_assistant_chat_entry(
+        ix: usize,
+        provider_label: &str,
+        content: &str,
+        streaming: bool,
+        cx: &App,
+    ) -> AnyElement {
+        v_flex()
+            .id(("chat-asst", ix))
+            .gap_1()
+            .p_2p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Icon::new(IconName::Bot)
+                                    .size_3()
+                                    .text_color(cx.theme().primary),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(provider_label.to_string()),
+                            ),
+                    )
+                    .when(streaming, |hdr| {
+                        hdr.child(
+                            h_flex()
+                                .items_center()
+                                .gap_1()
+                                .child(Spinner::new().xsmall().color(cx.theme().primary))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(t(keys::AI_CHAT_STREAMING_STATUS)),
+                                ),
+                        )
+                    }),
+            )
+            .child(if streaming {
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().foreground)
+                    .child(content.to_string())
+                    .into_any_element()
+            } else {
+                div()
+                    .text_xs()
+                    .child(TextView::markdown(
+                        ("chat-asst-md", ix),
+                        content.to_string(),
+                    ))
+                    .into_any_element()
+            })
+            .into_any_element()
+    }
+
+    fn render_tool_call_chat_entry(
+        ix: usize,
+        name: &str,
+        summary: &str,
+        status: ToolCallStatus,
+        detail: Option<&str>,
+        cx: &App,
+    ) -> AnyElement {
+        let status_elem = match status {
+            ToolCallStatus::Preparing | ToolCallStatus::Running => Spinner::new()
+                .xsmall()
+                .color(cx.theme().primary)
+                .into_any_element(),
+            ToolCallStatus::Done => Icon::new(IconName::CircleCheck)
+                .size_3p5()
+                .text_color(cx.theme().success)
+                .into_any_element(),
+            ToolCallStatus::Error => Icon::new(IconName::CircleX)
+                .size_3p5()
+                .text_color(cx.theme().danger)
+                .into_any_element(),
+        };
+        let border_col = match status {
+            ToolCallStatus::Error => cx.theme().danger.opacity(0.4),
+            ToolCallStatus::Preparing | ToolCallStatus::Running => cx.theme().primary.opacity(0.35),
+            ToolCallStatus::Done => cx.theme().border,
+        };
+
+        v_flex()
+            .id(("chat-tool", ix))
+            .gap_1()
+            .px_2p5()
+            .py_1p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(border_col)
+            .bg(cx.theme().secondary.opacity(0.35))
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1p5()
+                            .child(status_elem)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(summary.to_string()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(name.to_string()),
+                    ),
+            )
+            .when_some(detail.map(str::to_owned), |card, d| {
+                card.child(
+                    div()
+                        .text_xs()
+                        .text_color(if status == ToolCallStatus::Error {
+                            cx.theme().danger
+                        } else {
+                            cx.theme().muted_foreground
+                        })
+                        .child(d),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_ai_quick_prompts(
+        &self,
+        quick_prompts: [String; 3],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        v_flex()
+            .pt_1()
+            .gap_1p5()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::AI_CHAT_QUICK_PROMPTS_LABEL)),
+            )
+            .children(quick_prompts.into_iter().enumerate().map(|(ix, prompt)| {
+                let prompt_owned = prompt.clone();
+                Button::new(("chat-quick-prompt", ix))
+                    .accessibility_id(format!("ai.quick-prompt.{ix}"))
+                    .xsmall()
+                    .outline()
+                    .label(prompt)
+                    .tooltip(t(keys::TOOLTIP_AI_QUICK_PROMPT))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start_ai_turn(prompt_owned.clone(), window, cx);
+                    }))
+            }))
+    }
+
+    fn handle_main_split_resize(
+        &mut self,
+        left: Option<f32>,
+        right: Option<f32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = false;
+        if let Some(w) = left
+            && w >= 170.0
+        {
+            self.left_sidebar_width = w.clamp(170.0, 420.0);
+            changed = true;
+        }
+        if self.show_ai_chat
+            && let Some(w) = right
+            && w >= 260.0
+        {
+            self.ai_panel_width = w.clamp(260.0, 560.0);
+            changed = true;
+        }
+        if changed {
+            self.schedule_session_save(window, cx);
+        }
     }
 }
 
@@ -7538,23 +7366,7 @@ impl Render for PolyglotStudio {
                             let left = sizes.first().copied().map(f32::from);
                             let right = sizes.get(2).copied().map(f32::from);
                             studio_resize.update(cx, |s, cx| {
-                                let mut changed = false;
-                                if let Some(w) = left
-                                    && w >= 170.0
-                                {
-                                    s.left_sidebar_width = w.clamp(170.0, 420.0);
-                                    changed = true;
-                                }
-                                if s.show_ai_chat
-                                    && let Some(w) = right
-                                    && w >= 260.0
-                                {
-                                    s.ai_panel_width = w.clamp(260.0, 560.0);
-                                    changed = true;
-                                }
-                                if changed {
-                                    s.schedule_session_save(window, cx);
-                                }
+                                s.handle_main_split_resize(left, right, window, cx);
                             });
                         })
                         .child(
@@ -7785,16 +7597,6 @@ fn build_tree_context_menu(
         }
         TreeNodeKind::OutputRoot { project_ix } => {
             let (is_configured, locked) = project_flags(project_ix, cx);
-            let used_formats: HashSet<TargetFormat> = {
-                let studio = view.read(cx);
-                studio
-                    .model
-                    .projects
-                    .get(project_ix)
-                    .map(|p| p.draft.targets.iter().map(|t| t.format).collect())
-                    .unwrap_or_default()
-            };
-
             let view_build = view.clone();
             menu = menu.item(
                 PopupMenuItem::new(t(keys::TREE_CTX_BUILD_ALL_TARGETS))
@@ -7814,36 +7616,7 @@ fn build_tree_context_menu(
                     t(keys::TREE_CTX_ADD_TARGET),
                     window,
                     cx,
-                    move |mut sub, _window, _cx| {
-                        sub = sub.scrollable(true).max_h(px(320.));
-                        let mut sorted_formats: Vec<(TargetFormat, String)> = TargetFormat::ALL
-                            .iter()
-                            .copied()
-                            .map(|fmt| (fmt, target_format_label(fmt)))
-                            .collect();
-                        sorted_formats.sort_by(|(_, a), (_, b)| {
-                            a.to_ascii_lowercase()
-                                .cmp(&b.to_ascii_lowercase())
-                                .then_with(|| a.cmp(b))
-                        });
-                        for (fmt, label) in sorted_formats {
-                            let already_configured = used_formats.contains(&fmt);
-                            let view_click = view_sub.clone();
-                            sub = sub.item(
-                                PopupMenuItem::new(label)
-                                    .disabled(already_configured)
-                                    .on_click(move |_, window, cx| {
-                                        if already_configured {
-                                            return;
-                                        }
-                                        view_click.update(cx, |studio, cx| {
-                                            studio.add_output_target(project_ix, fmt, window, cx);
-                                        });
-                                    }),
-                            );
-                        }
-                        sub
-                    },
+                    move |sub, _window, cx| build_add_target_menu(&view_sub, project_ix, sub, cx),
                 );
             }
 
@@ -7929,6 +7702,66 @@ fn build_tree_context_menu(
             )
         }
     }
+}
+
+fn build_add_target_menu(
+    view: &Entity<PolyglotStudio>,
+    project_ix: usize,
+    mut menu: PopupMenu,
+    cx: &App,
+) -> PopupMenu {
+    let used: HashSet<TargetFormat> = view
+        .read(cx)
+        .model
+        .projects
+        .get(project_ix)
+        .map(|p| p.draft.targets.iter().map(|t| t.format).collect())
+        .unwrap_or_default();
+    menu = menu.scrollable(true).max_h(px(320.));
+    let mut sorted_formats: Vec<(TargetFormat, String)> = TargetFormat::ALL
+        .iter()
+        .copied()
+        .map(|fmt| (fmt, target_format_label(fmt)))
+        .collect();
+    sorted_formats.sort_by(|(_, a), (_, b)| {
+        a.to_ascii_lowercase()
+            .cmp(&b.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    for (fmt, label) in sorted_formats {
+        let is_configured = used.contains(&fmt);
+        let view_click = view.clone();
+        menu = menu.item(PopupMenuItem::new(label).disabled(is_configured).on_click(
+            move |_, window, cx| {
+                if is_configured {
+                    return;
+                }
+                view_click.update(cx, |studio, cx| {
+                    studio.add_output_target(project_ix, fmt, window, cx);
+                });
+            },
+        ));
+    }
+    menu
+}
+
+fn format_diagnostic_location(
+    file: &Path,
+    project_root: Option<&Path>,
+    line: Option<usize>,
+    column: Option<usize>,
+) -> SharedString {
+    let rel = project_root
+        .and_then(|root| file.strip_prefix(root).ok())
+        .unwrap_or(file);
+    let mut loc = rel.display().to_string();
+    if let Some(line) = line {
+        loc.push_str(&format!(":{line}"));
+        if let Some(col) = column {
+            loc.push_str(&format!(":{col}"));
+        }
+    }
+    SharedString::from(loc)
 }
 
 fn descriptor_to_tree_item(desc: &TreeDescriptor) -> TreeItem {
@@ -8095,6 +7928,158 @@ fn render_binary_hex_viewer(bytes: Arc<[u8]>, cx: &mut Context<PolyglotStudio>) 
             .size_full(),
         )
         .into_any_element()
+}
+
+fn forward_watched_event(res: notify::Result<Event>, tx: &mpsc::UnboundedSender<PathBuf>) {
+    let Ok(event) = res else {
+        return;
+    };
+    if event.kind.is_access() {
+        return;
+    }
+    for p in event.paths {
+        if p.extension()
+            .is_some_and(|e| e == "mf2" || e == "ftl" || e == "toml")
+        {
+            let _ = tx.send(p);
+        }
+    }
+}
+
+fn record_tool_finished(
+    session: &mut ProjectAiSession,
+    call_id: String,
+    name: String,
+    summary: String,
+    ok: bool,
+    detail: Option<String>,
+    ui_effect: &Option<ToolUiEffect>,
+) {
+    let next_status = if ok {
+        ToolCallStatus::Done
+    } else {
+        ToolCallStatus::Error
+    };
+    if let Some(ChatEntry::ToolCall {
+        summary: s,
+        status,
+        detail: d,
+        ..
+    }) = session
+        .entries
+        .iter_mut()
+        .rev()
+        .find(|e| matches!(e, ChatEntry::ToolCall { call_id: id, .. } if id == &call_id))
+    {
+        *s = summary;
+        *status = next_status;
+        *d = detail;
+    } else {
+        session.entries.push(ChatEntry::ToolCall {
+            call_id,
+            name,
+            summary,
+            status: next_status,
+            detail,
+        });
+    }
+    match ui_effect {
+        Some(ToolUiEffect::ProjectFilesChanged { .. }) => {
+            session.dirty_uncompiled = true;
+        }
+        Some(ToolUiEffect::CompileFinished { .. }) => {
+            session.dirty_uncompiled = false;
+        }
+        None => {}
+    }
+}
+
+fn mark_running_tools_aborted(session: &mut ProjectAiSession) {
+    for entry in &mut session.entries {
+        if let ChatEntry::ToolCall { status, detail, .. } = entry
+            && matches!(status, ToolCallStatus::Preparing | ToolCallStatus::Running)
+        {
+            *status = ToolCallStatus::Error;
+            *detail = Some(t(keys::AI_CHAT_STOPPED_NOTE));
+        }
+    }
+    session.entries.push(ChatEntry::Notice {
+        is_error: false,
+        content: t(keys::AI_CHAT_STOPPED_NOTE),
+    });
+}
+
+fn tree_node_icon(kind: Option<&TreeNodeKind>, expanded: bool) -> IconName {
+    match kind {
+        Some(TreeNodeKind::WorkspaceRoot { .. }) => IconName::Boxes,
+        Some(TreeNodeKind::ProjectRoot { .. }) => IconName::Languages,
+        Some(TreeNodeKind::ConfigFile { .. }) => IconName::FileCog,
+        Some(
+            TreeNodeKind::LocaleFolder { .. }
+            | TreeNodeKind::OutputRoot { .. }
+            | TreeNodeKind::OutputGroup { .. },
+        ) => {
+            if expanded {
+                IconName::FolderOpen
+            } else {
+                IconName::Folder
+            }
+        }
+        Some(TreeNodeKind::SourceFile { .. } | TreeNodeKind::OutputFile { .. }) | None => {
+            IconName::FileCode
+        }
+    }
+}
+
+fn project_tab_label(proj: &crate::workspace_model::LoadedProject) -> String {
+    if proj.config.project.source_locale.is_empty() {
+        proj.config.project.name.clone()
+    } else {
+        tf(
+            keys::TAB_PROJECT_LABEL,
+            &[
+                ("name", proj.config.project.name.as_str().into()),
+                ("locale", proj.config.project.source_locale.as_str().into()),
+            ],
+        )
+    }
+}
+
+fn collect_watcher_batch(
+    first_path: PathBuf,
+    rx: &mut mpsc::UnboundedReceiver<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut batch = vec![first_path];
+    while let Ok(p) = rx.try_recv() {
+        if !batch.contains(&p) {
+            batch.push(p);
+        }
+    }
+    batch
+}
+
+fn seed_new_target_locales(
+    project_root: &Path,
+    draft: &polyglot_core::PolyglotConfigDraft,
+    prev_locales: &HashSet<String>,
+) {
+    let Ok(validated_cfg) = draft.try_into_config() else {
+        return;
+    };
+    for loc in &validated_cfg.project.locales {
+        if prev_locales.contains(&loc.to_ascii_lowercase())
+            || loc.eq_ignore_ascii_case(&validated_cfg.project.source_locale)
+        {
+            continue;
+        }
+        if let Err(err) = seed_target_locale_from_source(project_root, &validated_cfg, loc) {
+            warn!(
+                error = %err,
+                locale = %loc,
+                "failed to seed target locale files from source"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::cognitive_complexity)]
 
 use polyglot_core::config::{
     AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat,

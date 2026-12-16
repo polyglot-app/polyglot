@@ -49,33 +49,27 @@ pub fn emit_wix_wxl(
         let mut used_ids = HashSet::new();
         for entry in &entries {
             let base_id = sanitize_wix_id(&entry.key);
-            let final_id =
-                if used_ids.insert(base_id.clone()) {
-                    base_id
-                } else {
-                    let mut suffix = 2usize;
-                    let dedup = loop {
-                        let candidate = format!("{base_id}_{suffix}");
-                        if used_ids.insert(candidate.clone()) {
-                            break candidate;
-                        }
-                        suffix += 1;
-                    };
-                    diagnostics.push(
+            let (final_id, renamed) =
+                crate::emitters::common::deduplicate_identifier(base_id.clone(), &mut used_ids);
+            if renamed {
+                diagnostics.push(
                     CompilerDiagnostic::warning(
                         WarningCode::DuplicateRustIdentifier,
                         format!(
                             "key '{}' normalized to duplicate WiX String Id '{}'; renamed to '{}'",
-                            entry.key, base_id, dedup
+                            entry.key, base_id, final_id
                         ),
                     )
                     .with_target(&target.id, target.format)
                     .with_locale(&locale_str)
                     .with_message_id(&entry.key)
-                    .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
+                    .with_location(
+                        entry.span.file.clone(),
+                        entry.span.line,
+                        entry.span.column,
+                    ),
                 );
-                    dedup
-                };
+            }
 
             if target.include_comments
                 && let Some(comment) = &entry.comment

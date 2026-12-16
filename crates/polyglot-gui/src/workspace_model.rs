@@ -645,26 +645,8 @@ impl WorkspaceModel {
         };
 
         // Collect all generated file paths belonging to the removed targets.
-        let mut files_to_delete: Vec<PathBuf> = Vec::new();
-        let mut output_roots: Vec<PathBuf> = Vec::new();
-        for target_cfg in &removed_configs {
-            let base_out = root_dir.join(&target_cfg.output);
-            if base_out.is_file() {
-                files_to_delete.push(base_out.clone());
-            } else {
-                output_roots.push(base_out);
-            }
-            if let Some(report) = &proj.report
-                && let Some(compiled) = report.targets.iter().find(|r| r.target_id == target_cfg.id)
-            {
-                for file in &compiled.files {
-                    let path = polyglot_core::resolve_output_file_path(&root_dir, target_cfg, file);
-                    if !files_to_delete.contains(&path) {
-                        files_to_delete.push(path);
-                    }
-                }
-            }
-        }
+        let (files_to_delete, output_roots) =
+            collect_removed_target_files(&root_dir, &removed_configs, proj.report.as_ref());
 
         // Delete generated files (ignoring files that were never written or already deleted).
         let canonical_root = root_dir.canonicalize().unwrap_or_else(|_| root_dir.clone());
@@ -952,61 +934,59 @@ impl WorkspaceModel {
         config: PolyglotConfig,
         report: BuildReport,
     ) {
-        if let Some(proj) = self.projects.get_mut(project_ix) {
-            proj.draft = PolyglotConfigDraft::from(&config);
-            proj.is_configured = true;
-            proj.config = config;
-            if let Ok(files) = discover_source_files(&proj.root_dir, &proj.config) {
-                proj.files_by_locale = files
-                    .into_iter()
-                    .map(|(loc, f)| (loc.to_string(), f))
-                    .collect();
-            }
-            proj.status = CompileStatus::from_report(&report);
-            proj.last_compile_error = None;
+        let Some(proj) = self.projects.get_mut(project_ix) else {
+            return;
+        };
+        proj.draft = PolyglotConfigDraft::from(&config);
+        proj.is_configured = true;
+        proj.config = config;
+        if let Ok(files) = discover_source_files(&proj.root_dir, &proj.config) {
+            proj.files_by_locale = files
+                .into_iter()
+                .map(|(loc, f)| (loc.to_string(), f))
+                .collect();
+        }
+        proj.status = CompileStatus::from_report(&report);
+        proj.last_compile_error = None;
 
-            let target_count = report.targets.len();
-            if proj.selected_target_ix >= target_count {
-                proj.selected_target_ix = 0;
-            }
-            let file_count = report
+        let target_count = report.targets.len();
+        if proj.selected_target_ix >= target_count {
+            proj.selected_target_ix = 0;
+        }
+        let file_count = report
+            .targets
+            .get(proj.selected_target_ix)
+            .map(|t| t.files.len())
+            .unwrap_or(0);
+        if proj.selected_output_file_ix >= file_count {
+            proj.selected_output_file_ix = 0;
+        }
+        if let Some(ActiveDocument::Output { target_ix, file_ix }) = proj.active_doc {
+            let still_valid = report
                 .targets
-                .get(proj.selected_target_ix)
-                .map(|t| t.files.len())
-                .unwrap_or(0);
-            if proj.selected_output_file_ix >= file_count {
-                proj.selected_output_file_ix = 0;
-            }
-            if let Some(ActiveDocument::Output { target_ix, file_ix }) = proj.active_doc {
-                let still_valid = report
-                    .targets
-                    .get(target_ix)
-                    .and_then(|t| t.files.get(file_ix))
-                    .is_some();
-                if !still_valid {
-                    if let Some(t) = report.targets.get(proj.selected_target_ix)
-                        && !t.files.is_empty()
-                    {
-                        proj.set_active_output(
-                            proj.selected_target_ix,
-                            proj.selected_output_file_ix,
-                        );
-                    } else {
-                        let fallback = proj.default_open_file();
-                        let locale = proj.locale_for_file(&fallback);
-                        proj.set_active_source(fallback, locale);
-                    }
+                .get(target_ix)
+                .and_then(|t| t.files.get(file_ix))
+                .is_some();
+            if !still_valid {
+                if let Some(t) = report.targets.get(proj.selected_target_ix)
+                    && !t.files.is_empty()
+                {
+                    proj.set_active_output(proj.selected_target_ix, proj.selected_output_file_ix);
+                } else {
+                    let fallback = proj.default_open_file();
+                    let locale = proj.locale_for_file(&fallback);
+                    proj.set_active_source(fallback, locale);
                 }
             }
-            let canon_cfg = proj
-                .config_path
-                .canonicalize()
-                .unwrap_or_else(|_| proj.config_path.clone());
-            let status_snapshot = report.status.clone();
-            proj.status_summary = Some(status_snapshot.clone());
-            proj.report = Some(report);
-            self.status_cache.insert(canon_cfg, status_snapshot);
         }
+        let canon_cfg = proj
+            .config_path
+            .canonicalize()
+            .unwrap_or_else(|_| proj.config_path.clone());
+        let status_snapshot = report.status.clone();
+        proj.status_summary = Some(status_snapshot.clone());
+        proj.report = Some(report);
+        self.status_cache.insert(canon_cfg, status_snapshot);
     }
 
     pub fn active_diagnostics(&self) -> Vec<CompilerDiagnostic> {
@@ -1177,55 +1157,12 @@ impl WorkspaceModel {
                         },
                     );
 
-                    // Detect colliding relative paths across targets in the same group (e.g. ICU v1 & v2).
-                    let mut path_counts: HashMap<String, usize> = HashMap::new();
-                    for (_, target) in &group_targets {
-                        for f in &target.files {
-                            *path_counts
-                                .entry(f.relative_path.display().to_string())
-                                .or_default() += 1;
-                        }
-                    }
-                    let disambiguate =
-                        group_targets.len() > 1 && path_counts.values().any(|&c| c > 1);
-
-                    let mut out_file_nodes = Vec::new();
-                    let mut group_has_active = false;
-                    for (target_ix, target) in group_targets {
-                        if active_out_target == Some(target_ix) {
-                            group_has_active = true;
-                        }
-                        for (file_ix, file) in target.files.iter().enumerate() {
-                            let out_file_id = format!("out:{project_ix}:{target_ix}:{file_ix}");
-                            let rel_str = file.relative_path.display().to_string();
-                            let label = if disambiguate {
-                                format!("{}/{rel_str}", target.target_id)
-                            } else {
-                                rel_str
-                            };
-                            self.node_lookup.insert(
-                                out_file_id.clone(),
-                                TreeNodeKind::OutputFile {
-                                    project_ix,
-                                    target_ix,
-                                    file_ix,
-                                },
-                            );
-                            out_file_nodes.push(TreeDescriptor {
-                                id: out_file_id,
-                                label,
-                                expanded: false,
-                                children: Vec::new(),
-                            });
-                        }
-                    }
-
-                    out_file_nodes.sort_by(|a, b| {
-                        a.label
-                            .to_ascii_lowercase()
-                            .cmp(&b.label.to_ascii_lowercase())
-                            .then_with(|| a.label.cmp(&b.label))
-                    });
+                    let (out_file_nodes, group_has_active) = build_output_group_files(
+                        project_ix,
+                        &group_targets,
+                        active_out_target,
+                        &mut self.node_lookup,
+                    );
 
                     group_nodes.push(TreeDescriptor {
                         id: group_id,
@@ -1262,6 +1199,93 @@ impl WorkspaceModel {
             children,
         }
     }
+}
+
+/// Collects all generated output file paths and output root directories for removed targets.
+fn collect_removed_target_files(
+    root_dir: &Path,
+    removed_configs: &[polyglot_core::TargetConfig],
+    report: Option<&BuildReport>,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut files_to_delete = Vec::new();
+    let mut output_roots = Vec::new();
+    for target_cfg in removed_configs {
+        let base_out = root_dir.join(&target_cfg.output);
+        if base_out.is_file() {
+            files_to_delete.push(base_out);
+        } else {
+            output_roots.push(base_out);
+        }
+        let Some(compiled) =
+            report.and_then(|r| r.targets.iter().find(|t| t.target_id == target_cfg.id))
+        else {
+            continue;
+        };
+        for file in &compiled.files {
+            let path = polyglot_core::resolve_output_file_path(root_dir, target_cfg, file);
+            if !files_to_delete.contains(&path) {
+                files_to_delete.push(path);
+            }
+        }
+    }
+    (files_to_delete, output_roots)
+}
+
+/// Builds alphabetically sorted output-file tree nodes for one output target group.
+fn build_output_group_files(
+    project_ix: usize,
+    group_targets: &[(usize, &polyglot_core::TargetCompileResult)],
+    active_out_target: Option<usize>,
+    node_lookup: &mut HashMap<String, TreeNodeKind>,
+) -> (Vec<TreeDescriptor>, bool) {
+    let mut path_counts: HashMap<String, usize> = HashMap::new();
+    for (_, target) in group_targets {
+        for f in &target.files {
+            *path_counts
+                .entry(f.relative_path.display().to_string())
+                .or_default() += 1;
+        }
+    }
+    let disambiguate = group_targets.len() > 1 && path_counts.values().any(|&c| c > 1);
+
+    let mut out_file_nodes = Vec::new();
+    let mut group_has_active = false;
+    for &(target_ix, target) in group_targets {
+        if active_out_target == Some(target_ix) {
+            group_has_active = true;
+        }
+        for (file_ix, file) in target.files.iter().enumerate() {
+            let out_file_id = format!("out:{project_ix}:{target_ix}:{file_ix}");
+            let rel_str = file.relative_path.display().to_string();
+            let label = if disambiguate {
+                format!("{}/{rel_str}", target.target_id)
+            } else {
+                rel_str
+            };
+            node_lookup.insert(
+                out_file_id.clone(),
+                TreeNodeKind::OutputFile {
+                    project_ix,
+                    target_ix,
+                    file_ix,
+                },
+            );
+            out_file_nodes.push(TreeDescriptor {
+                id: out_file_id,
+                label,
+                expanded: false,
+                children: Vec::new(),
+            });
+        }
+    }
+
+    out_file_nodes.sort_by(|a, b| {
+        a.label
+            .to_ascii_lowercase()
+            .cmp(&b.label.to_ascii_lowercase())
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    (out_file_nodes, group_has_active)
 }
 
 /// Removes empty directories starting at `start`, stopping strictly inside `root_dir`.
@@ -1375,6 +1399,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::cognitive_complexity)]
     fn creates_loads_edits_and_compiles_multiple_projects() {
         let tmp1 = TempTestDir::new("proj1");
         let tmp2 = TempTestDir::new("proj2");

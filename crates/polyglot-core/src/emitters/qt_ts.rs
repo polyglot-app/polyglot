@@ -252,46 +252,17 @@ fn prepare_message(
                         SelectKind::CldrPlural | SelectKind::PluralWithNumeric
                     )
                 {
-                    let mut by_category: HashMap<String, String> = HashMap::new();
-                    let mut default_rendered: Option<String> = None;
-
-                    for v in variants {
-                        if !v.key.is_cldr_plural_keyword() {
-                            diag_sink.push(
-                                CompilerDiagnostic::warning(
-                                    WarningCode::UnsupportedExactNumericSelector,
-                                    format!(
-                                        "exact numeric variant '[{}]' in '{}' cannot be represented in Qt Linguist <numerusform> slots",
-                                        v.key.as_str(),
-                                        trg.key
-                                    ),
-                                )
-                                .with_target(&target.id, target.format)
-                                .with_locale(locale_str)
-                                .with_message_id(&trg.key)
-                                .with_location(trg.span.file.clone(), trg.span.line, trg.span.column),
-                            );
-                            continue;
-                        }
-
-                        let mut combined = prefix.to_vec();
-                        combined.extend(v.pattern.elements.clone());
-                        combined.extend_from_slice(suffix);
-                        let pat = Pattern { elements: combined };
-                        let rendered = format_qt_pattern(
-                            &pat,
-                            trg,
-                            locale_str,
-                            target,
-                            &var_positions,
-                            plural_var,
-                            diag_sink,
-                        );
-                        if v.is_default {
-                            default_rendered = Some(rendered.clone());
-                        }
-                        by_category.insert(v.key.as_str().to_string(), rendered);
-                    }
+                    let (by_category, default_rendered) = collect_qt_plural_forms(
+                        prefix,
+                        variants,
+                        suffix,
+                        trg,
+                        locale_str,
+                        target,
+                        &var_positions,
+                        plural_var,
+                        diag_sink,
+                    );
 
                     let fallback = by_category
                         .get("other")
@@ -459,6 +430,62 @@ fn render_singular_entry(
         None,
         diagnostics,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_qt_plural_forms(
+    prefix: &[PatternElement],
+    variants: &[crate::ir::SelectVariant],
+    suffix: &[PatternElement],
+    trg: &FlattenedEntry,
+    locale_str: &str,
+    target: &TargetConfig,
+    var_positions: &HashMap<String, usize>,
+    plural_var: Option<&str>,
+    diag_sink: &mut Vec<CompilerDiagnostic>,
+) -> (HashMap<String, String>, Option<String>) {
+    let mut by_category: HashMap<String, String> = HashMap::new();
+    let mut default_rendered: Option<String> = None;
+
+    for v in variants {
+        if !v.key.is_cldr_plural_keyword() {
+            diag_sink.push(
+                CompilerDiagnostic::warning(
+                    WarningCode::UnsupportedExactNumericSelector,
+                    format!(
+                        "exact numeric variant '[{}]' in '{}' cannot be represented in Qt Linguist <numerusform> slots",
+                        v.key.as_str(),
+                        trg.key
+                    ),
+                )
+                .with_target(&target.id, target.format)
+                .with_locale(locale_str)
+                .with_message_id(&trg.key)
+                .with_location(trg.span.file.clone(), trg.span.line, trg.span.column),
+            );
+            continue;
+        }
+
+        let mut combined = prefix.to_vec();
+        combined.extend(v.pattern.elements.clone());
+        combined.extend_from_slice(suffix);
+        let pat = Pattern { elements: combined };
+        let rendered = format_qt_pattern(
+            &pat,
+            trg,
+            locale_str,
+            target,
+            var_positions,
+            plural_var,
+            diag_sink,
+        );
+        if v.is_default {
+            default_rendered = Some(rendered.clone());
+        }
+        by_category.insert(v.key.as_str().to_string(), rendered);
+    }
+
+    (by_category, default_rendered)
 }
 
 fn format_qt_pattern(

@@ -57,23 +57,15 @@ pub fn emit_compose_resources(
             }
 
             let base_name = sanitize_compose_resource_name(&entry.key);
-            let final_name = if used_names.insert(base_name.clone()) {
-                base_name
-            } else {
-                let mut suffix = 2usize;
-                let dedup = loop {
-                    let candidate = format!("{base_name}_{suffix}");
-                    if used_names.insert(candidate.clone()) {
-                        break candidate;
-                    }
-                    suffix += 1;
-                };
+            let (final_name, renamed) =
+                crate::emitters::common::deduplicate_identifier(base_name.clone(), &mut used_names);
+            if renamed {
                 diagnostics.push(
                     CompilerDiagnostic::warning(
                         WarningCode::DuplicateRustIdentifier,
                         format!(
                             "key '{}' normalized to duplicate Compose resource identifier '{}'; renamed to '{}'",
-                            entry.key, base_name, dedup
+                            entry.key, base_name, final_name
                         ),
                     )
                     .with_target(&target.id, target.format)
@@ -81,8 +73,7 @@ pub fn emit_compose_resources(
                     .with_message_id(&entry.key)
                     .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
                 );
-                dedup
-            };
+            }
 
             emit_android_legacy_entry(
                 &mut writer,

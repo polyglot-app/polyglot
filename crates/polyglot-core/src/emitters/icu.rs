@@ -151,16 +151,7 @@ pub fn format_icu_v1_pattern(
                     if idx > 0 {
                         out.push(' ');
                     }
-                    let branch_key = match &v.key {
-                        VariantKey::Number(n) => format!("={n}"),
-                        VariantKey::Identifier(id) => {
-                            if v.is_default && icu_type == "select" && id != "other" {
-                                "other".to_string()
-                            } else {
-                                id.clone()
-                            }
-                        }
-                    };
+                    let branch_key = crate::emitters::common::icu_variant_branch_key(v, icu_type);
                     let inner =
                         format_icu_v1_pattern(&v.pattern, entry, locale, target, diagnostics);
                     out.push_str(&format!("{branch_key} {{{inner}}}"));

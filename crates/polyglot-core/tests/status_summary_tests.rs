@@ -1,3 +1,5 @@
+#![allow(clippy::cognitive_complexity)]
+
 use polyglot_core::config::{PolyglotConfig, SourceFormat};
 use polyglot_core::diagnostics::{Severity, WarningCode};
 use polyglot_core::{

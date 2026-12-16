@@ -206,28 +206,7 @@ fn parse_mf2_container(source: &str) -> ParsedContainer {
             pending_msg_comment.clear();
 
             idx += 1;
-            let mut cont_lines: Vec<(usize, &str)> = Vec::new();
-            while idx < raw_lines.len() {
-                let next_line = raw_lines[idx];
-                if next_line.starts_with([' ', '\t']) {
-                    cont_lines.push((idx + 1, next_line));
-                    idx += 1;
-                } else if next_line.trim().is_empty() {
-                    // Blank line stays inside the block only if followed by another indented line.
-                    let mut look = idx + 1;
-                    while look < raw_lines.len() && raw_lines[look].trim().is_empty() {
-                        look += 1;
-                    }
-                    if look < raw_lines.len() && raw_lines[look].starts_with([' ', '\t']) {
-                        cont_lines.push((idx + 1, next_line));
-                        idx += 1;
-                    } else {
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
+            let cont_lines = collect_indented_continuation(&raw_lines, &mut idx);
 
             let (body, line_map) =
                 assemble_entry_body(entry_line, inline_rest, inline_col, &cont_lines);
@@ -290,6 +269,32 @@ fn is_valid_mf2_resource_key(key: &str) -> bool {
     valid_first
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
         && !key.ends_with('.')
+}
+
+fn collect_indented_continuation<'a>(
+    raw_lines: &[&'a str],
+    idx: &mut usize,
+) -> Vec<(usize, &'a str)> {
+    let mut cont_lines = Vec::new();
+    while *idx < raw_lines.len() {
+        let next_line = raw_lines[*idx];
+        if next_line.starts_with([' ', '\t'])
+            || (next_line.trim().is_empty() && has_following_indented_line(raw_lines, *idx + 1))
+        {
+            cont_lines.push((*idx + 1, next_line));
+            *idx += 1;
+        } else {
+            break;
+        }
+    }
+    cont_lines
+}
+
+fn has_following_indented_line(raw_lines: &[&str], mut look: usize) -> bool {
+    while look < raw_lines.len() && raw_lines[look].trim().is_empty() {
+        look += 1;
+    }
+    look < raw_lines.len() && raw_lines[look].starts_with([' ', '\t'])
 }
 
 fn assemble_entry_body(

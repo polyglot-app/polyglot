@@ -7,7 +7,7 @@ use crate::emitters::common::{
 };
 use crate::emitters::icu::escape_icu_v1_literal;
 use crate::error::PolyglotError;
-use crate::ir::{Pattern, PatternElement, ProjectCatalog, VariantKey};
+use crate::ir::{Pattern, PatternElement, ProjectCatalog};
 use indexmap::IndexMap;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -264,16 +264,7 @@ fn format_arb_pattern(
                     if idx > 0 {
                         out.push(' ');
                     }
-                    let branch_key = match &v.key {
-                        VariantKey::Number(n) => format!("={n}"),
-                        VariantKey::Identifier(id) => {
-                            if v.is_default && icu_type == "select" && id != "other" {
-                                "other".to_string()
-                            } else {
-                                id.clone()
-                            }
-                        }
-                    };
+                    let branch_key = crate::emitters::common::icu_variant_branch_key(v, icu_type);
                     let inner = format_arb_pattern(
                         &v.pattern,
                         entry,

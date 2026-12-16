@@ -233,9 +233,11 @@ fn emit_entry(
                             .find(|sv| sv.key == variant.key)
                             .or_else(|| default_variant(src_variants));
                         let mut combined = src_prefix.to_vec();
-                        if let Some(sv) = chosen {
-                            combined.extend(sv.pattern.elements.clone());
-                        }
+                        combined.extend(
+                            chosen
+                                .into_iter()
+                                .flat_map(|sv| sv.pattern.elements.iter().cloned()),
+                        );
                         combined.extend_from_slice(src_suffix);
                         Pattern { elements: combined }
                     }

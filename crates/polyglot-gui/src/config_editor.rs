@@ -341,104 +341,15 @@ impl ConfigEditorView {
                 sel
             });
 
-            let sub_id = cx.subscribe_in(&id_input, window, move |this, state, event, _w, cx| {
-                if !matches!(event, InputEvent::Change) || this.suppress_events || this.readonly {
-                    return;
-                }
-                let val = state.read(cx).value().to_string();
-                if let Some(draft) = this.draft.as_mut()
-                    && let Some(t) = draft.targets.get_mut(ix)
-                {
-                    if t.id == val {
-                        return;
-                    }
-                    t.id = val;
-                    this.emit_changed(cx);
-                }
-            });
-
-            let sub_out =
-                cx.subscribe_in(&output_input, window, move |this, state, event, _w, cx| {
-                    if !matches!(event, InputEvent::Change) || this.suppress_events || this.readonly
-                    {
-                        return;
-                    }
-                    let val = state.read(cx).value().to_string();
-                    if let Some(draft) = this.draft.as_mut()
-                        && let Some(t) = draft.targets.get_mut(ix)
-                    {
-                        let next = PathBuf::from(val);
-                        if t.output == next {
-                            return;
-                        }
-                        t.output = next;
-                        this.emit_changed(cx);
-                    }
-                });
-
-            let id_input_for_fmt = id_input.clone();
-            let out_input_for_fmt = output_input.clone();
-            let sub_fmt = cx.subscribe_in(
+            let sub_id = Self::subscribe_target_id(&id_input, ix, window, cx);
+            let sub_out = Self::subscribe_target_output(&output_input, ix, window, cx);
+            let sub_fmt = Self::subscribe_target_format(
                 &format_select,
+                id_input.clone(),
+                output_input.clone(),
+                ix,
                 window,
-                move |this,
-                      _state,
-                      event: &SelectEvent<SearchableVec<TargetFormatOption>>,
-                      w,
-                      cx| {
-                    if this.suppress_events || this.readonly {
-                        return;
-                    }
-                    let SelectEvent::Confirm(Some(new_fmt)) = event else {
-                        return;
-                    };
-                    let Some(draft) = this.draft.as_mut() else {
-                        return;
-                    };
-                    let Some(old_fmt) = draft.targets.get(ix).map(|t| t.format) else {
-                        return;
-                    };
-                    if old_fmt == *new_fmt {
-                        return;
-                    }
-
-                    // If id/output still match the previous format's defaults, update them to the new format's defaults.
-                    let existing_ids: HashSet<String> = draft
-                        .targets
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| *i != ix)
-                        .map(|(_, t)| t.id.clone())
-                        .collect();
-                    let next_id = unique_target_id(new_fmt.default_id(), &existing_ids);
-                    let next_output = new_fmt.default_output();
-
-                    let mut updated_id = None;
-                    let mut updated_out = None;
-                    if let Some(target) = draft.targets.get_mut(ix) {
-                        target.format = *new_fmt;
-                        if target.id == old_fmt.default_id()
-                            || target.id.starts_with(&format!("{}_", old_fmt.default_id()))
-                        {
-                            target.id = next_id.clone();
-                            updated_id = Some(next_id);
-                        }
-                        if target.output == old_fmt.default_output() {
-                            target.output = next_output.clone();
-                            updated_out = Some(next_output.to_string_lossy().into_owned());
-                        }
-                    }
-
-                    this.suppress_events = true;
-                    if let Some(id_str) = updated_id {
-                        id_input_for_fmt.update(cx, |inp, cx| inp.set_value(id_str, w, cx));
-                    }
-                    if let Some(out_str) = updated_out {
-                        out_input_for_fmt.update(cx, |inp, cx| inp.set_value(out_str, w, cx));
-                    }
-                    this.suppress_events = false;
-                    this.emit_changed(cx);
-                },
+                cx,
             );
 
             self.target_rows.push(TargetRowWidgets {
@@ -628,6 +539,149 @@ impl ConfigEditorView {
                 inp.set_placeholder(ph, window, cx);
             });
             self.emit_changed(cx);
+        }
+    }
+
+    fn subscribe_target_id(
+        id_input: &Entity<InputState>,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(id_input, window, move |this, state, event, _w, cx| {
+            if !matches!(event, InputEvent::Change) || this.suppress_events || this.readonly {
+                return;
+            }
+            let val = state.read(cx).value().to_string();
+            let Some(t) = this.draft.as_mut().and_then(|d| d.targets.get_mut(ix)) else {
+                return;
+            };
+            if t.id != val {
+                t.id = val;
+                this.emit_changed(cx);
+            }
+        })
+    }
+
+    fn subscribe_target_output(
+        output_input: &Entity<InputState>,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(output_input, window, move |this, state, event, _w, cx| {
+            if !matches!(event, InputEvent::Change) || this.suppress_events || this.readonly {
+                return;
+            }
+            let next = PathBuf::from(state.read(cx).value().to_string());
+            let Some(t) = this.draft.as_mut().and_then(|d| d.targets.get_mut(ix)) else {
+                return;
+            };
+            if t.output != next {
+                t.output = next;
+                this.emit_changed(cx);
+            }
+        })
+    }
+
+    fn subscribe_target_format(
+        format_select: &Entity<SelectState<SearchableVec<TargetFormatOption>>>,
+        id_input: Entity<InputState>,
+        output_input: Entity<InputState>,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(
+            format_select,
+            window,
+            move |this, _state, event: &SelectEvent<SearchableVec<TargetFormatOption>>, w, cx| {
+                this.handle_target_format_change(ix, event, &id_input, &output_input, w, cx);
+            },
+        )
+    }
+
+    fn handle_target_format_change(
+        &mut self,
+        ix: usize,
+        event: &SelectEvent<SearchableVec<TargetFormatOption>>,
+        id_input: &Entity<InputState>,
+        output_input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.suppress_events || self.readonly {
+            return;
+        }
+        let SelectEvent::Confirm(Some(new_fmt)) = event else {
+            return;
+        };
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        let Some(old_fmt) = draft.targets.get(ix).map(|t| t.format) else {
+            return;
+        };
+        if old_fmt == *new_fmt {
+            return;
+        }
+
+        let existing_ids: HashSet<String> = draft
+            .targets
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != ix)
+            .map(|(_, t)| t.id.clone())
+            .collect();
+        let next_id = unique_target_id(new_fmt.default_id(), &existing_ids);
+        let next_output = new_fmt.default_output();
+
+        let (updated_id, updated_out) =
+            update_target_defaults_for_format(draft, ix, old_fmt, *new_fmt, next_id, next_output);
+
+        self.suppress_events = true;
+        if let Some(id_str) = updated_id {
+            id_input.update(cx, |inp, cx| inp.set_value(id_str, window, cx));
+        }
+        if let Some(out_str) = updated_out {
+            output_input.update(cx, |inp, cx| inp.set_value(out_str, window, cx));
+        }
+        self.suppress_events = false;
+        self.emit_changed(cx);
+    }
+
+    fn render_remove_locale_button(
+        &self,
+        ix: usize,
+        loc_owned: String,
+        rm_tip: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        Button::new(("rm-locale-btn", ix))
+            .accessibility_id(format!("config.project.locale.{}.remove", loc_owned))
+            .accessibility_label(rm_tip.clone())
+            .tooltip(rm_tip)
+            .xsmall()
+            .ghost()
+            .icon(IconName::X)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.remove_locale(&loc_owned, window, cx);
+            }))
+    }
+
+    fn on_plural_style_click(
+        view: Entity<Self>,
+        ix: usize,
+    ) -> impl Fn(&usize, &mut Window, &mut App) + 'static {
+        move |sel_ix, _, cx| {
+            let style = if *sel_ix == 1 {
+                AndroidPluralStyle::PluralsXml
+            } else {
+                AndroidPluralStyle::Icu
+            };
+            view.update(cx, |this, cx| {
+                this.set_target_plural_style(ix, style, cx);
+            });
         }
     }
 
@@ -1073,26 +1127,12 @@ impl Render for ConfigEditorView {
                                                                 keys::TOOLTIP_CONFIG_REMOVE_LOCALE,
                                                                 &[("locale", loc_owned.as_str().into())],
                                                             );
-                                                            chip.child(
-                                                                Button::new(("rm-locale-btn", ix))
-                                                                    .accessibility_id(format!(
-                                                                        "config.project.locale.{}.remove",
-                                                                        loc_owned
-                                                                    ))
-                                                                    .accessibility_label(rm_tip.clone())
-                                                                    .tooltip(rm_tip)
-                                                                    .xsmall()
-                                                                    .ghost()
-                                                                    .icon(IconName::X)
-                                                                    .on_click(cx.listener(
-                                                                        move |this, _, window, cx| {
-                                                                            this.remove_locale(
-                                                                                &loc_owned, window,
-                                                                                cx,
-                                                                            );
-                                                                        },
-                                                                    )),
-                                                            )
+                                                            chip.child(self.render_remove_locale_button(
+                                                                ix,
+                                                                loc_owned,
+                                                                rm_tip,
+                                                                cx,
+                                                            ))
                                                         })
                                                 },
                                             ))
@@ -1556,18 +1596,11 @@ impl Render for ConfigEditorView {
                                                                                 keys::CONFIG_EDITOR_TARGET_PLURAL_XML,
                                                                             )),
                                                                     )
-                                                                    .on_click(move |sel_ix, _, cx| {
-                                                                        let style = if *sel_ix == 1 {
-                                                                            AndroidPluralStyle::PluralsXml
-                                                                        } else {
-                                                                            AndroidPluralStyle::Icu
-                                                                        };
-                                                                        view.update(cx, |this, cx| {
-                                                                            this.set_target_plural_style(
-                                                                                ix, style, cx,
-                                                                            );
-                                                                        });
-                                                                    }),
+                                                                    .on_click(
+                                                                        Self::on_plural_style_click(
+                                                                            view, ix,
+                                                                        ),
+                                                                    ),
                                                                 ),
                                                         )
                                                     })
@@ -1713,6 +1746,35 @@ fn build_target_format_options() -> Vec<TargetFormatOption> {
             label: SharedString::from(target_format_label(format)),
         })
         .collect()
+}
+
+fn update_target_defaults_for_format(
+    draft: &mut PolyglotConfigDraft,
+    ix: usize,
+    old_fmt: TargetFormat,
+    new_fmt: TargetFormat,
+    next_id: String,
+    next_output: PathBuf,
+) -> (Option<String>, Option<String>) {
+    let Some(target) = draft.targets.get_mut(ix) else {
+        return (None, None);
+    };
+    target.format = new_fmt;
+    let updated_id = if target.id == old_fmt.default_id()
+        || target.id.starts_with(&format!("{}_", old_fmt.default_id()))
+    {
+        target.id = next_id.clone();
+        Some(next_id)
+    } else {
+        None
+    };
+    let updated_out = if target.output == old_fmt.default_output() {
+        target.output = next_output.clone();
+        Some(next_output.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    (updated_id, updated_out)
 }
 
 pub(crate) fn unique_target_id(base: &str, existing: &HashSet<String>) -> String {

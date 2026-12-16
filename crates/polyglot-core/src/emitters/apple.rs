@@ -172,24 +172,7 @@ pub fn emit_apple_strings(
                         &mut diagnostics,
                     );
                     let var_name = selector.primary_var_name().unwrap_or("count");
-                    let mut entry_dict = plist::Dictionary::new();
-                    entry_dict.insert(
-                        "NSStringLocalizedFormatKey".to_string(),
-                        plist::Value::String("%#@value@".to_string()),
-                    );
-                    let mut inner = plist::Dictionary::new();
-                    inner.insert(
-                        "NSStringFormatSpecTypeKey".to_string(),
-                        plist::Value::String("NSStringPluralRuleType".to_string()),
-                    );
-                    inner.insert(
-                        "NSStringFormatValueTypeKey".to_string(),
-                        plist::Value::String("lld".to_string()),
-                    );
-                    for (k, v) in plural_map {
-                        inner.insert(k, plist::Value::String(v));
-                    }
-                    entry_dict.insert("value".to_string(), plist::Value::Dictionary(inner));
+                    let entry_dict = build_stringsdict_plural_entry(plural_map);
                     dict_root.insert(entry.key.clone(), plist::Value::Dictionary(entry_dict));
 
                     // Also include a comment/placeholder entry in Localizable.strings if helpful,
@@ -385,6 +368,28 @@ pub fn emit_apple_plist(
         files,
         diagnostics,
     })
+}
+
+fn build_stringsdict_plural_entry(plural_map: IndexMap<String, String>) -> plist::Dictionary {
+    let mut entry_dict = plist::Dictionary::new();
+    entry_dict.insert(
+        "NSStringLocalizedFormatKey".to_string(),
+        plist::Value::String("%#@value@".to_string()),
+    );
+    let mut inner = plist::Dictionary::new();
+    inner.insert(
+        "NSStringFormatSpecTypeKey".to_string(),
+        plist::Value::String("NSStringPluralRuleType".to_string()),
+    );
+    inner.insert(
+        "NSStringFormatValueTypeKey".to_string(),
+        plist::Value::String("lld".to_string()),
+    );
+    for (k, v) in plural_map {
+        inner.insert(k, plist::Value::String(v));
+    }
+    entry_dict.insert("value".to_string(), plist::Value::Dictionary(inner));
+    entry_dict
 }
 
 fn build_xcstrings_localization(

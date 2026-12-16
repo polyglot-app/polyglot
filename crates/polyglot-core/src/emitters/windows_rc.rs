@@ -33,23 +33,15 @@ pub fn emit_windows_rc(catalog: &ProjectCatalog, target: &TargetConfig) -> Targe
         for entry in &entries {
             if !key_to_id.contains_key(&entry.key) {
                 let base_id = to_rc_identifier(&entry.key);
-                let final_id = if used_ids.insert(base_id.clone()) {
-                    base_id
-                } else {
-                    let mut suffix = 2usize;
-                    let dedup = loop {
-                        let candidate = format!("{base_id}_{suffix}");
-                        if used_ids.insert(candidate.clone()) {
-                            break candidate;
-                        }
-                        suffix += 1;
-                    };
+                let (final_id, renamed) =
+                    crate::emitters::common::deduplicate_identifier(base_id.clone(), &mut used_ids);
+                if renamed {
                     diagnostics.push(
                         CompilerDiagnostic::warning(
                             WarningCode::DuplicateRustIdentifier,
                             format!(
                                 "key '{}' normalized to duplicate Windows RC identifier '{}'; renamed to '{}'",
-                                entry.key, base_id, dedup
+                                entry.key, base_id, final_id
                             ),
                         )
                         .with_target(&target.id, target.format)
@@ -57,8 +49,7 @@ pub fn emit_windows_rc(catalog: &ProjectCatalog, target: &TargetConfig) -> Targe
                         .with_message_id(&entry.key)
                         .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
                     );
-                    dedup
-                };
+                }
                 key_to_id.insert(entry.key.clone(), final_id);
             }
         }
@@ -94,12 +85,7 @@ pub fn emit_windows_rc(catalog: &ProjectCatalog, target: &TargetConfig) -> Targe
             if target.include_comments
                 && let Some(comment) = &entry.comment
             {
-                for line in comment.lines() {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        rc.push_str(&format!("    // {trimmed}\n"));
-                    }
-                }
+                write_rc_comment(&mut rc, comment);
             }
 
             let rendered = render_rc_value(entry, target, &locale_str, &mut diagnostics);
@@ -139,6 +125,15 @@ pub fn emit_windows_rc(catalog: &ProjectCatalog, target: &TargetConfig) -> Targe
         format: target.format,
         files,
         diagnostics,
+    }
+}
+
+fn write_rc_comment(rc: &mut String, comment: &str) {
+    for line in comment.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            rc.push_str(&format!("    // {trimmed}\n"));
+        }
     }
 }
 

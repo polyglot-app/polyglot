@@ -47,6 +47,11 @@ pub fn emit_tabular(
                     .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
                 );
 
+                let row_comment = if target.include_comments {
+                    entry.comment.clone().unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 for v in variants {
                     let row_key = format!("{}[{}]", entry.key, v.key.as_str());
                     let mut combined = prefix.to_vec();
@@ -56,17 +61,17 @@ pub fn emit_tabular(
                     let rendered =
                         format_tabular_pattern(&pat, &entry, &locale_str, target, &mut diagnostics);
 
-                    let record = rows.entry(row_key).or_insert_with(|| {
-                        let c = if target.include_comments {
-                            entry.comment.clone().unwrap_or_default()
-                        } else {
-                            String::new()
-                        };
-                        (c, IndexMap::new())
-                    });
+                    let record = rows
+                        .entry(row_key)
+                        .or_insert_with(|| (row_comment.clone(), IndexMap::new()));
                     record.1.insert(locale_str.clone(), rendered);
                 }
             } else {
+                let row_comment = if target.include_comments {
+                    entry.comment.clone().unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 let rendered = format_tabular_pattern(
                     &entry.pattern,
                     &entry,
@@ -74,14 +79,9 @@ pub fn emit_tabular(
                     target,
                     &mut diagnostics,
                 );
-                let record = rows.entry(entry.key.clone()).or_insert_with(|| {
-                    let c = if target.include_comments {
-                        entry.comment.clone().unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
-                    (c, IndexMap::new())
-                });
+                let record = rows
+                    .entry(entry.key.clone())
+                    .or_insert_with(|| (row_comment, IndexMap::new()));
                 record.1.insert(locale_str.clone(), rendered);
             }
         }

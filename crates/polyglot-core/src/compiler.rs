@@ -207,23 +207,7 @@ pub fn build_catalog_from_sources(
                 for (id, term) in parsed.terms {
                     resource.terms.insert(id, term);
                 }
-                for (id, msg) in parsed.messages {
-                    if let Some(first_span) = resource
-                        .messages
-                        .get(&id)
-                        .map(|existing| existing.span.clone())
-                    {
-                        record_duplicate_key(
-                            &mut resource,
-                            &mut diagnostics,
-                            &loc_str,
-                            id.clone(),
-                            first_span,
-                            msg.span.clone(),
-                        );
-                    }
-                    resource.messages.insert(id, msg);
-                }
+                merge_parsed_messages(&mut resource, &mut diagnostics, &loc_str, parsed.messages);
             }
         }
 
@@ -285,6 +269,28 @@ pub fn build_catalog_from_sources(
         locales,
         diagnostics,
     })
+}
+
+fn merge_parsed_messages(
+    resource: &mut LocaleResource,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+    loc_str: &str,
+    messages: IndexMap<String, crate::ir::MessageEntry>,
+) {
+    for (id, msg) in messages {
+        if let Some(existing) = resource.messages.get(&id) {
+            let first_span = existing.span.clone();
+            record_duplicate_key(
+                resource,
+                diagnostics,
+                loc_str,
+                id.clone(),
+                first_span,
+                msg.span.clone(),
+            );
+        }
+        resource.messages.insert(id, msg);
+    }
 }
 
 fn record_duplicate_key(

@@ -477,3 +477,32 @@ pub fn sanitize_identifier_key(key: &str) -> String {
 pub fn apple_lproj_dir(locale: &LanguageIdentifier) -> String {
     format!("{locale}.lproj")
 }
+
+/// Inserts `base` into `used`, appending `_2`, `_3`, ... on collision.
+/// Returns `(final_id, was_renamed)`.
+pub fn deduplicate_identifier(base: String, used: &mut HashSet<String>) -> (String, bool) {
+    if used.insert(base.clone()) {
+        return (base, false);
+    }
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{base}_{suffix}");
+        if used.insert(candidate.clone()) {
+            return (candidate, true);
+        }
+        suffix += 1;
+    }
+}
+
+/// Formats an ICU v1 `plural` / `select` branch key (e.g. `=0`, `one`, `other`).
+pub fn icu_variant_branch_key(variant: &SelectVariant, icu_type: &str) -> String {
+    match &variant.key {
+        crate::ir::VariantKey::Number(n) => format!("={n}"),
+        crate::ir::VariantKey::Identifier(id)
+            if variant.is_default && icu_type == "select" && id != "other" =>
+        {
+            "other".to_string()
+        }
+        crate::ir::VariantKey::Identifier(id) => id.clone(),
+    }
+}

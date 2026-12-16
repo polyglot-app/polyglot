@@ -182,12 +182,7 @@ fn write_yaml_map(
         match node {
             VueNode::Leaf { value, comment } => {
                 if include_comments && let Some(comment) = comment {
-                    for line in comment.lines() {
-                        let trimmed = line.trim();
-                        if !trimmed.is_empty() {
-                            out.push_str(&format!("{pad}# {trimmed}\n"));
-                        }
-                    }
+                    write_yaml_comment(&pad, comment, out);
                 }
                 let formatted_val = format_yaml_double_quoted(value);
                 out.push_str(&format!("{pad}{formatted_key}: {formatted_val}\n"));
@@ -200,6 +195,15 @@ fn write_yaml_map(
                     write_yaml_map(child, indent + 2, include_comments, out);
                 }
             }
+        }
+    }
+}
+
+fn write_yaml_comment(pad: &str, comment: &str, out: &mut String) {
+    for line in comment.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            out.push_str(&format!("{pad}# {trimmed}\n"));
         }
     }
 }
