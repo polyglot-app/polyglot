@@ -9,14 +9,15 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tag::Tag;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use polyglot_core::{
     DuplicateKeyOccurrence, ExtraKeyEntry, LocaleItemState, LocaleStatusSummary,
@@ -258,11 +259,14 @@ impl ProjectSummaryView {
             || dup.locale.to_ascii_lowercase().contains(&query)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_stat_tile(
         &self,
         id: &'static str,
+        accessibility_id: &'static str,
         label: String,
         value: String,
+        tooltip_text: String,
         accent: Option<gpui_kit::Hsla>,
         filter_target: Option<SummaryFilter>,
         cx: &mut Context<Self>,
@@ -274,9 +278,13 @@ impl ProjectSummaryView {
             cx.theme().border
         };
         let value_col = accent.unwrap_or(cx.theme().foreground);
+        let aria = format!("{label}: {value}");
 
         v_flex()
             .id(id)
+            .accessibility_id(accessibility_id)
+            .aria_label(aria)
+            .tooltip(text_tooltip(tooltip_text))
             .flex_1()
             .min_w(px(116.))
             .px_3()
@@ -334,8 +342,16 @@ impl ProjectSummaryView {
             cx.theme().success
         };
 
+        let locale_tip = tf(
+            keys::TOOLTIP_SUMMARY_LOCALE_ROW,
+            &[("locale", loc.locale.as_str().into())],
+        );
+
         h_flex()
             .id(("summary-locale-row", ix))
+            .accessibility_id(format!("summary.locale.{}", loc.locale))
+            .aria_label(locale_tip.clone())
+            .tooltip(text_tooltip(locale_tip))
             .w_full()
             .px_3()
             .py_2()
@@ -494,6 +510,15 @@ impl ProjectSummaryView {
                     .collect()
             };
 
+        let source_tip = tf(
+            keys::TOOLTIP_SUMMARY_JUMP_SOURCE,
+            &[("key", item.key.as_str().into())],
+        );
+        let source_dup_tip = tf(
+            keys::TOOLTIP_SUMMARY_JUMP_SOURCE_DUPLICATE,
+            &[("key", item.key.as_str().into())],
+        );
+
         v_flex()
             .id(("summary-item-row", ix))
             .w_full()
@@ -512,6 +537,9 @@ impl ProjectSummaryView {
                     .child(
                         h_flex()
                             .id(("summary-item-key", ix))
+                            .accessibility_id(format!("summary.item.{ix}.key"))
+                            .aria_label(source_tip.clone())
+                            .tooltip(text_tooltip(source_tip))
                             .flex_1()
                             .min_w_0()
                             .items_center()
@@ -546,6 +574,9 @@ impl ProjectSummaryView {
                         row.child(
                             div()
                                 .id(("summary-item-src-dup", ix))
+                                .accessibility_id(format!("summary.item.{ix}.source-duplicate"))
+                                .aria_label(source_dup_tip.clone())
+                                .tooltip(text_tooltip(source_dup_tip))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
@@ -572,6 +603,7 @@ impl ProjectSummaryView {
             })
             .when(!visible_locales.is_empty(), |col| {
                 let fallback_span = item.source_span.clone();
+                let item_key = item.key.clone();
                 col.child(
                     h_flex()
                         .flex_wrap()
@@ -579,11 +611,18 @@ impl ProjectSummaryView {
                         .pt_0p5()
                         .children(visible_locales.into_iter().enumerate().map(
                             move |(loc_ix, (loc_code, loc_status))| {
-                                let (label, color, jump_span) = match &loc_status.state {
+                                let (label, tip, color, jump_span) = match &loc_status.state {
                                     LocaleItemState::Translated { span, .. } => (
                                         tf(
                                             keys::SUMMARY_BADGE_TRANSLATED,
                                             &[("locale", loc_code.as_str().into())],
+                                        ),
+                                        tf(
+                                            keys::TOOLTIP_SUMMARY_JUMP_LOCALE_TRANSLATED,
+                                            &[
+                                                ("locale", loc_code.as_str().into()),
+                                                ("key", item_key.as_str().into()),
+                                            ],
                                         ),
                                         cx.theme().success,
                                         span.clone(),
@@ -593,6 +632,13 @@ impl ProjectSummaryView {
                                             keys::SUMMARY_BADGE_UNTRANSLATED,
                                             &[("locale", loc_code.as_str().into())],
                                         ),
+                                        tf(
+                                            keys::TOOLTIP_SUMMARY_JUMP_LOCALE_UNTRANSLATED,
+                                            &[
+                                                ("locale", loc_code.as_str().into()),
+                                                ("key", item_key.as_str().into()),
+                                            ],
+                                        ),
                                         cx.theme().warning,
                                         span.clone(),
                                     ),
@@ -601,11 +647,25 @@ impl ProjectSummaryView {
                                             keys::SUMMARY_BADGE_MISSING,
                                             &[("locale", loc_code.as_str().into())],
                                         ),
+                                        tf(
+                                            keys::TOOLTIP_SUMMARY_JUMP_LOCALE_MISSING,
+                                            &[
+                                                ("locale", loc_code.as_str().into()),
+                                                ("key", item_key.as_str().into()),
+                                            ],
+                                        ),
                                         cx.theme().danger,
                                         fallback_span.clone(),
                                     ),
                                 };
                                 let dup_span = loc_status.duplicates.first().cloned();
+                                let loc_dup_tip = tf(
+                                    keys::TOOLTIP_SUMMARY_JUMP_LOCALE_DUPLICATE,
+                                    &[
+                                        ("locale", loc_code.as_str().into()),
+                                        ("key", item_key.as_str().into()),
+                                    ],
+                                );
 
                                 h_flex()
                                     .gap_1()
@@ -613,6 +673,11 @@ impl ProjectSummaryView {
                                     .child(
                                         div()
                                             .id(("summary-item-loc", ix * 1024 + loc_ix))
+                                            .accessibility_id(format!(
+                                                "summary.item.{ix}.locale.{loc_code}"
+                                            ))
+                                            .aria_label(tip.clone())
+                                            .tooltip(text_tooltip(tip))
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |_, _, _, cx| {
                                                 cx.stop_propagation();
@@ -626,6 +691,11 @@ impl ProjectSummaryView {
                                         wrap.child(
                                             div()
                                                 .id(("summary-item-loc-dup", ix * 1024 + loc_ix))
+                                                .accessibility_id(format!(
+                                                    "summary.item.{ix}.locale.{loc_code}.duplicate"
+                                                ))
+                                                .aria_label(loc_dup_tip.clone())
+                                                .tooltip(text_tooltip(loc_dup_tip))
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(move |_, _, _, cx| {
                                                     cx.stop_propagation();
@@ -654,9 +724,19 @@ impl ProjectSummaryView {
     ) -> impl IntoElement + use<> {
         let span = extra.span.clone();
         let loc_label = self.format_span(&extra.span);
+        let extra_tip = tf(
+            keys::TOOLTIP_SUMMARY_JUMP_EXTRA,
+            &[
+                ("key", extra.key.as_str().into()),
+                ("locale", extra.locale.as_str().into()),
+            ],
+        );
 
         v_flex()
             .id(("summary-extra-row", ix))
+            .accessibility_id(format!("summary.extra.{ix}"))
+            .aria_label(extra_tip.clone())
+            .tooltip(text_tooltip(extra_tip))
             .w_full()
             .px_3()
             .py_2()
@@ -719,6 +799,21 @@ impl ProjectSummaryView {
             .format_span(&dup.duplicate_span)
             .unwrap_or_else(|| "?".to_string());
 
+        let first_tip = tf(
+            keys::TOOLTIP_SUMMARY_JUMP_DUP_FIRST,
+            &[
+                ("key", dup.key.as_str().into()),
+                ("location", first_loc_str.as_str().into()),
+            ],
+        );
+        let again_tip = tf(
+            keys::TOOLTIP_SUMMARY_JUMP_DUP_AGAIN,
+            &[
+                ("key", dup.key.as_str().into()),
+                ("location", dup_loc_str.as_str().into()),
+            ],
+        );
+
         h_flex()
             .id(("summary-dup-row", ix))
             .w_full()
@@ -741,6 +836,9 @@ impl ProjectSummaryView {
             .child(
                 div()
                     .id(("summary-dup-first", ix))
+                    .accessibility_id(format!("summary.duplicate.{ix}.first"))
+                    .aria_label(first_tip.clone())
+                    .tooltip(text_tooltip(first_tip))
                     .cursor_pointer()
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_xs()
@@ -759,6 +857,9 @@ impl ProjectSummaryView {
             .child(
                 div()
                     .id(("summary-dup-again", ix))
+                    .accessibility_id(format!("summary.duplicate.{ix}.again"))
+                    .aria_label(again_tip.clone())
+                    .tooltip(text_tooltip(again_tip))
                     .cursor_pointer()
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_xs()
@@ -776,11 +877,14 @@ impl ProjectSummaryView {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_filter_pill(
         &self,
         id: &'static str,
+        accessibility_id: &'static str,
         target: SummaryFilter,
         label: String,
+        tooltip_text: String,
         count: Option<usize>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -790,14 +894,23 @@ impl ProjectSummaryView {
             _ => label,
         };
         Button::new(id)
+            .accessibility_id(accessibility_id)
             .xsmall()
             .map(|btn| if active { btn.primary() } else { btn.outline() })
             .label(text)
+            .tooltip(tooltip_text)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.filter = target;
                 cx.notify();
             }))
     }
+}
+
+fn text_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
 fn status_chip(label: String, color: gpui_kit::Hsla, cx: &App) -> impl IntoElement {
@@ -948,48 +1061,60 @@ impl Render for ProjectSummaryView {
                             .gap_2p5()
                             .child(self.render_stat_tile(
                                 "stat-messages",
+                                "summary.stat.messages",
                                 t(keys::SUMMARY_STAT_MESSAGES),
                                 summary.total_messages.to_string(),
+                                t(keys::TOOLTIP_SUMMARY_STAT_MESSAGES),
                                 None,
                                 Some(SummaryFilter::All),
                                 cx,
                             ))
                             .child(self.render_stat_tile(
                                 "stat-coverage",
+                                "summary.stat.coverage",
                                 t(keys::SUMMARY_STAT_COVERAGE),
                                 coverage_text,
+                                t(keys::TOOLTIP_SUMMARY_STAT_COVERAGE),
                                 coverage_accent,
                                 Some(SummaryFilter::Translated),
                                 cx,
                             ))
                             .child(self.render_stat_tile(
                                 "stat-missing",
+                                "summary.stat.missing",
                                 t(keys::SUMMARY_STAT_MISSING),
                                 summary.total_missing_keys.to_string(),
+                                t(keys::TOOLTIP_SUMMARY_STAT_MISSING),
                                 (summary.total_missing_keys > 0).then(|| cx.theme().danger),
                                 Some(SummaryFilter::Missing),
                                 cx,
                             ))
                             .child(self.render_stat_tile(
                                 "stat-untranslated",
+                                "summary.stat.untranslated",
                                 t(keys::SUMMARY_STAT_UNTRANSLATED),
                                 summary.total_untranslated.to_string(),
+                                t(keys::TOOLTIP_SUMMARY_STAT_UNTRANSLATED),
                                 (summary.total_untranslated > 0).then(|| cx.theme().warning),
                                 Some(SummaryFilter::Untranslated),
                                 cx,
                             ))
                             .child(self.render_stat_tile(
                                 "stat-duplicates",
+                                "summary.stat.duplicates",
                                 t(keys::SUMMARY_STAT_DUPLICATES),
                                 summary.total_duplicate_keys.to_string(),
+                                t(keys::TOOLTIP_SUMMARY_STAT_DUPLICATES),
                                 (summary.total_duplicate_keys > 0).then(|| cx.theme().danger),
                                 Some(SummaryFilter::Duplicates),
                                 cx,
                             ))
                             .child(self.render_stat_tile(
                                 "stat-extra",
+                                "summary.stat.extra",
                                 t(keys::SUMMARY_STAT_EXTRA),
                                 summary.total_extra_keys.to_string(),
+                                t(keys::TOOLTIP_SUMMARY_STAT_EXTRA),
                                 (summary.total_extra_keys > 0).then(|| cx.theme().warning),
                                 Some(SummaryFilter::Extra),
                                 cx,
@@ -1026,10 +1151,12 @@ impl Render for ProjectSummaryView {
                                     )
                                     .child(
                                         Button::new("summary-configure-locales-btn")
+                                            .accessibility_id("summary.configure-locales")
                                             .xsmall()
                                             .outline()
                                             .icon(IconName::Settings2)
                                             .label(t(keys::SUMMARY_ADD_LOCALES_BTN))
+                                            .tooltip(t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES))
                                             .on_click(cx.listener(|_, _, _, cx| {
                                                 cx.emit(ProjectSummaryEvent::OpenConfig);
                                             })),
@@ -1059,28 +1186,49 @@ impl Render for ProjectSummaryView {
                                     .gap_2()
                                     .items_center()
                                     .child(
-                                        div().flex_1().min_w_0().child(
-                                            Input::new(&self.search_input).small().suffix(
-                                                if has_search {
-                                                    Button::new("summary-search-clear-btn")
-                                                        .xsmall()
-                                                        .ghost()
-                                                        .icon(IconName::X)
-                                                        .on_click(cx.listener(
-                                                            |this, _, window, cx| {
-                                                                this.clear_search(window, cx);
-                                                            },
-                                                        ))
-                                                        .into_any_element()
-                                                } else {
-                                                    div().into_any_element()
-                                                },
+                                        div()
+                                            .id("summary-search-wrap")
+                                            .flex_1()
+                                            .min_w_0()
+                                            .tooltip(text_tooltip(t(keys::TOOLTIP_SUMMARY_SEARCH)))
+                                            .child(
+                                                Input::new(&self.search_input)
+                                                    .accessibility_id("summary.search")
+                                                    .aria_label(t(keys::TOOLTIP_SUMMARY_SEARCH))
+                                                    .small()
+                                                    .suffix(if has_search {
+                                                        Button::new("summary-search-clear-btn")
+                                                            .accessibility_id(
+                                                                "summary.search.clear",
+                                                            )
+                                                            .accessibility_label(t(
+                                                                keys::TOOLTIP_SUMMARY_SEARCH_CLEAR,
+                                                            ))
+                                                            .tooltip(t(
+                                                                keys::TOOLTIP_SUMMARY_SEARCH_CLEAR,
+                                                            ))
+                                                            .xsmall()
+                                                            .ghost()
+                                                            .icon(IconName::X)
+                                                            .on_click(cx.listener(
+                                                                |this, _, window, cx| {
+                                                                    this.clear_search(window, cx);
+                                                                },
+                                                            ))
+                                                            .into_any_element()
+                                                    } else {
+                                                        div().into_any_element()
+                                                    }),
                                             ),
-                                        ),
                                     )
                                     .when_some(active_locale_filter, |bar, loc| {
+                                        let clear_tip = tf(
+                                            keys::TOOLTIP_SUMMARY_LOCALE_FILTER_CLEAR,
+                                            &[("locale", loc.as_str().into())],
+                                        );
                                         bar.child(
                                             Button::new("summary-clear-locale-filter")
+                                                .accessibility_id("summary.locale-filter.clear")
                                                 .xsmall()
                                                 .primary()
                                                 .icon(IconName::X)
@@ -1088,6 +1236,7 @@ impl Render for ProjectSummaryView {
                                                     keys::SUMMARY_LOCALE_FILTER_CLEAR,
                                                     &[("locale", loc.as_str().into())],
                                                 ))
+                                                .tooltip(clear_tip)
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.locale_filter = None;
                                                     cx.notify();
@@ -1102,50 +1251,64 @@ impl Render for ProjectSummaryView {
                                     .gap_1p5()
                                     .child(self.render_filter_pill(
                                         "filter-all",
+                                        "summary.filter.all",
                                         SummaryFilter::All,
                                         t(keys::SUMMARY_FILTER_ALL),
+                                        t(keys::TOOLTIP_SUMMARY_FILTER_ALL),
                                         Some(summary.total_messages),
                                         cx,
                                     ))
                                     .child(self.render_filter_pill(
                                         "filter-issues",
+                                        "summary.filter.issues",
                                         SummaryFilter::Issues,
                                         t(keys::SUMMARY_FILTER_ISSUES),
+                                        t(keys::TOOLTIP_SUMMARY_FILTER_ISSUES),
                                         Some(issues_count),
                                         cx,
                                     ))
                                     .child(self.render_filter_pill(
                                         "filter-missing",
+                                        "summary.filter.missing",
                                         SummaryFilter::Missing,
                                         t(keys::SUMMARY_FILTER_MISSING),
+                                        t(keys::TOOLTIP_SUMMARY_FILTER_MISSING),
                                         Some(summary.total_missing_keys),
                                         cx,
                                     ))
                                     .child(self.render_filter_pill(
                                         "filter-untranslated",
+                                        "summary.filter.untranslated",
                                         SummaryFilter::Untranslated,
                                         t(keys::SUMMARY_FILTER_UNTRANSLATED),
+                                        t(keys::TOOLTIP_SUMMARY_FILTER_UNTRANSLATED),
                                         Some(summary.total_untranslated),
                                         cx,
                                     ))
                                     .child(self.render_filter_pill(
                                         "filter-duplicates",
+                                        "summary.filter.duplicates",
                                         SummaryFilter::Duplicates,
                                         t(keys::SUMMARY_FILTER_DUPLICATES),
+                                        t(keys::TOOLTIP_SUMMARY_FILTER_DUPLICATES),
                                         Some(summary.total_duplicate_keys),
                                         cx,
                                     ))
                                     .child(self.render_filter_pill(
                                         "filter-extra",
+                                        "summary.filter.extra",
                                         SummaryFilter::Extra,
                                         t(keys::SUMMARY_FILTER_EXTRA),
+                                        t(keys::TOOLTIP_SUMMARY_FILTER_EXTRA),
                                         Some(summary.total_extra_keys),
                                         cx,
                                     ))
                                     .child(self.render_filter_pill(
                                         "filter-translated",
+                                        "summary.filter.translated",
                                         SummaryFilter::Translated,
                                         t(keys::SUMMARY_FILTER_TRANSLATED),
+                                        t(keys::TOOLTIP_SUMMARY_FILTER_TRANSLATED),
                                         None,
                                         cx,
                                     )),

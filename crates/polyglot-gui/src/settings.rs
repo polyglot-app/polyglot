@@ -18,6 +18,14 @@ pub enum ThemePreference {
 impl ThemePreference {
     pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
 
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
     pub fn label(self) -> String {
         let key = match self {
             Self::System => keys::THEME_SYSTEM_LABEL,

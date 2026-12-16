@@ -9,14 +9,15 @@ use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use polyglot_core::{
     AndroidPluralStyle, PolyglotConfigDraft, SUPPORTED_LOCALES, SourceFormat, TargetConfig,
@@ -796,10 +797,12 @@ impl Render for ConfigEditorView {
                         .child(
                             h_flex().child(
                                 Button::new("config-parse-err-switch-toml")
+                                    .accessibility_id("config.parse-error.switch-toml")
                                     .small()
                                     .primary()
                                     .icon(IconName::FileCode)
                                     .label(t(keys::CONFIG_EDITOR_SWITCH_TO_TOML_BTN))
+                                    .tooltip(t(keys::TOOLTIP_CONFIG_SWITCH_TOML))
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(ConfigEditorEvent::SwitchToToml);
                                     })),
@@ -921,7 +924,20 @@ impl Render for ConfigEditorView {
                                 v_flex()
                                     .gap_1()
                                     .child(field_label(t(keys::CONFIG_EDITOR_FIELD_NAME), cx))
-                                    .child(Input::new(&self.name_input).small().disabled(readonly)),
+                                    .child(
+                                        div()
+                                            .id("cfg-project-name-wrap")
+                                            .tooltip(text_tooltip(t(
+                                                keys::TOOLTIP_CONFIG_PROJECT_NAME,
+                                            )))
+                                            .child(
+                                                Input::new(&self.name_input)
+                                                    .accessibility_id("config.project.name")
+                                                    .aria_label(t(keys::CONFIG_EDITOR_FIELD_NAME))
+                                                    .small()
+                                                    .disabled(readonly),
+                                            ),
+                                    ),
                             )
                             // Source Format (explicit choice; unselected on a brand-new project)
                             .child(
@@ -933,17 +949,21 @@ impl Render for ConfigEditorView {
                                             .gap_2()
                                             .child(self.render_format_card(
                                                 "cfg-fmt-mf2",
+                                                "config.project.format.mf2",
                                                 SourceFormat::IcuV2,
                                                 selected_format == Some(SourceFormat::IcuV2),
                                                 t(keys::CONFIG_EDITOR_FIELD_FORMAT_MF2_DESC),
+                                                t(keys::TOOLTIP_CONFIG_FORMAT_MF2),
                                                 readonly,
                                                 cx,
                                             ))
                                             .child(self.render_format_card(
                                                 "cfg-fmt-fluent",
+                                                "config.project.format.fluent",
                                                 SourceFormat::Fluent,
                                                 selected_format == Some(SourceFormat::Fluent),
                                                 t(keys::CONFIG_EDITOR_FIELD_FORMAT_FTL_DESC),
+                                                t(keys::TOOLTIP_CONFIG_FORMAT_FLUENT),
                                                 readonly,
                                                 cx,
                                             )),
@@ -968,17 +988,28 @@ impl Render for ConfigEditorView {
                                         cx,
                                     ))
                                     .child(
-                                        Select::new(&self.source_locale_select)
-                                            .small()
-                                            .disabled(readonly)
-                                            .placeholder(t(
-                                                keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE_PLACEHOLDER,
-                                            ))
-                                            .search_placeholder(t(
-                                                keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE_SEARCH,
-                                            ))
-                                            .menu_max_h(px(280.))
-                                            .w_full(),
+                                        div()
+                                            .id("cfg-source-locale-wrap")
+                                            .accessibility_id("config.project.source-locale")
+                                            .tooltip(text_tooltip(t(
+                                                keys::TOOLTIP_CONFIG_SOURCE_LOCALE,
+                                            )))
+                                            .child(
+                                                Select::new(&self.source_locale_select)
+                                                    .accessibility_label(t(
+                                                        keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE,
+                                                    ))
+                                                    .small()
+                                                    .disabled(readonly)
+                                                    .placeholder(t(
+                                                        keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE_PLACEHOLDER,
+                                                    ))
+                                                    .search_placeholder(t(
+                                                        keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE_SEARCH,
+                                                    ))
+                                                    .menu_max_h(px(280.))
+                                                    .w_full(),
+                                            ),
                                     ),
                             )
                             // Target Locales chips + Add Target Language select
@@ -1042,8 +1073,18 @@ impl Render for ConfigEditorView {
                                                                 }),
                                                         )
                                                         .when(!is_source && !readonly, |chip| {
+                                                            let rm_tip = tf(
+                                                                keys::TOOLTIP_CONFIG_REMOVE_LOCALE,
+                                                                &[("locale", loc_owned.as_str().into())],
+                                                            );
                                                             chip.child(
                                                                 Button::new(("rm-locale-btn", ix))
+                                                                    .accessibility_id(format!(
+                                                                        "config.project.locale.{}.remove",
+                                                                        loc_owned
+                                                                    ))
+                                                                    .accessibility_label(rm_tip.clone())
+                                                                    .tooltip(rm_tip)
                                                                     .xsmall()
                                                                     .ghost()
                                                                     .icon(IconName::X)
@@ -1062,17 +1103,28 @@ impl Render for ConfigEditorView {
                                             .into_any_element()
                                     })
                                     .child(
-                                        Select::new(&self.add_locale_select)
-                                            .small()
-                                            .disabled(readonly)
-                                            .placeholder(t(
-                                                keys::CONFIG_EDITOR_FIELD_ADD_LOCALE_PLACEHOLDER,
-                                            ))
-                                            .search_placeholder(t(
-                                                keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE_SEARCH,
-                                            ))
-                                            .menu_max_h(px(280.))
-                                            .w_full(),
+                                        div()
+                                            .id("cfg-add-locale-wrap")
+                                            .accessibility_id("config.project.add-locale")
+                                            .tooltip(text_tooltip(t(
+                                                keys::TOOLTIP_CONFIG_ADD_LOCALE,
+                                            )))
+                                            .child(
+                                                Select::new(&self.add_locale_select)
+                                                    .accessibility_label(t(
+                                                        keys::CONFIG_EDITOR_FIELD_ADD_LOCALE_PLACEHOLDER,
+                                                    ))
+                                                    .small()
+                                                    .disabled(readonly)
+                                                    .placeholder(t(
+                                                        keys::CONFIG_EDITOR_FIELD_ADD_LOCALE_PLACEHOLDER,
+                                                    ))
+                                                    .search_placeholder(t(
+                                                        keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE_SEARCH,
+                                                    ))
+                                                    .menu_max_h(px(280.))
+                                                    .w_full(),
+                                            ),
                                     ),
                             )
                             // Source Directory & Include Globs row
@@ -1089,9 +1141,22 @@ impl Render for ConfigEditorView {
                                                 cx,
                                             ))
                                             .child(
-                                                Input::new(&self.source_dir_input)
-                                                    .small()
-                                                    .disabled(readonly),
+                                                div()
+                                                    .id("cfg-source-dir-wrap")
+                                                    .tooltip(text_tooltip(t(
+                                                        keys::TOOLTIP_CONFIG_SOURCE_DIR,
+                                                    )))
+                                                    .child(
+                                                        Input::new(&self.source_dir_input)
+                                                            .accessibility_id(
+                                                                "config.project.source-dir",
+                                                            )
+                                                            .aria_label(t(
+                                                                keys::CONFIG_EDITOR_FIELD_SOURCE_DIR,
+                                                            ))
+                                                            .small()
+                                                            .disabled(readonly),
+                                                    ),
                                             ),
                                     )
                                     .child(
@@ -1104,9 +1169,22 @@ impl Render for ConfigEditorView {
                                                 cx,
                                             ))
                                             .child(
-                                                Input::new(&self.include_input)
-                                                    .small()
-                                                    .disabled(readonly),
+                                                div()
+                                                    .id("cfg-include-wrap")
+                                                    .tooltip(text_tooltip(t(
+                                                        keys::TOOLTIP_CONFIG_INCLUDE,
+                                                    )))
+                                                    .child(
+                                                        Input::new(&self.include_input)
+                                                            .accessibility_id(
+                                                                "config.project.include",
+                                                            )
+                                                            .aria_label(t(
+                                                                keys::CONFIG_EDITOR_FIELD_INCLUDE,
+                                                            ))
+                                                            .small()
+                                                            .disabled(readonly),
+                                                    ),
                                             ),
                                     ),
                             )
@@ -1135,13 +1213,22 @@ impl Render for ConfigEditorView {
                                             ),
                                     )
                                     .child(
-                                        Switch::new("cfg-strict-switch")
-                                            .small()
-                                            .checked(strict)
-                                            .disabled(readonly)
-                                            .on_click(cx.listener(|this, checked, _, cx| {
-                                                this.set_strict(*checked, cx);
-                                            })),
+                                        div()
+                                            .id("cfg-strict-switch-wrap")
+                                            .accessibility_id("config.project.strict")
+                                            .child(
+                                                Switch::new("cfg-strict-switch")
+                                                    .accessibility_label(t(
+                                                        keys::CONFIG_EDITOR_FIELD_STRICT,
+                                                    ))
+                                                    .tooltip(t(keys::TOOLTIP_CONFIG_STRICT))
+                                                    .small()
+                                                    .checked(strict)
+                                                    .disabled(readonly)
+                                                    .on_click(cx.listener(|this, checked, _, cx| {
+                                                        this.set_strict(*checked, cx);
+                                                    })),
+                                            ),
                                     ),
                             ),
                     )
@@ -1176,11 +1263,13 @@ impl Render for ConfigEditorView {
                                     )
                                     .child(
                                         Button::new("cfg-add-target-btn")
+                                            .accessibility_id("config.targets.add")
                                             .xsmall()
                                             .primary()
                                             .disabled(readonly)
                                             .icon(IconName::Plus)
                                             .label(t(keys::CONFIG_EDITOR_ADD_TARGET_BTN))
+                                            .tooltip(t(keys::TOOLTIP_CONFIG_ADD_TARGET))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.add_target(window, cx);
                                             })),
@@ -1206,6 +1295,11 @@ impl Render for ConfigEditorView {
                                                     AndroidPluralStyle::PluralsXml => 1,
                                                 };
                                                 let include_comments = target.include_comments;
+                                                let target_id_display = target.id.clone();
+                                                let rm_target_tip = tf(
+                                                    keys::TOOLTIP_CONFIG_TARGET_REMOVE,
+                                                    &[("id", target_id_display.as_str().into())],
+                                                );
                                                 let view = cx.entity().clone();
 
                                                 v_flex()
@@ -1230,16 +1324,36 @@ impl Render for ConfigEditorView {
                                                                         cx,
                                                                     ))
                                                                     .child(
-                                                                        Select::new(
-                                                                            &row.format_select,
-                                                                        )
-                                                                        .small()
-                                                                        .disabled(readonly)
-                                                                        .search_placeholder(t(
-                                                                            keys::CONFIG_EDITOR_TARGET_FORMAT_SEARCH,
-                                                                        ))
-                                                                        .menu_max_h(px(260.))
-                                                                        .w_full(),
+                                                                        div()
+                                                                            .id((
+                                                                                "cfg-target-fmt-wrap",
+                                                                                ix,
+                                                                            ))
+                                                                            .accessibility_id(
+                                                                                format!(
+                                                                                    "config.target.{ix}.format"
+                                                                                ),
+                                                                            )
+                                                                            .tooltip(text_tooltip(
+                                                                                t(keys::TOOLTIP_CONFIG_TARGET_FORMAT),
+                                                                            ))
+                                                                            .child(
+                                                                                Select::new(
+                                                                                    &row.format_select,
+                                                                                )
+                                                                                .accessibility_label(
+                                                                                    t(keys::CONFIG_EDITOR_TARGET_FORMAT),
+                                                                                )
+                                                                                .small()
+                                                                                .disabled(readonly)
+                                                                                .search_placeholder(
+                                                                                    t(keys::CONFIG_EDITOR_TARGET_FORMAT_SEARCH),
+                                                                                )
+                                                                                .menu_max_h(px(
+                                                                                    260.,
+                                                                                ))
+                                                                                .w_full(),
+                                                                            ),
                                                                     ),
                                                             )
                                                             .child(
@@ -1251,13 +1365,40 @@ impl Render for ConfigEditorView {
                                                                         cx,
                                                                     ))
                                                                     .child(
-                                                                        Input::new(&row.id_input)
-                                                                            .small()
-                                                                            .disabled(readonly),
+                                                                        div()
+                                                                            .id((
+                                                                                "cfg-target-id-wrap",
+                                                                                ix,
+                                                                            ))
+                                                                            .tooltip(text_tooltip(
+                                                                                t(keys::TOOLTIP_CONFIG_TARGET_ID),
+                                                                            ))
+                                                                            .child(
+                                                                                Input::new(
+                                                                                    &row.id_input,
+                                                                                )
+                                                                                .accessibility_id(
+                                                                                    format!(
+                                                                                        "config.target.{ix}.id"
+                                                                                    ),
+                                                                                )
+                                                                                .aria_label(t(
+                                                                                    keys::CONFIG_EDITOR_TARGET_ID,
+                                                                                ))
+                                                                                .small()
+                                                                                .disabled(readonly),
+                                                                            ),
                                                                     ),
                                                             )
                                                             .child(
                                                                 Button::new(("cfg-rm-target", ix))
+                                                                    .accessibility_id(format!(
+                                                                        "config.target.{ix}.remove"
+                                                                    ))
+                                                                    .accessibility_label(
+                                                                        rm_target_tip.clone(),
+                                                                    )
+                                                                    .tooltip(rm_target_tip)
                                                                     .small()
                                                                     .ghost()
                                                                     .disabled(readonly)
@@ -1285,11 +1426,29 @@ impl Render for ConfigEditorView {
                                                                         cx,
                                                                     ))
                                                                     .child(
-                                                                        Input::new(
-                                                                            &row.output_input,
-                                                                        )
-                                                                        .small()
-                                                                        .disabled(readonly),
+                                                                        div()
+                                                                            .id((
+                                                                                "cfg-target-output-wrap",
+                                                                                ix,
+                                                                            ))
+                                                                            .tooltip(text_tooltip(
+                                                                                t(keys::TOOLTIP_CONFIG_TARGET_OUTPUT),
+                                                                            ))
+                                                                            .child(
+                                                                                Input::new(
+                                                                                    &row.output_input,
+                                                                                )
+                                                                                .accessibility_id(
+                                                                                    format!(
+                                                                                        "config.target.{ix}.output"
+                                                                                    ),
+                                                                                )
+                                                                                .aria_label(t(
+                                                                                    keys::CONFIG_EDITOR_TARGET_OUTPUT,
+                                                                                ))
+                                                                                .small()
+                                                                                .disabled(readonly),
+                                                                            ),
                                                                     ),
                                                             )
                                                             .child(
@@ -1309,23 +1468,43 @@ impl Render for ConfigEditorView {
                                                                             )),
                                                                     )
                                                                     .child(
-                                                                        Switch::new((
-                                                                            "cfg-target-comments",
-                                                                            ix,
-                                                                        ))
-                                                                        .small()
-                                                                        .checked(include_comments)
-                                                                        .disabled(readonly)
-                                                                        .on_click(cx.listener(
-                                                                            move |this,
-                                                                                  checked,
-                                                                                  _,
-                                                                                  cx| {
-                                                                                this.set_target_include_comments(
-                                                                                    ix, *checked, cx,
-                                                                                );
-                                                                            },
-                                                                        )),
+                                                                        div()
+                                                                            .id((
+                                                                                "cfg-target-comments-wrap",
+                                                                                ix,
+                                                                            ))
+                                                                            .accessibility_id(
+                                                                                format!(
+                                                                                    "config.target.{ix}.include-comments"
+                                                                                ),
+                                                                            )
+                                                                            .child(
+                                                                                Switch::new((
+                                                                                    "cfg-target-comments",
+                                                                                    ix,
+                                                                                ))
+                                                                                .accessibility_label(
+                                                                                    t(keys::CONFIG_EDITOR_TARGET_COMMENTS),
+                                                                                )
+                                                                                .tooltip(t(
+                                                                                    keys::TOOLTIP_CONFIG_TARGET_COMMENTS,
+                                                                                ))
+                                                                                .small()
+                                                                                .checked(
+                                                                                    include_comments,
+                                                                                )
+                                                                                .disabled(readonly)
+                                                                                .on_click(cx.listener(
+                                                                                    move |this,
+                                                                                          checked,
+                                                                                          _,
+                                                                                          cx| {
+                                                                                        this.set_target_include_comments(
+                                                                                            ix, *checked, cx,
+                                                                                        );
+                                                                                    },
+                                                                                )),
+                                                                            ),
                                                                     ),
                                                             ),
                                                     )
@@ -1347,12 +1526,40 @@ impl Render for ConfigEditorView {
                                                                     .segmented()
                                                                     .xsmall()
                                                                     .selected_index(plural_ix)
-                                                                    .child(Tab::new().label(t(
-                                                                        keys::CONFIG_EDITOR_TARGET_PLURAL_ICU,
-                                                                    )))
-                                                                    .child(Tab::new().label(t(
-                                                                        keys::CONFIG_EDITOR_TARGET_PLURAL_XML,
-                                                                    )))
+                                                                    .child(
+                                                                        Tab::new()
+                                                                            .accessibility_id(
+                                                                                format!(
+                                                                                    "config.target.{ix}.plural-style.icu"
+                                                                                ),
+                                                                            )
+                                                                            .aria_label(t(
+                                                                                keys::CONFIG_EDITOR_TARGET_PLURAL_ICU,
+                                                                            ))
+                                                                            .tooltip(text_tooltip(
+                                                                                t(keys::TOOLTIP_CONFIG_TARGET_PLURAL_ICU),
+                                                                            ))
+                                                                            .label(t(
+                                                                                keys::CONFIG_EDITOR_TARGET_PLURAL_ICU,
+                                                                            )),
+                                                                    )
+                                                                    .child(
+                                                                        Tab::new()
+                                                                            .accessibility_id(
+                                                                                format!(
+                                                                                    "config.target.{ix}.plural-style.xml"
+                                                                                ),
+                                                                            )
+                                                                            .aria_label(t(
+                                                                                keys::CONFIG_EDITOR_TARGET_PLURAL_XML,
+                                                                            ))
+                                                                            .tooltip(text_tooltip(
+                                                                                t(keys::TOOLTIP_CONFIG_TARGET_PLURAL_XML),
+                                                                            ))
+                                                                            .label(t(
+                                                                                keys::CONFIG_EDITOR_TARGET_PLURAL_XML,
+                                                                            )),
+                                                                    )
                                                                     .on_click(move |sel_ix, _, cx| {
                                                                         let style = if *sel_ix == 1 {
                                                                             AndroidPluralStyle::PluralsXml
@@ -1380,17 +1587,24 @@ impl Render for ConfigEditorView {
 }
 
 impl ConfigEditorView {
+    #[allow(clippy::too_many_arguments)]
     fn render_format_card(
         &self,
         id: &'static str,
+        accessibility_id: &'static str,
         format: SourceFormat,
         selected: bool,
         desc: String,
+        tooltip_text: String,
         readonly: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let format_label = source_format_label(format);
         v_flex()
             .id(id)
+            .accessibility_id(accessibility_id)
+            .aria_label(format_label.clone())
+            .tooltip(text_tooltip(tooltip_text))
             .flex_1()
             .min_w_0()
             .gap_1()
@@ -1425,7 +1639,7 @@ impl ConfigEditorView {
                             .text_xs()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
-                            .child(source_format_label(format)),
+                            .child(format_label),
                     )
                     .when(selected, |hdr| {
                         hdr.child(
@@ -1442,6 +1656,13 @@ impl ConfigEditorView {
                     .child(desc),
             )
     }
+}
+
+fn text_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
 fn field_label(text: String, cx: &App) -> impl IntoElement {

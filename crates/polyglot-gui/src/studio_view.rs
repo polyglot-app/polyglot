@@ -44,6 +44,7 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, Size as ComponentSize,
@@ -51,7 +52,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathPromptOptions,
     Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     Task, Window, div, px, rgb,
@@ -2596,7 +2597,17 @@ impl PolyglotStudio {
                                 .text_color(cx.theme().foreground)
                                 .child(t(keys::DIALOG_NEW_FILE_LABEL)),
                         )
-                        .child(Input::new(&name_input).small())
+                        .child(
+                            div()
+                                .id("dialog-new-file-input-wrap")
+                                .tooltip(text_tooltip(t(keys::TOOLTIP_DIALOG_NEW_FILE_INPUT)))
+                                .child(
+                                    Input::new(&name_input)
+                                        .accessibility_id("dialog.new-file.name")
+                                        .aria_label(t(keys::DIALOG_NEW_FILE_LABEL))
+                                        .small(),
+                                ),
+                        )
                         .child(
                             div()
                                 .text_xs()
@@ -2619,19 +2630,23 @@ impl PolyglotStudio {
                         .gap_2()
                         .child(
                             Button::new("new-file-cancel-btn")
+                                .accessibility_id("dialog.new-file.cancel")
                                 .small()
                                 .outline()
                                 .label(t(keys::DIALOG_CANCEL_BTN))
+                                .tooltip(t(keys::TOOLTIP_DIALOG_CANCEL))
                                 .on_click(|_, window, cx| {
                                     window.close_dialog(cx);
                                 }),
                         )
                         .child(
                             Button::new("new-file-create-btn")
+                                .accessibility_id("dialog.new-file.create")
                                 .small()
                                 .primary()
                                 .icon(IconName::FilePlus)
                                 .label(t(keys::DIALOG_NEW_FILE_BTN))
+                                .tooltip(t(keys::TOOLTIP_DIALOG_NEW_FILE_CREATE))
                                 .on_click(move |_, window, cx| {
                                     let raw = input_create.read(cx).value().to_string();
                                     studio_create.update(cx, |s, cx| {
@@ -2768,7 +2783,17 @@ impl PolyglotStudio {
                                 .text_color(cx.theme().foreground)
                                 .child(t(keys::DIALOG_RENAME_FILE_LABEL)),
                         )
-                        .child(Input::new(&name_input).small())
+                        .child(
+                            div()
+                                .id("dialog-rename-file-input-wrap")
+                                .tooltip(text_tooltip(t(keys::TOOLTIP_DIALOG_RENAME_FILE_INPUT)))
+                                .child(
+                                    Input::new(&name_input)
+                                        .accessibility_id("dialog.rename-file.name")
+                                        .aria_label(t(keys::DIALOG_RENAME_FILE_LABEL))
+                                        .small(),
+                                ),
+                        )
                         .child(
                             div()
                                 .text_xs()
@@ -2791,19 +2816,23 @@ impl PolyglotStudio {
                         .gap_2()
                         .child(
                             Button::new("rename-file-cancel-btn")
+                                .accessibility_id("dialog.rename-file.cancel")
                                 .small()
                                 .outline()
                                 .label(t(keys::DIALOG_CANCEL_BTN))
+                                .tooltip(t(keys::TOOLTIP_DIALOG_CANCEL))
                                 .on_click(|_, window, cx| {
                                     window.close_dialog(cx);
                                 }),
                         )
                         .child(
                             Button::new("rename-file-confirm-btn")
+                                .accessibility_id("dialog.rename-file.confirm")
                                 .small()
                                 .primary()
                                 .icon(IconName::Pencil)
                                 .label(t(keys::DIALOG_RENAME_FILE_BTN))
+                                .tooltip(t(keys::TOOLTIP_DIALOG_RENAME_FILE_CONFIRM))
                                 .on_click(move |_, window, cx| {
                                     let raw = input_rename.read(cx).value().to_string();
                                     studio_rename.update(cx, |s, cx| {
@@ -2932,19 +2961,23 @@ impl PolyglotStudio {
                         .gap_2()
                         .child(
                             Button::new("delete-file-cancel-btn")
+                                .accessibility_id("dialog.delete-file.cancel")
                                 .small()
                                 .outline()
                                 .label(t(keys::DIALOG_CANCEL_BTN))
+                                .tooltip(t(keys::TOOLTIP_DIALOG_CANCEL))
                                 .on_click(|_, window, cx| {
                                     window.close_dialog(cx);
                                 }),
                         )
                         .child(
                             Button::new("delete-file-confirm-btn")
+                                .accessibility_id("dialog.delete-file.confirm")
                                 .small()
                                 .danger()
                                 .icon(IconName::Trash)
                                 .label(t(keys::DIALOG_DELETE_FILE_BTN))
+                                .tooltip(t(keys::TOOLTIP_DIALOG_DELETE_FILE_CONFIRM))
                                 .on_click(move |_, window, cx| {
                                     studio_delete.update(cx, |s, cx| {
                                         s.confirm_delete_locale_file(
@@ -3079,19 +3112,23 @@ impl PolyglotStudio {
                         .gap_2()
                         .child(
                             Button::new("remove-target-cancel-btn")
+                                .accessibility_id("dialog.remove-target.cancel")
                                 .small()
                                 .outline()
                                 .label(t(keys::DIALOG_CANCEL_BTN))
+                                .tooltip(t(keys::TOOLTIP_DIALOG_CANCEL))
                                 .on_click(|_, window, cx| {
                                     window.close_dialog(cx);
                                 }),
                         )
                         .child(
                             Button::new("remove-target-confirm-btn")
+                                .accessibility_id("dialog.remove-target.confirm")
                                 .small()
                                 .danger()
                                 .icon(IconName::Trash)
                                 .label(t(keys::DIALOG_REMOVE_TARGET_BTN))
+                                .tooltip(t(keys::TOOLTIP_DIALOG_REMOVE_TARGET_CONFIRM))
                                 .on_click(move |_, window, cx| {
                                     studio_remove.update(cx, |s, cx| {
                                         s.confirm_remove_output_targets(
@@ -3263,11 +3300,21 @@ impl PolyglotStudio {
                                 TabBar::new("settings-theme-tabs")
                                     .segmented()
                                     .selected_index(current_pref.index())
-                                    .children(
-                                        ThemePreference::ALL
-                                            .iter()
-                                            .map(|pref| Tab::new().label(pref.label())),
-                                    )
+                                    .children(ThemePreference::ALL.iter().map(|pref| {
+                                        let mode_label = pref.label();
+                                        let mode_tip = tf(
+                                            keys::TOOLTIP_SETTINGS_THEME_MODE,
+                                            &[("mode", mode_label.as_str().into())],
+                                        );
+                                        Tab::new()
+                                            .accessibility_id(format!(
+                                                "settings.appearance.theme.{}",
+                                                pref.slug()
+                                            ))
+                                            .aria_label(mode_label.clone())
+                                            .tooltip(text_tooltip(mode_tip))
+                                            .label(mode_label)
+                                    }))
                                     .on_click(move |ix, window, cx| {
                                         let chosen = ThemePreference::from_index(*ix);
                                         studio_for_mode.update(cx, |studio, cx| {
@@ -3326,8 +3373,19 @@ impl PolyglotStudio {
                                                 let (dark_bg, dark_acc, light_bg, light_acc) =
                                                     palette.preview_swatches();
                                                 let studio_for_palette = studio.clone();
+                                                let palette_name = palette.display_name();
+                                                let palette_tip = tf(
+                                                    keys::TOOLTIP_SETTINGS_PALETTE,
+                                                    &[("palette", palette_name.as_str().into())],
+                                                );
 
                                                 ListItem::new(("palette-opt", ix))
+                                                    .accessibility_id(format!(
+                                                        "settings.appearance.palette.{}",
+                                                        palette.slug()
+                                                    ))
+                                                    .accessibility_label(palette_name)
+                                                    .tooltip(text_tooltip(palette_tip))
                                                     .h(px(32.))
                                                     .px_2()
                                                     .rounded(cx.theme().radius)
@@ -3440,6 +3498,21 @@ impl PolyglotStudio {
                         let input_save = input_entity.clone();
                         let studio_remove = studio.clone();
                         let input_remove = input_entity.clone();
+                        let key_input_tip = tf(
+                            keys::TOOLTIP_SETTINGS_AI_KEY_INPUT,
+                            &[
+                                ("provider", provider.label.as_str().into()),
+                                ("env", env_name.into()),
+                            ],
+                        );
+                        let key_save_tip = tf(
+                            keys::TOOLTIP_SETTINGS_AI_KEY_SAVE,
+                            &[("provider", provider.label.as_str().into())],
+                        );
+                        let key_remove_tip = tf(
+                            keys::TOOLTIP_SETTINGS_AI_KEY_REMOVE,
+                            &[("provider", provider.label.as_str().into())],
+                        );
 
                         Some(
                             v_flex()
@@ -3479,19 +3552,32 @@ impl PolyglotStudio {
                                         .items_center()
                                         .gap_1p5()
                                         .child(
-                                            div().flex_1().min_w_0().child(
-                                                Input::new(&input_entity)
-                                                    .small()
-                                                    .mask_toggle()
-                                                    .disabled(!keystore_writable),
-                                            ),
+                                            div()
+                                                .id(("ai-provider-key-input-wrap", ix))
+                                                .flex_1()
+                                                .min_w_0()
+                                                .tooltip(text_tooltip(key_input_tip.clone()))
+                                                .child(
+                                                    Input::new(&input_entity)
+                                                        .accessibility_id(format!(
+                                                            "settings.ai.provider.{ix}.key-input"
+                                                        ))
+                                                        .aria_label(key_input_tip)
+                                                        .small()
+                                                        .mask_toggle()
+                                                        .disabled(!keystore_writable),
+                                                ),
                                         )
                                         .child(
                                             Button::new(("save-key-btn", ix))
+                                                .accessibility_id(format!(
+                                                    "settings.ai.provider.{ix}.save"
+                                                ))
                                                 .small()
                                                 .primary()
                                                 .disabled(!keystore_writable)
                                                 .label(t(keys::SETTINGS_AI_KEY_SAVE))
+                                                .tooltip(key_save_tip)
                                                 .on_click(move |_, window, cx| {
                                                     let raw =
                                                         input_save.read(cx).value().to_string();
@@ -3529,10 +3615,14 @@ impl PolyglotStudio {
                                         .when(source == KeySource::Keyring, |row| {
                                             row.child(
                                                 Button::new(("remove-key-btn", ix))
+                                                    .accessibility_id(format!(
+                                                        "settings.ai.provider.{ix}.remove"
+                                                    ))
                                                     .small()
                                                     .ghost()
                                                     .icon(IconName::Trash)
                                                     .label(t(keys::SETTINGS_AI_KEY_REMOVE))
+                                                    .tooltip(key_remove_tip)
                                                     .on_click(move |_, window, cx| {
                                                         studio_remove.update(cx, |studio, cx| {
                                                             match studio
@@ -3620,14 +3710,21 @@ impl PolyglotStudio {
                         )
                     })
                     .child(
-                        Input::new(&search_entity)
-                            .small()
-                            .prefix(
-                                Icon::new(IconName::Search)
-                                    .size_3p5()
-                                    .text_color(cx.theme().muted_foreground),
-                            )
-                            .cleanable(true),
+                        div()
+                            .id("settings-ai-search-wrap")
+                            .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_AI_SEARCH)))
+                            .child(
+                                Input::new(&search_entity)
+                                    .accessibility_id("settings.ai.search")
+                                    .aria_label(t(keys::TOOLTIP_SETTINGS_AI_SEARCH))
+                                    .small()
+                                    .prefix(
+                                        Icon::new(IconName::Search)
+                                            .size_3p5()
+                                            .text_color(cx.theme().muted_foreground),
+                                    )
+                                    .cleanable(true),
+                            ),
                     )
                     .child(
                         div()
@@ -3671,8 +3768,22 @@ impl PolyglotStudio {
                             TabBar::new("settings-section-tabs")
                                 .segmented()
                                 .selected_index(active_tab)
-                                .child(Tab::new().label(t(keys::SETTINGS_TAB_APPEARANCE)))
-                                .child(Tab::new().label(t(keys::SETTINGS_TAB_AI_PROVIDERS)))
+                                .child(
+                                    Tab::new()
+                                        .accessibility_id("settings.tab.appearance")
+                                        .aria_label(t(keys::SETTINGS_TAB_APPEARANCE))
+                                        .tooltip(text_tooltip(t(
+                                            keys::TOOLTIP_SETTINGS_TAB_APPEARANCE,
+                                        )))
+                                        .label(t(keys::SETTINGS_TAB_APPEARANCE)),
+                                )
+                                .child(
+                                    Tab::new()
+                                        .accessibility_id("settings.tab.ai-providers")
+                                        .aria_label(t(keys::SETTINGS_TAB_AI_PROVIDERS))
+                                        .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_TAB_AI)))
+                                        .label(t(keys::SETTINGS_TAB_AI_PROVIDERS)),
+                                )
                                 .on_click(move |ix, _, cx| {
                                     let chosen = *ix;
                                     studio_for_tabs.update(cx, |studio, cx| {
@@ -4400,10 +4511,15 @@ impl PolyglotStudio {
     fn panel_close_button(
         &self,
         id: &'static str,
+        accessibility_id: &'static str,
+        tooltip_text: String,
         on_close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         Button::new(id)
+            .accessibility_id(accessibility_id)
+            .accessibility_label(tooltip_text.clone())
+            .tooltip(tooltip_text)
             .xsmall()
             .ghost()
             .icon(IconName::X)
@@ -4412,6 +4528,11 @@ impl PolyglotStudio {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (status_icon, status_tag) = self.build_status_badge(cx);
+        let status_label = self.model.status().label();
+        let status_tip = tf(
+            keys::TOOLTIP_TOOLBAR_BUILD_STATUS,
+            &[("status", status_label.as_str().into())],
+        );
         let is_ai_locked = self.is_active_project_ai_locked();
 
         TitleBar::new().child(
@@ -4433,6 +4554,10 @@ impl PolyglotStudio {
                         .when(is_ai_locked, |row| {
                             row.child(
                                 h_flex()
+                                    .id("toolbar-ai-editing")
+                                    .accessibility_id("toolbar.ai-editing")
+                                    .aria_label(t(keys::TOOLTIP_TOOLBAR_AI_EDITING))
+                                    .tooltip(text_tooltip(t(keys::TOOLTIP_TOOLBAR_AI_EDITING)))
                                     .items_center()
                                     .gap_1()
                                     .child(Spinner::new().xsmall().color(cx.theme().primary))
@@ -4444,8 +4569,17 @@ impl PolyglotStudio {
                                     ),
                             )
                         })
-                        .child(status_icon)
-                        .child(status_tag),
+                        .child(
+                            h_flex()
+                                .id("toolbar-build-status")
+                                .accessibility_id("toolbar.build-status")
+                                .aria_label(status_tip.clone())
+                                .tooltip(text_tooltip(status_tip))
+                                .items_center()
+                                .gap_1p5()
+                                .child(status_icon)
+                                .child(status_tag),
+                        ),
                 ),
         )
     }
@@ -4470,6 +4604,9 @@ impl PolyglotStudio {
                     .border_color(cx.theme().border)
                     .child(
                         Button::new("add-project-tab-btn")
+                            .accessibility_id("toolbar.open-project")
+                            .accessibility_label(t(keys::TOOLTIP_TOOLBAR_OPEN_PROJECT))
+                            .tooltip(t(keys::TOOLTIP_TOOLBAR_OPEN_PROJECT))
                             .xsmall()
                             .ghost()
                             .icon(IconName::Plus)
@@ -4500,9 +4637,24 @@ impl PolyglotStudio {
                         } else {
                             cx.theme().tab_foreground
                         };
+                        let tab_path = abbreviate_home(&proj.root_dir);
+                        let tab_tip = tf(
+                            keys::TOOLTIP_TOOLBAR_PROJECT_TAB,
+                            &[
+                                ("name", proj.config.project.name.as_str().into()),
+                                ("path", tab_path.as_str().into()),
+                            ],
+                        );
+                        let close_tip = tf(
+                            keys::TOOLTIP_TOOLBAR_CLOSE_PROJECT,
+                            &[("name", proj.config.project.name.as_str().into())],
+                        );
 
                         h_flex()
                             .id(("project-tab", ix))
+                            .accessibility_id(format!("toolbar.project-tab.{ix}"))
+                            .aria_label(tab_tip.clone())
+                            .tooltip(text_tooltip(tab_tip))
                             .flex_shrink_0()
                             .h_full()
                             .items_center()
@@ -4563,6 +4715,9 @@ impl PolyglotStudio {
                             })
                             .child(
                                 Button::new(("close-proj-tab", ix))
+                                    .accessibility_id(format!("toolbar.project-tab.{ix}.close"))
+                                    .accessibility_label(close_tip.clone())
+                                    .tooltip(close_tip)
                                     .xsmall()
                                     .ghost()
                                     .icon(IconName::X)
@@ -4703,14 +4858,48 @@ impl PolyglotStudio {
                     .into_any_element()
             } else {
                 div()
+                    .id("sidebar-tree-wrap")
+                    .accessibility_id("sidebar.tree")
                     .flex_1()
                     .p_1()
                     .child(
                         tree(&self.tree_state, move |ix, entry, selected, _, cx| {
                             let item_id = entry.item().id.to_string();
+                            let item_label = entry.item().label.to_string();
                             let kind = node_meta.get(&item_id);
                             let is_workspace_root =
                                 matches!(kind, Some(TreeNodeKind::WorkspaceRoot { .. }));
+                            let row_tip = match kind {
+                                Some(TreeNodeKind::WorkspaceRoot { .. }) => tf(
+                                    keys::TOOLTIP_TREE_WORKSPACE,
+                                    &[("name", item_label.as_str().into())],
+                                ),
+                                Some(TreeNodeKind::ProjectRoot { .. }) => tf(
+                                    keys::TOOLTIP_TREE_PROJECT,
+                                    &[("name", item_label.as_str().into())],
+                                ),
+                                Some(TreeNodeKind::ConfigFile { .. }) => t(keys::TOOLTIP_TREE_CONFIG),
+                                Some(TreeNodeKind::LocaleFolder { locale, .. }) => tf(
+                                    keys::TOOLTIP_TREE_LOCALE,
+                                    &[("locale", locale.as_str().into())],
+                                ),
+                                Some(TreeNodeKind::SourceFile { .. }) => tf(
+                                    keys::TOOLTIP_TREE_SOURCE_FILE,
+                                    &[("name", item_label.as_str().into())],
+                                ),
+                                Some(TreeNodeKind::OutputRoot { .. }) => {
+                                    t(keys::TOOLTIP_TREE_OUTPUT_ROOT)
+                                }
+                                Some(TreeNodeKind::OutputGroup { .. }) => tf(
+                                    keys::TOOLTIP_TREE_OUTPUT_GROUP,
+                                    &[("name", item_label.as_str().into())],
+                                ),
+                                Some(TreeNodeKind::OutputFile { .. }) => tf(
+                                    keys::TOOLTIP_TREE_OUTPUT_FILE,
+                                    &[("name", item_label.as_str().into())],
+                                ),
+                                None => item_label.clone(),
+                            };
                             let icon = match kind {
                                 Some(TreeNodeKind::WorkspaceRoot { .. }) => IconName::Boxes,
                                 Some(TreeNodeKind::ProjectRoot { .. }) => IconName::Languages,
@@ -4756,6 +4945,9 @@ impl PolyglotStudio {
                             let clicked_id = item_id.clone();
 
                             ListItem::new(ix)
+                                .accessibility_id(format!("sidebar.tree.item.{item_id}"))
+                                .accessibility_label(row_tip.clone())
+                                .tooltip(text_tooltip(row_tip))
                                 .group(row_group.clone())
                                 .h(px(26.))
                                 .pl(indent)
@@ -4833,12 +5025,18 @@ impl PolyglotStudio {
                                                     .on_click(|_, _, cx| cx.stop_propagation())
                                                     .child(if disabled {
                                                         Button::new(("project-add-locale-btn", ix))
+                                                            .accessibility_id(format!(
+                                                                "sidebar.project.{proj_ix}.add-locale"
+                                                            ))
+                                                            .accessibility_label(t(
+                                                                keys::TOOLTIP_TREE_ADD_LOCALE,
+                                                            ))
                                                             .xsmall()
                                                             .ghost()
                                                             .disabled(true)
                                                             .icon(IconName::Plus)
                                                             .tooltip(t(
-                                                                keys::TREE_ADD_LOCALE_TOOLTIP,
+                                                                keys::TOOLTIP_TREE_ADD_LOCALE,
                                                             ))
                                                             .into_any_element()
                                                     } else {
@@ -4865,11 +5063,17 @@ impl PolyglotStudio {
                                                                 "project-add-locale-btn",
                                                                 ix,
                                                             ))
+                                                            .accessibility_id(format!(
+                                                                "sidebar.project.{proj_ix}.add-locale"
+                                                            ))
+                                                            .accessibility_label(t(
+                                                                keys::TOOLTIP_TREE_ADD_LOCALE,
+                                                            ))
                                                             .xsmall()
                                                             .ghost()
                                                             .icon(IconName::Plus)
                                                             .tooltip(t(
-                                                                keys::TREE_ADD_LOCALE_TOOLTIP,
+                                                                keys::TOOLTIP_TREE_ADD_LOCALE,
                                                             )),
                                                         )
                                                         .on_open_change(move |open, window, cx| {
@@ -5042,11 +5246,26 @@ impl PolyglotStudio {
                                                                 )
                                                                 .child(
                                                                     Input::new(&search_for_content)
+                                                                        .accessibility_id(format!(
+                                                                            "sidebar.project.{proj_ix}.locale-search"
+                                                                        ))
+                                                                        .aria_label(t(
+                                                                            keys::TOOLTIP_TREE_ADD_LOCALE_SEARCH,
+                                                                        ))
                                                                         .small()
                                                                         .suffix(if has_query {
                                                                             Button::new(
                                                                                 "tree-locale-search-clear",
                                                                             )
+                                                                            .accessibility_id(format!(
+                                                                                "sidebar.project.{proj_ix}.locale-search.clear"
+                                                                            ))
+                                                                            .accessibility_label(t(
+                                                                                keys::TOOLTIP_TREE_ADD_LOCALE_CLEAR,
+                                                                            ))
+                                                                            .tooltip(t(
+                                                                                keys::TOOLTIP_TREE_ADD_LOCALE_CLEAR,
+                                                                            ))
                                                                             .xsmall()
                                                                             .ghost()
                                                                             .icon(IconName::X)
@@ -5116,12 +5335,25 @@ impl PolyglotStudio {
                                                                                             let show_native = !loc
                                                                                                 .native_name
                                                                                                 .eq_ignore_ascii_case(loc.english_name);
+                                                                                            let opt_tip = tf(
+                                                                                                keys::TOOLTIP_TREE_ADD_LOCALE_OPTION,
+                                                                                                &[
+                                                                                                    ("name", loc.english_name.into()),
+                                                                                                    ("tag", loc.tag.into()),
+                                                                                                ],
+                                                                                            );
 
                                                                                             h_flex()
                                                                                                 .id((
                                                                                                     "tree-locale-option",
                                                                                                     loc_ix,
                                                                                                 ))
+                                                                                                .accessibility_id(format!(
+                                                                                                    "sidebar.project.{proj_ix}.locale-option.{}",
+                                                                                                    loc.tag
+                                                                                                ))
+                                                                                                .aria_label(opt_tip.clone())
+                                                                                                .tooltip(text_tooltip(opt_tip))
                                                                                                 .w_full()
                                                                                                 .px_2()
                                                                                                 .py_1()
@@ -5194,6 +5426,11 @@ impl PolyglotStudio {
                                         .when_some(locale_add_target, |row, (proj_ix, loc)| {
                                             let locked = ai_locked_projects.contains(&proj_ix);
                                             let hover_group = row_group.clone();
+                                            let add_file_tip = tf(
+                                                keys::TOOLTIP_TREE_ADD_FILE,
+                                                &[("locale", loc.as_str().into())],
+                                            );
+                                            let loc_a11y = loc.clone();
                                             row.child(
                                                 div()
                                                     .id(("locale-add-file-wrap", ix))
@@ -5201,6 +5438,13 @@ impl PolyglotStudio {
                                                     .group_hover(hover_group, |s| s.opacity(1.))
                                                     .child(
                                                         Button::new(("locale-add-file-btn", ix))
+                                                            .accessibility_id(format!(
+                                                                "sidebar.locale.{proj_ix}.{loc_a11y}.add-file"
+                                                            ))
+                                                            .accessibility_label(
+                                                                add_file_tip.clone(),
+                                                            )
+                                                            .tooltip(add_file_tip)
                                                             .xsmall()
                                                             .ghost()
                                                             .disabled(locked)
@@ -5242,6 +5486,15 @@ impl PolyglotStudio {
                                                     .on_click(|_, _, cx| cx.stop_propagation())
                                                     .child(if disabled {
                                                         Button::new(("output-add-target-btn", ix))
+                                                            .accessibility_id(format!(
+                                                                "sidebar.output.{proj_ix}.add-target"
+                                                            ))
+                                                            .accessibility_label(t(
+                                                                keys::TOOLTIP_TREE_ADD_TARGET,
+                                                            ))
+                                                            .tooltip(t(
+                                                                keys::TOOLTIP_TREE_ADD_TARGET,
+                                                            ))
                                                             .xsmall()
                                                             .ghost()
                                                             .disabled(true)
@@ -5250,6 +5503,15 @@ impl PolyglotStudio {
                                                     } else {
                                                         let view_for_menu = view_for_output.clone();
                                                         Button::new(("output-add-target-btn", ix))
+                                                            .accessibility_id(format!(
+                                                                "sidebar.output.{proj_ix}.add-target"
+                                                            ))
+                                                            .accessibility_label(t(
+                                                                keys::TOOLTIP_TREE_ADD_TARGET,
+                                                            ))
+                                                            .tooltip(t(
+                                                                keys::TOOLTIP_TREE_ADD_TARGET,
+                                                            ))
                                                             .xsmall()
                                                             .ghost()
                                                             .icon(IconName::Plus)
@@ -5596,10 +5858,12 @@ impl PolyglotStudio {
                         )
                         .child(
                             Button::new("ai-control-banner-stop-btn")
+                                .accessibility_id("editor.ai-lock.stop")
                                 .xsmall()
                                 .danger()
                                 .icon(IconName::Square)
                                 .label(t(keys::AI_CHAT_STOP_BTN))
+                                .tooltip(t(keys::TOOLTIP_EDITOR_AI_STOP))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.stop_active_ai_turn(window, cx);
                                 })),
@@ -5614,10 +5878,13 @@ impl PolyglotStudio {
                     .into_any_element()
             } else if is_output {
                 div()
+                    .id("editor-output-wrap")
+                    .accessibility_id("editor.output")
                     .flex_1()
                     .min_h_0()
                     .child(
                         Editor::new(&self.output_editor)
+                            .aria_label(t(keys::TOOLTIP_EDITOR_OUTPUT))
                             .readonly(true)
                             .bordered(false)
                             .size_full(),
@@ -5631,10 +5898,13 @@ impl PolyglotStudio {
                     .into_any_element()
             } else if self.model.active_file().is_some() {
                 div()
+                    .id("editor-source-wrap")
+                    .accessibility_id("editor.source")
                     .flex_1()
                     .min_h_0()
                     .child(
                         Editor::new(&self.source_editor)
+                            .aria_label(t(keys::TOOLTIP_EDITOR_SOURCE))
                             .readonly(is_ai_locked)
                             .bordered(false)
                             .size_full(),
@@ -5657,22 +5927,26 @@ impl PolyglotStudio {
                             .gap_2()
                             .child(
                                 Button::new("empty-open-btn")
+                                    .accessibility_id("editor.empty.open-project")
                                     .xsmall()
                                     .text_xs()
                                     .primary()
                                     .icon(IconName::FolderOpen)
                                     .label(t(keys::EDITOR_EMPTY_OPEN_BTN))
+                                    .tooltip(t(keys::TOOLTIP_EDITOR_EMPTY_OPEN))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.on_open_project_click(window, cx);
                                     })),
                             )
                             .child(
                                 Button::new("empty-new-btn")
+                                    .accessibility_id("editor.empty.new-project")
                                     .xsmall()
                                     .text_xs()
                                     .secondary()
                                     .icon(IconName::FilePlus)
                                     .label(t(keys::EDITOR_EMPTY_NEW_BTN))
+                                    .tooltip(t(keys::TOOLTIP_EDITOR_EMPTY_NEW))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.on_new_project_click(window, cx);
                                     })),
@@ -5710,9 +5984,16 @@ impl PolyglotStudio {
                                         .map(str::to_owned)
                                         .unwrap_or_else(|| display_path.clone());
                                     let show_path = name != display_path;
+                                    let recent_tip = tf(
+                                        keys::TOOLTIP_EDITOR_EMPTY_RECENT,
+                                        &[("path", display_path.as_str().into())],
+                                    );
 
                                     h_flex()
                                         .id(("empty-recent-proj", ix))
+                                        .accessibility_id(format!("editor.empty.recent.{ix}"))
+                                        .aria_label(recent_tip.clone())
+                                        .tooltip(text_tooltip(recent_tip))
                                         .w_full()
                                         .items_center()
                                         .gap_2()
@@ -5816,8 +6097,24 @@ impl PolyglotStudio {
                                         .segmented()
                                         .xsmall()
                                         .selected_index(selected_ix)
-                                        .child(Tab::new().label(t(keys::CONFIG_MODE_GUI)))
-                                        .child(Tab::new().label(t(keys::CONFIG_MODE_TOML)))
+                                        .child(
+                                            Tab::new()
+                                                .accessibility_id("editor.config-mode.gui")
+                                                .aria_label(t(keys::CONFIG_MODE_GUI))
+                                                .tooltip(text_tooltip(t(
+                                                    keys::TOOLTIP_CONFIG_MODE_GUI,
+                                                )))
+                                                .label(t(keys::CONFIG_MODE_GUI)),
+                                        )
+                                        .child(
+                                            Tab::new()
+                                                .accessibility_id("editor.config-mode.toml")
+                                                .aria_label(t(keys::CONFIG_MODE_TOML))
+                                                .tooltip(text_tooltip(t(
+                                                    keys::TOOLTIP_CONFIG_MODE_TOML,
+                                                )))
+                                                .label(t(keys::CONFIG_MODE_TOML)),
+                                        )
                                         .on_click(cx.listener(|this, ix: &usize, window, cx| {
                                             let next = if *ix == 0 {
                                                 ConfigEditorMode::Gui
@@ -5881,6 +6178,8 @@ impl PolyglotStudio {
                             )))
                             .child(self.panel_close_button(
                                 "close-diagnostics-btn",
+                                "diagnostics.close",
+                                t(keys::TOOLTIP_DIAGNOSTICS_CLOSE),
                                 |this, cx| this.set_diagnostics_visible(false, cx),
                                 cx,
                             )),
@@ -5969,9 +6268,23 @@ impl PolyglotStudio {
                                         line: diag.line,
                                         column: diag.column,
                                     });
+                                    let diag_tip = if let Some(ref loc) = location_text {
+                                        tf(
+                                            keys::TOOLTIP_DIAGNOSTICS_ROW,
+                                            &[("location", loc.as_ref().into())],
+                                        )
+                                    } else {
+                                        tf(
+                                            keys::TOOLTIP_DIAGNOSTICS_ROW_NO_LOCATION,
+                                            &[("code", diag.code.as_str().into())],
+                                        )
+                                    };
 
                                     v_flex()
                                         .id(("diag-row", ix))
+                                        .accessibility_id(format!("diagnostics.row.{ix}"))
+                                        .aria_label(diag_tip.clone())
+                                        .tooltip(text_tooltip(diag_tip))
                                         .gap_1()
                                         .px_2p5()
                                         .py_1p5()
@@ -6164,14 +6477,22 @@ impl PolyglotStudio {
                                 )
                                 .into_any_element()
                         } else {
-                            Select::new(&self.model_select)
-                                .xsmall()
-                                .disabled(controls_disabled || is_streaming)
-                                .placeholder(t(keys::AI_CHAT_MODEL_PLACEHOLDER))
-                                .search_placeholder(t(keys::AI_CHAT_MODEL_SEARCH))
-                                .menu_width(px((self.ai_panel_width - 36.0).max(240.0)))
-                                .menu_max_h(px(320.))
+                            div()
+                                .id("ai-model-select-wrap")
+                                .accessibility_id("ai.model-select")
                                 .w_full()
+                                .tooltip(text_tooltip(t(keys::TOOLTIP_AI_MODEL_SELECT)))
+                                .child(
+                                    Select::new(&self.model_select)
+                                        .accessibility_label(t(keys::TOOLTIP_AI_MODEL_SELECT))
+                                        .xsmall()
+                                        .disabled(controls_disabled || is_streaming)
+                                        .placeholder(t(keys::AI_CHAT_MODEL_PLACEHOLDER))
+                                        .search_placeholder(t(keys::AI_CHAT_MODEL_SEARCH))
+                                        .menu_width(px((self.ai_panel_width - 36.0).max(240.0)))
+                                        .menu_max_h(px(320.))
+                                        .w_full(),
+                                )
                                 .into_any_element()
                         },
                     ))
@@ -6182,6 +6503,9 @@ impl PolyglotStudio {
                             .gap_0p5()
                             .child(
                                 Button::new("ai-open-keys-btn")
+                                    .accessibility_id("ai.open-keys")
+                                    .accessibility_label(t(keys::TOOLTIP_AI_OPEN_KEYS))
+                                    .tooltip(t(keys::TOOLTIP_AI_OPEN_KEYS))
                                     .xsmall()
                                     .ghost()
                                     .icon(IconName::KeyRound)
@@ -6191,6 +6515,9 @@ impl PolyglotStudio {
                             )
                             .child(
                                 Button::new("ai-refresh-models-btn")
+                                    .accessibility_id("ai.refresh-models")
+                                    .accessibility_label(t(keys::TOOLTIP_AI_REFRESH_MODELS))
+                                    .tooltip(t(keys::TOOLTIP_AI_REFRESH_MODELS))
                                     .xsmall()
                                     .ghost()
                                     .disabled(!has_project)
@@ -6202,9 +6529,11 @@ impl PolyglotStudio {
                             .when(has_project && !is_empty_conversation, |row| {
                                 row.child(
                                     Button::new("clear-ai-chat-btn")
+                                        .accessibility_id("ai.clear-chat")
                                         .xsmall()
                                         .ghost()
                                         .label(t(keys::AI_CHAT_CLEAR_BTN))
+                                        .tooltip(t(keys::TOOLTIP_AI_CLEAR_CHAT))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.clear_chat(window, cx);
                                         })),
@@ -6212,6 +6541,8 @@ impl PolyglotStudio {
                             })
                             .child(self.panel_close_button(
                                 "close-ai-chat-btn",
+                                "ai.close",
+                                t(keys::TOOLTIP_AI_CLOSE),
                                 |this, cx| this.set_ai_chat_visible(false, cx),
                                 cx,
                             )),
@@ -6308,20 +6639,24 @@ impl PolyglotStudio {
                                     .pt_1()
                                     .child(
                                         Button::new("no-keys-configure-btn")
+                                            .accessibility_id("ai.no-keys.configure")
                                             .xsmall()
                                             .primary()
                                             .icon(IconName::KeyRound)
                                             .label(t(keys::AI_CHAT_CONFIGURE_KEYS_BTN))
+                                            .tooltip(t(keys::TOOLTIP_AI_CONFIGURE_KEYS))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.open_settings_dialog(1, window, cx);
                                             })),
                                     )
                                     .child(
                                         Button::new("no-keys-refresh-btn")
+                                            .accessibility_id("ai.no-keys.refresh")
                                             .xsmall()
                                             .outline()
                                             .icon(IconName::RefreshCw)
                                             .label(t(keys::AI_CHAT_REFRESH_MODELS_BTN))
+                                            .tooltip(t(keys::TOOLTIP_AI_REFRESH_MODELS))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.refresh_ai_models(window, cx);
                                             })),
@@ -6615,9 +6950,13 @@ impl PolyglotStudio {
                                                 |(ix, prompt)| {
                                                     let prompt_owned = prompt.clone();
                                                     Button::new(("chat-quick-prompt", ix))
+                                                        .accessibility_id(format!(
+                                                            "ai.quick-prompt.{ix}"
+                                                        ))
                                                         .xsmall()
                                                         .outline()
                                                         .label(prompt)
+                                                        .tooltip(t(keys::TOOLTIP_AI_QUICK_PROMPT))
                                                         .on_click(cx.listener(
                                                             move |this, _, window, cx| {
                                                                 this.start_ai_turn(
@@ -6651,32 +6990,40 @@ impl PolyglotStudio {
                     .when(!has_project, |footer| footer.opacity(0.55))
                     .child(
                         div()
+                            .id("ai-chat-input-wrap")
                             .flex_1()
                             .min_w_0()
+                            .tooltip(text_tooltip(t(keys::TOOLTIP_AI_CHAT_INPUT)))
                             .on_action(cx.listener(|this, _: &InputEscape, window, cx| {
                                 this.focus_handle.focus(window, cx);
                             }))
                             .child(
                                 Textarea::new(&self.chat_input)
+                                    .accessibility_id("ai.chat-input")
+                                    .aria_label(t(keys::TOOLTIP_AI_CHAT_INPUT))
                                     .max_h(max_input_h)
                                     .disabled(controls_disabled),
                             ),
                     )
                     .child(if is_streaming {
                         Button::new("chat-stop-btn")
+                            .accessibility_id("ai.chat-stop")
+                            .accessibility_label(t(keys::TOOLTIP_AI_CHAT_STOP))
                             .with_size(ComponentSize::Size(px(24.)))
                             .danger()
                             .rounded(circle_radius)
                             .w(send_btn_size)
                             .h(send_btn_size)
                             .icon(IconName::Square)
-                            .tooltip(t(keys::AI_CHAT_STOP_BTN))
+                            .tooltip(t(keys::TOOLTIP_AI_CHAT_STOP))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.stop_active_ai_turn(window, cx);
                             }))
                             .into_any_element()
                     } else {
                         Button::new("chat-send-btn")
+                            .accessibility_id("ai.chat-send")
+                            .accessibility_label(t(keys::TOOLTIP_AI_CHAT_SEND))
                             .with_size(ComponentSize::Size(px(26.)))
                             .primary()
                             .rounded(circle_radius)
@@ -6684,7 +7031,7 @@ impl PolyglotStudio {
                             .h(send_btn_size)
                             .disabled(controls_disabled || self.selected_model.is_none())
                             .icon(IconName::ArrowUp)
-                            .tooltip(t(keys::AI_CHAT_SEND_BTN))
+                            .tooltip(t(keys::TOOLTIP_AI_CHAT_SEND))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.submit_chat_input(window, cx);
                             }))
@@ -6704,6 +7051,7 @@ impl Render for PolyglotStudio {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .id("polyglot-studio-root")
+            .accessibility_id("studio.root")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &OpenProject, window, cx| {
                 this.on_open_project_click(window, cx);
@@ -6852,6 +7200,13 @@ fn swatch_dot(hex: &str, cx: &App) -> impl IntoElement {
         .border_1()
         .border_color(cx.theme().border)
         .bg(color)
+}
+
+fn text_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
 fn parse_hex_color(hex: &str) -> Hsla {
