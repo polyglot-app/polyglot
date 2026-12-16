@@ -3648,18 +3648,22 @@ impl PolyglotStudio {
                 let search_entity = search_input.clone();
                 let search_query = search_entity.read(cx).value().trim().to_lowercase();
                 let providers = all_configurable_providers();
+                let mut visible_count = 0usize;
                 let filtered_rows: Vec<_> = providers
                     .into_iter()
                     .enumerate()
                     .filter_map(|(ix, provider)| {
-                        Self::render_ai_provider_key_row(
+                        let row = Self::render_ai_provider_key_row(
                             &studio,
                             ix,
+                            visible_count > 0,
                             &provider,
                             &search_query,
                             keystore_writable,
                             cx,
-                        )
+                        )?;
+                        visible_count += 1;
+                        Some(row)
                     })
                     .collect();
 
@@ -3728,7 +3732,6 @@ impl PolyglotStudio {
                             .border_color(cx.theme().border)
                             .rounded(cx.theme().radius)
                             .overflow_y_scrollbar()
-                            .p_2()
                             .child(if filtered_rows.is_empty() {
                                 v_flex()
                                     .py_8()
@@ -3742,10 +3745,7 @@ impl PolyglotStudio {
                                     )
                                     .into_any_element()
                             } else {
-                                v_flex()
-                                    .gap_2p5()
-                                    .children(filtered_rows)
-                                    .into_any_element()
+                                v_flex().children(filtered_rows).into_any_element()
                             }),
                     )
                     .into_any_element()
@@ -4042,6 +4042,7 @@ impl PolyglotStudio {
     fn render_ai_provider_key_row(
         studio: &Entity<Self>,
         ix: usize,
+        show_top_divider: bool,
         provider: &crate::ai::providers::ProviderInfo,
         search_query: &str,
         keystore_writable: bool,
@@ -4096,11 +4097,11 @@ impl PolyglotStudio {
             v_flex()
                 .id(("ai-provider-key-row", ix))
                 .gap_1p5()
-                .p_2()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().background)
+                .px_3()
+                .py_2p5()
+                .when(show_top_divider, |row| {
+                    row.border_t_1().border_color(cx.theme().border)
+                })
                 .child(
                     h_flex()
                         .items_center()
@@ -4143,7 +4144,6 @@ impl PolyglotStudio {
                                         ))
                                         .aria_label(key_input_tip)
                                         .small()
-                                        .mask_toggle()
                                         .disabled(!keystore_writable),
                                 ),
                         )
