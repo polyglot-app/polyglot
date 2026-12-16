@@ -1,7 +1,8 @@
 import type { BaseLayoutProps } from 'fumadocs-ui/layouts/shared';
-import { appName, docsRoute, gitConfig } from './shared';
+import { t } from '@/i18n';
+import { docsRoute, gitConfig } from './shared';
 
-export function baseOptions(): BaseLayoutProps {
+export function baseOptions(locale?: string): BaseLayoutProps {
   return {
     nav: {
       url: '/',
@@ -14,7 +15,7 @@ export function baseOptions(): BaseLayoutProps {
             height={26}
             className="rounded-[6px]"
           />
-          <span>{appName}</span>
+          <span>{t('nav.brand', undefined, locale)}</span>
         </span>
       ),
     },

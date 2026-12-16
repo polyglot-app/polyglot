@@ -1,20 +1,25 @@
 ---
 import { ClientRouter } from 'astro:transitions';
-import { appName, docsRoute } from '@/lib/shared';
+import { resolveLocale, t } from '@/i18n';
+import { docsRoute } from '@/lib/shared';
 import '@/styles/global.css';
 
 interface Props {
   title: string;
   description?: string;
   image?: string;
+  locale?: string;
 }
 
-const { title, description, image } = Astro.props;
-const fullTitle = title === appName ? appName : `${title} | ${appName} Docs`;
+const { title, description, image, locale } = Astro.props;
+const activeLocale = resolveLocale(locale);
+const brand = t('nav.brand', undefined, activeLocale);
+const fullTitle =
+  title === brand ? t('meta.title', undefined, activeLocale) : t('meta.title_suffix', { title }, activeLocale);
 ---
 
 <!doctype html>
-<html lang="en" transition:animate="none">
+<html lang={activeLocale} transition:animate="none">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />

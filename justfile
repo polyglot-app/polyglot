@@ -89,6 +89,10 @@ build-i18n: build-gui-i18n build-cli-i18n
 build-website-i18n:
     cargo run --locked -p polyglot-cli -- build --config website/polyglot.toml
 
+# Compile website docs .mf2 catalog into generated JSON strings for Astro
+build-docs-i18n:
+    cargo run --locked -p polyglot-cli -- build --config website/docs/polyglot.toml
+
 # Capture real app screenshots headlessly for the marketing website (no visible windows)
 capture-website-screenshots *args:
     cargo test --locked -p polyglot-gui --test capture_screenshots -- {{args}}

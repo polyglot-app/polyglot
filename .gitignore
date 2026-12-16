@@ -9,6 +9,7 @@
 /crates/polyglot-gui/src/i18n/fluent/
 /crates/polyglot-gui/src/i18n/keys.rs
 /website/src/i18n/*.json
+/website/docs/src/i18n/*.json
 
 # Website (Astro) build outputs & dependencies
 /website/node_modules

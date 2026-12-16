@@ -9,7 +9,7 @@ import { baseOptions } from '@/lib/layout.shared';
 export function Home({ children, ...props }: ProviderProps) {
   return (
     <Provider {...props}>
-      <HomeLayout {...baseOptions()}>{children}</HomeLayout>
+      <HomeLayout {...baseOptions(props.locale)}>{children}</HomeLayout>
     </Provider>
   );
 }

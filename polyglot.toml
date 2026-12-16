@@ -6,4 +6,5 @@ members = [
     "crates/polyglot-gui",
     "crates/polyglot-cli",
     "website",
+    "website/docs",
 ]

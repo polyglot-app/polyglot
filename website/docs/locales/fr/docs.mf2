@@ -1,0 +1,102 @@
+### Chaînes de l'interface de la documentation Polyglot (ICU MessageFormat v2)
+
+# Métadonnées de la page
+meta.title = Documentation Polyglot
+meta.title_suffix = {$title} | Documentation Polyglot
+meta.description = Documentation de Polyglot.
+meta.not_found = Page introuvable
+
+# Navigation
+nav.brand = Polyglot
+
+# Interface Fumadocs
+ui.display_name = Français
+
+# Recherche
+ui.search.dialog = Rechercher
+ui.search.trigger = Rechercher
+ui.search.open = Ouvrir la recherche
+ui.search.close = Fermer la recherche
+ui.search.no_results = Aucun résultat trouvé
+ui.search.failed = Échec de la recherche
+ui.search.failed_for_query = Échec de la recherche, affichage des résultats pour {$query}
+
+# Barre latérale et navigation
+ui.sidebar.open = Ouvrir la barre latérale
+ui.sidebar.open_aria = Ouvrir la barre latérale
+ui.sidebar.close = Fermer la barre latérale
+ui.sidebar.close_aria = Fermer la barre latérale
+ui.sidebar.collapse = Réduire la barre latérale
+ui.sidebar.hide = Masquer la barre latérale
+ui.sidebar.show = Afficher la barre latérale
+ui.nav.skip_to_content = Aller au contenu
+ui.nav.toggle_menu = Basculer le menu
+ui.nav.layout_tab = Onglet de mise en page
+ui.nav.options = Options
+
+# Table des matières
+ui.toc.on_this_page = Sur cette page
+ui.toc.no_headings = Aucun titre
+ui.toc.inline_title = Table des matières
+
+# Pagination et métadonnées de page
+ui.pagination.previous = Page précédente
+ui.pagination.next = Page suivante
+ui.page.last_updated = Dernière mise à jour le
+ui.page.edit_on_github = Modifier sur GitHub
+
+# Sélecteur de thème
+ui.theme.label = Thème
+ui.theme.toggle = Changer de thème
+ui.theme.light = Clair
+ui.theme.dark = Sombre
+ui.theme.system = Système
+
+# Sélecteur de langue
+ui.language.label = Langue
+ui.language.choose = Choisir une langue
+
+# Copie et actions de page
+ui.actions.ask_ai = Demander à l'IA
+ui.actions.open = Ouvrir
+ui.actions.copy_markdown = Copier le Markdown
+ui.actions.copied_markdown = Markdown copié
+ui.actions.view_markdown = Voir en Markdown
+ui.actions.open_github = Ouvrir sur GitHub
+ui.actions.open_chatgpt = Ouvrir dans ChatGPT
+ui.actions.open_claude = Ouvrir dans Claude
+ui.actions.open_cursor = Ouvrir dans Cursor
+ui.actions.open_scira = Ouvrir dans Scira AI
+ui.actions.ask_prompt = Lis {$url}, je veux poser des questions à ce sujet.
+
+# Blocs de code, titres, accordéons et bannières
+ui.code.copy = Copier le texte
+ui.code.copied = Texte copié
+ui.heading.copy = Copier le lien de la section
+ui.heading.copied = Lien de la section copié
+ui.accordion.copy = Copier le lien
+ui.accordion.copied = Lien copié
+ui.banner.close = Fermer la bannière
+
+# Tableau des types
+ui.type_table.prop = Propriété
+ui.type_table.type = Type
+ui.type_table.default = Par défaut
+ui.type_table.parameters = Paramètres
+ui.type_table.returns = Retour
+
+# Zoom d'image
+ui.image.close = Fermer
+ui.image.zoom_in = Zoom avant
+ui.image.zoom_out = Zoom arrière
+ui.image.viewer = Visionneuse d'images
+ui.image.images = Images
+ui.image.thumbnails = Miniatures d'images
+ui.image.carousel = carrousel
+ui.image.slide = diapositive
+ui.image.counter = {$index} sur {$total}
+
+# Page 404
+ui.not_found.title = Page introuvable
+ui.not_found.description = La page que vous recherchez a peut-être été supprimée, renommée ou est temporairement indisponible.
+ui.not_found.back_home = Retour à l'accueil
