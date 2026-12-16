@@ -18,10 +18,31 @@ use tracing::debug;
 const PANEL_WIDTH_PX: f32 = 520.0;
 const LIST_MAX_HEIGHT_PX: f32 = 340.0;
 
+/// Visual section grouping for commands in the command palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandGroup {
+    Translate,
+    Projects,
+    View,
+    Footer,
+}
+
+impl CommandGroup {
+    pub fn heading_key(self) -> Option<&'static str> {
+        match self {
+            Self::Translate => Some(keys::COMMAND_GROUP_TRANSLATE),
+            Self::Projects => Some(keys::COMMAND_GROUP_PROJECTS),
+            Self::View => Some(keys::COMMAND_GROUP_VIEW),
+            Self::Footer => None,
+        }
+    }
+}
+
 /// Descriptor for a mocked command entry displayed in the command palette.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommandSpec {
     pub id: &'static str,
+    pub group: CommandGroup,
     pub label_key: &'static str,
     pub keywords: &'static [&'static str],
     pub shortcut: &'static str,
@@ -50,15 +71,27 @@ macro_rules! primary_shortcut {
 /// Returns the mocked catalog of commands shown in the command palette.
 pub fn mock_commands() -> &'static [CommandSpec] {
     &[
+        // Translate
         CommandSpec {
             id: "add-language",
+            group: CommandGroup::Translate,
             label_key: keys::COMMAND_ADD_LANGUAGE,
-            keywords: &["locale", "language", "i18n", "bcp47"],
+            keywords: &["locale", "language", "i18n", "bcp47", "translate"],
             shortcut: primary_shortcut!("shift-l"),
             icon: IconName::Languages,
         },
         CommandSpec {
+            id: "add-translation",
+            group: CommandGroup::Translate,
+            label_key: keys::COMMAND_ADD_TRANSLATION,
+            keywords: &["message", "key", "string", "translation", "entry"],
+            shortcut: primary_shortcut!("shift-n"),
+            icon: IconName::FilePlus,
+        },
+        // Projects
+        CommandSpec {
             id: "add-target",
+            group: CommandGroup::Projects,
             label_key: keys::COMMAND_ADD_TARGET,
             keywords: &["output", "format", "export", "build", "target"],
             shortcut: primary_shortcut!("shift-t"),
@@ -66,20 +99,15 @@ pub fn mock_commands() -> &'static [CommandSpec] {
         },
         CommandSpec {
             id: "show-project",
+            group: CommandGroup::Projects,
             label_key: keys::COMMAND_SHOW_PROJECT,
             keywords: &["summary", "overview", "project", "dashboard"],
             shortcut: primary_shortcut!("shift-p"),
             icon: IconName::FolderOpen,
         },
         CommandSpec {
-            id: "add-translation",
-            label_key: keys::COMMAND_ADD_TRANSLATION,
-            keywords: &["message", "key", "string", "translation", "entry"],
-            shortcut: primary_shortcut!("shift-n"),
-            icon: IconName::FilePlus,
-        },
-        CommandSpec {
             id: "new-source-file",
+            group: CommandGroup::Projects,
             label_key: keys::COMMAND_NEW_SOURCE_FILE,
             keywords: &["file", "ftl", "mf2", "source", "create"],
             shortcut: primary_shortcut!("alt-n"),
@@ -87,6 +115,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
         },
         CommandSpec {
             id: "open-project",
+            group: CommandGroup::Projects,
             label_key: keys::COMMAND_OPEN_PROJECT,
             keywords: &["folder", "workspace", "open", "toml"],
             shortcut: primary_shortcut!("o"),
@@ -94,6 +123,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
         },
         CommandSpec {
             id: "new-project",
+            group: CommandGroup::Projects,
             label_key: keys::COMMAND_NEW_PROJECT,
             keywords: &["create", "init", "project"],
             shortcut: primary_shortcut!("n"),
@@ -101,48 +131,49 @@ pub fn mock_commands() -> &'static [CommandSpec] {
         },
         CommandSpec {
             id: "build-project",
+            group: CommandGroup::Projects,
             label_key: keys::COMMAND_BUILD_PROJECT,
             keywords: &["compile", "generate", "targets", "build"],
             shortcut: primary_shortcut!("b"),
             icon: IconName::RefreshCw,
         },
-        CommandSpec {
-            id: "open-config",
-            label_key: keys::COMMAND_OPEN_CONFIG,
-            keywords: &["polyglot.toml", "config", "manifest"],
-            shortcut: primary_shortcut!("shift-c"),
-            icon: IconName::FileCog,
-        },
+        // View
         CommandSpec {
             id: "toggle-diagnostics",
+            group: CommandGroup::View,
             label_key: keys::COMMAND_TOGGLE_DIAGNOSTICS,
-            keywords: &["warnings", "errors", "problems", "diagnostics"],
+            keywords: &["warnings", "errors", "problems", "diagnostics", "view"],
             shortcut: primary_shortcut!("shift-d"),
             icon: IconName::CircleAlert,
         },
         CommandSpec {
             id: "toggle-ai-assistant",
+            group: CommandGroup::View,
             label_key: keys::COMMAND_TOGGLE_AI_ASSISTANT,
-            keywords: &["ai", "chat", "assistant", "translate"],
+            keywords: &["ai", "chat", "assistant", "translate", "view"],
             shortcut: primary_shortcut!("shift-a"),
             icon: IconName::Bot,
         },
         CommandSpec {
             id: "next-project",
+            group: CommandGroup::View,
             label_key: keys::COMMAND_NEXT_PROJECT,
-            keywords: &["tab", "switch", "next", "project"],
+            keywords: &["tab", "switch", "next", "project", "view"],
             shortcut: primary_shortcut!("shift-]"),
             icon: IconName::ChevronRight,
         },
         CommandSpec {
             id: "prev-project",
+            group: CommandGroup::View,
             label_key: keys::COMMAND_PREV_PROJECT,
-            keywords: &["tab", "switch", "previous", "project"],
+            keywords: &["tab", "switch", "previous", "project", "view"],
             shortcut: primary_shortcut!("shift-["),
             icon: IconName::ChevronRight,
         },
+        // Footer (after divider)
         CommandSpec {
             id: "open-settings",
+            group: CommandGroup::Footer,
             label_key: keys::COMMAND_OPEN_SETTINGS,
             keywords: &["preferences", "theme", "keys", "settings"],
             shortcut: primary_shortcut!(","),
@@ -293,13 +324,38 @@ impl CommandPaletteView {
         cx.notify();
     }
 
+    fn visual_index_for_selection(&self) -> usize {
+        let mut visual_ix = 0usize;
+        let mut last_group: Option<CommandGroup> = None;
+        let mut has_any = false;
+
+        for (filtered_ix, &cmd_ix) in self.filtered_indices.iter().enumerate() {
+            let Some(&cmd) = self.commands.get(cmd_ix) else {
+                continue;
+            };
+            if Some(cmd.group) != last_group {
+                if cmd.group.heading_key().is_some() || has_any {
+                    visual_ix += 1;
+                }
+                last_group = Some(cmd.group);
+            }
+            if filtered_ix == self.selected_ix {
+                return visual_ix;
+            }
+            visual_ix += 1;
+            has_any = true;
+        }
+        0
+    }
+
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         let len = self.filtered_indices.len();
         if len == 0 {
             return;
         }
         self.selected_ix = step_selection(self.selected_ix, delta, len);
-        self.scroll_handle.scroll_to_item(self.selected_ix);
+        let visual_ix = self.visual_index_for_selection();
+        self.scroll_handle.scroll_to_item(visual_ix);
         cx.notify();
     }
 
@@ -483,11 +539,45 @@ impl CommandPaletteView {
                 .into_any_element();
         }
 
-        let mut rows = Vec::with_capacity(self.filtered_indices.len());
+        let mut rows = Vec::with_capacity(self.filtered_indices.len() + 4);
+        let mut last_group: Option<CommandGroup> = None;
+        let mut has_any = false;
+
         for (filtered_ix, &cmd_ix) in self.filtered_indices.iter().enumerate() {
-            if let Some(&cmd) = self.commands.get(cmd_ix) {
-                rows.push(self.render_command_row(filtered_ix, cmd, cx));
+            let Some(&cmd) = self.commands.get(cmd_ix) else {
+                continue;
+            };
+            if Some(cmd.group) != last_group {
+                if let Some(heading_key) = cmd.group.heading_key() {
+                    rows.push(
+                        div()
+                            .px_2p5()
+                            .when(has_any, |el| el.pt_2p5())
+                            .when(!has_any, |el| el.pt_1())
+                            .pb_1()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(heading_key))
+                            .into_any_element(),
+                    );
+                } else if has_any {
+                    rows.push(
+                        div()
+                            .h(px(1.))
+                            .mx_2()
+                            .my_1p5()
+                            .bg(cx.theme().border)
+                            .into_any_element(),
+                    );
+                }
+                last_group = Some(cmd.group);
             }
+            rows.push(
+                self.render_command_row(filtered_ix, cmd, cx)
+                    .into_any_element(),
+            );
+            has_any = true;
         }
 
         v_flex()
@@ -641,5 +731,26 @@ mod tests {
                 cmd.shortcut
             );
         }
+    }
+
+    #[test]
+    fn commands_follow_translate_projects_view_then_footer_order() {
+        let groups: Vec<CommandGroup> = mock_commands().iter().map(|c| c.group).collect();
+        let mut deduped = groups;
+        deduped.dedup();
+        assert_eq!(
+            deduped,
+            vec![
+                CommandGroup::Translate,
+                CommandGroup::Projects,
+                CommandGroup::View,
+                CommandGroup::Footer,
+            ]
+        );
+        assert!(
+            mock_commands().iter().all(|c| c.id != "open-config"),
+            "Edit polyglot.toml should not be present"
+        );
+        assert_eq!(mock_commands().last().map(|c| c.id), Some("open-settings"));
     }
 }

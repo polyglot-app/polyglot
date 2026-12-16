@@ -54,7 +54,7 @@ fn command_palette_opens_centered_filters_navigates_and_dismisses(cx: &mut TestA
     })
     .expect("open command palette frame should succeed");
 
-    // 3. Arrow Down + Return selects the second command ("add-target") and closes the palette.
+    // 3. Arrow Down + Return selects the second command ("add-translation") and closes the palette.
     cx.simulate_keystrokes(handle.into(), "down enter");
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -65,7 +65,7 @@ fn command_palette_opens_centered_filters_navigates_and_dismisses(cx: &mut TestA
         );
         assert_eq!(
             studio.read(cx).last_selected_command_id(cx),
-            Some("add-target")
+            Some("add-translation")
         );
     })
     .expect("select command frame should succeed");
