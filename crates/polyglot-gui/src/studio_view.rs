@@ -43,7 +43,6 @@ use gpui_kit::component::select::{
     Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
 };
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
@@ -5503,46 +5502,28 @@ impl PolyglotStudio {
     }
 
     fn render_sidebar_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("sidebar-status-bar")
-            .accessibility_id("sidebar.status-bar")
+        h_flex()
+            .id("sidebar-command-palette-hint")
+            .test_support()
+            .accessibility_id("sidebar.status-bar.command-palette")
+            .aria_label(t(keys::TOOLTIP_SIDEBAR_COMMAND_PALETTE))
+            .px_3()
+            .py_1()
+            .min_h(px(26.))
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().tab_bar)
+            .items_center()
+            .justify_between()
+            .gap_2()
             .child(
-                StatusBar::new().px_2().py_1().child(
-                    div()
-                        .id("sidebar-command-palette-hint")
-                        .test_support()
-                        .accessibility_id("sidebar.status-bar.command-palette")
-                        .aria_label(t(keys::TOOLTIP_SIDEBAR_COMMAND_PALETTE))
-                        .tooltip(text_tooltip(t(keys::TOOLTIP_SIDEBAR_COMMAND_PALETTE)))
-                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                        .w_full()
-                        .px_1()
-                        .py_0p5()
-                        .rounded(cx.theme().radius)
-                        .cursor_pointer()
-                        .hover(|s| {
-                            s.bg(cx.theme().list_hover)
-                                .text_color(cx.theme().foreground)
-                        })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_command_palette(window, cx);
-                        }))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .truncate()
-                                        .child(t(keys::SIDEBAR_STATUS_COMMAND_PALETTE)),
-                                )
-                                .child(kbd_for_shortcut(COMMAND_PALETTE_SHORTCUT)),
-                        ),
-                ),
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .truncate()
+                    .child(t(keys::SIDEBAR_STATUS_COMMAND_PALETTE)),
             )
+            .child(kbd_for_shortcut(COMMAND_PALETTE_SHORTCUT))
     }
 
     fn handle_tree_item_click(

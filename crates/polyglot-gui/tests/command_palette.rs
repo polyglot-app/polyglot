@@ -3,7 +3,7 @@
 mod common;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext, px, size};
+use gpui_kit::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use polyglot_gui::command_palette::{COMMAND_PALETTE_SHORTCUT, mock_commands};
 
 #[gpui_kit::test]
@@ -102,4 +102,22 @@ fn command_palette_opens_centered_filters_navigates_and_dismisses(cx: &mut TestA
         );
     })
     .expect("escape close frame should succeed");
+
+    // 5. Re-open and click the modal backdrop outside the centered panel to dismiss.
+    cx.simulate_keystrokes(handle.into(), COMMAND_PALETTE_SHORTCUT);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_command_palette_open());
+    })
+    .expect("re-open before backdrop click should succeed");
+
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.simulate_click(point(px(20.), px(20.)), Modifiers::default());
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio.read(cx).is_command_palette_open(),
+            "clicking on the modal background should dismiss the command palette"
+        );
+    });
 }

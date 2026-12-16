@@ -548,9 +548,13 @@ impl Render for CommandPaletteView {
             .bg(cx.theme().background.opacity(0.45))
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::handle_key_down))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.cancel(cx);
+                    cx.stop_propagation();
+                }),
+            )
             .on_mouse_down(MouseButton::Right, |_, _, cx| {
                 cx.stop_propagation();
             })
