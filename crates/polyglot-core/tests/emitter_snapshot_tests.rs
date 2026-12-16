@@ -466,6 +466,8 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("wix", TargetFormat::WixWxl),
         target("wpf_xaml", TargetFormat::WpfXaml),
         target("mozilla_dtd", TargetFormat::MozillaDtd),
+        target("go_i18n_json", TargetFormat::GoI18nJson),
+        target("go_i18n_toml", TargetFormat::GoI18nToml),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -1971,5 +1973,78 @@ fn emits_valid_mozilla_dtd_with_percent_escaping_and_warnings() {
         res.diagnostics
             .iter()
             .any(|d| d.code == WarningCode::LossyFunctionCall)
+    );
+}
+
+#[test]
+fn emits_valid_go_i18n_json_and_toml_with_plurals_and_descriptions() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![
+        target("go_json", TargetFormat::GoI18nJson),
+        target("go_toml", TargetFormat::GoI18nToml),
+    ]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+
+    // 1. JSON
+    let json_res = &report.targets[0];
+    assert_eq!(json_res.format, TargetFormat::GoI18nJson);
+    let en_json_file = json_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("active.en.json"))
+        .expect("active.en.json must exist");
+    let en_json: serde_json::Value =
+        serde_json::from_str(&en_json_file.content).expect("active.en.json must be valid JSON");
+    assert_eq!(
+        en_json["greeting"]["description"],
+        "Greeting with term and attribute"
+    );
+    assert_eq!(
+        en_json["greeting"]["other"],
+        "Welcome to Polyglot, {{.user}}!"
+    );
+    assert_eq!(en_json["inbox-count"]["zero"], "No messages");
+    assert_eq!(en_json["inbox-count"]["one"], "{{.count}} message");
+    assert_eq!(en_json["inbox-count"]["other"], "{{.count}} messages");
+    assert_eq!(en_json["liked"]["other"], "They liked your photo.");
+
+    // 2. TOML
+    let toml_res = &report.targets[1];
+    assert_eq!(toml_res.format, TargetFormat::GoI18nToml);
+    let es_toml_file = toml_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("active.es.toml"))
+        .expect("active.es.toml must exist");
+    let es_toml: toml::Value =
+        toml::from_str(&es_toml_file.content).expect("active.es.toml must be valid TOML");
+    assert_eq!(
+        es_toml["greeting"]["other"].as_str(),
+        Some("¡Bienvenido a Polyglot, {{.user}}!")
+    );
+    assert_eq!(
+        es_toml["inbox-count"]["zero"].as_str(),
+        Some("Sin mensajes")
+    );
+    assert_eq!(
+        es_toml["inbox-count"]["one"].as_str(),
+        Some("{{.count}} mensaje")
+    );
+    assert_eq!(
+        es_toml["inbox-count"]["other"].as_str(),
+        Some("{{.count}} mensajes")
+    );
+
+    // Non-plural selector (`liked`) emits UnsupportedSelector warning, while `[0]` maps natively to `zero`.
+    assert!(
+        json_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
+    );
+    assert!(
+        !json_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedExactNumericSelector)
     );
 }

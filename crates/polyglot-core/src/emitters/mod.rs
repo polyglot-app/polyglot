@@ -4,6 +4,7 @@ pub mod common;
 pub mod fluent;
 pub mod flutter;
 pub mod gettext;
+pub mod go_i18n;
 pub mod i18next;
 pub mod icu;
 pub mod mozilla_dtd;
@@ -51,5 +52,7 @@ pub fn compile_target(
         TargetFormat::WixWxl => wix::emit_wix_wxl(catalog, target),
         TargetFormat::WpfXaml => xaml::emit_wpf_xaml(catalog, target),
         TargetFormat::MozillaDtd => Ok(mozilla_dtd::emit_mozilla_dtd(catalog, target)),
+        TargetFormat::GoI18nJson => go_i18n::emit_go_i18n_json(catalog, target),
+        TargetFormat::GoI18nToml => go_i18n::emit_go_i18n_toml(catalog, target),
     }
 }

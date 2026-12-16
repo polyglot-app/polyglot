@@ -118,6 +118,8 @@ pub enum TargetFormat {
     WixWxl,
     WpfXaml,
     MozillaDtd,
+    GoI18nJson,
+    GoI18nToml,
 }
 
 impl TargetFormat {
@@ -144,6 +146,8 @@ impl TargetFormat {
         Self::WixWxl,
         Self::WpfXaml,
         Self::MozillaDtd,
+        Self::GoI18nJson,
+        Self::GoI18nToml,
         Self::Csv,
         Self::Tsv,
     ];
@@ -174,6 +178,8 @@ impl TargetFormat {
             Self::WixWxl => "WiX Localization (.wxl)",
             Self::WpfXaml => "WPF XAML (.xaml)",
             Self::MozillaDtd => "Mozilla DTD (.dtd)",
+            Self::GoI18nJson => "Go go-i18n (.json)",
+            Self::GoI18nToml => "Go go-i18n (.toml)",
         }
     }
 
@@ -203,6 +209,8 @@ impl TargetFormat {
             Self::WixWxl => "wix",
             Self::WpfXaml => "wpf_xaml",
             Self::MozillaDtd => "mozilla_dtd",
+            Self::GoI18nJson => "go_i18n_json",
+            Self::GoI18nToml => "go_i18n_toml",
         }
     }
 
@@ -232,6 +240,8 @@ impl TargetFormat {
             Self::WixWxl => "build/wix",
             Self::WpfXaml => "build/xaml",
             Self::MozillaDtd => "build/dtd",
+            Self::GoI18nJson => "build/go_i18n_json",
+            Self::GoI18nToml => "build/go_i18n_toml",
         })
     }
 

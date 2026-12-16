@@ -72,6 +72,7 @@ output-group-qt = Qt
 output-group-windows = Windows
 output-group-dotnet = {{.NET / WPF}}
 output-group-mozilla = Mozilla
+output-group-go = Go
 
 # Tabs, Editor, Empty State & Status Bar
 tab-project-label = {$name} ({$locale})
@@ -128,6 +129,8 @@ target-format-windows-rc = Windows RC (.rc)
 target-format-wix-wxl = WiX Localization (.wxl)
 target-format-wpf-xaml = WPF XAML (.xaml)
 target-format-mozilla-dtd = Mozilla DTD (.dtd)
+target-format-go-i18n-json = Go go-i18n (.json)
+target-format-go-i18n-toml = Go go-i18n (.toml)
 
 # Source Format Display Names
 source-format-icu-v2 = ICU MessageFormat v2 (.mf2)

@@ -126,6 +126,7 @@ pub fn output_group_name(format: TargetFormat) -> String {
         }
         TargetFormat::WpfXaml => keys::OUTPUT_GROUP_DOTNET,
         TargetFormat::MozillaDtd => keys::OUTPUT_GROUP_MOZILLA,
+        TargetFormat::GoI18nJson | TargetFormat::GoI18nToml => keys::OUTPUT_GROUP_GO,
     };
     t(key)
 }

@@ -104,7 +104,9 @@ impl PolyglotLanguage {
             | TargetFormat::IcuV2
             | TargetFormat::I18next
             | TargetFormat::NextIntl
-            | TargetFormat::WindowsResjson => Self::Json,
+            | TargetFormat::WindowsResjson
+            | TargetFormat::GoI18nJson => Self::Json,
+            TargetFormat::GoI18nToml => Self::Toml,
             TargetFormat::AppleStrings => {
                 if relative_path
                     .extension()

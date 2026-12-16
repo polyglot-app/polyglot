@@ -64,6 +64,8 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::WixWxl => keys::TARGET_FORMAT_WIX_WXL,
         TargetFormat::WpfXaml => keys::TARGET_FORMAT_WPF_XAML,
         TargetFormat::MozillaDtd => keys::TARGET_FORMAT_MOZILLA_DTD,
+        TargetFormat::GoI18nJson => keys::TARGET_FORMAT_GO_I18N_JSON,
+        TargetFormat::GoI18nToml => keys::TARGET_FORMAT_GO_I18N_TOML,
     };
     t(key)
 }
