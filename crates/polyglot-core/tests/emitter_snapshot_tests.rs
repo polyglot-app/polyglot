@@ -469,6 +469,8 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("go_i18n_json", TargetFormat::GoI18nJson),
         target("go_i18n_toml", TargetFormat::GoI18nToml),
         target("compose_resources", TargetFormat::ComposeResources),
+        target("vue_i18n_json", TargetFormat::VueI18nJson),
+        target("vue_i18n_yaml", TargetFormat::VueI18nYaml),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -2115,4 +2117,88 @@ fn emits_valid_compose_resources_xml_with_plurals_and_sanitized_ids() {
             .iter()
             .any(|d| d.code == WarningCode::UnsupportedSelector)
     );
+}
+
+#[test]
+fn emits_valid_vue_i18n_json_and_yaml_with_pipe_plurals_and_safe_yaml_quoting() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![
+        target("vue_json", TargetFormat::VueI18nJson),
+        target("vue_yaml", TargetFormat::VueI18nYaml),
+    ]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+
+    // 1. JSON
+    let json_res = &report.targets[0];
+    assert_eq!(json_res.format, TargetFormat::VueI18nJson);
+    let en_json_file = json_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.json"))
+        .expect("en.json must exist");
+    let en_json: serde_json::Value =
+        serde_json::from_str(&en_json_file.content).expect("en.json must be valid JSON");
+    assert_eq!(en_json["greeting"], "Welcome to Polyglot, {user}!");
+    assert_eq!(en_json["greeting.tooltip"], "Open Polyglot settings");
+    assert_eq!(
+        en_json["inbox-count"],
+        "No messages | {count} message | {count} messages"
+    );
+    assert_eq!(en_json["liked"], "They liked your photo.");
+
+    // 2. YAML
+    let yaml_res = &report.targets[1];
+    assert_eq!(yaml_res.format, TargetFormat::VueI18nYaml);
+    let en_yaml = yaml_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.yaml"))
+        .expect("en.yaml must exist");
+    assert!(
+        en_yaml
+            .content
+            .contains("# Greeting with term and attribute\n")
+    );
+    assert!(
+        en_yaml
+            .content
+            .contains("greeting: \"Welcome to Polyglot, {user}!\"\n")
+    );
+    assert!(
+        en_yaml
+            .content
+            .contains("\"greeting.tooltip\": \"Open Polyglot settings\"\n")
+    );
+    assert!(
+        en_yaml
+            .content
+            .contains("inbox-count: \"No messages | {count} message | {count} messages\"\n")
+    );
+
+    // Verify nested objects + reserved YAML keys (`yes`, `no`, `null`) are safely quoted.
+    let mut nested_cfg =
+        PolyglotConfig::default_sample_with_format("VueNested", SourceFormat::IcuV2);
+    nested_cfg.project.locales = vec!["en".to_string()];
+    nested_cfg.targets = vec![
+        target("vue_json", TargetFormat::VueI18nJson),
+        target("vue_yaml", TargetFormat::VueI18nYaml),
+    ];
+    let mut nested_raw = BTreeMap::new();
+    nested_raw.insert(
+        "en".to_string(),
+        vec![(
+            PathBuf::from("locales/en.mf2"),
+            "nav.home = Home\nconfirm.yes = Yes\nconfirm.no = No\n".to_string(),
+        )],
+    );
+    let nested_cat = build_catalog_from_sources(&nested_cfg, &nested_raw).unwrap();
+    let nested_rep = compile_catalog(&nested_cfg, &nested_cat, None).unwrap();
+    let nested_json: serde_json::Value =
+        serde_json::from_str(&nested_rep.targets[0].files[0].content).unwrap();
+    assert_eq!(nested_json["nav"]["home"], "Home");
+    assert_eq!(nested_json["confirm"]["yes"], "Yes");
+    assert_eq!(nested_json["confirm"]["no"], "No");
+
+    let nested_yaml = &nested_rep.targets[1].files[0].content;
+    assert!(nested_yaml.contains("nav:\n  home: \"Home\"\n"));
+    assert!(nested_yaml.contains("confirm:\n  \"yes\": \"Yes\"\n  \"no\": \"No\"\n"));
 }

@@ -56,6 +56,8 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::GoI18nJson => keys::TARGET_FORMAT_GO_I18N_JSON,
         TargetFormat::GoI18nToml => keys::TARGET_FORMAT_GO_I18N_TOML,
         TargetFormat::ComposeResources => keys::TARGET_FORMAT_COMPOSE_RESOURCES,
+        TargetFormat::VueI18nJson => keys::TARGET_FORMAT_VUE_I18N_JSON,
+        TargetFormat::VueI18nYaml => keys::TARGET_FORMAT_VUE_I18N_YAML,
     };
     t(key)
 }

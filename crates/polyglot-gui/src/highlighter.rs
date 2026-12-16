@@ -105,7 +105,8 @@ impl PolyglotLanguage {
             | TargetFormat::I18next
             | TargetFormat::NextIntl
             | TargetFormat::WindowsResjson
-            | TargetFormat::GoI18nJson => Self::Json,
+            | TargetFormat::GoI18nJson
+            | TargetFormat::VueI18nJson => Self::Json,
             TargetFormat::GoI18nToml => Self::Toml,
             TargetFormat::AppleStrings => {
                 if relative_path
@@ -136,7 +137,7 @@ impl PolyglotLanguage {
             TargetFormat::Csv => Self::Csv,
             TargetFormat::Tsv => Self::Tsv,
             TargetFormat::GettextPo => Self::GettextPo,
-            TargetFormat::WindowsRc => Self::PlainText,
+            TargetFormat::WindowsRc | TargetFormat::VueI18nYaml => Self::PlainText,
         }
     }
 }

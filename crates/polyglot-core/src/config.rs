@@ -121,6 +121,8 @@ pub enum TargetFormat {
     GoI18nJson,
     GoI18nToml,
     ComposeResources,
+    VueI18nJson,
+    VueI18nYaml,
 }
 
 impl TargetFormat {
@@ -150,6 +152,8 @@ impl TargetFormat {
         Self::GoI18nJson,
         Self::GoI18nToml,
         Self::ComposeResources,
+        Self::VueI18nJson,
+        Self::VueI18nYaml,
         Self::Csv,
         Self::Tsv,
     ];
@@ -183,6 +187,8 @@ impl TargetFormat {
             Self::GoI18nJson => "Go go-i18n (.json)",
             Self::GoI18nToml => "Go go-i18n (.toml)",
             Self::ComposeResources => "Compose Resources (.xml)",
+            Self::VueI18nJson => "Vue I18n (.json)",
+            Self::VueI18nYaml => "Vue I18n (.yaml)",
         }
     }
 
@@ -215,6 +221,8 @@ impl TargetFormat {
             Self::GoI18nJson => "go_i18n_json",
             Self::GoI18nToml => "go_i18n_toml",
             Self::ComposeResources => "compose_resources",
+            Self::VueI18nJson => "vue_i18n_json",
+            Self::VueI18nYaml => "vue_i18n_yaml",
         }
     }
 
@@ -247,6 +255,8 @@ impl TargetFormat {
             Self::GoI18nJson => "build/go_i18n_json",
             Self::GoI18nToml => "build/go_i18n_toml",
             Self::ComposeResources => "build/composeResources",
+            Self::VueI18nJson => "build/vue_i18n_json",
+            Self::VueI18nYaml => "build/vue_i18n_yaml",
         })
     }
 

@@ -74,6 +74,7 @@ output-group-dotnet = {{.NET / WPF}}
 output-group-mozilla = Mozilla
 output-group-go = Go
 output-group-kotlin = Kotlin / Compose
+output-group-vue = Vue
 
 # Tabs, Editor, Empty State & Status Bar
 tab-project-label = {$name} ({$locale})
@@ -133,6 +134,8 @@ target-format-mozilla-dtd = Mozilla DTD (.dtd)
 target-format-go-i18n-json = Go go-i18n (.json)
 target-format-go-i18n-toml = Go go-i18n (.toml)
 target-format-compose-resources = Compose Resources (.xml)
+target-format-vue-i18n-json = Vue I18n (.json)
+target-format-vue-i18n-yaml = Vue I18n (.yaml)
 
 # Source Format Display Names
 source-format-icu-v2 = ICU MessageFormat v2 (.mf2)

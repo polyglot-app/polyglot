@@ -13,6 +13,7 @@ pub mod next_intl;
 pub mod qt_ts;
 pub mod resjson;
 pub mod tabular;
+pub mod vue_i18n;
 pub mod windows_rc;
 pub mod wix;
 pub mod xaml;
@@ -56,5 +57,7 @@ pub fn compile_target(
         TargetFormat::GoI18nJson => go_i18n::emit_go_i18n_json(catalog, target),
         TargetFormat::GoI18nToml => go_i18n::emit_go_i18n_toml(catalog, target),
         TargetFormat::ComposeResources => compose::emit_compose_resources(catalog, target),
+        TargetFormat::VueI18nJson => vue_i18n::emit_vue_i18n_json(catalog, target),
+        TargetFormat::VueI18nYaml => Ok(vue_i18n::emit_vue_i18n_yaml(catalog, target)),
     }
 }
