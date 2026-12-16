@@ -499,6 +499,14 @@ impl PolyglotStudio {
         self.command_palette_open
     }
 
+    pub fn is_diagnostics_visible(&self) -> bool {
+        self.show_diagnostics
+    }
+
+    pub fn is_ai_chat_visible(&self) -> bool {
+        self.show_ai_chat
+    }
+
     pub fn last_selected_command_id(&self, cx: &App) -> Option<&'static str> {
         self.command_palette.read(cx).last_selected_command_id()
     }
@@ -536,9 +544,51 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         match event {
-            CommandPaletteEvent::Closed | CommandPaletteEvent::Selected { .. } => {
+            CommandPaletteEvent::Closed => {
                 self.close_command_palette(window, cx);
             }
+            CommandPaletteEvent::Selected { command_id } => {
+                self.close_command_palette(window, cx);
+                self.execute_command_palette_item(command_id, window, cx);
+            }
+        }
+    }
+
+    fn execute_command_palette_item(
+        &mut self,
+        command_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command_id {
+            "toggle-diagnostics" => {
+                self.set_diagnostics_visible(!self.show_diagnostics, cx);
+            }
+            "toggle-ai-assistant" => {
+                self.set_ai_chat_visible(!self.show_ai_chat, cx);
+            }
+            "next-project" => {
+                self.select_adjacent_project_tab(1, window, cx);
+            }
+            "prev-project" => {
+                self.select_adjacent_project_tab(-1, window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn select_adjacent_project_tab(
+        &mut self,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let len = self.model.projects.len();
+        if len > 1
+            && let Some(cur) = self.model.active_project_ix
+        {
+            let next = (cur as isize + delta).rem_euclid(len as isize) as usize;
+            self.switch_project_tab(next, window, cx);
         }
     }
 
@@ -6988,20 +7038,10 @@ impl Render for PolyglotStudio {
                 this.set_ai_chat_visible(!this.show_ai_chat, cx);
             }))
             .on_action(cx.listener(|this, _: &NextProjectTab, window, cx| {
-                let len = this.model.projects.len();
-                if len > 1
-                    && let Some(cur) = this.model.active_project_ix
-                {
-                    this.switch_project_tab((cur + 1) % len, window, cx);
-                }
+                this.select_adjacent_project_tab(1, window, cx);
             }))
             .on_action(cx.listener(|this, _: &PrevProjectTab, window, cx| {
-                let len = this.model.projects.len();
-                if len > 1
-                    && let Some(cur) = this.model.active_project_ix
-                {
-                    this.switch_project_tab((cur + len - 1) % len, window, cx);
-                }
+                this.select_adjacent_project_tab(-1, window, cx);
             }))
             .on_action(|_: &MinimizeWindow, window, _| {
                 window.minimize_window();

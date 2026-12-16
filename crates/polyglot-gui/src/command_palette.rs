@@ -50,11 +50,6 @@ pub struct CommandSpec {
 }
 
 #[cfg(target_os = "macos")]
-pub const COMMAND_PALETTE_SHORTCUT: &str = "cmd-p";
-#[cfg(not(target_os = "macos"))]
-pub const COMMAND_PALETTE_SHORTCUT: &str = "ctrl-p";
-
-#[cfg(target_os = "macos")]
 macro_rules! primary_shortcut {
     ($rest:literal) => {
         concat!("cmd-", $rest)
@@ -68,6 +63,17 @@ macro_rules! primary_shortcut {
     };
 }
 
+pub const OPEN_SETTINGS_SHORTCUT: &str = primary_shortcut!(",");
+pub const OPEN_PROJECT_SHORTCUT: &str = primary_shortcut!("o");
+pub const NEW_PROJECT_SHORTCUT: &str = primary_shortcut!("n");
+pub const CLOSE_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("w");
+pub const BUILD_PROJECT_SHORTCUT: &str = primary_shortcut!("b");
+pub const COMMAND_PALETTE_SHORTCUT: &str = primary_shortcut!("p");
+pub const TOGGLE_DIAGNOSTICS_SHORTCUT: &str = primary_shortcut!("shift-m");
+pub const TOGGLE_AI_ASSISTANT_SHORTCUT: &str = primary_shortcut!("alt-a");
+pub const NEXT_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("shift-]");
+pub const PREV_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("shift-[");
+
 /// Returns the mocked catalog of commands shown in the command palette.
 pub fn mock_commands() -> &'static [CommandSpec] {
     &[
@@ -77,7 +83,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Translate,
             label_key: keys::COMMAND_ADD_LANGUAGE,
             keywords: &["locale", "language", "i18n", "bcp47", "translate"],
-            shortcut: primary_shortcut!("shift-l"),
+            shortcut: primary_shortcut!("alt-l"),
             icon: IconName::Languages,
         },
         CommandSpec {
@@ -94,7 +100,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_ADD_TARGET,
             keywords: &["output", "format", "export", "build", "target"],
-            shortcut: primary_shortcut!("shift-t"),
+            shortcut: primary_shortcut!("alt-b"),
             icon: IconName::Boxes,
         },
         CommandSpec {
@@ -102,7 +108,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_SHOW_PROJECT,
             keywords: &["summary", "overview", "project", "dashboard"],
-            shortcut: primary_shortcut!("shift-p"),
+            shortcut: primary_shortcut!("alt-p"),
             icon: IconName::FolderOpen,
         },
         CommandSpec {
@@ -118,7 +124,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_OPEN_PROJECT,
             keywords: &["folder", "workspace", "open", "toml"],
-            shortcut: primary_shortcut!("o"),
+            shortcut: OPEN_PROJECT_SHORTCUT,
             icon: IconName::Folder,
         },
         CommandSpec {
@@ -126,7 +132,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_NEW_PROJECT,
             keywords: &["create", "init", "project"],
-            shortcut: primary_shortcut!("n"),
+            shortcut: NEW_PROJECT_SHORTCUT,
             icon: IconName::Plus,
         },
         CommandSpec {
@@ -134,7 +140,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_BUILD_PROJECT,
             keywords: &["compile", "generate", "targets", "build"],
-            shortcut: primary_shortcut!("b"),
+            shortcut: BUILD_PROJECT_SHORTCUT,
             icon: IconName::RefreshCw,
         },
         // View
@@ -143,7 +149,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::View,
             label_key: keys::COMMAND_TOGGLE_DIAGNOSTICS,
             keywords: &["warnings", "errors", "problems", "diagnostics", "view"],
-            shortcut: primary_shortcut!("shift-d"),
+            shortcut: TOGGLE_DIAGNOSTICS_SHORTCUT,
             icon: IconName::CircleAlert,
         },
         CommandSpec {
@@ -151,7 +157,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::View,
             label_key: keys::COMMAND_TOGGLE_AI_ASSISTANT,
             keywords: &["ai", "chat", "assistant", "translate", "view"],
-            shortcut: primary_shortcut!("shift-a"),
+            shortcut: TOGGLE_AI_ASSISTANT_SHORTCUT,
             icon: IconName::Bot,
         },
         CommandSpec {
@@ -159,7 +165,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::View,
             label_key: keys::COMMAND_NEXT_PROJECT,
             keywords: &["tab", "switch", "next", "project", "view"],
-            shortcut: primary_shortcut!("shift-]"),
+            shortcut: NEXT_PROJECT_TAB_SHORTCUT,
             icon: IconName::ChevronRight,
         },
         CommandSpec {
@@ -167,7 +173,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::View,
             label_key: keys::COMMAND_PREV_PROJECT,
             keywords: &["tab", "switch", "previous", "project", "view"],
-            shortcut: primary_shortcut!("shift-["),
+            shortcut: PREV_PROJECT_TAB_SHORTCUT,
             icon: IconName::ChevronRight,
         },
         // Footer (after divider)
@@ -176,7 +182,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Footer,
             label_key: keys::COMMAND_OPEN_SETTINGS,
             keywords: &["preferences", "theme", "keys", "settings"],
-            shortcut: primary_shortcut!(","),
+            shortcut: OPEN_SETTINGS_SHORTCUT,
             icon: IconName::Settings2,
         },
     ]
@@ -718,15 +724,36 @@ mod tests {
     }
 
     #[test]
-    fn all_command_shortcuts_parse_as_valid_keystrokes() {
+    fn all_command_shortcuts_parse_are_unique_and_avoid_macos_conflicts() {
+        let forbidden_macos = [
+            "cmd-shift-d",
+            "cmd-shift-l",
+            "cmd-shift-a",
+            "cmd-shift-p",
+            "cmd-shift-t",
+        ];
         assert!(
             Keystroke::parse(COMMAND_PALETTE_SHORTCUT).is_ok(),
             "command palette shortcut `{COMMAND_PALETTE_SHORTCUT}` must parse"
         );
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(COMMAND_PALETTE_SHORTCUT);
         for cmd in mock_commands() {
             assert!(
                 Keystroke::parse(cmd.shortcut).is_ok(),
                 "command `{}` shortcut `{}` must parse",
+                cmd.id,
+                cmd.shortcut
+            );
+            assert!(
+                seen.insert(cmd.shortcut),
+                "duplicate shortcut `{}` on command `{}`",
+                cmd.shortcut,
+                cmd.id
+            );
+            assert!(
+                !forbidden_macos.contains(&cmd.shortcut),
+                "command `{}` uses macOS-conflicting shortcut `{}`",
                 cmd.id,
                 cmd.shortcut
             );

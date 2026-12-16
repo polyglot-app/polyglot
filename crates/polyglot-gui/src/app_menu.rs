@@ -1,3 +1,8 @@
+use crate::command_palette::{
+    BUILD_PROJECT_SHORTCUT, CLOSE_PROJECT_TAB_SHORTCUT, COMMAND_PALETTE_SHORTCUT,
+    NEW_PROJECT_SHORTCUT, NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT,
+    PREV_PROJECT_TAB_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT, TOGGLE_DIAGNOSTICS_SHORTCUT,
+};
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
@@ -42,20 +47,16 @@ pub fn init_app_menu(
     cx: &mut App,
 ) {
     cx.bind_keys([
-        KeyBinding::new("cmd-,", OpenSettings, None),
-        KeyBinding::new("cmd-o", OpenProject, None),
-        KeyBinding::new("cmd-n", NewProject, None),
-        KeyBinding::new("cmd-w", CloseProjectTab, None),
-        KeyBinding::new("cmd-b", BuildProject, None),
-        KeyBinding::new(
-            crate::command_palette::COMMAND_PALETTE_SHORTCUT,
-            ToggleCommandPalette,
-            None,
-        ),
-        KeyBinding::new("cmd-shift-d", ToggleDiagnosticsPanel, None),
-        KeyBinding::new("cmd-shift-a", ToggleAiChatPanel, None),
-        KeyBinding::new("cmd-shift-]", NextProjectTab, None),
-        KeyBinding::new("cmd-shift-[", PrevProjectTab, None),
+        KeyBinding::new(OPEN_SETTINGS_SHORTCUT, OpenSettings, None),
+        KeyBinding::new(OPEN_PROJECT_SHORTCUT, OpenProject, None),
+        KeyBinding::new(NEW_PROJECT_SHORTCUT, NewProject, None),
+        KeyBinding::new(CLOSE_PROJECT_TAB_SHORTCUT, CloseProjectTab, None),
+        KeyBinding::new(BUILD_PROJECT_SHORTCUT, BuildProject, None),
+        KeyBinding::new(COMMAND_PALETTE_SHORTCUT, ToggleCommandPalette, None),
+        KeyBinding::new(TOGGLE_DIAGNOSTICS_SHORTCUT, ToggleDiagnosticsPanel, None),
+        KeyBinding::new(TOGGLE_AI_ASSISTANT_SHORTCUT, ToggleAiChatPanel, None),
+        KeyBinding::new(NEXT_PROJECT_TAB_SHORTCUT, NextProjectTab, None),
+        KeyBinding::new(PREV_PROJECT_TAB_SHORTCUT, PrevProjectTab, None),
         KeyBinding::new("cmd-m", MinimizeWindow, None),
         KeyBinding::new("cmd-h", HideApp, None),
         KeyBinding::new("cmd-alt-h", HideOthers, None),

@@ -120,4 +120,34 @@ fn command_palette_opens_centered_filters_navigates_and_dismisses(cx: &mut TestA
             "clicking on the modal background should dismiss the command palette"
         );
     });
+
+    // 6. Executing View commands from the palette toggles diagnostics and AI assistant panels.
+    let initial_diagnostics = vcx.read(|cx| studio.read(cx).is_diagnostics_visible());
+    let initial_ai = vcx.read(|cx| studio.read(cx).is_ai_chat_visible());
+
+    vcx.simulate_keystrokes(COMMAND_PALETTE_SHORTCUT);
+    vcx.simulate_input("diagnostics");
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!studio.read(cx).is_command_palette_open());
+        assert_eq!(
+            studio.read(cx).is_diagnostics_visible(),
+            !initial_diagnostics,
+            "selecting Toggle diagnostics panel should toggle diagnostics visibility"
+        );
+    });
+
+    vcx.simulate_keystrokes(COMMAND_PALETTE_SHORTCUT);
+    vcx.simulate_input("ai assistant");
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!studio.read(cx).is_command_palette_open());
+        assert_eq!(
+            studio.read(cx).is_ai_chat_visible(),
+            !initial_ai,
+            "selecting Toggle AI assistant should toggle AI chat panel visibility"
+        );
+    });
 }
