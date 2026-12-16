@@ -509,3 +509,16 @@ modal-project-not-configured = Setup required
 modal-target-already-added = Added
 tooltip-modal-back = Back to project selection
 tooltip-modal-close = Close (Esc)
+
+# Build Notifications
+notification-build-title = Build All Targets
+notification-build-success-title = Build Succeeded
+notification-build-warnings-title = Build Completed with Warnings
+notification-build-failed-title = Build Failed
+notification-build-no-projects = No configured projects are open to build.
+notification-build-projects =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} project}}
+    *   {{{$count :number} projects}}
+notification-build-summary = {$projects} · {$errors} · {$warnings} · {$duration}

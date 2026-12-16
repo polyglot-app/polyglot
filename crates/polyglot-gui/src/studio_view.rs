@@ -42,6 +42,7 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
 use gpui_kit::component::select::{
@@ -454,6 +455,7 @@ pub struct PolyglotStudio {
     file_dialog_sub: Option<Subscription>,
     tokio_rt: Arc<tokio::runtime::Runtime>,
     compile_tasks: HashMap<PathBuf, Task<()>>,
+    build_all_task: Option<Task<()>>,
     model_load_task: Option<Task<()>>,
     watch_task: Option<Task<()>>,
     _watcher: Option<RecommendedWatcher>,
@@ -643,12 +645,101 @@ impl PolyglotStudio {
         }
     }
 
-    fn build_active_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = self.model.active_project_ix
-            && !self.is_active_project_ai_locked()
-        {
-            self.schedule_compile(ix, Duration::ZERO, window, cx);
+    fn build_all_targets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let indices: Vec<usize> = (0..self.model.projects.len()).collect();
+        self.build_projects_with_notification(indices, window, cx);
+    }
+
+    fn build_projects_with_notification(
+        &mut self,
+        project_indices: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let targets: Vec<(PathBuf, PathBuf)> = project_indices
+            .into_iter()
+            .filter_map(|ix| {
+                let proj = self.model.projects.get(ix)?;
+                if !proj.is_configured || self.is_project_ai_running(&proj.config_path) {
+                    return None;
+                }
+                let config_path = proj.config_path.clone();
+                let key = canonical_config_key(&config_path);
+                Some((key, config_path))
+            })
+            .collect();
+
+        if targets.is_empty() {
+            window.push_notification(
+                Notification::info(t(keys::NOTIFICATION_BUILD_NO_PROJECTS))
+                    .title(t(keys::NOTIFICATION_BUILD_TITLE)),
+                cx,
+            );
+            return;
         }
+
+        for (key, _) in &targets {
+            if let Some(ix) = self.project_index_by_key(key)
+                && let Some(proj) = self.model.projects.get_mut(ix)
+            {
+                proj.status = CompileStatus::Compiling;
+            }
+        }
+        cx.notify();
+
+        let rt = self.tokio_rt.clone();
+        let started_at = Instant::now();
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let results = cx
+                .background_spawn(async move { compile_projects_batch(&rt, targets) })
+                .await;
+            let elapsed = started_at.elapsed();
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_build_with_notification(results, elapsed, window, cx);
+            });
+        });
+
+        self.build_all_task = Some(task);
+    }
+
+    fn finish_build_with_notification(
+        &mut self,
+        results: Vec<(
+            PathBuf,
+            anyhow::Result<(polyglot_core::PolyglotConfig, polyglot_core::BuildReport)>,
+        )>,
+        elapsed: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project_count = results.len();
+        let mut total_errors = 0usize;
+        let mut total_warnings = 0usize;
+
+        for (key, res) in results {
+            match &res {
+                Ok((_, report)) => {
+                    total_errors += report.error_count();
+                    total_warnings += report.warning_count();
+                }
+                Err(_) => {
+                    total_errors += 1;
+                }
+            }
+            self.apply_compile_task_result(&key, res, window, cx);
+        }
+
+        let summary =
+            format_build_notification_summary(project_count, total_errors, total_warnings, elapsed);
+        let note = if total_errors > 0 {
+            Notification::error(summary).title(t(keys::NOTIFICATION_BUILD_FAILED_TITLE))
+        } else if total_warnings > 0 {
+            Notification::warning(summary).title(t(keys::NOTIFICATION_BUILD_WARNINGS_TITLE))
+        } else {
+            Notification::success(summary).title(t(keys::NOTIFICATION_BUILD_SUCCESS_TITLE))
+        };
+        window.push_notification(note, cx);
     }
 
     fn show_active_project_summary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -707,7 +798,7 @@ impl PolyglotStudio {
                 self.show_active_project_summary(window, cx);
             }
             "build-project" => {
-                self.build_active_project(window, cx);
+                self.build_all_targets(window, cx);
             }
             "new-source-file" => {
                 self.open_project_action_modal(ProjectActionKind::NewSourceFile, window, cx);
@@ -929,6 +1020,7 @@ impl PolyglotStudio {
             file_dialog_sub: None,
             tokio_rt,
             compile_tasks: HashMap::new(),
+            build_all_task: None,
             model_load_task: None,
             watch_task: None,
             _watcher: None,
@@ -7150,7 +7242,7 @@ impl Render for PolyglotStudio {
                 }
             }))
             .on_action(cx.listener(|this, _: &BuildProject, window, cx| {
-                this.build_active_project(window, cx);
+                this.build_all_targets(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowProject, window, cx| {
                 this.show_active_project_summary(window, cx);
@@ -7600,7 +7692,7 @@ fn append_standard_project_menu_items(
             .disabled(!is_configured || locked)
             .on_click(move |_, window, cx| {
                 view_build.update(cx, |studio, cx| {
-                    studio.schedule_compile(project_ix, Duration::ZERO, window, cx);
+                    studio.build_projects_with_notification(vec![project_ix], window, cx);
                 });
             }),
     )
@@ -8096,6 +8188,60 @@ fn seed_new_target_locales(
     }
 }
 
+type BatchCompileResult = (
+    PathBuf,
+    anyhow::Result<(polyglot_core::PolyglotConfig, polyglot_core::BuildReport)>,
+);
+
+fn compile_projects_batch(
+    rt: &tokio::runtime::Runtime,
+    targets: Vec<(PathBuf, PathBuf)>,
+) -> Vec<BatchCompileResult> {
+    rt.block_on(async move {
+        let futs = targets.into_iter().map(|(key, config_path)| async move {
+            let res = compile_and_write_async(config_path, true).await;
+            (key, res)
+        });
+        futures::future::join_all(futs).await
+    })
+}
+
+fn format_compile_duration(elapsed: Duration) -> String {
+    let ms = elapsed.as_millis();
+    if ms < 1_000 {
+        format!("{ms} ms")
+    } else {
+        format!("{:.2} s", elapsed.as_secs_f64())
+    }
+}
+
+fn format_build_notification_summary(
+    project_count: usize,
+    error_count: usize,
+    warning_count: usize,
+    elapsed: Duration,
+) -> String {
+    let projects = tf(
+        keys::NOTIFICATION_BUILD_PROJECTS,
+        &[("count", project_count.into())],
+    );
+    let errors = tf(
+        keys::DIAGNOSTICS_ERROR_COUNT,
+        &[("count", error_count.into())],
+    );
+    let warnings = tf(keys::STATUS_WARNINGS, &[("count", warning_count.into())]);
+    let duration = format_compile_duration(elapsed);
+    tf(
+        keys::NOTIFICATION_BUILD_SUMMARY,
+        &[
+            ("projects", projects.as_str().into()),
+            ("errors", errors.as_str().into()),
+            ("warnings", warnings.as_str().into()),
+            ("duration", duration.as_str().into()),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8124,5 +8270,22 @@ mod tests {
                 "context menu key {key} should resolve to localized text, got {resolved:?}"
             );
         }
+    }
+
+    #[test]
+    fn build_notification_summary_formats_counts_and_duration() {
+        assert_eq!(format_compile_duration(Duration::from_millis(42)), "42 ms");
+        assert_eq!(
+            format_compile_duration(Duration::from_millis(1_250)),
+            "1.25 s"
+        );
+        assert_eq!(
+            format_build_notification_summary(1, 0, 0, Duration::from_millis(18)),
+            "1 project · 0 errors · 0 warnings · 18 ms"
+        );
+        assert_eq!(
+            format_build_notification_summary(3, 1, 2, Duration::from_millis(1_450)),
+            "3 projects · 1 error · 2 warnings · 1.45 s"
+        );
     }
 }
