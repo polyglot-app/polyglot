@@ -7089,8 +7089,7 @@ fn append_standard_project_menu_items(
     };
     let target_locale = explicit_locale.or_else(|| source_locale.clone());
 
-    // 1. File / locale actions: New File, plus Delete Locale (on target locale folders)
-    //    or Rename & Delete (on source files).
+    // 1. File actions: New File, plus Rename & Delete (on source files).
     let new_file_disabled = !is_configured || locked || target_locale.is_none();
     let view_new_file = view.clone();
     let new_file_locale = target_locale;
@@ -7107,6 +7106,7 @@ fn append_standard_project_menu_items(
             }),
     );
 
+    let mut delete_locale: Option<String> = None;
     let mut delete_target: Option<(String, Vec<String>)> = None;
     match item_ctx {
         ProjectMenuContext::Project => {}
@@ -7121,19 +7121,7 @@ fn append_standard_project_menu_items(
                 .as_deref()
                 .is_some_and(|src| src.eq_ignore_ascii_case(&locale));
             if !is_source_locale {
-                let view_delete = view.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(t(keys::TREE_CTX_DELETE_LOCALE))
-                        .icon(IconName::Trash)
-                        .danger()
-                        .disabled(locked)
-                        .on_click(move |_, window, cx| {
-                            let locale = locale.clone();
-                            view_delete.update(cx, |studio, cx| {
-                                studio.open_delete_locale_dialog(project_ix, locale, window, cx);
-                            });
-                        }),
-                );
+                delete_locale = Some(locale);
             }
         }
         ProjectMenuContext::SourceFile { locale, path } => {
@@ -7174,7 +7162,7 @@ fn append_standard_project_menu_items(
 
     menu = menu.separator();
 
-    // 2. Project structure actions: Add Language, Add Target
+    // 2. Project structure actions: Add/Delete Language, Add/Delete Target
     if is_configured && !locked {
         let view_lang = view.clone();
         menu = menu.submenu_with_icon(
@@ -7185,6 +7173,22 @@ fn append_standard_project_menu_items(
             move |sub, window, cx| {
                 build_add_language_submenu(&view_lang, project_ix, sub, window, cx)
             },
+        );
+    }
+
+    if let Some(locale) = delete_locale {
+        let view_delete = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new(t(keys::TREE_CTX_DELETE_LOCALE))
+                .icon(IconName::Trash)
+                .danger()
+                .disabled(locked)
+                .on_click(move |_, window, cx| {
+                    let locale = locale.clone();
+                    view_delete.update(cx, |studio, cx| {
+                        studio.open_delete_locale_dialog(project_ix, locale, window, cx);
+                    });
+                }),
         );
     }
 
