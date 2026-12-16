@@ -3,9 +3,9 @@
 Polyglot is a cross-platform localization studio and CLI inspired by [langcodec](https://github.com/oops-rs/langcodec). Keep your translations in **ICU MessageFormat v2** (`.mf2`, default) or **Project Fluent** (`.ftl`), then compile them into native formats for Apple, Android, web, desktop, and backend apps—with clear compiler warnings whenever a feature cannot convert cleanly.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="website/public/screenshots/studio-overview-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="website/public/screenshots/studio-overview-light.png" />
-  <img alt="Polyglot desktop app showing the workspace project tree, syntax-highlighted .mf2 editor, live diagnostics panel, and AI translation sidebar." src="website/public/screenshots/studio-overview-dark.png" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/studio-overview-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/studio-overview-light.png" />
+  <img alt="Polyglot desktop app showing the workspace project tree, syntax-highlighted .mf2 editor, live diagnostics panel, and AI translation sidebar." src="docs/screenshots/studio-overview-dark.png" />
 </picture>
 
 ## Features

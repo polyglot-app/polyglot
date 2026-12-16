@@ -185,6 +185,7 @@ mod headless {
         modes: Vec<ThemePreference>,
         palette: ThemePalette,
         out_dir: PathBuf,
+        custom_out_dir: bool,
         scenes: Vec<Scene>,
         scale: f32,
     }
@@ -193,6 +194,7 @@ mod headless {
         let mut theme_arg = String::from("both");
         let mut palette = ThemePalette::Polyglot;
         let mut out_dir = repo_root.join("website/public/screenshots");
+        let mut custom_out_dir = false;
         let mut only_scene: Option<Scene> = None;
         let mut scale: f32 = 2.0;
 
@@ -209,6 +211,7 @@ mod headless {
                 "--out-dir" => {
                     let val = args.next().context("--out-dir requires a value")?;
                     out_dir = PathBuf::from(val);
+                    custom_out_dir = true;
                 }
                 "--scene" => {
                     let val = args.next().context("--scene requires a value")?;
@@ -256,6 +259,7 @@ mod headless {
             modes,
             palette,
             out_dir,
+            custom_out_dir,
             scenes,
             scale,
         }))
@@ -432,6 +436,7 @@ mod headless {
 
         let workspace_toml = temp_root.join("polyglot.toml");
         let shop_root = temp_root.join("ShopApp");
+        let docs_screenshots_dir = repo_root.join("docs/screenshots");
 
         for &mode in &opts.modes {
             for &scene in &opts.scenes {
@@ -445,6 +450,16 @@ mod headless {
                     &ai_fixture,
                     &opts.out_dir,
                 )?;
+                if scene == Scene::Overview && !opts.custom_out_dir {
+                    fs::create_dir_all(&docs_screenshots_dir)
+                        .with_context(|| format!("create {}", docs_screenshots_dir.display()))?;
+                    let filename = format!("{}-{}.png", scene.filename_prefix(), mode.slug());
+                    let src = opts.out_dir.join(&filename);
+                    let dst = docs_screenshots_dir.join(&filename);
+                    fs::copy(&src, &dst)
+                        .with_context(|| format!("copy {} -> {}", src.display(), dst.display()))?;
+                    println!("    Synced README screenshot to {}", dst.display());
+                }
             }
         }
 
