@@ -10,8 +10,12 @@ pub mod themes;
 mod workspace_model;
 
 use gpui_kit::component::TitleBar;
-use gpui_kit::component::tooltip::TooltipDefaults;
-use gpui_kit::{AppContext as _, Bounds, Size, TaskExt as _, WindowBounds, WindowOptions, px};
+use gpui_kit::component::tooltip::{Tooltip, TooltipDefaults};
+use gpui_kit::{
+    AnyView, App, AppContext as _, Bounds, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
+    TaskExt as _, Window, WindowBounds, WindowOptions, div, px,
+};
 use std::path::PathBuf;
 use std::time::Duration;
 pub use studio_view::PolyglotStudio;
@@ -19,6 +23,32 @@ use tracing_subscriber::EnvFilter;
 
 /// Hover delay before tooltips appear across the GUI (up from the 500ms default).
 pub const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(900);
+
+/// Builds a compact tooltip view with a slightly smaller font size (`11px`).
+pub fn text_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| {
+        Tooltip::new(text.clone())
+            .text_size(px(11.))
+            .px_1p5()
+            .build(window, cx)
+    }
+}
+
+/// Wraps a control (such as a `Button` or `Switch`) with our compact, delayed tooltip.
+pub fn with_tooltip(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    child: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .tooltip(text_tooltip(text))
+        .tooltip_show_delay(TOOLTIP_SHOW_DELAY)
+        .child(child)
+}
 
 #[cfg(debug_assertions)]
 #[derive(Debug, Default, PartialEq)]

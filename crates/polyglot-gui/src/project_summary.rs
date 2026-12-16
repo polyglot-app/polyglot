@@ -3,17 +3,17 @@
 
 use crate::i18n::{keys, source_format_label, t, tf};
 use crate::workspace_model::CompileStatus;
+use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
     InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
     px,
@@ -1104,17 +1104,20 @@ impl ProjectSummaryView {
             Some(c) if c > 0 => format!("{label} ({c})"),
             _ => label,
         };
-        Button::new(id)
-            .accessibility_id(accessibility_id)
-            .xsmall()
-            .map(|btn| if active { btn.primary() } else { btn.outline() })
-            .label(text)
-            .tooltip(tooltip_text)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.filter = target;
-                this.rebuild_rows(false, cx);
-                cx.notify();
-            }))
+        with_tooltip(
+            SharedString::from(format!("summary-filter-tip-{id}")),
+            tooltip_text,
+            Button::new(id)
+                .accessibility_id(accessibility_id)
+                .xsmall()
+                .map(|btn| if active { btn.primary() } else { btn.outline() })
+                .label(text)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.filter = target;
+                    this.rebuild_rows(false, cx);
+                    cx.notify();
+                })),
+        )
     }
     fn render_virtual_row(
         &mut self,
@@ -1250,18 +1253,19 @@ impl ProjectSummaryView {
                                 .child(t(keys::SUMMARY_NO_TARGET_LOCALES)),
                         )
                         .when(self.workspace_agg.is_none(), |row| {
-                            row.child(
+                            row.child(with_tooltip(
+                                "summary-configure-locales-tip",
+                                t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES),
                                 Button::new("summary-configure-locales-btn")
                                     .accessibility_id("summary.configure-locales")
                                     .xsmall()
                                     .outline()
                                     .icon(IconName::Settings2)
                                     .label(t(keys::SUMMARY_ADD_LOCALES_BTN))
-                                    .tooltip(t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES))
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(ProjectSummaryEvent::OpenConfig);
                                     })),
-                            )
+                            ))
                         })
                         .into_any_element()
                 } else {
@@ -1306,19 +1310,24 @@ impl ProjectSummaryView {
                                             .aria_label(t(keys::TOOLTIP_SUMMARY_SEARCH))
                                             .small()
                                             .suffix(if has_search {
-                                                Button::new("summary-search-clear-btn")
-                                                    .accessibility_id("summary.search.clear")
-                                                    .accessibility_label(t(
-                                                        keys::TOOLTIP_SUMMARY_SEARCH_CLEAR,
-                                                    ))
-                                                    .tooltip(t(keys::TOOLTIP_SUMMARY_SEARCH_CLEAR))
-                                                    .xsmall()
-                                                    .ghost()
-                                                    .icon(IconName::X)
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.clear_search(window, cx);
-                                                    }))
-                                                    .into_any_element()
+                                                with_tooltip(
+                                                    "summary-search-clear-tip",
+                                                    t(keys::TOOLTIP_SUMMARY_SEARCH_CLEAR),
+                                                    Button::new("summary-search-clear-btn")
+                                                        .accessibility_id("summary.search.clear")
+                                                        .accessibility_label(t(
+                                                            keys::TOOLTIP_SUMMARY_SEARCH_CLEAR,
+                                                        ))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .icon(IconName::X)
+                                                        .on_click(cx.listener(
+                                                            |this, _, window, cx| {
+                                                                this.clear_search(window, cx);
+                                                            },
+                                                        )),
+                                                )
+                                                .into_any_element()
                                             } else {
                                                 div().into_any_element()
                                             }),
@@ -1329,7 +1338,9 @@ impl ProjectSummaryView {
                                     keys::TOOLTIP_SUMMARY_LOCALE_FILTER_CLEAR,
                                     &[("locale", loc.as_str().into())],
                                 );
-                                bar.child(
+                                bar.child(with_tooltip(
+                                    "summary-clear-locale-filter-tip",
+                                    clear_tip,
                                     Button::new("summary-clear-locale-filter")
                                         .accessibility_id("summary.locale-filter.clear")
                                         .xsmall()
@@ -1339,13 +1350,12 @@ impl ProjectSummaryView {
                                             keys::SUMMARY_LOCALE_FILTER_CLEAR,
                                             &[("locale", loc.as_str().into())],
                                         ))
-                                        .tooltip(clear_tip)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.locale_filter = None;
                                             this.rebuild_rows(false, cx);
                                             cx.notify();
                                         })),
-                                )
+                                ))
                             }),
                     )
                     .child(
@@ -2216,13 +2226,6 @@ fn build_summary_rows_with_groups(
         visible_locales,
         issues_count,
     }
-}
-
-fn text_tooltip(
-    text: impl Into<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let text: SharedString = text.into();
-    move |window, cx| Tooltip::new(text.clone()).text_xs().build(window, cx)
 }
 
 fn status_chip(label: String, color: gpui_kit::Hsla, cx: &App) -> impl IntoElement {

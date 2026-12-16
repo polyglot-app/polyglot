@@ -1,6 +1,7 @@
 //! Visual GUI editor for `polyglot.toml` project metadata and build targets.
 
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
+use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -9,15 +10,14 @@ use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
 use polyglot_core::{
     AndroidPluralStyle, PolyglotConfigDraft, SUPPORTED_LOCALES, SourceFormat, TargetConfig,
@@ -657,16 +657,19 @@ impl ConfigEditorView {
         rm_tip: String,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        Button::new(("rm-locale-btn", ix))
-            .accessibility_id(format!("config.project.locale.{}.remove", loc_owned))
-            .accessibility_label(rm_tip.clone())
-            .tooltip(rm_tip)
-            .xsmall()
-            .ghost()
-            .icon(IconName::X)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.remove_locale(&loc_owned, window, cx);
-            }))
+        with_tooltip(
+            ("rm-locale-tip", ix),
+            rm_tip.clone(),
+            Button::new(("rm-locale-btn", ix))
+                .accessibility_id(format!("config.project.locale.{}.remove", loc_owned))
+                .accessibility_label(rm_tip)
+                .xsmall()
+                .ghost()
+                .icon(IconName::X)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.remove_locale(&loc_owned, window, cx);
+                })),
+        )
     }
 
     fn on_plural_style_click(
@@ -842,18 +845,19 @@ impl Render for ConfigEditorView {
                             &[("error", err.into())],
                         )))
                         .child(
-                            h_flex().child(
+                            h_flex().child(with_tooltip(
+                                "config-parse-err-switch-toml-tip",
+                                t(keys::TOOLTIP_CONFIG_SWITCH_TOML),
                                 Button::new("config-parse-err-switch-toml")
                                     .accessibility_id("config.parse-error.switch-toml")
                                     .small()
                                     .primary()
                                     .icon(IconName::FileCode)
                                     .label(t(keys::CONFIG_EDITOR_SWITCH_TO_TOML_BTN))
-                                    .tooltip(t(keys::TOOLTIP_CONFIG_SWITCH_TOML))
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(ConfigEditorEvent::SwitchToToml);
                                     })),
-                            ),
+                            )),
                         ),
                 )
                 .into_any_element();
@@ -1252,12 +1256,13 @@ impl Render for ConfigEditorView {
                                         div()
                                             .id("cfg-strict-switch-wrap")
                                             .accessibility_id("config.project.strict")
+                                            .tooltip(text_tooltip(t(keys::TOOLTIP_CONFIG_STRICT)))
+                                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                             .child(
                                                 Switch::new("cfg-strict-switch")
                                                     .accessibility_label(t(
                                                         keys::CONFIG_EDITOR_FIELD_STRICT,
                                                     ))
-                                                    .tooltip(t(keys::TOOLTIP_CONFIG_STRICT))
                                                     .small()
                                                     .checked(strict)
                                                     .disabled(readonly)
@@ -1297,7 +1302,9 @@ impl Render for ConfigEditorView {
                                                     .child(targets.len().to_string()),
                                             ),
                                     )
-                                    .child(
+                                    .child(with_tooltip(
+                                        "cfg-add-target-tip",
+                                        t(keys::TOOLTIP_CONFIG_ADD_TARGET),
                                         Button::new("cfg-add-target-btn")
                                             .accessibility_id("config.targets.add")
                                             .xsmall()
@@ -1305,11 +1312,10 @@ impl Render for ConfigEditorView {
                                             .disabled(readonly)
                                             .icon(IconName::Plus)
                                             .label(t(keys::CONFIG_EDITOR_ADD_TARGET_BTN))
-                                            .tooltip(t(keys::TOOLTIP_CONFIG_ADD_TARGET))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.add_target(window, cx);
                                             })),
-                                    ),
+                                    )),
                             )
                             .child(if targets.is_empty() {
                                 div()
@@ -1426,15 +1432,16 @@ impl Render for ConfigEditorView {
                                                                             ),
                                                                     ),
                                                             )
-                                                            .child(
+                                                            .child(with_tooltip(
+                                                                ("cfg-rm-target-tip", ix),
+                                                                rm_target_tip.clone(),
                                                                 Button::new(("cfg-rm-target", ix))
                                                                     .accessibility_id(format!(
                                                                         "config.target.{ix}.remove"
                                                                     ))
                                                                     .accessibility_label(
-                                                                        rm_target_tip.clone(),
+                                                                        rm_target_tip,
                                                                     )
-                                                                    .tooltip(rm_target_tip)
                                                                     .small()
                                                                     .ghost()
                                                                     .disabled(readonly)
@@ -1446,7 +1453,7 @@ impl Render for ConfigEditorView {
                                                                             );
                                                                         },
                                                                     )),
-                                                            ),
+                                                            )),
                                                     )
                                                     .child(
                                                         h_flex()
@@ -1514,6 +1521,12 @@ impl Render for ConfigEditorView {
                                                                                     "config.target.{ix}.include-comments"
                                                                                 ),
                                                                             )
+                                                                            .tooltip(text_tooltip(t(
+                                                                                keys::TOOLTIP_CONFIG_TARGET_COMMENTS,
+                                                                            )))
+                                                                            .tooltip_show_delay(
+                                                                                crate::TOOLTIP_SHOW_DELAY,
+                                                                            )
                                                                             .child(
                                                                                 Switch::new((
                                                                                     "cfg-target-comments",
@@ -1522,9 +1535,6 @@ impl Render for ConfigEditorView {
                                                                                 .accessibility_label(
                                                                                     t(keys::CONFIG_EDITOR_TARGET_COMMENTS),
                                                                                 )
-                                                                                .tooltip(t(
-                                                                                    keys::TOOLTIP_CONFIG_TARGET_COMMENTS,
-                                                                                ))
                                                                                 .small()
                                                                                 .checked(
                                                                                     include_comments,
@@ -1686,13 +1696,6 @@ impl ConfigEditorView {
                     .child(desc),
             )
     }
-}
-
-fn text_tooltip(
-    text: impl Into<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let text: SharedString = text.into();
-    move |window, cx| Tooltip::new(text.clone()).text_xs().build(window, cx)
 }
 
 fn field_label(text: String, cx: &App) -> impl IntoElement {
