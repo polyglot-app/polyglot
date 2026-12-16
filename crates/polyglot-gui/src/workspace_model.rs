@@ -1495,14 +1495,14 @@ mod tests {
         assert_eq!(summary.total_missing_keys, 0);
         assert_eq!(model.status_cache.len(), 1);
 
-        // Verify Output heading and grouped target assets in the left tree
+        // Verify Targets heading and grouped target assets in the left tree
         let tree = model.build_tree_descriptors();
         let proj_node = &tree[0];
         let output_root = proj_node
             .children
             .iter()
-            .find(|c| c.label == "Output")
-            .expect("Output section missing from project tree");
+            .find(|c| c.label == "Targets")
+            .expect("Targets section missing from project tree");
         let group_labels: Vec<&str> = output_root
             .children
             .iter()

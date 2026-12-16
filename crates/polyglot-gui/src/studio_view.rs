@@ -6936,7 +6936,7 @@ impl Render for PolyglotStudio {
 fn build_tree_context_menu(
     view: Entity<PolyglotStudio>,
     item_id: &str,
-    mut menu: PopupMenu,
+    menu: PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
@@ -6946,17 +6946,6 @@ fn build_tree_context_menu(
     };
     let Some(kind) = kind else {
         return menu;
-    };
-
-    let project_flags = |project_ix: usize, cx: &App| -> (bool, bool) {
-        let studio = view.read(cx);
-        match studio.model.projects.get(project_ix) {
-            Some(proj) => (
-                proj.is_configured,
-                studio.is_project_ai_running(&proj.config_path),
-            ),
-            None => (false, false),
-        }
     };
 
     match kind {
@@ -6997,90 +6986,52 @@ fn build_tree_context_menu(
             project_ix,
             group,
             target_ids,
-        } => {
-            let (_, locked) = project_flags(project_ix, cx);
-            let view_remove = view.clone();
-            let disabled = locked || target_ids.is_empty();
-            menu = menu
-                .item(
-                    PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
-                        .icon(IconName::Trash)
-                        .danger()
-                        .disabled(disabled)
-                        .on_click(move |_, window, cx| {
-                            let group = group.clone();
-                            let target_ids = target_ids.clone();
-                            view_remove.update(cx, |studio, cx| {
-                                studio.open_remove_target_dialog(
-                                    project_ix, group, target_ids, window, cx,
-                                );
-                            });
-                        }),
-                )
-                .separator();
-            append_standard_project_menu_items(
-                menu,
-                &view,
-                project_ix,
-                ProjectMenuContext::Project,
-                window,
-                cx,
-            )
-        }
+        } => append_standard_project_menu_items(
+            menu,
+            &view,
+            project_ix,
+            ProjectMenuContext::Target {
+                display_name: group,
+                target_ids,
+            },
+            window,
+            cx,
+        ),
         TreeNodeKind::OutputFile {
             project_ix,
             target_ix,
             ..
         } => {
-            let (_, locked) = project_flags(project_ix, cx);
-            let target_info = view
+            let item_ctx = view
                 .read(cx)
                 .model
                 .projects
                 .get(project_ix)
                 .and_then(|p| p.report.as_ref())
                 .and_then(|r| r.targets.get(target_ix))
-                .map(|t| (t.target_id.clone(), target_format_label(t.format)));
-            if let Some((target_id, display_name)) = target_info {
-                let view_remove = view.clone();
-                menu = menu
-                    .item(
-                        PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
-                            .icon(IconName::Trash)
-                            .danger()
-                            .disabled(locked)
-                            .on_click(move |_, window, cx| {
-                                let display_name = display_name.clone();
-                                let target_id = target_id.clone();
-                                view_remove.update(cx, |studio, cx| {
-                                    studio.open_remove_target_dialog(
-                                        project_ix,
-                                        display_name,
-                                        vec![target_id],
-                                        window,
-                                        cx,
-                                    );
-                                });
-                            }),
-                    )
-                    .separator();
-            }
-            append_standard_project_menu_items(
-                menu,
-                &view,
-                project_ix,
-                ProjectMenuContext::Project,
-                window,
-                cx,
-            )
+                .map(|t| ProjectMenuContext::Target {
+                    display_name: target_format_label(t.format),
+                    target_ids: vec![t.target_id.clone()],
+                })
+                .unwrap_or(ProjectMenuContext::Project);
+            append_standard_project_menu_items(menu, &view, project_ix, item_ctx, window, cx)
         }
     }
 }
 
 enum ProjectMenuContext {
     Project,
-    LocaleFolder { locale: String },
-    SourceFile { locale: String, path: PathBuf },
+    LocaleFolder {
+        locale: String,
+    },
+    SourceFile {
+        locale: String,
+        path: PathBuf,
+    },
+    Target {
+        display_name: String,
+        target_ids: Vec<String>,
+    },
 }
 
 fn build_workspace_context_menu(
@@ -7132,7 +7083,7 @@ fn append_standard_project_menu_items(
         }
     };
     let explicit_locale = match &item_ctx {
-        ProjectMenuContext::Project => None,
+        ProjectMenuContext::Project | ProjectMenuContext::Target { .. } => None,
         ProjectMenuContext::LocaleFolder { locale }
         | ProjectMenuContext::SourceFile { locale, .. } => Some(locale.clone()),
     };
@@ -7156,8 +7107,15 @@ fn append_standard_project_menu_items(
             }),
     );
 
+    let mut delete_target: Option<(String, Vec<String>)> = None;
     match item_ctx {
         ProjectMenuContext::Project => {}
+        ProjectMenuContext::Target {
+            display_name,
+            target_ids,
+        } => {
+            delete_target = Some((display_name, target_ids));
+        }
         ProjectMenuContext::LocaleFolder { locale } => {
             let is_source_locale = source_locale
                 .as_deref()
@@ -7240,6 +7198,30 @@ fn append_standard_project_menu_items(
             move |sub, window, cx| {
                 build_add_target_submenu(&view_target, project_ix, sub, window, cx)
             },
+        );
+    }
+
+    if let Some((display_name, target_ids)) = delete_target {
+        let view_remove = view.clone();
+        let disabled = locked || target_ids.is_empty();
+        menu = menu.item(
+            PopupMenuItem::new(t(keys::TREE_CTX_REMOVE_TARGET))
+                .icon(IconName::Trash)
+                .danger()
+                .disabled(disabled)
+                .on_click(move |_, window, cx| {
+                    let display_name = display_name.clone();
+                    let target_ids = target_ids.clone();
+                    view_remove.update(cx, |studio, cx| {
+                        studio.open_remove_target_dialog(
+                            project_ix,
+                            display_name,
+                            target_ids,
+                            window,
+                            cx,
+                        );
+                    });
+                }),
         );
     }
 

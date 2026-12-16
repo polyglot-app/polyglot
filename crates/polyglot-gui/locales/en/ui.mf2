@@ -55,7 +55,7 @@ status-errors =
 # Project & Output Sidebar Tree
 tree-no-project = No project loaded
 tree-locale-source = {$locale} (source)
-tree-output-heading = Output
+tree-output-heading = Targets
 output-group-apple = Apple
 output-group-android = Android
 output-group-flutter = Flutter
@@ -295,7 +295,7 @@ tree-ctx-delete-locale = Delete Locale…
 tree-ctx-close-project = Close Project
 tree-ctx-open-workspace-overview = Open Workspace Overview
 tree-ctx-close-workspace = Close Workspace
-tree-ctx-remove-target = Remove…
+tree-ctx-remove-target = Delete Target…
 tree-add-locale-search-placeholder = Filter languages…
 tree-add-locale-search-empty = No matching languages.
 tree-add-target-search-placeholder = Filter targets…
