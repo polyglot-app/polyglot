@@ -1,14 +1,32 @@
 import enMessages from './en.json';
+import frMessages from './fr.json';
 
 type MessageTree = {
   [key: string]: string | MessageTree;
 };
 
-const catalogs: Record<string, MessageTree> = {
+export interface LocaleInfo {
+  code: Locale;
+  nativeName: string;
+}
+
+export const SUPPORTED_LOCALES = [
+  { code: 'en', nativeName: 'English' },
+  { code: 'fr', nativeName: 'Français' },
+] as const;
+
+export type Locale = (typeof SUPPORTED_LOCALES)[number]['code'];
+
+const catalogs: Record<Locale, MessageTree> = {
   en: enMessages as MessageTree,
+  fr: frMessages as MessageTree,
 };
 
-export const defaultLocale = 'en';
+export const defaultLocale: Locale = 'en';
+
+export function localePath(locale: Locale): string {
+  return `/${locale}/`;
+}
 
 function lookup(tree: MessageTree, path: string): string | undefined {
   const parts = path.split('.');
@@ -29,7 +47,7 @@ function lookup(tree: MessageTree, path: string): string | undefined {
 export function t(
   key: string,
   params?: Record<string, string | number>,
-  locale: string = defaultLocale,
+  locale: Locale = defaultLocale,
 ): string {
   const catalog = catalogs[locale] ?? catalogs[defaultLocale];
   const template = lookup(catalog, key) ?? lookup(catalogs[defaultLocale], key) ?? key;

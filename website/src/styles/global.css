@@ -838,6 +838,61 @@ button:focus-visible {
   font-weight: 500;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.lang-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.lang-picker:hover,
+.lang-picker:focus-within {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.lang-picker-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+.lang-picker-select {
+  appearance: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  padding-right: 2px;
+}
+
+.lang-picker-select option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
 /* Screenshot Lightbox Modal */
 .lightbox-overlay {
   position: fixed;

@@ -1,0 +1,112 @@
+### Chaînes du site web Polyglot (ICU MessageFormat v2)
+
+# Métadonnées de la page
+meta.title = Polyglot - Écrivez vos traductions une fois, compilez pour chaque plateforme
+meta.description = Un studio de bureau et une CLI qui compilent vos fichiers ICU MessageFormat v2 et Fluent vers des formats natifs pour Apple, Android, le web et le backend.
+
+# Navigation principale
+nav.brand = Polyglot
+nav.features = Fonctionnalités
+nav.targets = Formats
+nav.cli = CLI
+nav.github = GitHub
+theme.switcher_label = Thème de couleur
+theme.system = Système
+theme.light = Clair
+theme.dark = Sombre
+
+# Section héro
+hero.badge = {$version} · Open source · AGPL-3.0
+hero.title = Écrivez vos traductions une fois. Compilez pour chaque plateforme.
+hero.subtitle = Polyglot est une application de bureau native et une CLI. Maintenez vos chaînes en ICU MessageFormat v2 ou Fluent, puis compilez-les vers Apple, Android, le web et le backend avec des avertissements clairs lorsqu'une fonctionnalité ne peut pas être convertie sans perte.
+hero.screenshot_alt = Application de bureau Polyglot affichant l'arborescence de projets, l'éditeur .mf2 avec coloration syntaxique, le panneau de diagnostics en direct et la barre latérale de traduction IA.
+
+# Boutons de téléchargement et liens de versions
+downloads.macos_label = Télécharger pour macOS
+downloads.macos_meta = Apple Silicon · .dmg
+downloads.windows_label = Windows
+downloads.windows_meta = x64 · .zip
+downloads.linux_label = Linux
+downloads.linux_meta = x64 · .tar.gz
+downloads.more_prefix = Autres paquets :
+downloads.macos_zip = macOS .app.zip
+downloads.macos_cli = CLI macOS
+downloads.linux_deb = Debian (.deb)
+downloads.linux_rpm = Fedora (.rpm)
+downloads.linux_arch = Arch (.pkg.tar.zst)
+downloads.windows_exe = Windows .exe
+downloads.checksums = SHA256SUMS
+downloads.all_releases = Toutes les versions sur GitHub
+
+# Bandeau des cibles de sortie prises en charge
+targets.eyebrow = Une source, seize sorties
+targets.heading = Compile vers les formats que vos applications utilisent déjà
+targets.subtitle = Choisissez vos cibles dans polyglot.toml. Polyglot génère des fichiers prêts à livrer pour chaque plateforme et vous avertit lorsqu'une conversion entraîne une perte.
+targets.apple_xcstrings = Apple String Catalogs (.xcstrings)
+targets.apple_strings = Apple .strings & .stringsdict
+targets.android_xml = Android strings.xml
+targets.flutter_arb = Flutter ARB (.arb)
+targets.fluent = Project Fluent (.ftl)
+targets.rust_keys = Clés Rust (.rs)
+targets.icu_v2 = ICU MessageFormat v2
+targets.icu_v1 = ICU MessageFormat v1
+targets.i18next = i18next JSON v4
+targets.next_intl = next-intl JSON
+targets.gettext_po = GNU gettext (.po)
+targets.xliff_v2 = XLIFF 2.0 (.xlf)
+targets.qt_ts_id = Qt Linguist par ID (.ts)
+targets.qt_ts_context = Qt Linguist par contexte (.ts)
+targets.csv = CSV (.csv)
+targets.tsv = TSV (.tsv)
+
+# Section présentation des fonctionnalités
+features.eyebrow = Dans le studio
+features.heading = Un espace de travail calme conçu pour la localisation
+features.subtitle = Vitesse native sur macOS, Windows et Linux, sans la lourdeur d'un navigateur.
+
+features.summary.label = Aperçu de l'état du projet
+features.summary.title = Suivez l'avancement et la couverture des traductions en un coup d'œil
+features.summary.body = Ouvrez n'importe quel projet pour voir le nombre de messages, la couverture globale et les barres de progression par langue. Polyglot calcule l'empreinte de chaque valeur afin que les copies non traduites ressortent aux côtés des clés manquantes, en double ou superflues — cliquez sur un élément pour aller directement à sa ligne.
+features.summary.image_alt = Aperçu de l'état du projet Polyglot affichant les statistiques de couverture, les barres de progression par langue, les messages source filtrables et les badges d'état.
+
+features.editor.label = Éditeur en direct & diagnostics
+features.editor.title = Modifiez vos fichiers source et voyez les avertissements immédiatement
+features.editor.body = Travaillez sur des fichiers .mf2 ou .ftl avec coloration syntaxique, onglets multi-projets et recompilation automatique au fil de la saisie. Si une règle de pluriel, un terme ou une option de formatage ne peut pas se traduire proprement vers l'une de vos cibles, le panneau de diagnostics pointe directement vers la ligne concernée.
+features.editor.image_alt = Éditeur Polyglot Studio affichant du code source ICU MessageFormat v2 avec coloration syntaxique et les avertissements du compilateur en direct dans le panneau de diagnostics.
+
+features.config.label = Espaces de travail & configuration visuelle
+features.config.title = Gérez espaces de travail, langues et cibles de sortie
+features.config.body = Regroupez plusieurs applications sous un même polyglot.toml d'espace de travail pour les ouvrir et les compiler ensemble. Configurez les langues source, ajoutez des locales depuis le catalogue BCP 47 et gérez vos cibles de sortie depuis l'éditeur visuel ou l'arborescence latérale.
+features.config.image_alt = Éditeur visuel de polyglot.toml dans Polyglot affichant le sélecteur de format source, les badges de locales BCP 47 et les cibles de sortie configurées.
+
+features.ai.label = Assistant IA intégré
+features.ai.title = Rédigez des traductions avec vos propres clés ou des modèles locaux
+features.ai.body = Connectez Anthropic, OpenAI, Gemini, OpenRouter ou un serveur Ollama local. Vos clés API restent dans le trousseau de votre système d'exploitation et ne sont jamais écrites sur le disque. Demandez à l'assistant de traduire les clés manquantes ou de relire la formulation pendant que Polyglot garde vos fichiers synchronisés.
+features.ai.image_alt = Barre latérale de traduction IA Polyglot avec sélecteur de modèle, résumé de traduction en continu et pastilles d'état des appels d'outils.
+
+features.themes.label = Application native & thèmes
+features.themes.title = Rapide, native et agréable à regarder
+features.themes.body = Performances natives avec démarrage instantané, menus système et raccourcis clavier. Passez du thème clair au thème sombre ou système parmi onze palettes de couleurs, dont Polyglot, Tokyo Night, Catppuccin, Nord et Everforest.
+features.themes.image_alt = Fenêtre Paramètres de Polyglot affichant le sélecteur de mode d'apparence et les palettes de couleurs avec le thème Polyglot sélectionné.
+
+# Section CLI & dogfooding
+cli.eyebrow = Le même moteur dans le terminal
+cli.heading = Utilisez la CLI dans vos scripts et votre CI
+cli.body = L'application de bureau et la CLI exécutent exactement la même bibliothèque de compilation. Validez vos traductions sur les pull requests en mode strict, surveillez vos dossiers pendant le développement local ou lancez la compilation depuis n'importe quel runner CI.
+cli.dogfood_note = Cette page est elle aussi localisée avec Polyglot. Chaque chaîne provient de website/locales/fr/site.mf2 compilé via website/polyglot.toml.
+cli.cmd_init_comment = # Démarrer un nouveau projet
+cli.cmd_check_comment = # Valider les sources et avertissements sans écrire de fichiers
+cli.cmd_build_comment = # Compiler toutes les cibles configurées
+cli.cmd_watch_comment = # Recompiler automatiquement à chaque modification
+
+# Pied de page
+footer.tagline = Studio de localisation et compilateur open source.
+footer.github = GitHub
+footer.releases = Versions
+footer.license = AGPL-3.0-or-later
+footer.built_with = Chaînes compilées avec Polyglot
+footer.language_label = Langue
+
+# Modale d'aperçu des captures d'écran
+lightbox.title = Aperçu de la capture d'écran
+lightbox.close = Fermer l'aperçu de la capture d'écran
