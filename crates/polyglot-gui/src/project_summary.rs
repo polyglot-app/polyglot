@@ -15,15 +15,16 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
+    InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list, px,
 };
 use polyglot_core::{
     DuplicateKeyOccurrence, ExtraKeyEntry, LocaleItemState, LocaleStatusSummary,
     MessageStatusEntry, ProjectStatusSummary, SourceFormat, SpanInfo,
 };
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Navigation events emitted by [`ProjectSummaryView`] back to `PolyglotStudio`.
 #[derive(Debug, Clone)]
@@ -46,6 +47,53 @@ enum SummaryFilter {
     Translated,
 }
 
+/// Number of fixed top rows when a summary is loaded (`Header`, `StatsStrip`, `LocalesSection`,
+/// `FilterToolbar`). Filtering and searching only splice rows at indices `PREFIX_ROW_COUNT..`.
+const PREFIX_ROW_COUNT: usize = 4;
+
+/// Estimated row height used to seed unmeasured items so the scrollbar thumb is sized accurately
+/// on the first frame without eagerly measuring off-screen rows.
+const ESTIMATED_ROW_HEIGHT_PX: f32 = 68.0;
+
+/// Overdraw buffer above and below the viewport to prevent flicker during fast scrolling.
+const LIST_OVERDRAW_PX: f32 = 240.0;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SummaryRow {
+    Header,
+    StatsStrip,
+    LocalesSection,
+    FilterToolbar,
+    DuplicatesHeading {
+        count: usize,
+    },
+    DuplicateItem {
+        dup_ix: usize,
+        is_first: bool,
+        is_last: bool,
+    },
+    ExtrasHeading {
+        count: usize,
+    },
+    ExtraItem {
+        extra_ix: usize,
+        is_first: bool,
+        is_last: bool,
+    },
+    MessagesHeading {
+        shown: usize,
+        total: usize,
+    },
+    MessagesEmpty {
+        no_source_messages: bool,
+    },
+    MessageItem {
+        item_ix: usize,
+        is_first: bool,
+        is_last: bool,
+    },
+}
+
 /// Interactive project overview backed by the in-memory [`ProjectStatusSummary`] cache.
 pub struct ProjectSummaryView {
     project_name: String,
@@ -54,7 +102,11 @@ pub struct ProjectSummaryView {
     source_locale: String,
     target_count: usize,
     compile_status: CompileStatus,
-    summary: Option<ProjectStatusSummary>,
+    summary: Option<Arc<ProjectStatusSummary>>,
+    list_state: ListState,
+    cached_rows: Vec<SummaryRow>,
+    cached_visible_locales: Vec<usize>,
+    cached_issues_count: usize,
     search_input: Entity<InputState>,
     search_query: String,
     filter: SummaryFilter,
@@ -79,6 +131,10 @@ impl ProjectSummaryView {
             target_count: 0,
             compile_status: CompileStatus::NoProject,
             summary: None,
+            list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
+            cached_rows: Vec::new(),
+            cached_visible_locales: Vec::new(),
+            cached_issues_count: 0,
             search_input,
             search_query: String::new(),
             filter: SummaryFilter::All,
@@ -108,7 +164,7 @@ impl ProjectSummaryView {
         self.source_locale = source_locale;
         self.target_count = target_count;
         self.compile_status = compile_status;
-        self.summary = summary;
+        self.summary = summary.map(Arc::new);
 
         if reset_filters {
             self.filter = SummaryFilter::All;
@@ -129,7 +185,43 @@ impl ProjectSummaryView {
             }
         }
 
+        self.rebuild_rows(reset_filters, cx);
         cx.notify();
+    }
+
+    fn rebuild_rows(&mut self, reset_scroll: bool, cx: &App) {
+        let old_len = self.cached_rows.len();
+        let Some(summary) = self.summary.as_ref() else {
+            self.cached_rows.clear();
+            self.cached_visible_locales.clear();
+            self.cached_issues_count = 0;
+            self.list_state.reset(0);
+            return;
+        };
+
+        let built = build_summary_rows(
+            summary,
+            &self.source_locale,
+            self.filter,
+            self.locale_filter.as_deref(),
+            &self.search_query,
+        );
+        self.cached_visible_locales = built.visible_locales;
+        self.cached_issues_count = built.issues_count;
+        self.cached_rows = built.rows;
+
+        let new_len = self.cached_rows.len();
+        if reset_scroll || old_len < PREFIX_ROW_COUNT {
+            self.list_state
+                .reset_with_uniform_height(new_len, px(ESTIMATED_ROW_HEIGHT_PX));
+            // Keep the search input row alive for keyboard interaction even when scrolled out of view.
+            let search_focus = self.search_input.focus_handle(cx);
+            self.list_state.splice_focusable(3..4, [Some(search_focus)]);
+        } else {
+            self.list_state.remeasure_items(0..PREFIX_ROW_COUNT);
+            self.list_state
+                .splice(PREFIX_ROW_COUNT..old_len, new_len - PREFIX_ROW_COUNT);
+        }
     }
 
     fn on_search_event(
@@ -143,6 +235,7 @@ impl ProjectSummaryView {
             let next = state.read(cx).value().to_string();
             if self.search_query != next {
                 self.search_query = next;
+                self.rebuild_rows(false, cx);
                 cx.notify();
             }
         }
@@ -153,6 +246,7 @@ impl ProjectSummaryView {
         self.search_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
+        self.rebuild_rows(false, cx);
         cx.notify();
     }
 
@@ -166,97 +260,6 @@ impl ProjectSummaryView {
             out.push_str(&format!(":{line}"));
         }
         Some(out)
-    }
-
-    fn item_matches_filters(&self, item: &MessageStatusEntry) -> bool {
-        let query = self.search_query.trim().to_ascii_lowercase();
-        if !query.is_empty()
-            && !item.key.to_ascii_lowercase().contains(&query)
-            && !item.source_preview.to_ascii_lowercase().contains(&query)
-        {
-            return false;
-        }
-
-        let locale_statuses: Vec<(&String, &polyglot_core::LocaleItemStatus)> =
-            if let Some(ref loc) = self.locale_filter {
-                item.locales
-                    .get_key_value(loc)
-                    .into_iter()
-                    .collect()
-            } else {
-                item.locales.iter().collect()
-            };
-
-        let source_dup = self
-            .locale_filter
-            .as_deref()
-            .is_none_or(|l| l == self.source_locale)
-            && !item.source_duplicates.is_empty();
-
-        match self.filter {
-            SummaryFilter::All => true,
-            SummaryFilter::Extra => false,
-            SummaryFilter::Issues => {
-                source_dup
-                    || locale_statuses.iter().any(|(_, s)| {
-                        !s.state.is_translated() || !s.duplicates.is_empty()
-                    })
-            }
-            SummaryFilter::Missing => locale_statuses.iter().any(|(_, s)| s.state.is_missing()),
-            SummaryFilter::Untranslated => locale_statuses
-                .iter()
-                .any(|(_, s)| s.state.is_untranslated()),
-            SummaryFilter::Duplicates => {
-                source_dup
-                    || locale_statuses
-                        .iter()
-                        .any(|(_, s)| !s.duplicates.is_empty())
-            }
-            SummaryFilter::Translated => {
-                !source_dup
-                    && !locale_statuses.is_empty()
-                    && locale_statuses
-                        .iter()
-                        .all(|(_, s)| s.state.is_translated() && s.duplicates.is_empty())
-            }
-        }
-    }
-
-    fn extra_matches_filters(&self, extra: &ExtraKeyEntry) -> bool {
-        if !matches!(
-            self.filter,
-            SummaryFilter::All | SummaryFilter::Issues | SummaryFilter::Extra
-        ) {
-            return false;
-        }
-        if let Some(ref loc) = self.locale_filter
-            && &extra.locale != loc
-        {
-            return false;
-        }
-        let query = self.search_query.trim().to_ascii_lowercase();
-        query.is_empty()
-            || extra.key.to_ascii_lowercase().contains(&query)
-            || extra.preview.to_ascii_lowercase().contains(&query)
-            || extra.locale.to_ascii_lowercase().contains(&query)
-    }
-
-    fn duplicate_matches_filters(&self, dup: &DuplicateKeyOccurrence) -> bool {
-        if !matches!(
-            self.filter,
-            SummaryFilter::All | SummaryFilter::Issues | SummaryFilter::Duplicates
-        ) {
-            return false;
-        }
-        if let Some(ref loc) = self.locale_filter
-            && &dup.locale != loc
-        {
-            return false;
-        }
-        let query = self.search_query.trim().to_ascii_lowercase();
-        query.is_empty()
-            || dup.key.to_ascii_lowercase().contains(&query)
-            || dup.locale.to_ascii_lowercase().contains(&query)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -307,6 +310,7 @@ impl ProjectSummaryView {
                         } else {
                             target
                         };
+                        this.rebuild_rows(false, cx);
                         cx.notify();
                     }))
             })
@@ -377,6 +381,7 @@ impl ProjectSummaryView {
                 } else {
                     this.locale_filter = Some(locale_owned.clone());
                 }
+                this.rebuild_rows(false, cx);
                 cx.notify();
             }))
             .child(
@@ -491,6 +496,8 @@ impl ProjectSummaryView {
         &self,
         ix: usize,
         item: &MessageStatusEntry,
+        is_first: bool,
+        is_last: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let source_span = item.source_span.clone();
@@ -519,14 +526,27 @@ impl ProjectSummaryView {
             &[("key", item.key.as_str().into())],
         );
 
+        let card_border = cx.theme().border;
+        let radius = cx.theme().radius;
+
         v_flex()
             .id(("summary-item-row", ix))
             .w_full()
             .px_3()
             .py_2()
             .gap_1()
+            .border_l_1()
+            .border_r_1()
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.6))
+            .border_color(if is_last {
+                card_border
+            } else {
+                card_border.opacity(0.6)
+            })
+            .when(is_first, |row| {
+                row.border_t_1().border_color(card_border).rounded_t(radius)
+            })
+            .when(is_last, |row| row.rounded_b(radius))
             .hover(|s| s.bg(cx.theme().secondary.opacity(0.28)))
             .child(
                 h_flex()
@@ -720,6 +740,8 @@ impl ProjectSummaryView {
         &self,
         ix: usize,
         extra: &ExtraKeyEntry,
+        is_first: bool,
+        is_last: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let span = extra.span.clone();
@@ -732,6 +754,9 @@ impl ProjectSummaryView {
             ],
         );
 
+        let card_border = cx.theme().warning.opacity(0.4);
+        let radius = cx.theme().radius;
+
         v_flex()
             .id(("summary-extra-row", ix))
             .accessibility_id(format!("summary.extra.{ix}"))
@@ -741,8 +766,12 @@ impl ProjectSummaryView {
             .px_3()
             .py_2()
             .gap_0p5()
+            .border_l_1()
+            .border_r_1()
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.6))
+            .border_color(card_border)
+            .when(is_first, |row| row.border_t_1().rounded_t(radius))
+            .when(is_last, |row| row.rounded_b(radius))
             .cursor_pointer()
             .hover(|s| s.bg(cx.theme().secondary.opacity(0.28)))
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -788,6 +817,8 @@ impl ProjectSummaryView {
         &self,
         ix: usize,
         dup: &DuplicateKeyOccurrence,
+        is_first: bool,
+        is_last: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let first_span = dup.first_span.clone();
@@ -814,6 +845,9 @@ impl ProjectSummaryView {
             ],
         );
 
+        let card_border = cx.theme().danger.opacity(0.4);
+        let radius = cx.theme().radius;
+
         h_flex()
             .id(("summary-dup-row", ix))
             .w_full()
@@ -822,8 +856,12 @@ impl ProjectSummaryView {
             .gap_2()
             .flex_wrap()
             .items_center()
+            .border_l_1()
+            .border_r_1()
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.6))
+            .border_color(card_border)
+            .when(is_first, |row| row.border_t_1().rounded_t(radius))
+            .when(is_last, |row| row.rounded_b(radius))
             .child(status_chip(dup.locale.clone(), cx.theme().danger, cx))
             .child(
                 div()
@@ -901,8 +939,710 @@ impl ProjectSummaryView {
             .tooltip(tooltip_text)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.filter = target;
+                this.rebuild_rows(false, cx);
                 cx.notify();
             }))
+    }
+    fn render_virtual_row(
+        &mut self,
+        ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(row) = self.cached_rows.get(ix).cloned() else {
+            return div().into_any_element();
+        };
+        let Some(summary) = self.summary.clone() else {
+            return div().into_any_element();
+        };
+        let is_very_last = ix + 1 == self.cached_rows.len();
+
+        let inner: AnyElement = match row {
+            SummaryRow::Header => {
+                let format_label = source_format_label(self.source_format);
+                let source_badge = tf(
+                    keys::SUMMARY_SOURCE_LOCALE_BADGE,
+                    &[("locale", self.source_locale.as_str().into())],
+                );
+                let is_compiling = self.compile_status == CompileStatus::Compiling;
+
+                h_flex()
+                    .w_full()
+                    .pt_5()
+                    .pb_5()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Icon::new(IconName::Languages)
+                                    .size_4()
+                                    .text_color(cx.theme().primary),
+                            )
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(SharedString::from(self.project_name.clone())),
+                            )
+                            .child(Tag::secondary().small().outline().child(format_label))
+                            .child(Tag::secondary().small().outline().child(source_badge)),
+                    )
+                    .when(is_compiling, |hdr| {
+                        hdr.child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(Spinner::new().xsmall().color(cx.theme().primary))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(t(keys::STATUS_COMPILING)),
+                                ),
+                        )
+                    })
+                    .into_any_element()
+            }
+            SummaryRow::StatsStrip => {
+                let coverage_text = summary
+                    .overall_completion_percent()
+                    .map(|p| format!("{p}%"))
+                    .unwrap_or_else(|| "—".to_string());
+                let coverage_accent = summary.overall_completion_percent().map(|p| {
+                    if p == 100
+                        && summary.total_duplicate_keys == 0
+                        && summary.total_extra_keys == 0
+                    {
+                        cx.theme().success
+                    } else if p >= 50 {
+                        cx.theme().warning
+                    } else {
+                        cx.theme().danger
+                    }
+                });
+
+                h_flex()
+                    .w_full()
+                    .pb_5()
+                    .flex_wrap()
+                    .gap_2p5()
+                    .child(self.render_stat_tile(
+                        "stat-messages",
+                        "summary.stat.messages",
+                        t(keys::SUMMARY_STAT_MESSAGES),
+                        summary.total_messages.to_string(),
+                        t(keys::TOOLTIP_SUMMARY_STAT_MESSAGES),
+                        None,
+                        Some(SummaryFilter::All),
+                        cx,
+                    ))
+                    .child(self.render_stat_tile(
+                        "stat-coverage",
+                        "summary.stat.coverage",
+                        t(keys::SUMMARY_STAT_COVERAGE),
+                        coverage_text,
+                        t(keys::TOOLTIP_SUMMARY_STAT_COVERAGE),
+                        coverage_accent,
+                        Some(SummaryFilter::Translated),
+                        cx,
+                    ))
+                    .child(self.render_stat_tile(
+                        "stat-missing",
+                        "summary.stat.missing",
+                        t(keys::SUMMARY_STAT_MISSING),
+                        summary.total_missing_keys.to_string(),
+                        t(keys::TOOLTIP_SUMMARY_STAT_MISSING),
+                        (summary.total_missing_keys > 0).then(|| cx.theme().danger),
+                        Some(SummaryFilter::Missing),
+                        cx,
+                    ))
+                    .child(self.render_stat_tile(
+                        "stat-untranslated",
+                        "summary.stat.untranslated",
+                        t(keys::SUMMARY_STAT_UNTRANSLATED),
+                        summary.total_untranslated.to_string(),
+                        t(keys::TOOLTIP_SUMMARY_STAT_UNTRANSLATED),
+                        (summary.total_untranslated > 0).then(|| cx.theme().warning),
+                        Some(SummaryFilter::Untranslated),
+                        cx,
+                    ))
+                    .child(self.render_stat_tile(
+                        "stat-duplicates",
+                        "summary.stat.duplicates",
+                        t(keys::SUMMARY_STAT_DUPLICATES),
+                        summary.total_duplicate_keys.to_string(),
+                        t(keys::TOOLTIP_SUMMARY_STAT_DUPLICATES),
+                        (summary.total_duplicate_keys > 0).then(|| cx.theme().danger),
+                        Some(SummaryFilter::Duplicates),
+                        cx,
+                    ))
+                    .child(self.render_stat_tile(
+                        "stat-extra",
+                        "summary.stat.extra",
+                        t(keys::SUMMARY_STAT_EXTRA),
+                        summary.total_extra_keys.to_string(),
+                        t(keys::TOOLTIP_SUMMARY_STAT_EXTRA),
+                        (summary.total_extra_keys > 0).then(|| cx.theme().warning),
+                        Some(SummaryFilter::Extra),
+                        cx,
+                    ))
+                    .into_any_element()
+            }
+            SummaryRow::LocalesSection => v_flex()
+                .w_full()
+                .pb_5()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(keys::SUMMARY_LOCALES_HEADING)),
+                )
+                .child(if self.cached_visible_locales.is_empty() {
+                    h_flex()
+                        .w_full()
+                        .px_3()
+                        .py_2p5()
+                        .gap_3()
+                        .items_center()
+                        .justify_between()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(t(keys::SUMMARY_NO_TARGET_LOCALES)),
+                        )
+                        .child(
+                            Button::new("summary-configure-locales-btn")
+                                .accessibility_id("summary.configure-locales")
+                                .xsmall()
+                                .outline()
+                                .icon(IconName::Settings2)
+                                .label(t(keys::SUMMARY_ADD_LOCALES_BTN))
+                                .tooltip(t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES))
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(ProjectSummaryEvent::OpenConfig);
+                                })),
+                        )
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .w_full()
+                        .gap_1p5()
+                        .children(
+                            self.cached_visible_locales
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(row_ix, &loc_ix)| {
+                                    summary
+                                        .locales
+                                        .get(loc_ix)
+                                        .map(|loc| self.render_locale_row(row_ix, loc, cx))
+                                }),
+                        )
+                        .into_any_element()
+                })
+                .into_any_element(),
+            SummaryRow::FilterToolbar => {
+                let has_search = !self.search_query.is_empty();
+                let active_locale_filter = self.locale_filter.clone();
+                let issues_count = self.cached_issues_count;
+
+                v_flex()
+                    .w_full()
+                    .pb_5()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .id("summary-search-wrap")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .tooltip(text_tooltip(t(keys::TOOLTIP_SUMMARY_SEARCH)))
+                                    .child(
+                                        Input::new(&self.search_input)
+                                            .accessibility_id("summary.search")
+                                            .aria_label(t(keys::TOOLTIP_SUMMARY_SEARCH))
+                                            .small()
+                                            .suffix(if has_search {
+                                                Button::new("summary-search-clear-btn")
+                                                    .accessibility_id("summary.search.clear")
+                                                    .accessibility_label(t(
+                                                        keys::TOOLTIP_SUMMARY_SEARCH_CLEAR,
+                                                    ))
+                                                    .tooltip(t(keys::TOOLTIP_SUMMARY_SEARCH_CLEAR))
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .icon(IconName::X)
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.clear_search(window, cx);
+                                                    }))
+                                                    .into_any_element()
+                                            } else {
+                                                div().into_any_element()
+                                            }),
+                                    ),
+                            )
+                            .when_some(active_locale_filter, |bar, loc| {
+                                let clear_tip = tf(
+                                    keys::TOOLTIP_SUMMARY_LOCALE_FILTER_CLEAR,
+                                    &[("locale", loc.as_str().into())],
+                                );
+                                bar.child(
+                                    Button::new("summary-clear-locale-filter")
+                                        .accessibility_id("summary.locale-filter.clear")
+                                        .xsmall()
+                                        .primary()
+                                        .icon(IconName::X)
+                                        .label(tf(
+                                            keys::SUMMARY_LOCALE_FILTER_CLEAR,
+                                            &[("locale", loc.as_str().into())],
+                                        ))
+                                        .tooltip(clear_tip)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.locale_filter = None;
+                                            this.rebuild_rows(false, cx);
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .flex_wrap()
+                            .gap_1p5()
+                            .child(self.render_filter_pill(
+                                "filter-all",
+                                "summary.filter.all",
+                                SummaryFilter::All,
+                                t(keys::SUMMARY_FILTER_ALL),
+                                t(keys::TOOLTIP_SUMMARY_FILTER_ALL),
+                                Some(summary.total_messages),
+                                cx,
+                            ))
+                            .child(self.render_filter_pill(
+                                "filter-issues",
+                                "summary.filter.issues",
+                                SummaryFilter::Issues,
+                                t(keys::SUMMARY_FILTER_ISSUES),
+                                t(keys::TOOLTIP_SUMMARY_FILTER_ISSUES),
+                                Some(issues_count),
+                                cx,
+                            ))
+                            .child(self.render_filter_pill(
+                                "filter-missing",
+                                "summary.filter.missing",
+                                SummaryFilter::Missing,
+                                t(keys::SUMMARY_FILTER_MISSING),
+                                t(keys::TOOLTIP_SUMMARY_FILTER_MISSING),
+                                Some(summary.total_missing_keys),
+                                cx,
+                            ))
+                            .child(self.render_filter_pill(
+                                "filter-untranslated",
+                                "summary.filter.untranslated",
+                                SummaryFilter::Untranslated,
+                                t(keys::SUMMARY_FILTER_UNTRANSLATED),
+                                t(keys::TOOLTIP_SUMMARY_FILTER_UNTRANSLATED),
+                                Some(summary.total_untranslated),
+                                cx,
+                            ))
+                            .child(self.render_filter_pill(
+                                "filter-duplicates",
+                                "summary.filter.duplicates",
+                                SummaryFilter::Duplicates,
+                                t(keys::SUMMARY_FILTER_DUPLICATES),
+                                t(keys::TOOLTIP_SUMMARY_FILTER_DUPLICATES),
+                                Some(summary.total_duplicate_keys),
+                                cx,
+                            ))
+                            .child(self.render_filter_pill(
+                                "filter-extra",
+                                "summary.filter.extra",
+                                SummaryFilter::Extra,
+                                t(keys::SUMMARY_FILTER_EXTRA),
+                                t(keys::TOOLTIP_SUMMARY_FILTER_EXTRA),
+                                Some(summary.total_extra_keys),
+                                cx,
+                            ))
+                            .child(self.render_filter_pill(
+                                "filter-translated",
+                                "summary.filter.translated",
+                                SummaryFilter::Translated,
+                                t(keys::SUMMARY_FILTER_TRANSLATED),
+                                t(keys::TOOLTIP_SUMMARY_FILTER_TRANSLATED),
+                                None,
+                                cx,
+                            )),
+                    )
+                    .into_any_element()
+            }
+            SummaryRow::DuplicatesHeading { count } => h_flex()
+                .w_full()
+                .pb_1p5()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().danger)
+                        .child(t(keys::SUMMARY_DUPLICATES_HEADING)),
+                )
+                .child(status_chip(count.to_string(), cx.theme().danger, cx))
+                .into_any_element(),
+            SummaryRow::DuplicateItem {
+                dup_ix,
+                is_first,
+                is_last,
+            } => {
+                let Some(dup) = summary.duplicates.get(dup_ix) else {
+                    return div().into_any_element();
+                };
+                div()
+                    .w_full()
+                    .when(is_last && !is_very_last, |d| d.pb_5())
+                    .child(self.render_duplicate_row(dup_ix, dup, is_first, is_last, cx))
+                    .into_any_element()
+            }
+            SummaryRow::ExtrasHeading { count } => h_flex()
+                .w_full()
+                .pb_1p5()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().warning)
+                        .child(t(keys::SUMMARY_EXTRA_HEADING)),
+                )
+                .child(status_chip(count.to_string(), cx.theme().warning, cx))
+                .into_any_element(),
+            SummaryRow::ExtraItem {
+                extra_ix,
+                is_first,
+                is_last,
+            } => {
+                let Some(extra) = summary.extra_items.get(extra_ix) else {
+                    return div().into_any_element();
+                };
+                div()
+                    .w_full()
+                    .when(is_last && !is_very_last, |d| d.pb_5())
+                    .child(self.render_extra_row(extra_ix, extra, is_first, is_last, cx))
+                    .into_any_element()
+            }
+            SummaryRow::MessagesHeading { shown, total } => h_flex()
+                .w_full()
+                .pb_1p5()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(keys::SUMMARY_ITEMS_HEADING)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tf(
+                            keys::SUMMARY_ITEMS_COUNT,
+                            &[("shown", shown.into()), ("total", total.into())],
+                        )),
+                )
+                .into_any_element(),
+            SummaryRow::MessagesEmpty { no_source_messages } => div()
+                .w_full()
+                .px_3()
+                .py_4()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(if no_source_messages {
+                    tf(
+                        keys::SUMMARY_ITEMS_EMPTY,
+                        &[("locale", summary.source_locale.as_str().into())],
+                    )
+                } else {
+                    t(keys::SUMMARY_ITEMS_NO_MATCH)
+                })
+                .into_any_element(),
+            SummaryRow::MessageItem {
+                item_ix,
+                is_first,
+                is_last,
+            } => {
+                let Some(item) = summary.items.get(item_ix) else {
+                    return div().into_any_element();
+                };
+                self.render_item_row(item_ix, item, is_first, is_last, cx)
+                    .into_any_element()
+            }
+        };
+
+        div()
+            .w_full()
+            .px_5()
+            .when(is_very_last, |d| d.pb_5())
+            .child(inner)
+            .into_any_element()
+    }
+}
+
+struct BuiltSummaryRows {
+    rows: Vec<SummaryRow>,
+    visible_locales: Vec<usize>,
+    issues_count: usize,
+}
+
+fn contains_ascii_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    let hay = haystack.as_bytes();
+    let ned = needle_lower.as_bytes();
+    if ned.len() > hay.len() {
+        return false;
+    }
+    hay.windows(ned.len())
+        .any(|window| window.iter().zip(ned).all(|(h, n)| h.to_ascii_lowercase() == *n))
+}
+
+fn item_matches_filters(
+    item: &MessageStatusEntry,
+    source_locale: &str,
+    filter: SummaryFilter,
+    locale_filter: Option<&str>,
+    query_lower: &str,
+) -> bool {
+    if !query_lower.is_empty()
+        && !contains_ascii_ignore_case(&item.key, query_lower)
+        && !contains_ascii_ignore_case(&item.source_preview, query_lower)
+    {
+        return false;
+    }
+
+    let source_dup =
+        locale_filter.is_none_or(|l| l == source_locale) && !item.source_duplicates.is_empty();
+
+    let check_locales = |pred: &dyn Fn(&polyglot_core::LocaleItemStatus) -> bool| -> bool {
+        if let Some(loc) = locale_filter {
+            item.locales.get(loc).is_some_and(pred)
+        } else {
+            item.locales.values().any(pred)
+        }
+    };
+
+    match filter {
+        SummaryFilter::All => true,
+        SummaryFilter::Extra => false,
+        SummaryFilter::Issues => {
+            source_dup || check_locales(&|s| !s.state.is_translated() || !s.duplicates.is_empty())
+        }
+        SummaryFilter::Missing => check_locales(&|s| s.state.is_missing()),
+        SummaryFilter::Untranslated => check_locales(&|s| s.state.is_untranslated()),
+        SummaryFilter::Duplicates => {
+            source_dup || check_locales(&|s| !s.duplicates.is_empty())
+        }
+        SummaryFilter::Translated => {
+            if source_dup {
+                return false;
+            }
+            if let Some(loc) = locale_filter {
+                item.locales
+                    .get(loc)
+                    .is_some_and(|s| s.state.is_translated() && s.duplicates.is_empty())
+            } else {
+                !item.locales.is_empty()
+                    && item
+                        .locales
+                        .values()
+                        .all(|s| s.state.is_translated() && s.duplicates.is_empty())
+            }
+        }
+    }
+}
+
+fn extra_matches_filters(
+    extra: &ExtraKeyEntry,
+    filter: SummaryFilter,
+    locale_filter: Option<&str>,
+    query_lower: &str,
+) -> bool {
+    if !matches!(
+        filter,
+        SummaryFilter::All | SummaryFilter::Issues | SummaryFilter::Extra
+    ) {
+        return false;
+    }
+    if let Some(loc) = locale_filter
+        && extra.locale != loc
+    {
+        return false;
+    }
+    query_lower.is_empty()
+        || contains_ascii_ignore_case(&extra.key, query_lower)
+        || contains_ascii_ignore_case(&extra.preview, query_lower)
+        || contains_ascii_ignore_case(&extra.locale, query_lower)
+}
+
+fn duplicate_matches_filters(
+    dup: &DuplicateKeyOccurrence,
+    filter: SummaryFilter,
+    locale_filter: Option<&str>,
+    query_lower: &str,
+) -> bool {
+    if !matches!(
+        filter,
+        SummaryFilter::All | SummaryFilter::Issues | SummaryFilter::Duplicates
+    ) {
+        return false;
+    }
+    if let Some(loc) = locale_filter
+        && dup.locale != loc
+    {
+        return false;
+    }
+    query_lower.is_empty()
+        || contains_ascii_ignore_case(&dup.key, query_lower)
+        || contains_ascii_ignore_case(&dup.locale, query_lower)
+}
+
+fn build_summary_rows(
+    summary: &ProjectStatusSummary,
+    source_locale: &str,
+    filter: SummaryFilter,
+    locale_filter: Option<&str>,
+    search_query: &str,
+) -> BuiltSummaryRows {
+    let query_lower = search_query.trim().to_ascii_lowercase();
+
+    let visible_locales: Vec<usize> = summary
+        .locales
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, l)| (!l.is_source || l.duplicate_count > 0).then_some(ix))
+        .collect();
+
+    let issues_count = summary.items.iter().filter(|i| i.has_issues()).count()
+        + summary.total_extra_keys;
+
+    let dup_indices: Vec<usize> = summary
+        .duplicates
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, d)| {
+            duplicate_matches_filters(d, filter, locale_filter, &query_lower).then_some(ix)
+        })
+        .collect();
+
+    let extra_indices: Vec<usize> = summary
+        .extra_items
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, e)| {
+            extra_matches_filters(e, filter, locale_filter, &query_lower).then_some(ix)
+        })
+        .collect();
+
+    let item_indices: Vec<usize> = if filter == SummaryFilter::Extra {
+        Vec::new()
+    } else {
+        summary
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, item)| {
+                item_matches_filters(item, source_locale, filter, locale_filter, &query_lower)
+                    .then_some(ix)
+            })
+            .collect()
+    };
+
+    let mut rows = Vec::with_capacity(
+        PREFIX_ROW_COUNT + dup_indices.len() + extra_indices.len() + item_indices.len() + 4,
+    );
+    rows.push(SummaryRow::Header);
+    rows.push(SummaryRow::StatsStrip);
+    rows.push(SummaryRow::LocalesSection);
+    rows.push(SummaryRow::FilterToolbar);
+
+    if !dup_indices.is_empty() {
+        let len = dup_indices.len();
+        rows.push(SummaryRow::DuplicatesHeading { count: len });
+        for (pos, dup_ix) in dup_indices.into_iter().enumerate() {
+            rows.push(SummaryRow::DuplicateItem {
+                dup_ix,
+                is_first: pos == 0,
+                is_last: pos + 1 == len,
+            });
+        }
+    }
+
+    if !extra_indices.is_empty() {
+        let len = extra_indices.len();
+        rows.push(SummaryRow::ExtrasHeading { count: len });
+        for (pos, extra_ix) in extra_indices.into_iter().enumerate() {
+            rows.push(SummaryRow::ExtraItem {
+                extra_ix,
+                is_first: pos == 0,
+                is_last: pos + 1 == len,
+            });
+        }
+    }
+
+    if filter != SummaryFilter::Extra {
+        let shown = item_indices.len();
+        rows.push(SummaryRow::MessagesHeading {
+            shown,
+            total: summary.total_messages,
+        });
+        if summary.items.is_empty() {
+            rows.push(SummaryRow::MessagesEmpty {
+                no_source_messages: true,
+            });
+        } else if item_indices.is_empty() {
+            rows.push(SummaryRow::MessagesEmpty {
+                no_source_messages: false,
+            });
+        } else {
+            let len = item_indices.len();
+            for (pos, item_ix) in item_indices.into_iter().enumerate() {
+                rows.push(SummaryRow::MessageItem {
+                    item_ix,
+                    is_first: pos == 0,
+                    is_last: pos + 1 == len,
+                });
+            }
+        }
+    }
+
+    BuiltSummaryRows {
+        rows,
+        visible_locales,
+        issues_count,
     }
 }
 
@@ -929,13 +1669,7 @@ fn status_chip(label: String, color: gpui_kit::Hsla, cx: &App) -> impl IntoEleme
 
 impl Render for ProjectSummaryView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let format_label = source_format_label(self.source_format);
-        let source_badge = tf(
-            keys::SUMMARY_SOURCE_LOCALE_BADGE,
-            &[("locale", self.source_locale.as_str().into())],
-        );
-
-        let Some(summary) = self.summary.clone() else {
+        if self.summary.is_none() {
             return v_flex()
                 .id("project-summary-loading")
                 .size_full()
@@ -951,520 +1685,22 @@ impl Render for ProjectSummaryView {
                         .child(t(keys::SUMMARY_LOADING)),
                 )
                 .into_any_element();
-        };
+        }
 
-        let coverage_text = summary
-            .overall_completion_percent()
-            .map(|p| format!("{p}%"))
-            .unwrap_or_else(|| "—".to_string());
-        let coverage_accent = summary.overall_completion_percent().map(|p| {
-            if p == 100 && summary.total_duplicate_keys == 0 && summary.total_extra_keys == 0 {
-                cx.theme().success
-            } else if p >= 50 {
-                cx.theme().warning
-            } else {
-                cx.theme().danger
-            }
-        });
-
-        let visible_locales_summary: Vec<&LocaleStatusSummary> = summary
-            .locales
-            .iter()
-            .filter(|l| !l.is_source || l.duplicate_count > 0)
-            .collect();
-
-        let filtered_items: Vec<&MessageStatusEntry> = summary
-            .items
-            .iter()
-            .filter(|item| self.item_matches_filters(item))
-            .collect();
-
-        let filtered_extras: Vec<&ExtraKeyEntry> = summary
-            .extra_items
-            .iter()
-            .filter(|e| self.extra_matches_filters(e))
-            .collect();
-
-        let filtered_duplicates: Vec<&DuplicateKeyOccurrence> = summary
-            .duplicates
-            .iter()
-            .filter(|d| self.duplicate_matches_filters(d))
-            .collect();
-
-        let issues_count = summary
-            .items
-            .iter()
-            .filter(|i| i.has_issues())
-            .count()
-            + summary.total_extra_keys;
-        let has_search = !self.search_query.is_empty();
-        let active_locale_filter = self.locale_filter.clone();
-        let is_compiling = self.compile_status == CompileStatus::Compiling;
-
+        let view = cx.entity().clone();
         div()
             .id("project-summary-scroll")
+            .accessibility_id("summary.scroll")
+            .relative()
             .size_full()
-            .overflow_y_scrollbar()
             .bg(cx.theme().background)
             .child(
-                v_flex()
-                    .w_full()
-                    .p_5()
-                    .gap_5()
-                    // 1. Header
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .flex_wrap()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        Icon::new(IconName::Languages)
-                                            .size_4()
-                                            .text_color(cx.theme().primary),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_base()
-                                            .font_semibold()
-                                            .text_color(cx.theme().foreground)
-                                            .child(SharedString::from(self.project_name.clone())),
-                                    )
-                                    .child(Tag::secondary().small().outline().child(format_label))
-                                    .child(Tag::secondary().small().outline().child(source_badge)),
-                            )
-                            .when(is_compiling, |hdr| {
-                                hdr.child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(Spinner::new().xsmall().color(cx.theme().primary))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(t(keys::STATUS_COMPILING)),
-                                        ),
-                                )
-                            }),
-                    )
-                    // 2. Top Statistics Strip
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .gap_2p5()
-                            .child(self.render_stat_tile(
-                                "stat-messages",
-                                "summary.stat.messages",
-                                t(keys::SUMMARY_STAT_MESSAGES),
-                                summary.total_messages.to_string(),
-                                t(keys::TOOLTIP_SUMMARY_STAT_MESSAGES),
-                                None,
-                                Some(SummaryFilter::All),
-                                cx,
-                            ))
-                            .child(self.render_stat_tile(
-                                "stat-coverage",
-                                "summary.stat.coverage",
-                                t(keys::SUMMARY_STAT_COVERAGE),
-                                coverage_text,
-                                t(keys::TOOLTIP_SUMMARY_STAT_COVERAGE),
-                                coverage_accent,
-                                Some(SummaryFilter::Translated),
-                                cx,
-                            ))
-                            .child(self.render_stat_tile(
-                                "stat-missing",
-                                "summary.stat.missing",
-                                t(keys::SUMMARY_STAT_MISSING),
-                                summary.total_missing_keys.to_string(),
-                                t(keys::TOOLTIP_SUMMARY_STAT_MISSING),
-                                (summary.total_missing_keys > 0).then(|| cx.theme().danger),
-                                Some(SummaryFilter::Missing),
-                                cx,
-                            ))
-                            .child(self.render_stat_tile(
-                                "stat-untranslated",
-                                "summary.stat.untranslated",
-                                t(keys::SUMMARY_STAT_UNTRANSLATED),
-                                summary.total_untranslated.to_string(),
-                                t(keys::TOOLTIP_SUMMARY_STAT_UNTRANSLATED),
-                                (summary.total_untranslated > 0).then(|| cx.theme().warning),
-                                Some(SummaryFilter::Untranslated),
-                                cx,
-                            ))
-                            .child(self.render_stat_tile(
-                                "stat-duplicates",
-                                "summary.stat.duplicates",
-                                t(keys::SUMMARY_STAT_DUPLICATES),
-                                summary.total_duplicate_keys.to_string(),
-                                t(keys::TOOLTIP_SUMMARY_STAT_DUPLICATES),
-                                (summary.total_duplicate_keys > 0).then(|| cx.theme().danger),
-                                Some(SummaryFilter::Duplicates),
-                                cx,
-                            ))
-                            .child(self.render_stat_tile(
-                                "stat-extra",
-                                "summary.stat.extra",
-                                t(keys::SUMMARY_STAT_EXTRA),
-                                summary.total_extra_keys.to_string(),
-                                t(keys::TOOLTIP_SUMMARY_STAT_EXTRA),
-                                (summary.total_extra_keys > 0).then(|| cx.theme().warning),
-                                Some(SummaryFilter::Extra),
-                                cx,
-                            )),
-                    )
-                    // 3. Per-Locale Breakdown
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(t(keys::SUMMARY_LOCALES_HEADING)),
-                            )
-                            .child(if visible_locales_summary.is_empty() {
-                                h_flex()
-                                    .w_full()
-                                    .px_3()
-                                    .py_2p5()
-                                    .gap_3()
-                                    .items_center()
-                                    .justify_between()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(t(keys::SUMMARY_NO_TARGET_LOCALES)),
-                                    )
-                                    .child(
-                                        Button::new("summary-configure-locales-btn")
-                                            .accessibility_id("summary.configure-locales")
-                                            .xsmall()
-                                            .outline()
-                                            .icon(IconName::Settings2)
-                                            .label(t(keys::SUMMARY_ADD_LOCALES_BTN))
-                                            .tooltip(t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES))
-                                            .on_click(cx.listener(|_, _, _, cx| {
-                                                cx.emit(ProjectSummaryEvent::OpenConfig);
-                                            })),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                v_flex()
-                                    .w_full()
-                                    .gap_1p5()
-                                    .children(
-                                        visible_locales_summary
-                                            .iter()
-                                            .enumerate()
-                                            .map(|(ix, loc)| self.render_locale_row(ix, loc, cx)),
-                                    )
-                                    .into_any_element()
-                            }),
-                    )
-                    // 4. Filter & Search Toolbar
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .gap_2()
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .id("summary-search-wrap")
-                                            .flex_1()
-                                            .min_w_0()
-                                            .tooltip(text_tooltip(t(keys::TOOLTIP_SUMMARY_SEARCH)))
-                                            .child(
-                                                Input::new(&self.search_input)
-                                                    .accessibility_id("summary.search")
-                                                    .aria_label(t(keys::TOOLTIP_SUMMARY_SEARCH))
-                                                    .small()
-                                                    .suffix(if has_search {
-                                                        Button::new("summary-search-clear-btn")
-                                                            .accessibility_id(
-                                                                "summary.search.clear",
-                                                            )
-                                                            .accessibility_label(t(
-                                                                keys::TOOLTIP_SUMMARY_SEARCH_CLEAR,
-                                                            ))
-                                                            .tooltip(t(
-                                                                keys::TOOLTIP_SUMMARY_SEARCH_CLEAR,
-                                                            ))
-                                                            .xsmall()
-                                                            .ghost()
-                                                            .icon(IconName::X)
-                                                            .on_click(cx.listener(
-                                                                |this, _, window, cx| {
-                                                                    this.clear_search(window, cx);
-                                                                },
-                                                            ))
-                                                            .into_any_element()
-                                                    } else {
-                                                        div().into_any_element()
-                                                    }),
-                                            ),
-                                    )
-                                    .when_some(active_locale_filter, |bar, loc| {
-                                        let clear_tip = tf(
-                                            keys::TOOLTIP_SUMMARY_LOCALE_FILTER_CLEAR,
-                                            &[("locale", loc.as_str().into())],
-                                        );
-                                        bar.child(
-                                            Button::new("summary-clear-locale-filter")
-                                                .accessibility_id("summary.locale-filter.clear")
-                                                .xsmall()
-                                                .primary()
-                                                .icon(IconName::X)
-                                                .label(tf(
-                                                    keys::SUMMARY_LOCALE_FILTER_CLEAR,
-                                                    &[("locale", loc.as_str().into())],
-                                                ))
-                                                .tooltip(clear_tip)
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.locale_filter = None;
-                                                    cx.notify();
-                                                })),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .flex_wrap()
-                                    .gap_1p5()
-                                    .child(self.render_filter_pill(
-                                        "filter-all",
-                                        "summary.filter.all",
-                                        SummaryFilter::All,
-                                        t(keys::SUMMARY_FILTER_ALL),
-                                        t(keys::TOOLTIP_SUMMARY_FILTER_ALL),
-                                        Some(summary.total_messages),
-                                        cx,
-                                    ))
-                                    .child(self.render_filter_pill(
-                                        "filter-issues",
-                                        "summary.filter.issues",
-                                        SummaryFilter::Issues,
-                                        t(keys::SUMMARY_FILTER_ISSUES),
-                                        t(keys::TOOLTIP_SUMMARY_FILTER_ISSUES),
-                                        Some(issues_count),
-                                        cx,
-                                    ))
-                                    .child(self.render_filter_pill(
-                                        "filter-missing",
-                                        "summary.filter.missing",
-                                        SummaryFilter::Missing,
-                                        t(keys::SUMMARY_FILTER_MISSING),
-                                        t(keys::TOOLTIP_SUMMARY_FILTER_MISSING),
-                                        Some(summary.total_missing_keys),
-                                        cx,
-                                    ))
-                                    .child(self.render_filter_pill(
-                                        "filter-untranslated",
-                                        "summary.filter.untranslated",
-                                        SummaryFilter::Untranslated,
-                                        t(keys::SUMMARY_FILTER_UNTRANSLATED),
-                                        t(keys::TOOLTIP_SUMMARY_FILTER_UNTRANSLATED),
-                                        Some(summary.total_untranslated),
-                                        cx,
-                                    ))
-                                    .child(self.render_filter_pill(
-                                        "filter-duplicates",
-                                        "summary.filter.duplicates",
-                                        SummaryFilter::Duplicates,
-                                        t(keys::SUMMARY_FILTER_DUPLICATES),
-                                        t(keys::TOOLTIP_SUMMARY_FILTER_DUPLICATES),
-                                        Some(summary.total_duplicate_keys),
-                                        cx,
-                                    ))
-                                    .child(self.render_filter_pill(
-                                        "filter-extra",
-                                        "summary.filter.extra",
-                                        SummaryFilter::Extra,
-                                        t(keys::SUMMARY_FILTER_EXTRA),
-                                        t(keys::TOOLTIP_SUMMARY_FILTER_EXTRA),
-                                        Some(summary.total_extra_keys),
-                                        cx,
-                                    ))
-                                    .child(self.render_filter_pill(
-                                        "filter-translated",
-                                        "summary.filter.translated",
-                                        SummaryFilter::Translated,
-                                        t(keys::SUMMARY_FILTER_TRANSLATED),
-                                        t(keys::TOOLTIP_SUMMARY_FILTER_TRANSLATED),
-                                        None,
-                                        cx,
-                                    )),
-                            ),
-                    )
-                    // 5. Duplicate Keys Detail Section (when duplicates exist and match filter)
-                    .when(!filtered_duplicates.is_empty(), |col| {
-                        col.child(
-                            v_flex()
-                                .w_full()
-                                .gap_1p5()
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_semibold()
-                                                .text_color(cx.theme().danger)
-                                                .child(t(keys::SUMMARY_DUPLICATES_HEADING)),
-                                        )
-                                        .child(status_chip(
-                                            filtered_duplicates.len().to_string(),
-                                            cx.theme().danger,
-                                            cx,
-                                        )),
-                                )
-                                .child(
-                                    v_flex()
-                                        .w_full()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().danger.opacity(0.4))
-                                        .children(
-                                            filtered_duplicates
-                                                .iter()
-                                                .enumerate()
-                                                .map(|(ix, d)| self.render_duplicate_row(ix, d, cx)),
-                                        ),
-                                ),
-                        )
-                    })
-                    // 6. Extraneous (Target-Only) Keys Section
-                    .when(!filtered_extras.is_empty(), |col| {
-                        col.child(
-                            v_flex()
-                                .w_full()
-                                .gap_1p5()
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_semibold()
-                                                .text_color(cx.theme().warning)
-                                                .child(t(keys::SUMMARY_EXTRA_HEADING)),
-                                        )
-                                        .child(status_chip(
-                                            filtered_extras.len().to_string(),
-                                            cx.theme().warning,
-                                            cx,
-                                        )),
-                                )
-                                .child(
-                                    v_flex()
-                                        .w_full()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().warning.opacity(0.4))
-                                        .children(
-                                            filtered_extras
-                                                .iter()
-                                                .enumerate()
-                                                .map(|(ix, e)| self.render_extra_row(ix, e, cx)),
-                                        ),
-                                ),
-                        )
-                    })
-                    // 7. Source Messages List
-                    .when(self.filter != SummaryFilter::Extra, |col| {
-                        col.child(
-                            v_flex()
-                                .w_full()
-                                .gap_1p5()
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_semibold()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(t(keys::SUMMARY_ITEMS_HEADING)),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_family(cx.theme().mono_font_family.clone())
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(tf(
-                                                    keys::SUMMARY_ITEMS_COUNT,
-                                                    &[
-                                                        ("shown", filtered_items.len().into()),
-                                                        ("total", summary.total_messages.into()),
-                                                    ],
-                                                )),
-                                        ),
-                                )
-                                .child(if summary.items.is_empty() {
-                                    div()
-                                        .w_full()
-                                        .px_3()
-                                        .py_4()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(tf(
-                                            keys::SUMMARY_ITEMS_EMPTY,
-                                            &[("locale", summary.source_locale.as_str().into())],
-                                        ))
-                                        .into_any_element()
-                                } else if filtered_items.is_empty() {
-                                    div()
-                                        .w_full()
-                                        .px_3()
-                                        .py_4()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(t(keys::SUMMARY_ITEMS_NO_MATCH))
-                                        .into_any_element()
-                                } else {
-                                    v_flex()
-                                        .w_full()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .children(
-                                            filtered_items
-                                                .iter()
-                                                .enumerate()
-                                                .map(|(ix, item)| self.render_item_row(ix, item, cx)),
-                                        )
-                                        .into_any_element()
-                                }),
-                        )
-                    }),
+                list(self.list_state.clone(), move |ix, window, cx| {
+                    view.update(cx, |this, cx| this.render_virtual_row(ix, window, cx))
+                })
+                .size_full(),
             )
+            .vertical_scrollbar(&self.list_state)
             .into_any_element()
     }
 }
@@ -1479,4 +1715,265 @@ pub fn resolve_span_path(project_root: &Path, span: &SpanInfo) -> Option<PathBuf
             project_root.join(p)
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use polyglot_core::LocaleItemStatus;
+
+    fn sample_span(line: usize) -> SpanInfo {
+        SpanInfo {
+            file: Some(PathBuf::from("locales/en/ui.mf2")),
+            line: Some(line),
+            column: Some(1),
+        }
+    }
+
+    fn make_item(key: &str, preview: &str, fr_state: LocaleItemState) -> MessageStatusEntry {
+        let mut entry = MessageStatusEntry {
+            key: key.to_string(),
+            source_hash: 0,
+            source_preview: preview.to_string(),
+            source_span: sample_span(1),
+            source_duplicates: Vec::new(),
+            locales: Default::default(),
+        };
+        entry.locales.insert(
+            "fr".to_string(),
+            LocaleItemStatus {
+                state: fr_state,
+                duplicates: Vec::new(),
+            },
+        );
+        entry
+    }
+
+    fn sample_summary() -> ProjectStatusSummary {
+        let items = vec![
+            make_item(
+                "welcome",
+                "Hello world",
+                LocaleItemState::Translated {
+                    hash: 1,
+                    span: sample_span(1),
+                },
+            ),
+            make_item(
+                "goodbye",
+                "Goodbye",
+                LocaleItemState::Untranslated {
+                    hash: 0,
+                    span: sample_span(2),
+                },
+            ),
+            make_item("missing_key", "Missing text", LocaleItemState::Missing),
+        ];
+        ProjectStatusSummary {
+            source_locale: "en".to_string(),
+            target_locales: vec!["fr".to_string()],
+            total_messages: items.len(),
+            total_translated: 1,
+            total_missing_keys: 1,
+            total_untranslated: 1,
+            total_duplicate_keys: 1,
+            total_extra_keys: 1,
+            locales: vec![
+                LocaleStatusSummary {
+                    locale: "en".to_string(),
+                    is_source: true,
+                    total_source_keys: 3,
+                    translated_count: 3,
+                    untranslated_count: 0,
+                    missing_count: 0,
+                    duplicate_count: 0,
+                    extra_count: 0,
+                    missing_keys: Vec::new(),
+                    untranslated_keys: Vec::new(),
+                    duplicate_keys: Vec::new(),
+                    extra_keys: Vec::new(),
+                },
+                LocaleStatusSummary {
+                    locale: "fr".to_string(),
+                    is_source: false,
+                    total_source_keys: 3,
+                    translated_count: 1,
+                    untranslated_count: 1,
+                    missing_count: 1,
+                    duplicate_count: 1,
+                    extra_count: 1,
+                    missing_keys: vec!["missing_key".to_string()],
+                    untranslated_keys: vec!["goodbye".to_string()],
+                    duplicate_keys: Vec::new(),
+                    extra_keys: Vec::new(),
+                },
+            ],
+            items,
+            extra_items: vec![ExtraKeyEntry {
+                locale: "fr".to_string(),
+                key: "orphan_key".to_string(),
+                preview: "Old text".to_string(),
+                hash: 42,
+                span: sample_span(9),
+            }],
+            duplicates: vec![DuplicateKeyOccurrence {
+                locale: "fr".to_string(),
+                key: "goodbye".to_string(),
+                first_span: sample_span(2),
+                duplicate_span: sample_span(12),
+            }],
+        }
+    }
+
+    #[test]
+    fn build_summary_rows_all_filter_has_prefix_and_section_boundaries() {
+        let summary = sample_summary();
+        let built = build_summary_rows(&summary, "en", SummaryFilter::All, None, "");
+
+        assert_eq!(built.visible_locales, vec![1]);
+        assert_eq!(built.issues_count, 3); // 2 items with issues + 1 extra
+        assert_eq!(
+            built.rows,
+            vec![
+                SummaryRow::Header,
+                SummaryRow::StatsStrip,
+                SummaryRow::LocalesSection,
+                SummaryRow::FilterToolbar,
+                SummaryRow::DuplicatesHeading { count: 1 },
+                SummaryRow::DuplicateItem {
+                    dup_ix: 0,
+                    is_first: true,
+                    is_last: true,
+                },
+                SummaryRow::ExtrasHeading { count: 1 },
+                SummaryRow::ExtraItem {
+                    extra_ix: 0,
+                    is_first: true,
+                    is_last: true,
+                },
+                SummaryRow::MessagesHeading { shown: 3, total: 3 },
+                SummaryRow::MessageItem {
+                    item_ix: 0,
+                    is_first: true,
+                    is_last: false,
+                },
+                SummaryRow::MessageItem {
+                    item_ix: 1,
+                    is_first: false,
+                    is_last: false,
+                },
+                SummaryRow::MessageItem {
+                    item_ix: 2,
+                    is_first: false,
+                    is_last: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn build_summary_rows_respects_filters_and_case_insensitive_search() {
+        let summary = sample_summary();
+
+        let missing = build_summary_rows(&summary, "en", SummaryFilter::Missing, None, "");
+        assert_eq!(
+            &missing.rows[PREFIX_ROW_COUNT..],
+            &[
+                SummaryRow::MessagesHeading { shown: 1, total: 3 },
+                SummaryRow::MessageItem {
+                    item_ix: 2,
+                    is_first: true,
+                    is_last: true,
+                },
+            ]
+        );
+
+        let extra_only = build_summary_rows(&summary, "en", SummaryFilter::Extra, None, "");
+        assert_eq!(
+            &extra_only.rows[PREFIX_ROW_COUNT..],
+            &[
+                SummaryRow::ExtrasHeading { count: 1 },
+                SummaryRow::ExtraItem {
+                    extra_ix: 0,
+                    is_first: true,
+                    is_last: true,
+                },
+            ]
+        );
+
+        let search_hit = build_summary_rows(&summary, "en", SummaryFilter::All, None, "HELLO");
+        assert_eq!(
+            &search_hit.rows[PREFIX_ROW_COUNT..],
+            &[
+                SummaryRow::MessagesHeading { shown: 1, total: 3 },
+                SummaryRow::MessageItem {
+                    item_ix: 0,
+                    is_first: true,
+                    is_last: true,
+                },
+            ]
+        );
+
+        let search_miss =
+            build_summary_rows(&summary, "en", SummaryFilter::All, None, "no_such_key");
+        assert_eq!(
+            &search_miss.rows[PREFIX_ROW_COUNT..],
+            &[
+                SummaryRow::MessagesHeading { shown: 0, total: 3 },
+                SummaryRow::MessagesEmpty {
+                    no_source_messages: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn build_summary_rows_handles_large_dataset() {
+        let items: Vec<MessageStatusEntry> = (0..1000)
+            .map(|i| {
+                make_item(
+                    &format!("key_{i:04}"),
+                    &format!("Message number {i}"),
+                    LocaleItemState::Untranslated {
+                        hash: 0,
+                        span: sample_span(i + 1),
+                    },
+                )
+            })
+            .collect();
+        let summary = ProjectStatusSummary {
+            source_locale: "en".to_string(),
+            target_locales: vec!["fr".to_string()],
+            total_messages: items.len(),
+            total_translated: 0,
+            total_missing_keys: 0,
+            total_untranslated: items.len(),
+            total_duplicate_keys: 0,
+            total_extra_keys: 0,
+            locales: Vec::new(),
+            items,
+            extra_items: Vec::new(),
+            duplicates: Vec::new(),
+        };
+
+        let built = build_summary_rows(&summary, "en", SummaryFilter::All, None, "");
+        // 4 prefix + 1 MessagesHeading + 1000 MessageItems
+        assert_eq!(built.rows.len(), 1005);
+        assert_eq!(
+            built.rows[5],
+            SummaryRow::MessageItem {
+                item_ix: 0,
+                is_first: true,
+                is_last: false,
+            }
+        );
+        assert_eq!(
+            built.rows[1004],
+            SummaryRow::MessageItem {
+                item_ix: 999,
+                is_first: false,
+                is_last: true,
+            }
+        );
+    }
 }
