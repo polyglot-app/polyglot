@@ -87,6 +87,29 @@ const description = t('meta.description', undefined, locale);
             });
           });
         });
+
+        const uaDataPlatform =
+          navigator.userAgentData && typeof navigator.userAgentData.platform === 'string'
+            ? navigator.userAgentData.platform.toLowerCase()
+            : '';
+        const ua = (navigator.userAgent || '').toLowerCase();
+        const platform = (navigator.platform || '').toLowerCase();
+        const source = uaDataPlatform || platform || ua;
+
+        let detectedPlatform = 'other';
+        if (
+          /iphone|ipad|ipod|android/.test(ua) ||
+          (platform === 'macintel' && navigator.maxTouchPoints > 1)
+        ) {
+          detectedPlatform = 'other';
+        } else if (/mac/.test(source) || /mac os x|macintosh/.test(ua)) {
+          detectedPlatform = 'macos';
+        } else if (/win/.test(source) || /windows/.test(ua)) {
+          detectedPlatform = 'windows';
+        } else if (/linux|x11|cros/.test(source) || /linux/.test(ua)) {
+          detectedPlatform = 'linux';
+        }
+        document.documentElement.dataset.platform = detectedPlatform;
       })();
     </script>
   </head>

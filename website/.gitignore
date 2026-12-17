@@ -3,4 +3,5 @@ dist/
 .astro/
 src/i18n/*.json
 public/docs/
+public/downloads/
 .DS_Store

@@ -25,5 +25,8 @@
 # Generated website screenshots (rebuilt via `just capture-website-screenshots`)
 /website/public/screenshots/
 
+# Bundled release downloads (fetched via `just --justfile website/justfile fetch-download`)
+/website/public/downloads/
+
 # Demo fixture compiled target outputs
 /fixtures/demo/**/build/

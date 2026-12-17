@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Layout from '../layouts/Layout.astro';
 import { SUPPORTED_LOCALES, defaultLocale, localePath, t, type Locale } from '../i18n';
-import { GITHUB_REPO, RELEASE_URLS, RELEASE_VERSION } from '../data/releases';
+import { GITHUB_REPO, PLATFORM_DOWNLOADS, RELEASE_URLS, RELEASE_VERSION } from '../data/releases';
 
 interface Props {
   locale?: Locale;
@@ -115,6 +115,7 @@ const features = [
         <a href="#features">{tr('nav.features')}</a>
         <a href="#formats">{tr('nav.targets')}</a>
         <a href="#cli">{tr('nav.cli')}</a>
+        <a href="#downloads">{tr('nav.downloads')}</a>
         <a href="/docs">{tr('nav.docs')}</a>
 
         <div class="theme-switcher" role="group" aria-label={tr('theme.switcher_label')}>
@@ -182,7 +183,7 @@ const features = [
     <section class="hero">
       <div class="container">
         <div class="hero-copy">
-          <a class="hero-badge" href={RELEASE_URLS.releasePage} target="_blank" rel="noopener noreferrer">
+          <a class="hero-badge" href="#downloads">
             <span class="hero-badge-dot" aria-hidden="true"></span>
             <span>{tr('hero.badge', { version: RELEASE_VERSION })}</span>
           </a>
@@ -191,7 +192,7 @@ const features = [
           <p class="hero-subtitle">{tr('hero.subtitle')}</p>
 
           <div class="download-group">
-            <a class="dl-btn dl-btn-primary" href={RELEASE_URLS.macosDmg}>
+            <a class="dl-btn dl-btn-primary" data-platform-dl="macos" href={RELEASE_URLS.macosDmg} download>
               <svg class="dl-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path
                   d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.71-1.15 1.87-1.01 2.98 1.08.08 2.16-.54 2.83-1.35Z"
@@ -203,7 +204,7 @@ const features = [
               </span>
             </a>
 
-            <a class="dl-btn dl-btn-secondary" href={RELEASE_URLS.linuxTarGz}>
+            <a class="dl-btn dl-btn-primary" data-platform-dl="linux" href={RELEASE_URLS.linuxTarGz} download>
               <svg class="dl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                 <polyline points="7 10 12 15 17 10" />
@@ -215,7 +216,7 @@ const features = [
               </span>
             </a>
 
-            <a class="dl-btn dl-btn-secondary" href={RELEASE_URLS.windowsZip}>
+            <a class="dl-btn dl-btn-primary" data-platform-dl="windows" href={RELEASE_URLS.windowsZip} download>
               <svg class="dl-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path
                   d="M3 5.55 10.35 4.5v7.05H3V5.55Zm8.35-1.2L21 3v8.55h-9.65V4.35ZM3 12.55h7.35v7.05L3 18.55v-6Zm8.35 0H21V21l-9.65-1.35v-7.1Z"
@@ -226,20 +227,22 @@ const features = [
                 <span class="dl-meta">{tr('downloads.windows_meta')}</span>
               </span>
             </a>
+
+            <a class="dl-btn dl-btn-primary" data-platform-dl="fallback" href="#downloads">
+              <svg class="dl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span class="dl-btn-text">
+                <span>{tr('downloads.fallback_label')}</span>
+                <span class="dl-meta">{tr('downloads.fallback_meta')}</span>
+              </span>
+            </a>
           </div>
 
-          <div class="more-downloads">
-            <span>{tr('downloads.more_prefix')}</span>
-            <a href={RELEASE_URLS.macosAppZip}>{tr('downloads.macos_zip')}</a>
-            <a href={RELEASE_URLS.macosCli}>{tr('downloads.macos_cli')}</a>
-            <a href={RELEASE_URLS.linuxDeb}>{tr('downloads.linux_deb')}</a>
-            <a href={RELEASE_URLS.linuxRpm}>{tr('downloads.linux_rpm')}</a>
-            <a href={RELEASE_URLS.linuxArch}>{tr('downloads.linux_arch')}</a>
-            <a href={RELEASE_URLS.windowsGuiExe}>{tr('downloads.windows_exe')}</a>
-            <a href={RELEASE_URLS.checksums}>{tr('downloads.checksums')}</a>
-            <a href={RELEASE_URLS.allReleases} target="_blank" rel="noopener noreferrer">
-              {tr('downloads.all_releases')}
-            </a>
+          <div class="more-downloads hero-all-downloads">
+            <a href="#downloads">{tr('downloads.all_platforms')} &darr;</a>
           </div>
         </div>
 
@@ -371,6 +374,83 @@ const features = [
 
 <span class="comment">{tr('cli.cmd_watch_comment')}</span>
 <span class="prompt">$ </span>polyglot watch</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="downloads" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">{tr('downloads.eyebrow', { version: RELEASE_VERSION })}</span>
+          <h2>{tr('downloads.heading')}</h2>
+          <p>{tr('downloads.subtitle')}</p>
+        </div>
+
+        <div class="downloads-grid">
+          {
+            PLATFORM_DOWNLOADS.map((group) => (
+              <div class="platform-card" data-platform-card={group.id}>
+                <div class="platform-card-header">
+                  <div class="platform-title-row">
+                    {group.id === 'macos' && (
+                      <svg class="platform-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path
+                          d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.71-1.15 1.87-1.01 2.98 1.08.08 2.16-.54 2.83-1.35Z"
+                        />
+                      </svg>
+                    )}
+                    {group.id === 'linux' && (
+                      <svg class="platform-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="4 17 10 11 4 5" />
+                        <line x1="12" y1="19" x2="20" y2="19" />
+                      </svg>
+                    )}
+                    {group.id === 'windows' && (
+                      <svg class="platform-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path
+                          d="M3 5.55 10.35 4.5v7.05H3V5.55Zm8.35-1.2L21 3v8.55h-9.65V4.35ZM3 12.55h7.35v7.05L3 18.55v-6Zm8.35 0H21V21l-9.65-1.35v-7.1Z"
+                        />
+                      </svg>
+                    )}
+                    <h3>{tr(group.titleKey)}</h3>
+                  </div>
+                  <span class="platform-arch">{tr(group.archKey)}</span>
+                </div>
+
+                <ul class="platform-download-list">
+                  {group.items.map((item) => (
+                    <li>
+                      <a
+                        class:list={['download-row', { 'download-row-primary': item.recommended }]}
+                        href={item.href}
+                        download
+                      >
+                        <span class="download-row-info">
+                          <span class="download-row-title">
+                            <span>{tr(item.labelKey)}</span>
+                            <span class="download-format-pill">{item.format}</span>
+                          </span>
+                          <span class="download-filename">{item.filename}</span>
+                        </span>
+                        <svg class="download-row-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                          <polyline points="7 10 12 15 17 10" />
+                          <line x1="12" y1="15" x2="12" y2="3" />
+                        </svg>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))
+          }
+        </div>
+
+        <div class="downloads-footer">
+          <span>{tr('downloads.checksums_label')}</span>
+          <a class="checksum-link" href={RELEASE_URLS.checksums} download>
+            {tr('downloads.checksums')}
+          </a>
         </div>
       </div>
     </section>

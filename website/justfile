@@ -44,3 +44,19 @@ check *args: docs-check
 # Capture real light & dark desktop app screenshots for the website
 screenshots *args:
     just --justfile ../justfile --working-directory .. capture-website-screenshots {{args}}
+
+# Download GitHub Release assets for the version in release-version.toml into public/downloads
+fetch-download:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' release-version.toml | head -n 1)"
+    if [[ -z "$version" ]]; then
+        echo "error: could not read version from release-version.toml" >&2
+        exit 1
+    fi
+    tag="v${version#v}"
+    rm -rf public/downloads
+    mkdir -p public/downloads
+    echo "Downloading Polyglot ${tag} release assets into public/downloads..."
+    gh release download "${tag}" --repo polyglot-app/polyglot --dir public/downloads --clobber
+    ls -lh public/downloads
