@@ -67,7 +67,8 @@ macro_rules! primary_shortcut {
 
 pub const OPEN_SETTINGS_SHORTCUT: &str = primary_shortcut!(",");
 pub const OPEN_PROJECT_SHORTCUT: &str = primary_shortcut!("o");
-pub const NEW_PROJECT_SHORTCUT: &str = primary_shortcut!("n");
+pub const NEW_WINDOW_SHORTCUT: &str = primary_shortcut!("n");
+pub const NEW_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-n");
 pub const IMPORT_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-i");
 pub const CLOSE_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("w");
 pub const BUILD_PROJECT_SHORTCUT: &str = primary_shortcut!("b");
@@ -80,7 +81,6 @@ pub const TOGGLE_DIAGNOSTICS_SHORTCUT: &str = primary_shortcut!("shift-m");
 pub const TOGGLE_AI_ASSISTANT_SHORTCUT: &str = primary_shortcut!("alt-a");
 pub const NEXT_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("shift-]");
 pub const PREV_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("shift-[");
-pub const NEW_WINDOW_SHORTCUT: &str = primary_shortcut!("alt-shift-n");
 pub const SWITCH_WINDOW_SHORTCUT: &str = primary_shortcut!("`");
 
 /// Returns the mocked catalog of commands shown in the command palette.
@@ -100,8 +100,25 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Translate,
             label_key: keys::COMMAND_ADD_TRANSLATION,
             keywords: &["message", "key", "string", "translation", "entry"],
-            shortcut: primary_shortcut!("shift-n"),
+            shortcut: primary_shortcut!("alt-t"),
             icon: IconName::FilePlus,
+        },
+        // Windows
+        CommandSpec {
+            id: "new-window",
+            group: CommandGroup::Windows,
+            label_key: keys::COMMAND_NEW_WINDOW,
+            keywords: &["window", "new", "open", "frame"],
+            shortcut: NEW_WINDOW_SHORTCUT,
+            icon: IconName::Plus,
+        },
+        CommandSpec {
+            id: "switch-window",
+            group: CommandGroup::Windows,
+            label_key: keys::COMMAND_SWITCH_WINDOW,
+            keywords: &["window", "switch", "next", "focus", "cycle"],
+            shortcut: SWITCH_WINDOW_SHORTCUT,
+            icon: IconName::ArrowRight,
         },
         // Projects
         CommandSpec {
@@ -195,23 +212,6 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             keywords: &["tab", "switch", "previous", "project", "view"],
             shortcut: PREV_PROJECT_TAB_SHORTCUT,
             icon: IconName::ChevronRight,
-        },
-        // Windows
-        CommandSpec {
-            id: "new-window",
-            group: CommandGroup::Windows,
-            label_key: keys::COMMAND_NEW_WINDOW,
-            keywords: &["window", "new", "open", "frame"],
-            shortcut: NEW_WINDOW_SHORTCUT,
-            icon: IconName::Plus,
-        },
-        CommandSpec {
-            id: "switch-window",
-            group: CommandGroup::Windows,
-            label_key: keys::COMMAND_SWITCH_WINDOW,
-            keywords: &["window", "switch", "next", "focus", "cycle"],
-            shortcut: SWITCH_WINDOW_SHORTCUT,
-            icon: IconName::ArrowRight,
         },
         // Footer (after divider)
         CommandSpec {
@@ -800,9 +800,9 @@ mod tests {
             deduped,
             vec![
                 CommandGroup::Translate,
+                CommandGroup::Windows,
                 CommandGroup::Projects,
                 CommandGroup::View,
-                CommandGroup::Windows,
                 CommandGroup::Footer,
             ]
         );
