@@ -321,6 +321,7 @@ banner-ai-control-message = AI Assistant is editing this project — source file
 # Tree File Actions & Context Menu
 tree-ctx-open-overview = Open Overview
 tree-ctx-open-config = Open Configuration
+tree-ctx-project-info = Project info
 tree-ctx-build-project = Build Project
 tree-ctx-new-file = New File…
 tree-ctx-add-language = Add Language
@@ -330,6 +331,7 @@ tree-ctx-delete = Delete…
 tree-ctx-delete-locale = Delete Language…
 tree-ctx-close-project = Close Project
 tree-ctx-open-workspace-overview = Open Workspace Overview
+tree-ctx-workspace-info = Workspace info
 tree-ctx-close-workspace = Close Workspace
 tree-ctx-remove-target = Delete Target…
 tree-add-locale-search-placeholder = Filter languages…
@@ -355,6 +357,18 @@ dialog-remove-target-title = Remove Output Target
 dialog-remove-target-message = Remove "{$name}" from polyglot.toml and delete its generated output files? This action cannot be undone.
 dialog-remove-target-btn = Remove
 dialog-cancel-btn = Cancel
+dialog-close-btn = Close
+dialog-project-info-title = Project info
+dialog-workspace-info-title = Workspace info
+dialog-info-source-format = Source format
+dialog-info-source-language = Source language
+dialog-info-target-languages = Target languages
+dialog-info-output-formats = Output formats
+dialog-info-path = Path
+dialog-info-workspace-path = Workspace path
+dialog-info-not-configured = Not configured
+dialog-info-none = None
+dialog-info-no-projects = No projects in workspace
 
 # Project Status Overview
 summary-view-label = Project Overview
@@ -446,6 +460,7 @@ tooltip-ai-chat-send = Send message to AI Assistant
 tooltip-ai-chat-stop = Stop the current AI response
 
 tooltip-dialog-cancel = Close dialog without making changes
+tooltip-dialog-close = Close dialog
 tooltip-dialog-new-file-input = Enter the new message file name
 tooltip-dialog-new-file-create = Create the new message file
 tooltip-dialog-rename-file-input = Enter the replacement file name

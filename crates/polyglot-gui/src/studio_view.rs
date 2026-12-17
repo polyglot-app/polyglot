@@ -4601,6 +4601,129 @@ impl PolyglotStudio {
         }
     }
 
+    fn open_project_info_dialog(
+        &mut self,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(proj) = self.model.projects.get(project_ix) else {
+            return;
+        };
+        let info = build_project_info_snapshot(proj);
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let info = info.clone();
+            dialog
+                .title(t(keys::DIALOG_PROJECT_INFO_TITLE))
+                .w(px(540.))
+                .child(
+                    v_flex()
+                        .w_full()
+                        .max_h(px(520.))
+                        .overflow_y_scrollbar()
+                        .gap_3()
+                        .child(render_project_info_section(&info, true, cx)),
+                )
+                .footer(
+                    h_flex().w_full().justify_end().child(with_tooltip(
+                        "project-info-close-tip",
+                        t(keys::TOOLTIP_DIALOG_CLOSE),
+                        Button::new("project-info-close-btn")
+                            .accessibility_id("dialog.project-info.close")
+                            .accessibility_label(t(keys::DIALOG_CLOSE_BTN))
+                            .small()
+                            .primary()
+                            .label(t(keys::DIALOG_CLOSE_BTN))
+                            .on_click(|_, window, cx| {
+                                window.close_dialog(cx);
+                            }),
+                    )),
+                )
+        });
+    }
+
+    fn open_workspace_info_dialog(
+        &mut self,
+        workspace_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(info) = build_workspace_info_snapshot(&self.model, workspace_ix) else {
+            return;
+        };
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let info = info.clone();
+            let mut body = v_flex()
+                .w_full()
+                .max_h(px(520.))
+                .overflow_y_scrollbar()
+                .gap_3()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(info.name.clone()),
+                );
+
+            if info.projects.is_empty() {
+                body = body.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(keys::DIALOG_INFO_NO_PROJECTS)),
+                );
+            } else {
+                for project in &info.projects {
+                    body = body.child(
+                        div()
+                            .w_full()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .child(render_project_info_section(project, true, cx)),
+                    );
+                }
+            }
+
+            body = body.child(
+                div()
+                    .w_full()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(render_info_row(
+                        t(keys::DIALOG_INFO_WORKSPACE_PATH),
+                        info.path.clone(),
+                        true,
+                        cx,
+                    )),
+            );
+
+            dialog
+                .title(t(keys::DIALOG_WORKSPACE_INFO_TITLE))
+                .w(px(580.))
+                .child(body)
+                .footer(
+                    h_flex().w_full().justify_end().child(with_tooltip(
+                        "workspace-info-close-tip",
+                        t(keys::TOOLTIP_DIALOG_CLOSE),
+                        Button::new("workspace-info-close-btn")
+                            .accessibility_id("dialog.workspace-info.close")
+                            .accessibility_label(t(keys::DIALOG_CLOSE_BTN))
+                            .small()
+                            .primary()
+                            .label(t(keys::DIALOG_CLOSE_BTN))
+                            .on_click(|_, window, cx| {
+                                window.close_dialog(cx);
+                            }),
+                    )),
+                )
+        });
+    }
+
     fn open_settings_dialog(
         &mut self,
         initial_tab: usize,
@@ -8913,6 +9036,7 @@ fn build_workspace_context_menu(
     }
 
     let view_overview = view.clone();
+    let view_info = view.clone();
     let view_close = view;
     menu.item(
         PopupMenuItem::new(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
@@ -8920,6 +9044,15 @@ fn build_workspace_context_menu(
             .on_click(move |_, window, cx| {
                 view_overview.update(cx, |studio, cx| {
                     studio.open_workspace_overview(workspace_ix, window, cx);
+                });
+            }),
+    )
+    .item(
+        PopupMenuItem::new(t(keys::TREE_CTX_WORKSPACE_INFO))
+            .icon(IconName::Info)
+            .on_click(move |_, window, cx| {
+                view_info.update(cx, |studio, cx| {
+                    studio.open_workspace_info_dialog(workspace_ix, window, cx);
                 });
             }),
     )
@@ -9120,6 +9253,7 @@ fn append_standard_project_menu_items(
     }
 
     let view_config = view.clone();
+    let view_info = view.clone();
     let view_build = view.clone();
     let view_close = view.clone();
     menu.item(
@@ -9128,6 +9262,15 @@ fn append_standard_project_menu_items(
             .on_click(move |_, window, cx| {
                 view_config.update(cx, |studio, cx| {
                     studio.open_project_config_file(project_ix, None, window, cx);
+                });
+            }),
+    )
+    .item(
+        PopupMenuItem::new(t(keys::TREE_CTX_PROJECT_INFO))
+            .icon(IconName::Info)
+            .on_click(move |_, window, cx| {
+                view_info.update(cx, |studio, cx| {
+                    studio.open_project_info_dialog(project_ix, window, cx);
                 });
             }),
     )
@@ -9540,6 +9683,206 @@ fn format_build_notification_summary(
     )
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProjectInfoSnapshot {
+    name: String,
+    source_format: String,
+    source_language: String,
+    target_languages: Vec<String>,
+    output_formats: Vec<String>,
+    path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorkspaceInfoSnapshot {
+    name: String,
+    path: String,
+    projects: Vec<ProjectInfoSnapshot>,
+}
+
+fn format_locale_info_label(tag: &str) -> String {
+    let trimmed = tag.trim();
+    if let Some(supported) = polyglot_core::locales::find_supported_locale(trimmed) {
+        format!("{} ({})", supported.english_name, supported.tag)
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn build_project_info_snapshot(
+    proj: &crate::workspace_model::LoadedProject,
+) -> ProjectInfoSnapshot {
+    let name = if !proj.draft.project.name.trim().is_empty() {
+        proj.draft.project.name.trim().to_string()
+    } else {
+        proj.config.project.name.clone()
+    };
+
+    let source_format = proj
+        .draft
+        .project
+        .source_format
+        .or_else(|| {
+            proj.is_configured
+                .then_some(proj.config.project.source_format)
+        })
+        .map(source_format_label)
+        .unwrap_or_else(|| t(keys::DIALOG_INFO_NOT_CONFIGURED));
+
+    let source_tag = proj
+        .draft
+        .project
+        .source_locale
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let cfg_src = proj.config.project.source_locale.trim();
+            (!cfg_src.is_empty()).then_some(cfg_src)
+        });
+
+    let source_language = source_tag
+        .map(format_locale_info_label)
+        .unwrap_or_else(|| t(keys::DIALOG_INFO_NOT_CONFIGURED));
+
+    let mut seen_targets = HashSet::new();
+    let mut target_languages = Vec::new();
+    for locale in &proj.draft.project.locales {
+        let trimmed = locale.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if source_tag.is_some_and(|src| src.eq_ignore_ascii_case(trimmed)) {
+            continue;
+        }
+        if seen_targets.insert(trimmed.to_ascii_lowercase()) {
+            target_languages.push(format_locale_info_label(trimmed));
+        }
+    }
+
+    let mut seen_formats = HashSet::new();
+    let mut output_formats = Vec::new();
+    for target in &proj.draft.targets {
+        let label = target_format_label(target.format);
+        if seen_formats.insert(label.clone()) {
+            output_formats.push(label);
+        }
+    }
+
+    ProjectInfoSnapshot {
+        name,
+        source_format,
+        source_language,
+        target_languages,
+        output_formats,
+        path: proj.root_dir.display().to_string(),
+    }
+}
+
+fn build_workspace_info_snapshot(
+    model: &WorkspaceModel,
+    workspace_ix: usize,
+) -> Option<WorkspaceInfoSnapshot> {
+    let ws = model.workspaces.get(workspace_ix)?;
+    let projects = model
+        .workspace_member_project_indices(workspace_ix)
+        .into_iter()
+        .filter_map(|ix| model.projects.get(ix))
+        .map(build_project_info_snapshot)
+        .collect();
+
+    Some(WorkspaceInfoSnapshot {
+        name: ws.name.clone(),
+        path: ws.root_dir.display().to_string(),
+        projects,
+    })
+}
+
+fn render_info_row(label: String, value: String, mono: bool, cx: &App) -> impl IntoElement {
+    let mut val_el = div()
+        .flex_1()
+        .min_w_0()
+        .text_xs()
+        .text_color(cx.theme().foreground)
+        .child(value);
+    if mono {
+        val_el = val_el.font_family(cx.theme().mono_font_family.clone());
+    }
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap_3()
+        .child(
+            div()
+                .w(px(136.))
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
+        .child(val_el)
+}
+
+fn render_project_info_section(
+    info: &ProjectInfoSnapshot,
+    show_heading: bool,
+    cx: &App,
+) -> impl IntoElement {
+    let target_langs_text = if info.target_languages.is_empty() {
+        t(keys::DIALOG_INFO_NONE)
+    } else {
+        info.target_languages.join(", ")
+    };
+    let output_formats_text = if info.output_formats.is_empty() {
+        t(keys::DIALOG_INFO_NONE)
+    } else {
+        info.output_formats.join(", ")
+    };
+
+    let mut section = v_flex().w_full().gap_2();
+    if show_heading {
+        section = section.child(
+            div()
+                .text_sm()
+                .font_semibold()
+                .text_color(cx.theme().foreground)
+                .child(info.name.clone()),
+        );
+    }
+
+    section
+        .child(render_info_row(
+            t(keys::DIALOG_INFO_SOURCE_FORMAT),
+            info.source_format.clone(),
+            false,
+            cx,
+        ))
+        .child(render_info_row(
+            t(keys::DIALOG_INFO_SOURCE_LANGUAGE),
+            info.source_language.clone(),
+            false,
+            cx,
+        ))
+        .child(render_info_row(
+            t(keys::DIALOG_INFO_TARGET_LANGUAGES),
+            target_langs_text,
+            false,
+            cx,
+        ))
+        .child(render_info_row(
+            t(keys::DIALOG_INFO_OUTPUT_FORMATS),
+            output_formats_text,
+            false,
+            cx,
+        ))
+        .child(render_info_row(
+            t(keys::DIALOG_INFO_PATH),
+            info.path.clone(),
+            true,
+            cx,
+        ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -9549,6 +9892,7 @@ mod tests {
         let all_keys = [
             keys::TREE_CTX_OPEN_OVERVIEW,
             keys::TREE_CTX_OPEN_CONFIG,
+            keys::TREE_CTX_PROJECT_INFO,
             keys::TREE_CTX_BUILD_PROJECT,
             keys::TREE_CTX_NEW_FILE,
             keys::TREE_CTX_ADD_LANGUAGE,
@@ -9558,6 +9902,7 @@ mod tests {
             keys::TREE_CTX_DELETE_LOCALE,
             keys::TREE_CTX_CLOSE_PROJECT,
             keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW,
+            keys::TREE_CTX_WORKSPACE_INFO,
             keys::TREE_CTX_CLOSE_WORKSPACE,
             keys::TREE_CTX_REMOVE_TARGET,
         ];
@@ -9585,5 +9930,120 @@ mod tests {
             format_build_notification_summary(3, 1, 2, Duration::from_millis(1_450)),
             "3 projects · 1 error · 2 warnings · 1.45 s"
         );
+    }
+
+    #[test]
+    fn project_and_workspace_info_snapshots_capture_metadata_and_paths() {
+        let base = std::env::temp_dir().join(format!(
+            "polyglot-info-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let ws_root = base.join("ws");
+        let app_dir = ws_root.join("app");
+        let web_dir = ws_root.join("web");
+        std::fs::create_dir_all(app_dir.join("locales/en")).unwrap();
+        std::fs::create_dir_all(app_dir.join("locales/fr")).unwrap();
+        std::fs::create_dir_all(web_dir.join("locales/en")).unwrap();
+        std::fs::write(app_dir.join("locales/en/app.mf2"), "hello = Hello\n").unwrap();
+        std::fs::write(app_dir.join("locales/fr/app.mf2"), "hello = Bonjour\n").unwrap();
+        std::fs::write(web_dir.join("locales/en/web.ftl"), "hello = Hello\n").unwrap();
+
+        std::fs::write(
+            app_dir.join("polyglot.toml"),
+            r#"[project]
+name = "Mobile App"
+source_format = "icu_v2"
+source_dir = "locales"
+source_locale = "en"
+locales = ["en", "fr", "de"]
+
+[[targets]]
+id = "apple"
+format = "apple_xcstrings"
+output = "dist/apple"
+
+[[targets]]
+id = "android"
+format = "android_xml"
+output = "dist/android"
+"#,
+        )
+        .unwrap();
+
+        std::fs::write(
+            web_dir.join("polyglot.toml"),
+            r#"[project]
+name = "Web Portal"
+source_format = "fluent"
+source_dir = "locales"
+source_locale = "en"
+locales = ["en"]
+
+[[targets]]
+id = "i18next"
+format = "i18next"
+output = "dist/i18next"
+"#,
+        )
+        .unwrap();
+
+        std::fs::write(
+            ws_root.join("polyglot.toml"),
+            r#"[workspace]
+name = "Acme Suite"
+members = ["app", "web"]
+"#,
+        )
+        .unwrap();
+
+        let mut model = WorkspaceModel::default();
+        let opened = model.open_path(&ws_root.join("polyglot.toml")).unwrap();
+        let OpenPathResult::Workspace { workspace_ix, .. } = opened else {
+            panic!("expected workspace open result");
+        };
+
+        let ws_info = build_workspace_info_snapshot(&model, workspace_ix).unwrap();
+        assert_eq!(ws_info.name, "Acme Suite");
+        assert_eq!(ws_info.projects.len(), 2);
+        assert!(ws_info.path.ends_with("ws"));
+
+        let app_info = &ws_info.projects[0];
+        assert_eq!(app_info.name, "Mobile App");
+        assert_eq!(
+            app_info.source_format,
+            source_format_label(polyglot_core::SourceFormat::IcuV2)
+        );
+        assert_eq!(app_info.source_language, "English (en)");
+        assert_eq!(
+            app_info.target_languages,
+            vec!["French (fr)".to_string(), "German (de)".to_string()]
+        );
+        assert_eq!(
+            app_info.output_formats,
+            vec![
+                target_format_label(TargetFormat::AppleXcstrings),
+                target_format_label(TargetFormat::AndroidXml),
+            ]
+        );
+        assert!(app_info.path.ends_with("app"));
+
+        let web_info = &ws_info.projects[1];
+        assert_eq!(web_info.name, "Web Portal");
+        assert_eq!(
+            web_info.source_format,
+            source_format_label(polyglot_core::SourceFormat::Fluent)
+        );
+        assert_eq!(web_info.source_language, "English (en)");
+        assert!(web_info.target_languages.is_empty());
+        assert_eq!(
+            web_info.output_formats,
+            vec![target_format_label(TargetFormat::I18next)]
+        );
+        assert!(web_info.path.ends_with("web"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

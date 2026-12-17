@@ -321,6 +321,7 @@ banner-ai-control-message = L'assistant IA modifie ce projet — les fichiers so
 # Actions de fichiers de l'arborescence et menu contextuel
 tree-ctx-open-overview = Ouvrir la vue d'ensemble
 tree-ctx-open-config = Ouvrir la configuration
+tree-ctx-project-info = Informations du projet
 tree-ctx-build-project = Compiler le projet
 tree-ctx-new-file = Nouveau fichier…
 tree-ctx-add-language = Ajouter une langue
@@ -330,6 +331,7 @@ tree-ctx-delete = Supprimer…
 tree-ctx-delete-locale = Supprimer la langue…
 tree-ctx-close-project = Fermer le projet
 tree-ctx-open-workspace-overview = Ouvrir la vue d'ensemble de l'espace de travail
+tree-ctx-workspace-info = Informations de l'espace de travail
 tree-ctx-close-workspace = Fermer l'espace de travail
 tree-ctx-remove-target = Supprimer la cible…
 tree-add-locale-search-placeholder = Filtrer les langues…
@@ -355,6 +357,18 @@ dialog-remove-target-title = Supprimer la cible de sortie
 dialog-remove-target-message = Supprimer "{$name}" de polyglot.toml et effacer ses fichiers de sortie générés ? Cette action est irréversible.
 dialog-remove-target-btn = Supprimer
 dialog-cancel-btn = Annuler
+dialog-close-btn = Fermer
+dialog-project-info-title = Informations du projet
+dialog-workspace-info-title = Informations de l'espace de travail
+dialog-info-source-format = Format source
+dialog-info-source-language = Langue source
+dialog-info-target-languages = Langues cibles
+dialog-info-output-formats = Formats de sortie
+dialog-info-path = Chemin
+dialog-info-workspace-path = Chemin de l'espace de travail
+dialog-info-not-configured = Non configuré
+dialog-info-none = Aucun
+dialog-info-no-projects = Aucun projet dans l'espace de travail
 
 # Vue d'ensemble de l'état du projet
 summary-view-label = Vue d'ensemble du projet
@@ -446,6 +460,7 @@ tooltip-ai-chat-send = Envoyer le message à l'assistant IA
 tooltip-ai-chat-stop = Arrêter la réponse IA en cours
 
 tooltip-dialog-cancel = Fermer la boîte de dialogue sans appliquer de modifications
+tooltip-dialog-close = Fermer la boîte de dialogue
 tooltip-dialog-new-file-input = Saisir le nom du nouveau fichier de messages
 tooltip-dialog-new-file-create = Créer le nouveau fichier de messages
 tooltip-dialog-rename-file-input = Saisir le nom de remplacement du fichier
