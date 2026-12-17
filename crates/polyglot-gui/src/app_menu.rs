@@ -177,6 +177,7 @@ pub fn set_app_menus(
 
 fn build_window_menu_items(cx: &App) -> Vec<MenuItem> {
     let windows = crate::window_menu_entries(cx);
+    #[cfg_attr(target_os = "macos", allow(unused_mut))]
     let mut items = vec![
         MenuItem::action(t(keys::MENU_MINIMIZE), MinimizeWindow),
         MenuItem::action(t(keys::MENU_ZOOM), ZoomWindow),
@@ -184,6 +185,9 @@ fn build_window_menu_items(cx: &App) -> Vec<MenuItem> {
         MenuItem::action(t(keys::MENU_NEW_WINDOW), NewWindow),
         MenuItem::action(t(keys::MENU_SWITCH_WINDOW), SwitchWindow).disabled(windows.len() < 2),
     ];
+    // On macOS, AppKit automatically populates the "Window" menu with all open windows and
+    // native window icons; only append our manual list on non-macOS platforms.
+    #[cfg(not(target_os = "macos"))]
     if !windows.is_empty() {
         items.push(MenuItem::separator());
         for win in windows {
