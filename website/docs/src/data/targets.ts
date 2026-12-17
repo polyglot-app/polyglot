@@ -338,4 +338,16 @@ export const TARGET_SPECS: readonly TargetSpec[] = [
     markup: 'no',
     comments: 'yes',
   },
+  {
+    id: 'java_properties',
+    specUrl:
+      'https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Properties.html#load(java.io.Reader)',
+    variables: 'yes',
+    plurals: 'yes',
+    select: 'yes',
+    numbers: 'yes',
+    dates: 'yes',
+    markup: 'no',
+    comments: 'yes',
+  },
 ];

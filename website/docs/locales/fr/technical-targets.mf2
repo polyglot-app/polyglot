@@ -113,3 +113,6 @@ docs.targets.format.csv.desc = Export tabulaire séparé par des virgules avec u
 
 docs.targets.format.tsv.name = TSV (.tsv)
 docs.targets.format.tsv.desc = Export tabulaire séparé par des tabulations avec une ligne par clé, une colonne par locale et une colonne de commentaires facultative.
+
+docs.targets.format.java_properties.name = Java Properties (.properties)
+docs.targets.format.java_properties.desc = Fichiers de ressources Java `.properties` en UTF-8 (`messages_<locale>.properties`) utilisant des chaînes ICU MessageFormat v1 et des commentaires `#` pour Java `ResourceBundle` et Spring `MessageSource`.

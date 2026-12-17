@@ -113,3 +113,6 @@ docs.targets.format.csv.desc = Comma-separated tabular export with one row per k
 
 docs.targets.format.tsv.name = TSV (.tsv)
 docs.targets.format.tsv.desc = Tab-separated tabular export with one row per key, one column per locale, and an optional comments column.
+
+docs.targets.format.java_properties.name = Java Properties (.properties)
+docs.targets.format.java_properties.desc = UTF-8 Java `.properties` resource bundles (`messages_<locale>.properties`) using ICU MessageFormat v1 strings and `#` translator comments for Java `ResourceBundle` and Spring `MessageSource`.

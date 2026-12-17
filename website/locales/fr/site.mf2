@@ -59,7 +59,7 @@ downloads.checksums_label = Vérifier votre téléchargement :
 downloads.checksums = SHA256SUMS.txt
 
 # Bandeau des cibles de sortie prises en charge
-targets.eyebrow = Une source, vingt-huit sorties
+targets.eyebrow = Une source, vingt-neuf sorties
 targets.heading = Compile vers les formats que vos applications utilisent déjà
 targets.subtitle = Choisissez vos cibles dans polyglot.toml. Polyglot génère des fichiers prêts à livrer pour chaque plateforme et vous avertit lorsqu'une conversion entraîne une perte.
 targets.apple_xcstrings = Apple String Catalogs (.xcstrings)
@@ -79,6 +79,7 @@ targets.vue_i18n_json = Vue I18n (.json)
 targets.vue_i18n_yaml = Vue I18n (.yaml)
 targets.go_i18n_json = Go go-i18n (.json)
 targets.go_i18n_toml = Go go-i18n (.toml)
+targets.java_properties = Java Properties (.properties)
 targets.windows_resjson = Windows RESJSON (.resjson)
 targets.windows_rc = Windows RC (.rc)
 targets.wix_wxl = WiX Localization (.wxl)
