@@ -3531,8 +3531,18 @@ impl PolyglotStudio {
         }
         let (tx, mut rx) = mpsc::unbounded_channel::<PathBuf>();
 
+        let mut watched_dirs = HashSet::new();
+        for proj in &self.model.projects {
+            watched_dirs.insert(proj.root_dir.clone());
+            watched_dirs.insert(canonical_config_key(&proj.root_dir));
+            if let Some(parent) = proj.root_dir.parent() {
+                watched_dirs.insert(parent.to_path_buf());
+                watched_dirs.insert(canonical_config_key(parent));
+            }
+        }
+
         let watcher_res = notify::recommended_watcher(move |res: notify::Result<Event>| {
-            forward_watched_event(res, &tx);
+            forward_watched_event(res, &watched_dirs, &tx);
         });
 
         match watcher_res {
@@ -9226,7 +9236,11 @@ fn parse_hex_color(hex: &str) -> Hsla {
     rgb(0x888888).into()
 }
 
-fn forward_watched_event(res: notify::Result<Event>, tx: &mpsc::UnboundedSender<PathBuf>) {
+fn forward_watched_event(
+    res: notify::Result<Event>,
+    watched_dirs: &HashSet<PathBuf>,
+    tx: &mpsc::UnboundedSender<PathBuf>,
+) {
     let Ok(event) = res else {
         return;
     };
@@ -9234,9 +9248,10 @@ fn forward_watched_event(res: notify::Result<Event>, tx: &mpsc::UnboundedSender<
         return;
     }
     for p in event.paths {
-        if p.extension()
-            .is_some_and(|e| e == "mf2" || e == "ftl" || e == "toml")
-        {
+        let is_source_or_config = p
+            .extension()
+            .is_some_and(|e| e == "mf2" || e == "ftl" || e == "toml");
+        if is_source_or_config || watched_dirs.contains(&p) {
             let _ = tx.send(p);
         }
     }
