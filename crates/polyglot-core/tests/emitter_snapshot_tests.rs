@@ -468,6 +468,8 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("windows_rc", TargetFormat::WindowsRc),
         target("wix", TargetFormat::WixWxl),
         target("wpf_xaml", TargetFormat::WpfXaml),
+        target("dotnet_resx", TargetFormat::DotnetResx),
+        target("windows_resw", TargetFormat::WindowsResw),
         target("mozilla_dtd", TargetFormat::MozillaDtd),
         target("go_i18n_json", TargetFormat::GoI18nJson),
         target("go_i18n_toml", TargetFormat::GoI18nToml),
@@ -2485,4 +2487,55 @@ fn emits_valid_yaml_ruby_i18n_php_array_laravel_json_and_gettext_pot() {
     assert!(pot.content.contains("msgstr \"\""));
     assert!(pot.content.contains("msgid_plural \"{count} messages\""));
     assert!(pot.content.contains("msgstr[0] \"\""));
+}
+
+#[test]
+fn emits_valid_dotnet_resx_and_windows_resw_with_comments_and_warnings() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![
+        target("dotnet_resx", TargetFormat::DotnetResx),
+        target("windows_resw", TargetFormat::WindowsResw),
+    ]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+
+    let resx = &report.targets[0];
+    assert_eq!(resx.format, TargetFormat::DotnetResx);
+    let resx_en = resx
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("Strings.en.resx"))
+        .expect("Strings.en.resx");
+    assert!(resx_en.content.contains("<resheader name=\"resmimetype\">"));
+    assert!(
+        resx_en
+            .content
+            .contains("<data name=\"greeting\" xml:space=\"preserve\">")
+    );
+    assert!(
+        resx_en
+            .content
+            .contains("<value>Welcome to Polyglot, {user}!</value>")
+    );
+    assert!(
+        resx_en
+            .content
+            .contains("<comment>Greeting with term and attribute</comment>")
+    );
+    assert!(
+        resx.diagnostics
+            .iter()
+            .any(|d| d.code == WarningCode::UnsupportedSelector)
+    );
+
+    let resw = &report.targets[1];
+    assert_eq!(resw.format, TargetFormat::WindowsResw);
+    let resw_es = resw
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("Strings/es/Resources.resw"))
+        .expect("Strings/es/Resources.resw");
+    assert!(
+        resw_es
+            .content
+            .contains("<value>¡Bienvenido a Polyglot, {user}!</value>")
+    );
 }

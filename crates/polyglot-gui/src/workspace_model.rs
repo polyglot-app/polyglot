@@ -121,10 +121,11 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::GettextPo | TargetFormat::GettextPot => keys::OUTPUT_GROUP_GETTEXT,
         TargetFormat::XliffV1 | TargetFormat::XliffV2 => keys::OUTPUT_GROUP_XLIFF,
         TargetFormat::QtTsId | TargetFormat::QtTsContext => keys::OUTPUT_GROUP_QT,
-        TargetFormat::WindowsResjson | TargetFormat::WindowsRc | TargetFormat::WixWxl => {
-            keys::OUTPUT_GROUP_WINDOWS
-        }
-        TargetFormat::WpfXaml => keys::OUTPUT_GROUP_DOTNET,
+        TargetFormat::WindowsResjson
+        | TargetFormat::WindowsRc
+        | TargetFormat::WixWxl
+        | TargetFormat::WindowsResw => keys::OUTPUT_GROUP_WINDOWS,
+        TargetFormat::WpfXaml | TargetFormat::DotnetResx => keys::OUTPUT_GROUP_DOTNET,
         TargetFormat::MozillaDtd => keys::OUTPUT_GROUP_MOZILLA,
         TargetFormat::GoI18nJson | TargetFormat::GoI18nToml => keys::OUTPUT_GROUP_GO,
         TargetFormat::ComposeResources => keys::OUTPUT_GROUP_KOTLIN,

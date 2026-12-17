@@ -16,6 +16,7 @@ pub mod next_intl;
 pub mod php;
 pub mod qt_ts;
 pub mod resjson;
+pub mod resx;
 pub mod tabular;
 pub mod vue_i18n;
 pub mod windows_rc;
@@ -60,6 +61,8 @@ pub fn compile_target(
         TargetFormat::WindowsRc => Ok(windows_rc::emit_windows_rc(catalog, target)),
         TargetFormat::WixWxl => wix::emit_wix_wxl(catalog, target),
         TargetFormat::WpfXaml => xaml::emit_wpf_xaml(catalog, target),
+        TargetFormat::DotnetResx => resx::emit_dotnet_resx(catalog, target),
+        TargetFormat::WindowsResw => resx::emit_windows_resw(catalog, target),
         TargetFormat::MozillaDtd => Ok(mozilla_dtd::emit_mozilla_dtd(catalog, target)),
         TargetFormat::GoI18nJson => go_i18n::emit_go_i18n_json(catalog, target),
         TargetFormat::GoI18nToml => go_i18n::emit_go_i18n_toml(catalog, target),

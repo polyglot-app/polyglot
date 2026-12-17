@@ -131,3 +131,9 @@ docs.targets.format.laravel_json.desc = Flat Laravel JSON translation files (`<l
 
 docs.targets.format.gettext_pot.name = GNU gettext Template (.pot)
 docs.targets.format.gettext_pot.desc = Portable Object Template source catalog (`messages.pot`) generated from the source language with `msgctxt`, `msgid`, `msgid_plural`, empty `msgstr` entries, and `#.` translator comments.
+
+docs.targets.format.dotnet_resx.name = {{.NET RESX (.resx)}}
+docs.targets.format.dotnet_resx.desc = XML resource files (`Strings.<locale>.resx`) with `<data>` entries, `<value>` strings, and `<comment>` notes for .NET, ASP.NET, WinForms, and MAUI.
+
+docs.targets.format.windows_resw.name = Windows RESW (.resw)
+docs.targets.format.windows_resw.desc = UWP and WinUI 3 XML resource files (`Strings/<locale>/Resources.resw`) using `<data>`, `<value>`, and `<comment>` elements.

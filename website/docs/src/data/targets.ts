@@ -405,4 +405,28 @@ export const TARGET_SPECS: readonly TargetSpec[] = [
     markup: 'no',
     comments: 'yes',
   },
+  {
+    id: 'dotnet_resx',
+    specUrl:
+      'https://learn.microsoft.com/en-us/dotnet/core/extensions/create-resource-files#create-resx-files',
+    variables: 'yes',
+    plurals: 'no',
+    select: 'no',
+    numbers: 'no',
+    dates: 'no',
+    markup: 'no',
+    comments: 'yes',
+  },
+  {
+    id: 'windows_resw',
+    specUrl:
+      'https://learn.microsoft.com/en-us/windows/uwp/app-resources/localize-strings-ui-manifest',
+    variables: 'yes',
+    plurals: 'no',
+    select: 'no',
+    numbers: 'no',
+    dates: 'no',
+    markup: 'no',
+    comments: 'yes',
+  },
 ];

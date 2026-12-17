@@ -54,6 +54,8 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::WindowsRc => keys::TARGET_FORMAT_WINDOWS_RC,
         TargetFormat::WixWxl => keys::TARGET_FORMAT_WIX_WXL,
         TargetFormat::WpfXaml => keys::TARGET_FORMAT_WPF_XAML,
+        TargetFormat::DotnetResx => keys::TARGET_FORMAT_DOTNET_RESX,
+        TargetFormat::WindowsResw => keys::TARGET_FORMAT_WINDOWS_RESW,
         TargetFormat::MozillaDtd => keys::TARGET_FORMAT_MOZILLA_DTD,
         TargetFormat::GoI18nJson => keys::TARGET_FORMAT_GO_I18N_JSON,
         TargetFormat::GoI18nToml => keys::TARGET_FORMAT_GO_I18N_TOML,

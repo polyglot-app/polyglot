@@ -131,3 +131,9 @@ docs.targets.format.laravel_json.desc = Fichiers de traduction JSON plats pour L
 
 docs.targets.format.gettext_pot.name = Modèle GNU gettext (.pot)
 docs.targets.format.gettext_pot.desc = Catalogue modèle Portable Object Template (`messages.pot`) généré à partir de la langue source avec `msgctxt`, `msgid`, `msgid_plural`, des entrées `msgstr` vides et des commentaires `#.`.
+
+docs.targets.format.dotnet_resx.name = {{.NET RESX (.resx)}}
+docs.targets.format.dotnet_resx.desc = Fichiers de ressources XML (`Strings.<locale>.resx`) avec entrées `<data>`, chaînes `<value>` et notes `<comment>` pour .NET, ASP.NET, WinForms et MAUI.
+
+docs.targets.format.windows_resw.name = Windows RESW (.resw)
+docs.targets.format.windows_resw.desc = Fichiers de ressources XML UWP et WinUI 3 (`Strings/<locale>/Resources.resw`) utilisant les éléments `<data>`, `<value>` et `<comment>`.

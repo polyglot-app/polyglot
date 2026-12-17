@@ -357,6 +357,8 @@ fn sniff_import_file(root: &Path, path: &Path) -> Option<DiscoveredImportFile> {
         "rc" => sniff_rc(&content)?,
         "wxl" => sniff_wxl(&content),
         "xaml" => sniff_xaml(&content)?,
+        "resx" => (TargetFormat::DotnetResx, Vec::new(), None),
+        "resw" => (TargetFormat::WindowsResw, Vec::new(), None),
         "dtd" => sniff_dtd(&content)?,
         "properties" => (TargetFormat::JavaProperties, Vec::new(), None),
         "php" => sniff_php(&content)?,
@@ -1355,6 +1357,15 @@ fn import_single_selection(
         }
         TargetFormat::WpfXaml => {
             xml_formats::import_wpf_xaml(path, &content, &fallback_locale, output_format, locales)?;
+        }
+        TargetFormat::DotnetResx | TargetFormat::WindowsResw => {
+            xml_formats::import_resx_or_resw(
+                path,
+                &content,
+                &fallback_locale,
+                output_format,
+                locales,
+            )?;
         }
         TargetFormat::FlutterArb => {
             json_formats::import_flutter_arb(

@@ -41,6 +41,8 @@ const STATIC_FORMAT_FIXTURES: &[(TargetFormat, &str, bool)] = &[
     (TargetFormat::WindowsRc, "windows_rc", true),
     (TargetFormat::WixWxl, "wix_wxl", true),
     (TargetFormat::WpfXaml, "wpf_xaml", true),
+    (TargetFormat::DotnetResx, "dotnet_resx", true),
+    (TargetFormat::WindowsResw, "windows_resw", true),
     (TargetFormat::MozillaDtd, "mozilla_dtd", true),
     (TargetFormat::GoI18nJson, "go_i18n_json", true),
     (TargetFormat::GoI18nToml, "go_i18n_toml", true),

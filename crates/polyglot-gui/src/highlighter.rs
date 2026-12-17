@@ -36,7 +36,7 @@ impl PolyglotLanguage {
             "toml" => Self::Toml,
             "json" | "xcstrings" | "icu_v1" | "icu_v2" | "i18next" | "next_intl" => Self::Json,
             "xml" | "stringsdict" | "xlf" | "xliff" | "ts" | "qt_ts_id" | "qt_ts_context"
-            | "wxl" | "xaml" | "plist" | "dtd" => Self::Xml,
+            | "wxl" | "xaml" | "resx" | "resw" | "plist" | "dtd" => Self::Xml,
             "apple_strings" | "strings" => Self::AppleStrings,
             "gettext_po" | "po" | "pot" => Self::GettextPo,
             "csv" => Self::Csv,
@@ -94,9 +94,8 @@ impl PolyglotLanguage {
             Some("mf2") => Self::IcuMf2,
             Some("toml") => Self::Toml,
             Some("json") | Some("xcstrings") | Some("arb") => Self::Json,
-            Some("xml") | Some("stringsdict") | Some("xlf") | Some("xliff") | Some("ts") => {
-                Self::Xml
-            }
+            Some("xml") | Some("stringsdict") | Some("xlf") | Some("xliff") | Some("ts")
+            | Some("resx") | Some("resw") => Self::Xml,
             Some("strings") => Self::AppleStrings,
             Some("po") | Some("pot") => Self::GettextPo,
             Some("csv") => Self::Csv,
@@ -148,6 +147,8 @@ impl PolyglotLanguage {
             | TargetFormat::QtTsContext
             | TargetFormat::WixWxl
             | TargetFormat::WpfXaml
+            | TargetFormat::DotnetResx
+            | TargetFormat::WindowsResw
             | TargetFormat::ApplePlist
             | TargetFormat::MozillaDtd
             | TargetFormat::ComposeResources => Self::Xml,

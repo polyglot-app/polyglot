@@ -791,3 +791,93 @@ fn attr_value(e: &BytesStart<'_>, name: &str) -> Option<String> {
     }
     None
 }
+
+/// Imports a .NET `.resx` or UWP/WinUI `.resw` XML resource file (`<data name="..."><value>...
+/// </value><comment>...</comment></data>`), preserving `<comment>` translator comments and
+/// `{name}` / `{0}` placeholders.
+pub fn import_resx_or_resw(
+    path: &Path,
+    content: &str,
+    locale_tag: &str,
+    source_format: SourceFormat,
+    locales: &mut IndexMap<LanguageIdentifier, LocaleResource>,
+) -> Result<(), PolyglotError> {
+    let Some(res) = get_or_create_locale(locales, locale_tag, source_format) else {
+        return Ok(());
+    };
+
+    let mut reader = Reader::from_str(content);
+    let mut in_data = false;
+    let mut current_name: Option<String> = None;
+    let mut current_value: Option<String> = None;
+    let mut current_comment: Option<String> = None;
+    let mut active_child: Option<&'static str> = None;
+    let mut text_buf = String::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(ref e)) => {
+                let qname = e.name();
+                let tag = local_xml_name(qname.as_ref());
+                if tag == "data" {
+                    // Skip non-string resource entries (e.g. `type="System.Drawing.Bitmap"`).
+                    let is_binary =
+                        attr_value(e, "type").is_some() || attr_value(e, "mimetype").is_some();
+                    if !is_binary {
+                        in_data = true;
+                        current_name = attr_value(e, "name");
+                        current_value = None;
+                        current_comment = None;
+                    }
+                } else if in_data && tag == "value" {
+                    active_child = Some("value");
+                    text_buf.clear();
+                } else if in_data && tag == "comment" {
+                    active_child = Some("comment");
+                    text_buf.clear();
+                }
+            }
+            Ok(Event::Text(e)) if active_child.is_some() => {
+                text_buf.push_str(&e.xml10_content());
+            }
+            Ok(Event::GeneralRef(e)) if active_child.is_some() => {
+                text_buf.push_str(&decode_general_ref(&e));
+            }
+            Ok(Event::CData(e)) if active_child.is_some() => {
+                text_buf.push_str(e.as_ref());
+            }
+            Ok(Event::End(ref e)) => {
+                let qname = e.name();
+                let tag = local_xml_name(qname.as_ref());
+                if tag == "value" && active_child == Some("value") {
+                    current_value = Some(std::mem::take(&mut text_buf));
+                    active_child = None;
+                } else if tag == "comment" && active_child == Some("comment") {
+                    current_comment = clean_comment(Some(std::mem::take(&mut text_buf)));
+                    active_child = None;
+                } else if tag == "data" && in_data {
+                    if let (Some(name), Some(val)) = (current_name.take(), current_value.take())
+                        && !name.trim().is_empty()
+                    {
+                        let pattern = parse_brace_pattern(&val);
+                        insert_imported_message(
+                            res,
+                            name,
+                            pattern,
+                            current_comment.take(),
+                            Some(path),
+                            None,
+                        );
+                    }
+                    in_data = false;
+                    active_child = None;
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(err) => return Err(PolyglotError::Xml(err.to_string())),
+            _ => {}
+        }
+    }
+
+    Ok(())
+}
