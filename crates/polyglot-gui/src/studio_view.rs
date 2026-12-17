@@ -6626,10 +6626,32 @@ impl PolyglotStudio {
                         tree(&self.tree_state, move |ix, entry, selected, _, cx| {
                             let item_id = entry.item().id.to_string();
                             let item_label = entry.item().label.to_string();
-                            let kind = view.read(cx).node_meta.get(&item_id).cloned();
+                            let (kind, active_project_ix, active_workspace_summary_ix) = {
+                                let studio = view.read(cx);
+                                (
+                                    studio.node_meta.get(&item_id).cloned(),
+                                    studio.model.active_project_ix,
+                                    studio.model.active_workspace_summary_ix,
+                                )
+                            };
                             let kind = kind.as_ref();
                             let is_workspace_root =
                                 matches!(kind, Some(TreeNodeKind::WorkspaceRoot { .. }));
+                            let is_active_scope = match kind {
+                                Some(TreeNodeKind::WorkspaceRoot { workspace_ix }) => {
+                                    active_workspace_summary_ix == Some(*workspace_ix)
+                                }
+                                Some(TreeNodeKind::ProjectRoot { project_ix }) => {
+                                    active_workspace_summary_ix.is_none()
+                                        && active_project_ix == Some(*project_ix)
+                                }
+                                _ => false,
+                            };
+                            let label_color = if selected || is_active_scope {
+                                cx.theme().foreground
+                            } else {
+                                cx.theme().muted_foreground
+                            };
                             let row_a11y_label = match kind {
                                 Some(TreeNodeKind::WorkspaceRoot { .. }) => tf(
                                     keys::TOOLTIP_TREE_WORKSPACE,
@@ -6699,6 +6721,7 @@ impl PolyglotStudio {
                                         .child(
                                             div()
                                                 .text_sm()
+                                                .text_color(label_color)
                                                 .when(is_workspace_root, |d| d.font_semibold())
                                                 .truncate()
                                                 .child(entry.item().label.clone()),
