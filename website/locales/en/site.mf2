@@ -19,9 +19,9 @@ theme.dark = Dark
 
 # Hero section
 hero.badge = {$version} · Open source · AGPL-3.0
-hero.title = Write translations once. Build for every platform.
-hero.subtitle = Polyglot is a native desktop app and CLI. Keep your strings in ICU MessageFormat v2 or Fluent, then compile them to Apple, Android, web, and backend formats with clear warnings whenever something cannot convert cleanly.
-hero.screenshot_alt = Polyglot desktop app showing the workspace project tree, syntax-highlighted .mf2 editor, live diagnostics panel, and AI translation sidebar.
+hero.title = Write once. Build for every language and platform.
+hero.subtitle = Polyglot is an AI-assisted translation studio. Keep your strings in ICU MessageFormat v2 or Fluent then compile them for the Web, Apple, Android and many other formats.
+hero.screenshot_alt = Polyglot desktop app showing the workspace project tree, syntax-highlighted .mf2 editor, live diagnostics panel and AI translation sidebar.
 
 # Download buttons and downloads section
 downloads.macos_label = Download for macOS
@@ -109,12 +109,12 @@ targets.tsv = TSV (.tsv)
 # Feature showcase section
 features.eyebrow = Inside the studio
 features.heading = A quiet workspace built for localization
-features.subtitle = Native desktop speed on macOS, Windows, and Linux, without browser overhead.
+features.subtitle = Native desktop speed on macOS, Windows, and Linux without the browser overhead.
 
 features.summary.label = Project status overview
 features.summary.title = Track translation progress and coverage at a glance
-features.summary.body = Open any project to see message counts, overall translation coverage, and per-locale progress bars. Polyglot hashes each message value so untranslated copies stand out next to missing, duplicate, and extraneous keys—click any item to jump straight to its line.
-features.summary.image_alt = Polyglot project status overview showing translation coverage statistics, per-locale progress bars, filterable source messages, and status badges.
+features.summary.body = Open any project to see message counts, overall translation coverage, and per-language progress bars. Polyglot hashes each message value so untranslated copies stand out next to missing, duplicate, and extraneous keys—click any item to jump straight to its definition.
+features.summary.image_alt = Polyglot project status overview showing translation coverage statistics, per-language progress bars, filterable source messages, and status badges.
 
 features.editor.label = Live editor & diagnostics
 features.editor.title = Edit source files and see warnings right away
