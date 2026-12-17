@@ -43,7 +43,7 @@ impl PolyglotLanguage {
             "tsv" => Self::Tsv,
             "rust" | "rs" => Self::Rust,
             "properties" | "java_properties" => Self::Properties,
-            "yaml" | "yml" | "ruby_i18n" | "vue_i18n_yaml" => Self::Yaml,
+            "yaml" | "yml" | "ruby_i18n" | "vue_i18n_yaml" | "neon" | "nette_neon" => Self::Yaml,
             "php" | "php_array" => Self::Php,
             _ => Self::PlainText,
         }
@@ -102,7 +102,7 @@ impl PolyglotLanguage {
             Some("tsv") => Self::Tsv,
             Some("rs") => Self::Rust,
             Some("properties") => Self::Properties,
-            Some("yaml") | Some("yml") => Self::Yaml,
+            Some("yaml") | Some("yml") | Some("neon") => Self::Yaml,
             Some("php") => Self::Php,
             _ => Self::PlainText,
         }
@@ -121,8 +121,11 @@ impl PolyglotLanguage {
             | TargetFormat::WindowsResjson
             | TargetFormat::GoI18nJson
             | TargetFormat::VueI18nJson
-            | TargetFormat::LaravelJson => Self::Json,
-            TargetFormat::GoI18nToml => Self::Toml,
+            | TargetFormat::LaravelJson
+            | TargetFormat::ChromeJson
+            | TargetFormat::ReactIntlJson
+            | TargetFormat::AngularTranslateJson => Self::Json,
+            TargetFormat::GoI18nToml | TargetFormat::Toml => Self::Toml,
             TargetFormat::AppleStrings => {
                 if relative_path
                     .extension()
@@ -143,6 +146,8 @@ impl PolyglotLanguage {
             TargetFormat::AndroidXml
             | TargetFormat::XliffV1
             | TargetFormat::XliffV2
+            | TargetFormat::XliffV21
+            | TargetFormat::XliffV22
             | TargetFormat::QtTsId
             | TargetFormat::QtTsContext
             | TargetFormat::WixWxl
@@ -156,7 +161,10 @@ impl PolyglotLanguage {
             TargetFormat::Tsv => Self::Tsv,
             TargetFormat::GettextPo | TargetFormat::GettextPot => Self::GettextPo,
             TargetFormat::JavaProperties => Self::Properties,
-            TargetFormat::Yaml | TargetFormat::RubyI18n | TargetFormat::VueI18nYaml => Self::Yaml,
+            TargetFormat::Yaml
+            | TargetFormat::RubyI18n
+            | TargetFormat::VueI18nYaml
+            | TargetFormat::NetteNeon => Self::Yaml,
             TargetFormat::PhpArray => Self::Php,
             TargetFormat::WindowsRc => Self::PlainText,
         }

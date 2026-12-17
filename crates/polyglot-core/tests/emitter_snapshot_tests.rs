@@ -462,6 +462,8 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("pot", TargetFormat::GettextPot),
         target("xliff_v1", TargetFormat::XliffV1),
         target("xliff", TargetFormat::XliffV2),
+        target("xliff_v21", TargetFormat::XliffV21),
+        target("xliff_v22", TargetFormat::XliffV22),
         target("qt_ts_id", TargetFormat::QtTsId),
         target("qt_ts_context", TargetFormat::QtTsContext),
         target("resjson", TargetFormat::WindowsResjson),
@@ -481,6 +483,11 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("ruby_i18n", TargetFormat::RubyI18n),
         target("php_array", TargetFormat::PhpArray),
         target("laravel_json", TargetFormat::LaravelJson),
+        target("toml", TargetFormat::Toml),
+        target("chrome_json", TargetFormat::ChromeJson),
+        target("react_intl_json", TargetFormat::ReactIntlJson),
+        target("angular_translate_json", TargetFormat::AngularTranslateJson),
+        target("nette_neon", TargetFormat::NetteNeon),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -2537,5 +2544,96 @@ fn emits_valid_dotnet_resx_and_windows_resw_with_comments_and_warnings() {
         resw_es
             .content
             .contains("<value>¡Bienvenido a Polyglot, {user}!</value>")
+    );
+}
+
+#[test]
+fn emits_valid_tier1_web_xliff_toml_and_neon_formats() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![
+        target("xliff_v21", TargetFormat::XliffV21),
+        target("xliff_v22", TargetFormat::XliffV22),
+        target("toml", TargetFormat::Toml),
+        target("chrome_json", TargetFormat::ChromeJson),
+        target("react_intl_json", TargetFormat::ReactIntlJson),
+        target("angular_translate_json", TargetFormat::AngularTranslateJson),
+        target("nette_neon", TargetFormat::NetteNeon),
+    ]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+
+    let xlf21 = &report.targets[0].files[0];
+    assert!(xlf21.content.contains("version=\"2.1\""));
+
+    let xlf22 = &report.targets[1].files[0];
+    assert!(xlf22.content.contains("version=\"2.2\""));
+
+    let toml_en = report.targets[2]
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.toml"))
+        .expect("en.toml");
+    assert!(
+        toml_en
+            .content
+            .contains("# Greeting with term and attribute")
+    );
+    assert!(
+        toml_en
+            .content
+            .contains("greeting = \"Welcome to Polyglot, {user}!\"")
+    );
+
+    let chrome_en = report.targets[3]
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("_locales/en/messages.json"))
+        .expect("_locales/en/messages.json");
+    assert!(chrome_en.content.contains("$USER$"));
+    assert!(
+        chrome_en
+            .content
+            .contains("\"description\": \"Greeting with term and attribute\"")
+    );
+
+    let react_en = report.targets[4]
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.json"))
+        .expect("react_intl en.json");
+    assert!(
+        react_en
+            .content
+            .contains("\"defaultMessage\": \"Welcome to Polyglot, {user}!\"")
+    );
+    assert!(
+        react_en
+            .content
+            .contains("\"description\": \"Greeting with term and attribute\"")
+    );
+
+    let angular_en = report.targets[5]
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.json"))
+        .expect("angular en.json");
+    assert!(
+        angular_en
+            .content
+            .contains("Welcome to Polyglot, {{user}}!")
+    );
+
+    let neon_en = report.targets[6]
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.neon"))
+        .expect("en.neon");
+    assert!(
+        neon_en
+            .content
+            .contains("# Greeting with term and attribute")
+    );
+    assert!(
+        neon_en
+            .content
+            .contains("greeting: \"Welcome to Polyglot, {user}!\"")
     );
 }

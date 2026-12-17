@@ -48,6 +48,8 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::GettextPot => keys::TARGET_FORMAT_GETTEXT_POT,
         TargetFormat::XliffV1 => keys::TARGET_FORMAT_XLIFF_V1,
         TargetFormat::XliffV2 => keys::TARGET_FORMAT_XLIFF_V2,
+        TargetFormat::XliffV21 => keys::TARGET_FORMAT_XLIFF_V21,
+        TargetFormat::XliffV22 => keys::TARGET_FORMAT_XLIFF_V22,
         TargetFormat::QtTsId => keys::TARGET_FORMAT_QT_TS_ID,
         TargetFormat::QtTsContext => keys::TARGET_FORMAT_QT_TS_CONTEXT,
         TargetFormat::WindowsResjson => keys::TARGET_FORMAT_WINDOWS_RESJSON,
@@ -67,6 +69,11 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::RubyI18n => keys::TARGET_FORMAT_RUBY_I18N,
         TargetFormat::PhpArray => keys::TARGET_FORMAT_PHP_ARRAY,
         TargetFormat::LaravelJson => keys::TARGET_FORMAT_LARAVEL_JSON,
+        TargetFormat::Toml => keys::TARGET_FORMAT_TOML,
+        TargetFormat::ChromeJson => keys::TARGET_FORMAT_CHROME_JSON,
+        TargetFormat::ReactIntlJson => keys::TARGET_FORMAT_REACT_INTL_JSON,
+        TargetFormat::AngularTranslateJson => keys::TARGET_FORMAT_ANGULAR_TRANSLATE_JSON,
+        TargetFormat::NetteNeon => keys::TARGET_FORMAT_NETTE_NEON,
     };
     t(key)
 }

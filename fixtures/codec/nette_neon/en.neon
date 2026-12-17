@@ -1,0 +1,5 @@
+# Main welcome greeting
+welcome: "Hello, %name%!"
+items-count:
+    one: "1 item"
+    other: "%count% items"

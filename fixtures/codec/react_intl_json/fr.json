@@ -1,0 +1,9 @@
+{
+  "welcome": {
+    "defaultMessage": "Bonjour, {name} !",
+    "description": "Salutation principale"
+  },
+  "items-count": {
+    "defaultMessage": "{count, plural, one {1 élément} other {{count} éléments}}"
+  }
+}

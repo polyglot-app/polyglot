@@ -1,0 +1,3 @@
+# Main welcome greeting
+welcome = "Hello, {name}!"
+items-count = "{count} items"

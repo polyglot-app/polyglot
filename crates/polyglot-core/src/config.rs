@@ -110,6 +110,8 @@ pub enum TargetFormat {
     GettextPo,
     XliffV1,
     XliffV2,
+    XliffV21,
+    XliffV22,
     QtTsId,
     QtTsContext,
     WindowsResjson,
@@ -130,6 +132,11 @@ pub enum TargetFormat {
     PhpArray,
     LaravelJson,
     GettextPot,
+    Toml,
+    ChromeJson,
+    ReactIntlJson,
+    AngularTranslateJson,
+    NetteNeon,
 }
 
 impl TargetFormat {
@@ -151,6 +158,8 @@ impl TargetFormat {
         Self::GettextPot,
         Self::XliffV1,
         Self::XliffV2,
+        Self::XliffV21,
+        Self::XliffV22,
         Self::QtTsId,
         Self::QtTsContext,
         Self::WindowsResjson,
@@ -170,6 +179,11 @@ impl TargetFormat {
         Self::RubyI18n,
         Self::PhpArray,
         Self::LaravelJson,
+        Self::Toml,
+        Self::ChromeJson,
+        Self::ReactIntlJson,
+        Self::AngularTranslateJson,
+        Self::NetteNeon,
         Self::Csv,
         Self::Tsv,
     ];
@@ -201,6 +215,8 @@ impl TargetFormat {
             Self::GettextPot => "GNU gettext Template (.pot)",
             Self::XliffV1 => "XLIFF 1.2 (.xlf)",
             Self::XliffV2 => "XLIFF 2.0 (.xlf)",
+            Self::XliffV21 => "XLIFF 2.1 (.xlf)",
+            Self::XliffV22 => "XLIFF 2.2 (.xlf)",
             Self::QtTsId => "Qt Linguist ID-based (.ts)",
             Self::QtTsContext => "Qt Linguist Context-based (.ts)",
             Self::WindowsResjson => "Windows RESJSON (.resjson)",
@@ -220,6 +236,11 @@ impl TargetFormat {
             Self::RubyI18n => "Ruby i18n (.yml)",
             Self::PhpArray => "PHP Arrays (.php)",
             Self::LaravelJson => "Laravel JSON (.json)",
+            Self::Toml => "TOML (.toml)",
+            Self::ChromeJson => "Chrome Extension JSON (.json)",
+            Self::ReactIntlJson => "React Intl JSON (.json)",
+            Self::AngularTranslateJson => "Angular Translate JSON (.json)",
+            Self::NetteNeon => "Nette NEON (.neon)",
         }
     }
 
@@ -244,6 +265,8 @@ impl TargetFormat {
             Self::GettextPot => "gettext_pot",
             Self::XliffV1 => "xliff_v1",
             Self::XliffV2 => "xliff",
+            Self::XliffV21 => "xliff_v21",
+            Self::XliffV22 => "xliff_v22",
             Self::QtTsId => "qt_ts_id",
             Self::QtTsContext => "qt_ts_context",
             Self::WindowsResjson => "windows_resjson",
@@ -263,6 +286,11 @@ impl TargetFormat {
             Self::RubyI18n => "ruby_i18n",
             Self::PhpArray => "php_array",
             Self::LaravelJson => "laravel_json",
+            Self::Toml => "toml",
+            Self::ChromeJson => "chrome_json",
+            Self::ReactIntlJson => "react_intl_json",
+            Self::AngularTranslateJson => "angular_translate_json",
+            Self::NetteNeon => "nette_neon",
         }
     }
 
@@ -287,6 +315,8 @@ impl TargetFormat {
             Self::GettextPot => "build/pot/messages.pot",
             Self::XliffV1 => "build/xliff_v1",
             Self::XliffV2 => "build/xliff",
+            Self::XliffV21 => "build/xliff_v21",
+            Self::XliffV22 => "build/xliff_v22",
             Self::QtTsId => "build/qt_id",
             Self::QtTsContext => "build/qt_context",
             Self::WindowsResjson => "build/resjson",
@@ -306,6 +336,11 @@ impl TargetFormat {
             Self::RubyI18n => "build/ruby_i18n",
             Self::PhpArray => "build/php",
             Self::LaravelJson => "build/laravel_json",
+            Self::Toml => "build/toml",
+            Self::ChromeJson => "build/chrome",
+            Self::ReactIntlJson => "build/react_intl",
+            Self::AngularTranslateJson => "build/angular_translate",
+            Self::NetteNeon => "build/neon",
         })
     }
 

@@ -472,6 +472,31 @@ pub fn emit_xliff_v2(
     catalog: &ProjectCatalog,
     target: &TargetConfig,
 ) -> Result<TargetCompileResult, PolyglotError> {
+    emit_xliff_v2_with_version(catalog, target, "2.0", TargetFormat::XliffV2)
+}
+
+/// Emits OASIS XLIFF 2.1 (`.xlf`) files per locale.
+pub fn emit_xliff_v21(
+    catalog: &ProjectCatalog,
+    target: &TargetConfig,
+) -> Result<TargetCompileResult, PolyglotError> {
+    emit_xliff_v2_with_version(catalog, target, "2.1", TargetFormat::XliffV21)
+}
+
+/// Emits OASIS XLIFF 2.2 (`.xlf`) files per locale.
+pub fn emit_xliff_v22(
+    catalog: &ProjectCatalog,
+    target: &TargetConfig,
+) -> Result<TargetCompileResult, PolyglotError> {
+    emit_xliff_v2_with_version(catalog, target, "2.2", TargetFormat::XliffV22)
+}
+
+fn emit_xliff_v2_with_version(
+    catalog: &ProjectCatalog,
+    target: &TargetConfig,
+    version: &str,
+    format: TargetFormat,
+) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
     warn_missing_locale_messages(catalog, target, &mut diagnostics);
@@ -510,7 +535,7 @@ pub fn emit_xliff_v2(
 
         let mut xliff_start = BytesStart::new("xliff");
         xliff_start.push_attribute(("xmlns", XLIFF_2_0_NS));
-        xliff_start.push_attribute(("version", "2.0"));
+        xliff_start.push_attribute(("version", version));
         xliff_start.push_attribute(("srcLang", source_lang.as_str()));
         if !is_source_locale {
             xliff_start.push_attribute(("trgLang", locale_str.as_str()));
@@ -608,7 +633,7 @@ pub fn emit_xliff_v2(
 
     Ok(TargetCompileResult {
         target_id: target.id.clone(),
-        format: TargetFormat::XliffV2,
+        format,
         files,
         diagnostics,
     })

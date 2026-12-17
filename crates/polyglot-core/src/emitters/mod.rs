@@ -19,6 +19,7 @@ pub mod resjson;
 pub mod resx;
 pub mod tabular;
 pub mod vue_i18n;
+pub mod web_formats;
 pub mod windows_rc;
 pub mod wix;
 pub mod xaml;
@@ -55,6 +56,8 @@ pub fn compile_target(
         TargetFormat::GettextPot => gettext::emit_gettext_pot(catalog, target),
         TargetFormat::XliffV1 => xliff::emit_xliff_v1(catalog, target),
         TargetFormat::XliffV2 => xliff::emit_xliff_v2(catalog, target),
+        TargetFormat::XliffV21 => xliff::emit_xliff_v21(catalog, target),
+        TargetFormat::XliffV22 => xliff::emit_xliff_v22(catalog, target),
         TargetFormat::QtTsId => qt_ts::emit_qt_ts_id(catalog, target),
         TargetFormat::QtTsContext => qt_ts::emit_qt_ts_context(catalog, target),
         TargetFormat::WindowsResjson => resjson::emit_windows_resjson(catalog, target),
@@ -74,5 +77,12 @@ pub fn compile_target(
         TargetFormat::RubyI18n => Ok(yaml::emit_ruby_i18n(catalog, target)),
         TargetFormat::PhpArray => Ok(php::emit_php_array(catalog, target)),
         TargetFormat::LaravelJson => laravel_json::emit_laravel_json(catalog, target),
+        TargetFormat::Toml => Ok(web_formats::emit_toml(catalog, target)),
+        TargetFormat::ChromeJson => web_formats::emit_chrome_json(catalog, target),
+        TargetFormat::ReactIntlJson => web_formats::emit_react_intl_json(catalog, target),
+        TargetFormat::AngularTranslateJson => {
+            web_formats::emit_angular_translate_json(catalog, target)
+        }
+        TargetFormat::NetteNeon => Ok(web_formats::emit_nette_neon(catalog, target)),
     }
 }

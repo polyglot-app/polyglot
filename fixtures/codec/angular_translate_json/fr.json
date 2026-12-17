@@ -1,0 +1,6 @@
+{
+  "common": {
+    "welcome": "Bonjour, {{name}} !",
+    "items-count": "{{count}} éléments"
+  }
+}

@@ -1,0 +1,3 @@
+# Salutation principale
+welcome = "Bonjour, {name} !"
+items-count = "{count} éléments"

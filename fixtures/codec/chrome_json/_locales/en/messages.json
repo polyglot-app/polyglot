@@ -1,0 +1,21 @@
+{
+  "welcome": {
+    "message": "Hello, $NAME$!",
+    "description": "Main welcome greeting",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "name"
+      }
+    }
+  },
+  "items_count": {
+    "message": "$COUNT$ items",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "count"
+      }
+    }
+  }
+}

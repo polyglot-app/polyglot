@@ -84,6 +84,11 @@ output-group-yaml = YAML
 output-group-ruby = Ruby
 output-group-php = PHP
 output-group-laravel = Laravel
+output-group-toml = TOML
+output-group-chrome = Chrome
+output-group-react = React
+output-group-angular = Angular
+output-group-nette = Nette
 
 # Tabs, Editor, Empty State & Status Bar
 tab-project-label = {$name} ({$locale})
@@ -136,6 +141,8 @@ target-format-gettext-po = GNU gettext (.po)
 target-format-gettext-pot = GNU gettext Template (.pot)
 target-format-xliff-v1 = XLIFF 1.2 (.xlf)
 target-format-xliff-v2 = XLIFF 2.0 (.xlf)
+target-format-xliff-v21 = XLIFF 2.1 (.xlf)
+target-format-xliff-v22 = XLIFF 2.2 (.xlf)
 target-format-qt-ts-id = Qt Linguist ID-based (.ts)
 target-format-qt-ts-context = Qt Linguist Context-based (.ts)
 target-format-windows-resjson = Windows RESJSON (.resjson)
@@ -155,6 +162,11 @@ target-format-yaml = YAML (.yaml/.yml)
 target-format-ruby-i18n = Ruby i18n (.yml)
 target-format-php-array = PHP Arrays (.php)
 target-format-laravel-json = Laravel JSON (.json)
+target-format-toml = TOML (.toml)
+target-format-chrome-json = Chrome Extension JSON (messages.json)
+target-format-react-intl-json = React Intl JSON (.json)
+target-format-angular-translate-json = Angular Translate JSON (.json)
+target-format-nette-neon = Nette NEON (.neon)
 
 # Source Format Display Names
 source-format-icu-v2 = ICU MessageFormat v2 (.mf2)

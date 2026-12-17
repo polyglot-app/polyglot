@@ -137,3 +137,24 @@ docs.targets.format.dotnet_resx.desc = Fichiers de ressources XML (`Strings.<loc
 
 docs.targets.format.windows_resw.name = Windows RESW (.resw)
 docs.targets.format.windows_resw.desc = Fichiers de ressources XML UWP et WinUI 3 (`Strings/<locale>/Resources.resw`) utilisant les éléments `<data>`, `<value>` et `<comment>`.
+
+docs.targets.format.xliff_v21.name = XLIFF 2.1 (.xlf)
+docs.targets.format.xliff_v21.desc = Fichiers d'échange XML OASIS XLIFF 2.1 (`<locale>.xlf`) avec éléments `<unit>`, `<segment>`, `<source>`, `<target>` et `<notes>` pour les outils de TAO.
+
+docs.targets.format.xliff_v22.name = XLIFF 2.2 (.xlf)
+docs.targets.format.xliff_v22.desc = Fichiers d'échange XML OASIS XLIFF 2.2 (`<locale>.xlf`) avec éléments `<unit>`, `<segment>`, `<source>`, `<target>` et `<notes>`.
+
+docs.targets.format.toml.name = TOML (.toml)
+docs.targets.format.toml.desc = Catalogues de traduction TOML clé-valeur génériques (`<locale>.toml`) avec variables `\{variable\}` et commentaires `#`.
+
+docs.targets.format.chrome_json.name = Chrome Extension JSON (messages.json)
+docs.targets.format.chrome_json.desc = Catalogues WebExtension pour Chrome, Firefox et Edge (`_locales/<locale>/messages.json`) avec champs `message`, `description` et variables `$PLACEHOLDER$`.
+
+docs.targets.format.react_intl_json.name = React Intl JSON (.json)
+docs.targets.format.react_intl_json.desc = Catalogues JSON FormatJS / React Intl (`<locale>.json`) avec chaînes ICU MessageFormat v1 `defaultMessage` et notes `description`.
+
+docs.targets.format.angular_translate_json.name = Angular Translate JSON (.json)
+docs.targets.format.angular_translate_json.desc = Catalogues JSON imbriqués (`<locale>.json`) utilisant l'interpolation `\{\{variable\}\}` pour `ngx-translate` et Angular Translate.
+
+docs.targets.format.nette_neon.name = Nette NEON (.neon)
+docs.targets.format.nette_neon.desc = Fichiers de traduction NEON pour Nette Framework (`<locale>.neon`) avec variables `\{variable\}`, tables de pluriels CLDR et commentaires `#`.

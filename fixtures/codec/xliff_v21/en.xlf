@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.1" srcLang="en">
+  <file id="messages">
+    <unit id="welcome">
+      <notes>
+        <note>Main welcome greeting</note>
+      </notes>
+      <segment>
+        <source>Hello, {name}!</source>
+      </segment>
+    </unit>
+    <unit id="items-count">
+      <segment>
+        <source>{count} items</source>
+      </segment>
+    </unit>
+  </file>
+</xliff>

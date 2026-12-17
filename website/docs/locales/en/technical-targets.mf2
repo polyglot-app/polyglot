@@ -137,3 +137,24 @@ docs.targets.format.dotnet_resx.desc = XML resource files (`Strings.<locale>.res
 
 docs.targets.format.windows_resw.name = Windows RESW (.resw)
 docs.targets.format.windows_resw.desc = UWP and WinUI 3 XML resource files (`Strings/<locale>/Resources.resw`) using `<data>`, `<value>`, and `<comment>` elements.
+
+docs.targets.format.xliff_v21.name = XLIFF 2.1 (.xlf)
+docs.targets.format.xliff_v21.desc = OASIS XLIFF 2.1 XML interchange files (`<locale>.xlf`) with `<unit>`, `<segment>`, `<source>`, `<target>`, and `<notes>` elements for CAT tools and translation management systems.
+
+docs.targets.format.xliff_v22.name = XLIFF 2.2 (.xlf)
+docs.targets.format.xliff_v22.desc = OASIS XLIFF 2.2 XML interchange files (`<locale>.xlf`) with `<unit>`, `<segment>`, `<source>`, `<target>`, and `<notes>` elements.
+
+docs.targets.format.toml.name = TOML (.toml)
+docs.targets.format.toml.desc = Generic TOML key-value translation catalogs (`<locale>.toml`) with `\{variable\}` placeholders and `#` translator comments.
+
+docs.targets.format.chrome_json.name = Chrome Extension JSON (messages.json)
+docs.targets.format.chrome_json.desc = Chrome, Firefox, and Edge WebExtension catalogs (`_locales/<locale>/messages.json`) with `message`, `description`, and `$PLACEHOLDER$` entries.
+
+docs.targets.format.react_intl_json.name = React Intl JSON (.json)
+docs.targets.format.react_intl_json.desc = FormatJS / React Intl descriptor JSON catalogs (`<locale>.json`) with ICU MessageFormat v1 `defaultMessage` strings and `description` translator notes.
+
+docs.targets.format.angular_translate_json.name = Angular Translate JSON (.json)
+docs.targets.format.angular_translate_json.desc = Nested JSON catalogs (`<locale>.json`) using `\{\{variable\}\}` Mustache interpolation for `ngx-translate` and Angular Translate.
+
+docs.targets.format.nette_neon.name = Nette NEON (.neon)
+docs.targets.format.nette_neon.desc = Nette Framework NEON translation files (`<locale>.neon`) with `\{variable\}` placeholders, CLDR plural maps, and `#` translator comments.

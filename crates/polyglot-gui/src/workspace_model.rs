@@ -119,7 +119,10 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::Csv => keys::OUTPUT_GROUP_CSV,
         TargetFormat::Tsv => keys::OUTPUT_GROUP_TSV,
         TargetFormat::GettextPo | TargetFormat::GettextPot => keys::OUTPUT_GROUP_GETTEXT,
-        TargetFormat::XliffV1 | TargetFormat::XliffV2 => keys::OUTPUT_GROUP_XLIFF,
+        TargetFormat::XliffV1
+        | TargetFormat::XliffV2
+        | TargetFormat::XliffV21
+        | TargetFormat::XliffV22 => keys::OUTPUT_GROUP_XLIFF,
         TargetFormat::QtTsId | TargetFormat::QtTsContext => keys::OUTPUT_GROUP_QT,
         TargetFormat::WindowsResjson
         | TargetFormat::WindowsRc
@@ -135,6 +138,11 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::RubyI18n => keys::OUTPUT_GROUP_RUBY,
         TargetFormat::PhpArray => keys::OUTPUT_GROUP_PHP,
         TargetFormat::LaravelJson => keys::OUTPUT_GROUP_LARAVEL,
+        TargetFormat::Toml => keys::OUTPUT_GROUP_TOML,
+        TargetFormat::ChromeJson => keys::OUTPUT_GROUP_CHROME,
+        TargetFormat::ReactIntlJson => keys::OUTPUT_GROUP_REACT,
+        TargetFormat::AngularTranslateJson => keys::OUTPUT_GROUP_ANGULAR,
+        TargetFormat::NetteNeon => keys::OUTPUT_GROUP_NETTE,
     };
     t(key)
 }

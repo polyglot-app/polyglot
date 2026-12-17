@@ -9,6 +9,7 @@ pub mod common;
 pub mod json_formats;
 pub mod php_yaml;
 pub mod text_formats;
+pub mod web_formats;
 pub mod xml_formats;
 
 use crate::config::{
@@ -362,7 +363,8 @@ fn sniff_import_file(root: &Path, path: &Path) -> Option<DiscoveredImportFile> {
         "dtd" => sniff_dtd(&content)?,
         "properties" => (TargetFormat::JavaProperties, Vec::new(), None),
         "php" => sniff_php(&content)?,
-        "toml" => sniff_go_i18n_toml(&content)?,
+        "toml" => sniff_toml(&content, path)?,
+        "neon" => (TargetFormat::NetteNeon, Vec::new(), None),
         "yaml" | "yml" => sniff_yaml(&content)?,
         "csv" => sniff_tabular(&content, b',', TargetFormat::Csv)?,
         "tsv" => sniff_tabular(&content, b'\t', TargetFormat::Tsv)?,
@@ -449,8 +451,11 @@ fn sniff_xliff(content: &str) -> Option<(TargetFormat, Vec<String>, Option<Strin
     if !content.contains("<xliff") {
         return None;
     }
-    let is_v2 = content.contains("version=\"2.") || content.contains("srcLang=");
-    let format = if is_v2 {
+    let format = if content.contains("version=\"2.2\"") {
+        TargetFormat::XliffV22
+    } else if content.contains("version=\"2.1\"") {
+        TargetFormat::XliffV21
+    } else if content.contains("version=\"2.") || content.contains("srcLang=") {
         TargetFormat::XliffV2
     } else {
         TargetFormat::XliffV1
@@ -566,7 +571,28 @@ fn sniff_yaml(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String
     Some((TargetFormat::Yaml, Vec::new(), None))
 }
 
-fn sniff_go_i18n_toml(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String>)> {
+fn sniff_toml(content: &str, path: &Path) -> Option<(TargetFormat, Vec<String>, Option<String>)> {
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if matches!(
+        fname.as_str(),
+        "polyglot.toml"
+            | "cargo.toml"
+            | "pyproject.toml"
+            | "rustfmt.toml"
+            | "clippy.toml"
+            | "taplo.toml"
+            | "poetry.toml"
+            | "netlify.toml"
+            | "fly.toml"
+            | "wrangler.toml"
+            | "config.toml"
+    ) {
+        return None;
+    }
     let val: toml::Value = toml::from_str(content).ok()?;
     let table = val.as_table()?;
     let looks_go_i18n = table.values().any(|v| {
@@ -575,9 +601,19 @@ fn sniff_go_i18n_toml(content: &str) -> Option<(TargetFormat, Vec<String>, Optio
     });
     if looks_go_i18n {
         Some((TargetFormat::GoI18nToml, Vec::new(), None))
+    } else if toml_table_has_strings(table) {
+        Some((TargetFormat::Toml, Vec::new(), None))
     } else {
         None
     }
+}
+
+fn toml_table_has_strings(table: &toml::map::Map<String, toml::Value>) -> bool {
+    table.values().any(|v| match v {
+        toml::Value::String(_) => true,
+        toml::Value::Table(nested) => toml_table_has_strings(nested),
+        _ => false,
+    })
 }
 
 fn sniff_tabular(
@@ -652,6 +688,26 @@ fn sniff_json(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String
         {
             return Some((TargetFormat::WindowsResjson, Vec::new(), None));
         }
+        // Chrome Extension messages.json (`{ "key": { "message": "..." } }`)
+        let is_chrome = obj.iter().any(|(k, v)| {
+            k != "$comment"
+                && v.as_object()
+                    .and_then(|m| m.get("message"))
+                    .is_some_and(JsonValue::is_string)
+        });
+        if is_chrome {
+            return Some((TargetFormat::ChromeJson, Vec::new(), None));
+        }
+        // React Intl / FormatJS descriptor JSON (`{ "key": { "defaultMessage": "..." } }`)
+        let is_react_intl = obj.iter().any(|(k, v)| {
+            k != "$comment"
+                && v.as_object()
+                    .and_then(|m| m.get("defaultMessage"))
+                    .is_some_and(JsonValue::is_string)
+        });
+        if is_react_intl {
+            return Some((TargetFormat::ReactIntlJson, Vec::new(), None));
+        }
         // Go go-i18n object map (`{ "key": { "other": "..." } }`)
         let is_go_i18n = obj.iter().any(|(k, v)| {
             k != "$comment"
@@ -662,9 +718,10 @@ fn sniff_json(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String
             return Some((TargetFormat::GoI18nJson, Vec::new(), None));
         }
 
-        // Inspect string values to distinguish MF2, ICU v1, i18next, next-intl, Vue I18n, Laravel JSON
+        // Inspect string values to distinguish MF2, ICU v1, i18next, next-intl, Angular Translate, Vue I18n, Laravel JSON
         let mut has_mf2 = false;
         let mut has_mustache = false;
+        let mut has_i18next_plural = false;
         let mut has_icu_v1 = false;
         let mut has_nested = false;
         let mut has_pipe_plural = false;
@@ -676,6 +733,7 @@ fn sniff_json(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String
             0,
             &mut has_mf2,
             &mut has_mustache,
+            &mut has_i18next_plural,
             &mut has_icu_v1,
             &mut has_nested,
             &mut has_pipe_plural,
@@ -691,7 +749,9 @@ fn sniff_json(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String
             TargetFormat::NextIntl
         } else if has_icu_v1 {
             TargetFormat::IcuV1
-        } else if has_mustache {
+        } else if has_mustache && has_nested && !has_i18next_plural {
+            TargetFormat::AngularTranslateJson
+        } else if has_mustache || has_i18next_plural {
             TargetFormat::I18next
         } else if has_laravel && !has_nested {
             TargetFormat::LaravelJson
@@ -745,6 +805,7 @@ fn inspect_json_clues(
     depth: usize,
     has_mf2: &mut bool,
     has_mustache: &mut bool,
+    has_i18next_plural: &mut bool,
     has_icu_v1: &mut bool,
     has_nested: &mut bool,
     has_pipe_plural: &mut bool,
@@ -759,7 +820,7 @@ fn inspect_json_clues(
             k.rsplit_once('_').map(|(_, s)| s),
             Some("zero" | "one" | "two" | "few" | "many" | "other")
         ) {
-            *has_mustache = true;
+            *has_i18next_plural = true;
         }
         match v {
             JsonValue::String(s) => {
@@ -789,6 +850,7 @@ fn inspect_json_clues(
                     depth + 1,
                     has_mf2,
                     has_mustache,
+                    has_i18next_plural,
                     has_icu_v1,
                     has_nested,
                     has_pipe_plural,
@@ -1327,7 +1389,10 @@ fn import_single_selection(
                 locales,
             )?;
         }
-        TargetFormat::XliffV1 | TargetFormat::XliffV2 => {
+        TargetFormat::XliffV1
+        | TargetFormat::XliffV2
+        | TargetFormat::XliffV21
+        | TargetFormat::XliffV22 => {
             xml_formats::import_xliff_str(
                 path,
                 &content,
@@ -1527,6 +1592,51 @@ fn import_single_selection(
         }
         TargetFormat::GettextPot => {
             php_yaml::import_gettext_pot(path, &content, source_locale, output_format, locales)?;
+        }
+        TargetFormat::Toml => {
+            web_formats::import_generic_toml(
+                path,
+                &content,
+                &fallback_locale,
+                output_format,
+                locales,
+            )?;
+        }
+        TargetFormat::ChromeJson => {
+            web_formats::import_chrome_json(
+                path,
+                &content,
+                &fallback_locale,
+                output_format,
+                locales,
+            )?;
+        }
+        TargetFormat::ReactIntlJson => {
+            web_formats::import_react_intl_json(
+                path,
+                &content,
+                &fallback_locale,
+                output_format,
+                locales,
+            )?;
+        }
+        TargetFormat::AngularTranslateJson => {
+            web_formats::import_angular_translate_json(
+                path,
+                &content,
+                &fallback_locale,
+                output_format,
+                locales,
+            )?;
+        }
+        TargetFormat::NetteNeon => {
+            web_formats::import_nette_neon(
+                path,
+                &content,
+                &fallback_locale,
+                output_format,
+                locales,
+            )?;
         }
         TargetFormat::AppleXcloc | TargetFormat::GettextPo | TargetFormat::RustKeys => {}
     }
