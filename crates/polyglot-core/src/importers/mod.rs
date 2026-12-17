@@ -1006,18 +1006,20 @@ pub fn import_sources(options: &ImportOptions) -> Result<ImportResult, PolyglotE
 
     for (stem, loc_map) in &stem_locales {
         for (langid, res) in loc_map {
-            if res.messages.is_empty() && res.terms.is_empty() {
+            if res.messages.is_empty() {
                 continue;
             }
-            let loc_str = langid.to_string();
-            all_locale_tags.insert(loc_str.clone());
-
             let content = serialize_locale_source(
                 res,
                 options.output_format,
                 options.include_comments,
                 &mut diagnostics,
             );
+            if content.trim().is_empty() {
+                continue;
+            }
+            let loc_str = langid.to_string();
+            all_locale_tags.insert(loc_str.clone());
             emitted_files.push(CompiledFile::text(
                 PathBuf::from(format!("locales/{loc_str}/{stem}.{ext}")),
                 content,

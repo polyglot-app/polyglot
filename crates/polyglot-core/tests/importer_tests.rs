@@ -414,3 +414,69 @@ fn detects_and_resolves_duplicate_keys_in_conflicts_codec_fixture() {
     assert!(!custom_android.content.contains("cta-save ="));
     assert!(custom_android.content.contains("strings.welcome ="));
 }
+
+#[test]
+fn omits_zero_message_files_after_duplicate_resolution() {
+    let dir = tempdir().expect("create zero-msg tmpdir");
+    std::fs::create_dir_all(dir.path().join("values")).expect("create values dir");
+    std::fs::create_dir_all(dir.path().join("en.lproj")).expect("create en.lproj dir");
+    std::fs::create_dir_all(dir.path().join("ftl")).expect("create ftl dir");
+
+    // Primary file defines `welcome`
+    std::fs::write(
+        dir.path().join("values/strings.xml"),
+        "<resources><string name=\"welcome\">Hello</string></resources>\n",
+    )
+    .expect("write strings.xml");
+
+    // Secondary `.strings` file ONLY defines `welcome` (becomes 0 messages after deduplication)
+    std::fs::write(
+        dir.path().join("en.lproj/Localizable.strings"),
+        "\"welcome\" = \"Hello\";\n",
+    )
+    .expect("write Localizable.strings");
+
+    // Secondary `.ftl` file defines a `-brand` term and ONLY `welcome` (0 messages after dedup)
+    std::fs::write(
+        dir.path().join("ftl/en.ftl"),
+        "-brand = Polyglot\nwelcome = Hello\n",
+    )
+    .expect("write en.ftl");
+
+    let scan = scan_directory_for_imports(dir.path()).expect("scan");
+    let selections: Vec<ImportSelection> = scan
+        .files
+        .iter()
+        .map(|f| ImportSelection {
+            path: f.path.clone(),
+            format: f.format,
+            logical_stem: Some(f.logical_stem.clone()),
+            locale_override: None,
+        })
+        .collect();
+
+    let mut overrides = BTreeMap::new();
+    overrides.insert(
+        "welcome".to_string(),
+        KeyConflictResolution::KeepStem("strings".to_string()),
+    );
+
+    let result = import_sources(&ImportOptions {
+        project_name: "NoEmptyFiles".to_string(),
+        source_locale: "en".to_string(),
+        output_format: SourceFormat::IcuV2,
+        include_comments: true,
+        add_imported_targets: false,
+        selected_files: selections,
+        duplicate_strategy: DuplicateKeyStrategy::Deduplicate,
+        key_resolutions: overrides,
+    })
+    .expect("import");
+
+    let rels: Vec<String> = result
+        .files
+        .iter()
+        .map(|f| f.relative_path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    assert_eq!(rels, vec!["locales/en/strings.mf2"]);
+}
