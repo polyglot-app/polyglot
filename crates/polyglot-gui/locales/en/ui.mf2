@@ -506,6 +506,10 @@ tooltip-preview-schema-reset = Reset all variable values to their defaults
 tooltip-preview-var-input = Experiment with different values for {$name}
 summary-ctx-preview-message = Preview
 summary-ctx-delete-message = Delete message
+dialog-delete-message-title = Delete Message
+dialog-delete-message-body = Delete "{$key}" from all language files in "{$project}"? This cannot be undone.
+dialog-delete-message-btn = Delete Message
+tooltip-dialog-delete-message = Permanently delete this message from all language files in the project
 
 # Command Palette & Sidebar Status Bar
 command-palette-title = Command Palette

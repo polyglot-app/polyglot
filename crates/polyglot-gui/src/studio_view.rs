@@ -747,6 +747,88 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Opens a confirmation dialog before deleting `key` from all language files in the project.
+    pub fn open_delete_message_dialog(
+        &mut self,
+        project_ix: Option<usize>,
+        key: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_proj_ix) else {
+            return;
+        };
+        if self.is_project_ai_running(&proj.config_path) {
+            return;
+        }
+        let project_name = proj.config.project.name.clone();
+        let studio_entity = cx.entity().clone();
+        let body = tf(
+            keys::DIALOG_DELETE_MESSAGE_BODY,
+            &[
+                ("key", key.as_str().into()),
+                ("project", project_name.as_str().into()),
+            ],
+        );
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_delete = studio_entity.clone();
+            let key_delete = key.clone();
+            dialog
+                .title(t(keys::DIALOG_DELETE_MESSAGE_TITLE))
+                .w(px(440.))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(body.clone()),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "delete-message-cancel-tip",
+                            t(keys::TOOLTIP_DIALOG_CANCEL),
+                            Button::new("delete-message-cancel-btn")
+                                .accessibility_id("dialog.delete-message.cancel")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "delete-message-confirm-tip",
+                            t(keys::TOOLTIP_DIALOG_DELETE_MESSAGE),
+                            Button::new("delete-message-confirm-btn")
+                                .accessibility_id("dialog.delete-message.confirm")
+                                .accessibility_label(t(keys::DIALOG_DELETE_MESSAGE_BTN))
+                                .small()
+                                .danger()
+                                .label(t(keys::DIALOG_DELETE_MESSAGE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    studio_delete.update(cx, |s, cx| {
+                                        s.delete_summary_message(
+                                            Some(target_proj_ix),
+                                            &key_delete,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )),
+                )
+        });
+    }
+
     /// Deletes `key` (including multiline declarations and attached comments) across all language
     /// source files of the target project, refreshes the summary view, and schedules a re-compile
     /// so all compiled output formats stay in sync.
@@ -2320,7 +2402,7 @@ impl PolyglotStudio {
                 self.open_message_preview(*project_ix, key, window, cx);
             }
             ProjectSummaryEvent::DeleteMessage { project_ix, key } => {
-                self.delete_summary_message(*project_ix, key, window, cx);
+                self.open_delete_message_dialog(*project_ix, key.clone(), window, cx);
             }
         }
     }

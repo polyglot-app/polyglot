@@ -906,6 +906,7 @@ impl ProjectSummaryView {
                 .item(
                     PopupMenuItem::new(t(keys::SUMMARY_CTX_DELETE_MESSAGE))
                         .icon(IconName::Trash)
+                        .danger()
                         .on_click(move |_, _window, cx| {
                             view_delete.update(cx, |_, cx| {
                                 cx.emit(ProjectSummaryEvent::DeleteMessage {
