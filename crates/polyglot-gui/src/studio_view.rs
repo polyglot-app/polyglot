@@ -367,6 +367,8 @@ struct WindowAiSession {
     /// Process-wide RAII write lock preventing concurrent AI edits across windows.
     lock_guard: Option<crate::ProjectLockGuard>,
     task: Option<Task<()>>,
+    /// Periodic UI tick task while streaming so elapsed turn/session durations stay live.
+    timer_task: Option<Task<()>>,
     watch_mute_until: Option<Instant>,
     /// Cumulative token usage across all turns in the current window conversation.
     session_usage: TokenUsage,
@@ -389,12 +391,24 @@ impl WindowAiSession {
             active_target_keys: Vec::new(),
             lock_guard: None,
             task: None,
+            timer_task: None,
             watch_mute_until: None,
             session_usage: TokenUsage::default(),
             session_duration: Duration::ZERO,
             current_turn_usage: TokenUsage::default(),
             current_turn_started_at: None,
         }
+    }
+
+    fn live_turn_elapsed(&self) -> Option<Duration> {
+        self.streaming
+            .then(|| self.current_turn_started_at.map(|s| s.elapsed()))
+            .flatten()
+    }
+
+    fn live_session_duration(&self) -> Duration {
+        self.session_duration
+            .saturating_add(self.live_turn_elapsed().unwrap_or(Duration::ZERO))
     }
 
     fn is_empty_conversation(&self) -> bool {
@@ -6017,8 +6031,34 @@ impl PolyglotStudio {
         });
 
         self.ai_session.task = Some(ui_task);
+        self.ai_session.timer_task = Some(Self::spawn_ai_duration_timer(window, cx));
         self.sync_config_editor_readonly(cx);
         cx.notify();
+    }
+
+    fn spawn_ai_duration_timer(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let keep_going = this
+                    .update(cx, |studio, cx| studio.tick_ai_duration(cx))
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn tick_ai_duration(&self, cx: &mut Context<Self>) -> bool {
+        if self.ai_session.streaming {
+            cx.notify();
+            true
+        } else {
+            false
+        }
     }
 
     fn handle_ai_turn_msg(
@@ -6250,6 +6290,7 @@ impl PolyglotStudio {
             }
             session.streaming = false;
             session.task = None;
+            session.timer_task = None;
             session.lock_guard = None;
             session.watch_mute_until =
                 Some(Instant::now() + Duration::from_millis(AI_WATCH_GRACE_MS));
@@ -7776,11 +7817,13 @@ impl PolyglotStudio {
             )
             .when(
                 has_project
-                    && (!session.session_usage.is_empty() || !session.session_duration.is_zero()),
+                    && (session.streaming
+                        || !session.session_usage.is_empty()
+                        || !session.session_duration.is_zero()),
                 |panel| {
                     panel.child(Self::render_ai_usage_bar(
                         session.session_usage,
-                        session.session_duration,
+                        session.live_session_duration(),
                         cx,
                     ))
                 },
@@ -8057,15 +8100,22 @@ impl PolyglotStudio {
                 usage,
                 duration,
                 ..
-            } => Self::render_assistant_chat_entry(
-                ix,
-                provider_label,
-                content,
-                *streaming,
-                *usage,
-                *duration,
-                cx,
-            ),
+            } => {
+                let effective_duration = if *streaming {
+                    self.ai_session.live_turn_elapsed()
+                } else {
+                    *duration
+                };
+                Self::render_assistant_chat_entry(
+                    ix,
+                    provider_label,
+                    content,
+                    *streaming,
+                    *usage,
+                    effective_duration,
+                    cx,
+                )
+            }
             ChatEntry::ToolCall {
                 name,
                 summary,
@@ -8191,6 +8241,14 @@ impl PolyglotStudio {
                             ),
                     )
                     .when(streaming, |hdr| {
+                        let status_label = match duration {
+                            Some(d) => format!(
+                                "{} · {}",
+                                t(keys::AI_CHAT_STREAMING_STATUS),
+                                format_turn_duration(d)
+                            ),
+                            None => t(keys::AI_CHAT_STREAMING_STATUS),
+                        };
                         hdr.child(
                             h_flex()
                                 .items_center()
@@ -8200,7 +8258,7 @@ impl PolyglotStudio {
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child(t(keys::AI_CHAT_STREAMING_STATUS)),
+                                        .child(status_label),
                                 ),
                         )
                     })
