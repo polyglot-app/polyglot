@@ -1,4 +1,4 @@
 {
   "title": "nav.technical",
-  "pages": ["sources", "targets"]
+  "pages": ["configuration", "sources", "targets"]
 }

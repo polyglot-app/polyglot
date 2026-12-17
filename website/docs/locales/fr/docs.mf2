@@ -11,6 +11,7 @@ nav.brand = Polyglot
 nav.technical = Technique
 nav.sources = Sources
 nav.targets = Cibles
+nav.configuration = Configuration
 
 # Page d'accueil
 docs.index.title = Documentation
