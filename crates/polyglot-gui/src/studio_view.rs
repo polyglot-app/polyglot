@@ -7043,16 +7043,21 @@ impl PolyglotStudio {
                             .collect();
                         col.child(
                             v_flex()
-                                .w(px(360.))
+                                .w(px(380.))
                                 .max_w_full()
-                                .pt_4()
+                                .mt_4()
+                                .p_2p5()
                                 .gap_1()
+                                .rounded(cx.theme().radius_lg)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().secondary.opacity(0.25))
                                 .child(
                                     div()
                                         .px_2()
-                                        .pb_0p5()
+                                        .pb_1()
                                         .text_xs()
-                                        .font_medium()
+                                        .font_semibold()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(t(keys::EDITOR_EMPTY_RECENT_HEADING)),
                                 )
