@@ -151,7 +151,7 @@ export const TARGET_SPECS: readonly TargetSpec[] = [
   },
   {
     id: 'gettext_po',
-    specUrl: 'https://www.gnu.org/software/gettext/manual/html_node/PO-Files.html',
+    specUrl: 'https://docs.translatehouse.org/projects/translate-toolkit/en/latest/formats/po.html',
     variables: 'yes',
     plurals: 'partial',
     select: 'no',
@@ -285,7 +285,7 @@ export const TARGET_SPECS: readonly TargetSpec[] = [
   },
   {
     id: 'compose_resources',
-    specUrl: 'https://kotlinlang.org/docs/multiplatform-resources-overview.html',
+    specUrl: 'https://kotlinlang.org/docs/multiplatform/compose-multiplatform-resources.html',
     variables: 'yes',
     plurals: 'yes',
     select: 'no',
