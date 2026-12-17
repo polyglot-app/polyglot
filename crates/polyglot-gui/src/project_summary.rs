@@ -38,6 +38,11 @@ pub enum ProjectSummaryEvent {
     },
     /// Open `polyglot.toml` to configure locales or targets.
     OpenConfig,
+    /// Open the live message preview modal for a source message key.
+    PreviewMessage {
+        project_ix: Option<usize>,
+        key: String,
+    },
 }
 
 /// Snapshot of a single project within a workspace, passed to [`ProjectSummaryView::sync_workspace`].
@@ -656,12 +661,16 @@ impl ProjectSummaryView {
         let radius = cx.theme().radius;
 
         let row_source_span = source_span.clone();
-        v_flex()
+        let preview_key = item.key.clone();
+        let preview_btn = self.render_item_preview_button(ix, project_ix, preview_key, cx);
+
+        h_flex()
             .id(("summary-item-row", ix))
             .w_full()
             .px_3()
             .py_2()
-            .gap_1()
+            .gap_2()
+            .items_center()
             .border_l_1()
             .border_r_1()
             .border_b_1()
@@ -683,182 +692,222 @@ impl ProjectSummaryView {
                 });
             }))
             .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
                     .child(
                         h_flex()
-                            .id(("summary-item-key", ix))
-                            .accessibility_id(format!("summary.item.{ix}.key"))
-                            .aria_label(source_tip.clone())
-                            .tooltip(text_tooltip(source_tip))
-                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                            .flex_1()
-                            .min_w_0()
+                            .w_full()
                             .items_center()
+                            .justify_between()
                             .gap_2()
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.stop_propagation();
-                                cx.emit(ProjectSummaryEvent::JumpToSpan {
-                                    project_ix,
-                                    span: source_span.clone(),
-                                });
-                            }))
                             .child(
-                                div()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .truncate()
-                                    .child(SharedString::from(item.key.clone())),
+                                h_flex()
+                                    .id(("summary-item-key", ix))
+                                    .accessibility_id(format!("summary.item.{ix}.key"))
+                                    .aria_label(source_tip.clone())
+                                    .tooltip(text_tooltip(source_tip))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.emit(ProjectSummaryEvent::JumpToSpan {
+                                            project_ix,
+                                            span: source_span.clone(),
+                                        });
+                                    }))
+                                    .child(
+                                        div()
+                                            .font_family(cx.theme().mono_font_family.clone())
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .truncate()
+                                            .child(SharedString::from(item.key.clone())),
+                                    )
+                                    .when_some(source_loc_label, |row, loc_text| {
+                                        row.child(
+                                            div()
+                                                .font_family(cx.theme().mono_font_family.clone())
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .flex_shrink_0()
+                                                .child(SharedString::from(loc_text)),
+                                        )
+                                    }),
                             )
-                            .when_some(source_loc_label, |row, loc_text| {
+                            .when_some(source_dup_span, |row, dup_span| {
                                 row.child(
                                     div()
-                                        .font_family(cx.theme().mono_font_family.clone())
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .flex_shrink_0()
-                                        .child(SharedString::from(loc_text)),
-                                )
-                            }),
-                    )
-                    .when_some(source_dup_span, |row, dup_span| {
-                        row.child(
-                            div()
-                                .id(("summary-item-src-dup", ix))
-                                .accessibility_id(format!("summary.item.{ix}.source-duplicate"))
-                                .aria_label(source_dup_tip.clone())
-                                .tooltip(text_tooltip(source_dup_tip))
-                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.emit(ProjectSummaryEvent::JumpToSpan {
-                                        project_ix,
-                                        span: dup_span.clone(),
-                                    });
-                                }))
-                                .child(status_chip(
-                                    t(keys::SUMMARY_BADGE_DUPLICATE),
-                                    cx.theme().danger,
-                                    cx,
-                                )),
-                        )
-                    }),
-            )
-            .when(!item.source_preview.is_empty(), |col| {
-                col.child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .truncate()
-                        .child(SharedString::from(item.source_preview.clone())),
-                )
-            })
-            .when(!visible_locales.is_empty(), |col| {
-                let fallback_span = item.source_span.clone();
-                let item_key = item.key.clone();
-                col.child(h_flex().flex_wrap().gap_1p5().pt_0p5().children(
-                    visible_locales.into_iter().enumerate().map(
-                        move |(loc_ix, (loc_code, loc_status))| {
-                            let (label, tip, color, jump_span) = match &loc_status.state {
-                                LocaleItemState::Translated { span, .. } => (
-                                    tf(
-                                        keys::SUMMARY_BADGE_TRANSLATED,
-                                        &[("locale", loc_code.as_str().into())],
-                                    ),
-                                    tf(
-                                        keys::TOOLTIP_SUMMARY_JUMP_LOCALE_TRANSLATED,
-                                        &[
-                                            ("locale", loc_code.as_str().into()),
-                                            ("key", item_key.as_str().into()),
-                                        ],
-                                    ),
-                                    cx.theme().success,
-                                    span.clone(),
-                                ),
-                                LocaleItemState::Untranslated { span, .. } => (
-                                    tf(
-                                        keys::SUMMARY_BADGE_UNTRANSLATED,
-                                        &[("locale", loc_code.as_str().into())],
-                                    ),
-                                    tf(
-                                        keys::TOOLTIP_SUMMARY_JUMP_LOCALE_UNTRANSLATED,
-                                        &[
-                                            ("locale", loc_code.as_str().into()),
-                                            ("key", item_key.as_str().into()),
-                                        ],
-                                    ),
-                                    cx.theme().warning,
-                                    span.clone(),
-                                ),
-                                LocaleItemState::Missing => (
-                                    tf(
-                                        keys::SUMMARY_BADGE_MISSING,
-                                        &[("locale", loc_code.as_str().into())],
-                                    ),
-                                    tf(
-                                        keys::TOOLTIP_SUMMARY_JUMP_LOCALE_MISSING,
-                                        &[
-                                            ("locale", loc_code.as_str().into()),
-                                            ("key", item_key.as_str().into()),
-                                        ],
-                                    ),
-                                    cx.theme().danger,
-                                    fallback_span.clone(),
-                                ),
-                            };
-                            let dup_span = loc_status.duplicates.first().cloned();
-                            let loc_dup_tip = tf(
-                                keys::TOOLTIP_SUMMARY_JUMP_LOCALE_DUPLICATE,
-                                &[
-                                    ("locale", loc_code.as_str().into()),
-                                    ("key", item_key.as_str().into()),
-                                ],
-                            );
-
-                            h_flex()
-                                .gap_1()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .id(("summary-item-loc", ix * 1024 + loc_ix))
+                                        .id(("summary-item-src-dup", ix))
                                         .accessibility_id(format!(
-                                            "summary.item.{ix}.locale.{loc_code}"
+                                            "summary.item.{ix}.source-duplicate"
                                         ))
-                                        .aria_label(tip.clone())
-                                        .tooltip(text_tooltip(tip))
+                                        .aria_label(source_dup_tip.clone())
+                                        .tooltip(text_tooltip(source_dup_tip))
                                         .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.stop_propagation();
                                             cx.emit(ProjectSummaryEvent::JumpToSpan {
                                                 project_ix,
-                                                span: jump_span.clone(),
+                                                span: dup_span.clone(),
                                             });
                                         }))
-                                        .child(status_chip(label, color, cx)),
+                                        .child(status_chip(
+                                            t(keys::SUMMARY_BADGE_DUPLICATE),
+                                            cx.theme().danger,
+                                            cx,
+                                        )),
                                 )
-                                .when_some(dup_span, |wrap, d_span| {
-                                    wrap.child(self.render_duplicate_badge(
-                                        ix,
-                                        loc_ix,
-                                        project_ix,
-                                        &loc_code,
-                                        loc_dup_tip,
-                                        d_span,
-                                        cx,
-                                    ))
-                                })
-                        },
-                    ),
-                ))
-            })
+                            }),
+                    )
+                    .when(!item.source_preview.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .truncate()
+                                .child(SharedString::from(item.source_preview.clone())),
+                        )
+                    })
+                    .when(!visible_locales.is_empty(), |col| {
+                        let fallback_span = item.source_span.clone();
+                        let item_key = item.key.clone();
+                        col.child(h_flex().flex_wrap().gap_1p5().pt_0p5().children(
+                            visible_locales.into_iter().enumerate().map(
+                                move |(loc_ix, (loc_code, loc_status))| {
+                                    let (label, tip, color, jump_span) = match &loc_status.state {
+                                        LocaleItemState::Translated { span, .. } => (
+                                            tf(
+                                                keys::SUMMARY_BADGE_TRANSLATED,
+                                                &[("locale", loc_code.as_str().into())],
+                                            ),
+                                            tf(
+                                                keys::TOOLTIP_SUMMARY_JUMP_LOCALE_TRANSLATED,
+                                                &[
+                                                    ("locale", loc_code.as_str().into()),
+                                                    ("key", item_key.as_str().into()),
+                                                ],
+                                            ),
+                                            cx.theme().success,
+                                            span.clone(),
+                                        ),
+                                        LocaleItemState::Untranslated { span, .. } => (
+                                            tf(
+                                                keys::SUMMARY_BADGE_UNTRANSLATED,
+                                                &[("locale", loc_code.as_str().into())],
+                                            ),
+                                            tf(
+                                                keys::TOOLTIP_SUMMARY_JUMP_LOCALE_UNTRANSLATED,
+                                                &[
+                                                    ("locale", loc_code.as_str().into()),
+                                                    ("key", item_key.as_str().into()),
+                                                ],
+                                            ),
+                                            cx.theme().warning,
+                                            span.clone(),
+                                        ),
+                                        LocaleItemState::Missing => (
+                                            tf(
+                                                keys::SUMMARY_BADGE_MISSING,
+                                                &[("locale", loc_code.as_str().into())],
+                                            ),
+                                            tf(
+                                                keys::TOOLTIP_SUMMARY_JUMP_LOCALE_MISSING,
+                                                &[
+                                                    ("locale", loc_code.as_str().into()),
+                                                    ("key", item_key.as_str().into()),
+                                                ],
+                                            ),
+                                            cx.theme().danger,
+                                            fallback_span.clone(),
+                                        ),
+                                    };
+                                    let dup_span = loc_status.duplicates.first().cloned();
+                                    let loc_dup_tip = tf(
+                                        keys::TOOLTIP_SUMMARY_JUMP_LOCALE_DUPLICATE,
+                                        &[
+                                            ("locale", loc_code.as_str().into()),
+                                            ("key", item_key.as_str().into()),
+                                        ],
+                                    );
+
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .id(("summary-item-loc", ix * 1024 + loc_ix))
+                                                .accessibility_id(format!(
+                                                    "summary.item.{ix}.locale.{loc_code}"
+                                                ))
+                                                .aria_label(tip.clone())
+                                                .tooltip(text_tooltip(tip))
+                                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |_, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    cx.emit(ProjectSummaryEvent::JumpToSpan {
+                                                        project_ix,
+                                                        span: jump_span.clone(),
+                                                    });
+                                                }))
+                                                .child(status_chip(label, color, cx)),
+                                        )
+                                        .when_some(dup_span, |wrap, d_span| {
+                                            wrap.child(self.render_duplicate_badge(
+                                                ix,
+                                                loc_ix,
+                                                project_ix,
+                                                &loc_code,
+                                                loc_dup_tip,
+                                                d_span,
+                                                cx,
+                                            ))
+                                        })
+                                },
+                            ),
+                        ))
+                    }),
+            )
+            .child(preview_btn)
+    }
+
+    fn render_item_preview_button(
+        &self,
+        ix: usize,
+        project_ix: Option<usize>,
+        key: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let preview_tip = tf(
+            keys::TOOLTIP_SUMMARY_PREVIEW_MESSAGE,
+            &[("key", key.as_str().into())],
+        );
+
+        div().flex_shrink_0().child(with_tooltip(
+            ("summary-item-preview-tip", ix),
+            preview_tip.clone(),
+            Button::new(("summary-item-preview-btn", ix))
+                .accessibility_id(format!("summary.item.{ix}.preview"))
+                .accessibility_label(preview_tip)
+                .ghost()
+                .xsmall()
+                .icon(IconName::Play)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(ProjectSummaryEvent::PreviewMessage {
+                        project_ix,
+                        key: key.clone(),
+                    });
+                })),
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]

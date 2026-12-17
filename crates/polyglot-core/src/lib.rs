@@ -8,6 +8,7 @@ pub mod error;
 pub mod ir;
 pub mod locales;
 pub mod parser;
+pub mod preview;
 pub mod resolver;
 pub mod runtime;
 pub mod status;
@@ -33,6 +34,11 @@ pub use ir::{
 pub use locales::{
     SUPPORTED_LOCALES, SupportedLocale, detect_host_locale, find_supported_locale,
     match_supported_locale, parse_and_canonicalize_bcp47, search_supported_locales,
+};
+pub use preview::{
+    MessagePreviewSnapshot, MessageVariableSpec, PreviewLocaleEntry, PreviewLocaleStatus,
+    VariableKind, build_message_preview, find_pattern_by_key, inspect_pattern_variables,
+    render_message_key,
 };
 pub use runtime::{FluentLocalizer, MessageArg};
 pub use status::{

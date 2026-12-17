@@ -472,6 +472,27 @@ tooltip-summary-jump-locale-duplicate = Jump to duplicate definition of {$key} i
 tooltip-summary-jump-extra = Jump to extraneous key {$key} in {$locale}
 tooltip-summary-jump-dup-first = Jump to first definition of {$key} at {$location}
 tooltip-summary-jump-dup-again = Jump to duplicate definition of {$key} at {$location}
+tooltip-summary-preview-message = Preview {$key} across locales
+
+# Message Preview Modal
+preview-modal-title = Message Preview
+preview-modal-schema-toggle = Variables
+preview-modal-schema-empty = This message has no variables.
+preview-modal-schema-reset = Reset defaults
+preview-modal-schema-kind-number = number
+preview-modal-schema-hints = Options: {$hints}
+preview-modal-var-placeholder = Enter value for {$name}…
+preview-modal-var-aria = Value for variable {$name}
+preview-modal-status-source = Source
+preview-modal-status-translated = Translated
+preview-modal-status-untranslated = Untranslated
+preview-modal-status-missing = Missing
+preview-modal-missing-text = No translation in this locale
+preview-modal-empty-text = (empty)
+preview-modal-locales-empty = No locales available.
+tooltip-preview-schema-toggle = Show or hide variable values to test this message
+tooltip-preview-schema-reset = Reset all variable values to their defaults
+tooltip-preview-var-input = Experiment with different values for {$name}
 
 # Command Palette & Sidebar Status Bar
 command-palette-title = Command Palette

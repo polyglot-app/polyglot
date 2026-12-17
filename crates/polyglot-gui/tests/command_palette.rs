@@ -389,3 +389,210 @@ strict = false
         assert!(window.find("project-action-add-target-body").visible());
     });
 }
+
+struct TempPreviewProject(std::path::PathBuf);
+
+impl TempPreviewProject {
+    fn create() -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "polyglot-preview-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("locales/en")).expect("create en dir");
+        std::fs::create_dir_all(root.join("locales/fr")).expect("create fr dir");
+        std::fs::create_dir_all(root.join("locales/de")).expect("create de dir");
+
+        std::fs::write(
+            root.join("polyglot.toml"),
+            r#"version = 1
+
+[project]
+name = "PreviewDemo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr", "de"]
+source_dir = "locales"
+"#,
+        )
+        .expect("write polyglot.toml");
+
+        std::fs::write(
+            root.join("locales/en/ui.mf2"),
+            r#"
+greeting = Hello, {$name}!
+items-count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} item for {$name}}}
+    *   {{{$count :number} items for {$name}}}
+"#,
+        )
+        .expect("write en/ui.mf2");
+
+        std::fs::write(
+            root.join("locales/fr/ui.mf2"),
+            r#"
+greeting = Bonjour, {$name} !
+items-count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} élément pour {$name}}}
+    *   {{{$count :number} éléments pour {$name}}}
+"#,
+        )
+        .expect("write fr/ui.mf2");
+
+        std::fs::write(
+            root.join("locales/de/ui.mf2"),
+            r#"
+greeting = Hallo, {$name}!
+"#,
+        )
+        .expect("write de/ui.mf2");
+
+        Self(root)
+    }
+}
+
+impl Drop for TempPreviewProject {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[gpui_kit::test]
+fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut TestAppContext) {
+    let project = TempPreviewProject::create();
+    let win_size = size(px(1280.), px(800.));
+    let (handle, studio) = common::open_studio_window(cx, win_size, vec![project.0.clone()]);
+
+    // 1. Open message preview modal for `items-count`.
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_message_preview(None, "items-count", window, cx);
+        });
+        window.render_frame(cx);
+
+        assert!(studio.read(cx).is_message_preview_modal_open());
+        assert!(
+            window.find("message-preview-panel").visible(),
+            "message preview panel should be visible"
+        );
+
+        // Schema form must be collapsed (hidden) by default, while the toggle header is visible.
+        let modal = studio.read(cx).message_preview_modal();
+        assert!(
+            !modal.read(cx).is_schema_expanded(),
+            "schema form should be collapsed by default"
+        );
+        assert!(
+            window.find("message-preview-schema-toggle").visible(),
+            "schema toggle header should be visible when collapsed"
+        );
+
+        // Sensible defaults should be applied immediately across all locales.
+        let previews = modal.read(cx).rendered_previews();
+        assert_eq!(previews.len(), 3);
+        assert_eq!(
+            previews[0],
+            (
+                "en".to_string(),
+                polyglot_core::PreviewLocaleStatus::Source,
+                Some("3 items for Alex".to_string())
+            )
+        );
+        assert_eq!(
+            previews[1],
+            (
+                "fr".to_string(),
+                polyglot_core::PreviewLocaleStatus::Translated,
+                Some("3 éléments pour Alex".to_string())
+            )
+        );
+        assert_eq!(
+            previews[2],
+            (
+                "de".to_string(),
+                polyglot_core::PreviewLocaleStatus::Missing,
+                None
+            )
+        );
+    })
+    .expect("open message preview modal frame should succeed");
+
+    // 2. Expand the collapsible schema form and experiment with variable values.
+    cx.update_window(handle.into(), |_, window, cx| {
+        let modal = studio.read(cx).message_preview_modal();
+        modal.update(cx, |m, cx| {
+            m.toggle_schema(cx);
+        });
+        window.render_frame(cx);
+
+        assert!(modal.read(cx).is_schema_expanded());
+        assert!(
+            window.find("message-preview-schema-body").visible(),
+            "schema body should be visible after expanding"
+        );
+
+        modal.update(cx, |m, cx| {
+            m.set_variable_value("count", "1".to_string(), window, cx);
+            m.set_variable_value("name", "Sam".to_string(), window, cx);
+        });
+        window.render_frame(cx);
+
+        let previews = modal.read(cx).rendered_previews();
+        assert_eq!(previews[0].2.as_deref(), Some("1 item for Sam"));
+        assert_eq!(previews[1].2.as_deref(), Some("1 élément pour Sam"));
+        assert_eq!(previews[2].2, None);
+
+        // Reset defaults brings back sensible defaults.
+        modal.update(cx, |m, cx| {
+            m.reset_defaults(window, cx);
+        });
+        window.render_frame(cx);
+        let reset_previews = modal.read(cx).rendered_previews();
+        assert_eq!(reset_previews[0].2.as_deref(), Some("3 items for Alex"));
+    })
+    .expect("schema toggle and variable edit frame should succeed");
+
+    // 3. Pressing Escape dismisses the modal.
+    cx.simulate_keystrokes(handle.into(), "escape");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio.read(cx).is_message_preview_modal_open(),
+            "pressing Escape should close the message preview modal"
+        );
+    })
+    .expect("escape close frame should succeed");
+
+    // 4. Re-open resets schema to collapsed; clicking the modal backdrop dismisses it.
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_message_preview(None, "greeting", window, cx);
+        });
+        window.render_frame(cx);
+
+        assert!(studio.read(cx).is_message_preview_modal_open());
+        let modal = studio.read(cx).message_preview_modal();
+        assert!(
+            !modal.read(cx).is_schema_expanded(),
+            "re-opening should reset schema form to collapsed"
+        );
+    })
+    .expect("re-open before backdrop click should succeed");
+
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.simulate_click(point(px(20.), px(20.)), Modifiers::default());
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio.read(cx).is_message_preview_modal_open(),
+            "clicking modal backdrop should close the message preview modal"
+        );
+    });
+}

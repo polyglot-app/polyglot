@@ -18,6 +18,7 @@ use crate::command_palette::{
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
+use crate::message_preview_modal::{MessagePreviewModal, MessagePreviewModalEvent};
 use crate::project_action_modal::{
     ProjectActionKind, ProjectActionModal, ProjectActionModalEvent, ProjectOption,
     render_new_file_form_body, render_new_file_form_footer,
@@ -423,6 +424,8 @@ pub struct PolyglotStudio {
     command_palette_open: bool,
     project_action_modal: Entity<ProjectActionModal>,
     project_action_modal_open: bool,
+    message_preview_modal: Entity<MessagePreviewModal>,
+    message_preview_modal_open: bool,
     last_synced_source_text: Option<(PathBuf, String)>,
     force_gui_config_paths: HashSet<PathBuf>,
     show_diagnostics: bool,
@@ -517,6 +520,14 @@ impl PolyglotStudio {
         self.project_action_modal.read(cx).is_selecting_project()
     }
 
+    pub fn is_message_preview_modal_open(&self) -> bool {
+        self.message_preview_modal_open
+    }
+
+    pub fn message_preview_modal(&self) -> Entity<MessagePreviewModal> {
+        self.message_preview_modal.clone()
+    }
+
     pub fn is_diagnostics_visible(&self) -> bool {
         self.show_diagnostics
     }
@@ -538,6 +549,7 @@ impl PolyglotStudio {
             self.close_command_palette(window, cx);
         } else {
             self.project_action_modal_open = false;
+            self.message_preview_modal_open = false;
             self.command_palette_open = true;
             self.command_palette.update(cx, |palette, cx| {
                 palette.open(window, cx);
@@ -588,6 +600,7 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         self.command_palette_open = false;
+        self.message_preview_modal_open = false;
         let options: Vec<ProjectOption> = (0..self.model.projects.len())
             .filter_map(|ix| self.build_project_option(ix))
             .collect();
@@ -613,6 +626,7 @@ impl PolyglotStudio {
             return;
         }
         self.command_palette_open = false;
+        self.message_preview_modal_open = false;
         self.project_action_modal_open = true;
         self.project_action_modal.update(cx, |modal, cx| {
             modal.open_for_project(kind, option, window, cx);
@@ -656,6 +670,7 @@ impl PolyglotStudio {
             used_locales: common_locales.unwrap_or_default(),
         };
         self.command_palette_open = false;
+        self.message_preview_modal_open = false;
         self.project_action_modal_open = true;
         self.project_action_modal.update(cx, |modal, cx| {
             modal.open_for_project(ProjectActionKind::AddLanguage, option, window, cx);
@@ -670,6 +685,57 @@ impl PolyglotStudio {
         self.project_action_modal_open = false;
         self.focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    pub fn open_message_preview(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let proj = project_ix
+            .and_then(|ix| self.model.projects.get(ix))
+            .or_else(|| self.model.active_project());
+        let Some(proj) = proj else {
+            return;
+        };
+        let Ok(catalog) = polyglot_core::load_catalog(&proj.root_dir, &proj.config) else {
+            return;
+        };
+        let Some(snapshot) = polyglot_core::build_message_preview(&catalog, key) else {
+            return;
+        };
+        self.command_palette_open = false;
+        self.project_action_modal_open = false;
+        self.message_preview_modal_open = true;
+        self.message_preview_modal.update(cx, |modal, cx| {
+            modal.open(snapshot, window, cx);
+        });
+        cx.notify();
+    }
+
+    fn close_message_preview_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.message_preview_modal_open {
+            return;
+        }
+        self.message_preview_modal_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn on_message_preview_modal_event(
+        &mut self,
+        _modal: &Entity<MessagePreviewModal>,
+        event: &MessagePreviewModalEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MessagePreviewModalEvent::Closed => {
+                self.close_message_preview_modal(window, cx);
+            }
+        }
     }
 
     fn on_project_action_modal_event(
@@ -1050,6 +1116,12 @@ impl PolyglotStudio {
             window,
             Self::on_project_action_modal_event,
         );
+        let message_preview_modal = cx.new(|cx| MessagePreviewModal::new(window, cx));
+        let message_preview_modal_sub = cx.subscribe_in(
+            &message_preview_modal,
+            window,
+            Self::on_message_preview_modal_event,
+        );
 
         Self {
             focus_handle,
@@ -1070,6 +1142,8 @@ impl PolyglotStudio {
             command_palette_open: false,
             project_action_modal,
             project_action_modal_open: false,
+            message_preview_modal,
+            message_preview_modal_open: false,
             last_synced_source_text: None,
             force_gui_config_paths: HashSet::new(),
             show_diagnostics,
@@ -1120,6 +1194,7 @@ impl PolyglotStudio {
                 quit_sub,
                 command_palette_sub,
                 project_action_modal_sub,
+                message_preview_modal_sub,
             ],
         }
     }
@@ -1969,6 +2044,9 @@ impl PolyglotStudio {
                     self.sync_tree_selection_to_active_doc(cx);
                     self.persist_session(cx);
                 }
+            }
+            ProjectSummaryEvent::PreviewMessage { project_ix, key } => {
+                self.open_message_preview(*project_ix, key, window, cx);
             }
         }
     }
@@ -7473,6 +7551,12 @@ impl Render for PolyglotStudio {
             .when(self.project_action_modal_open, |root| {
                 root.child(
                     deferred(self.project_action_modal.clone().into_any_element())
+                        .with_priority(10),
+                )
+            })
+            .when(self.message_preview_modal_open, |root| {
+                root.child(
+                    deferred(self.message_preview_modal.clone().into_any_element())
                         .with_priority(10),
                 )
             })
