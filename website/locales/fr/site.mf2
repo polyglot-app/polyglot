@@ -65,6 +65,7 @@ targets.subtitle = Partez de n'importe quel format pris en charge en important v
 targets.group_apple = Apple
 targets.group_android = Android
 targets.group_desktop = Bureau
+targets.group_windows = Windows
 targets.group_web = Web
 targets.group_more = Et bien plus
 targets.apple_xcstrings = Apple String Catalogs (.xcstrings)

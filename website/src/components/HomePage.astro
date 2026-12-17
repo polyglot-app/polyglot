@@ -46,6 +46,18 @@ const heroShot = screenshotPair('studio-overview');
 
 const targetGroups = [
   {
+    id: 'web',
+    titleKey: 'targets.group_web',
+    keys: [
+      'targets.i18next',
+      'targets.next_intl',
+      'targets.vue_i18n_json',
+      'targets.vue_i18n_yaml',
+      'targets.icu_v2',
+      'targets.icu_v1',
+    ],
+  },
+  {
     id: 'apple',
     titleKey: 'targets.group_apple',
     keys: [
@@ -76,15 +88,15 @@ const targetGroups = [
     ],
   },
   {
-    id: 'web',
-    titleKey: 'targets.group_web',
+    id: 'windows',
+    titleKey: 'targets.group_windows',
     keys: [
-      'targets.i18next',
-      'targets.next_intl',
-      'targets.vue_i18n_json',
-      'targets.vue_i18n_yaml',
-      'targets.icu_v2',
-      'targets.icu_v1',
+      'targets.windows_resjson',
+      'targets.windows_resw',
+      'targets.windows_rc',
+      'targets.wix_wxl',
+      'targets.wpf_xaml',
+      'targets.dotnet_resx',
     ],
   },
 ] as const;
@@ -100,12 +112,6 @@ const moreTargetKeys = [
   'targets.laravel_json',
   'targets.xliff_v1',
   'targets.xliff_v2',
-  'targets.windows_resjson',
-  'targets.windows_resw',
-  'targets.windows_rc',
-  'targets.wix_wxl',
-  'targets.wpf_xaml',
-  'targets.dotnet_resx',
   'targets.mozilla_dtd',
   'targets.csv',
   'targets.tsv',
@@ -317,7 +323,58 @@ const features = [
       </div>
     </section>
 
-    <section id="formats" class="section section-tight section-tinted">
+    <section id="features" class="section section-tinted">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">{tr('features.eyebrow')}</span>
+          <h2>{tr('features.heading')}</h2>
+          <p>{tr('features.subtitle')}</p>
+        </div>
+
+        <div class="features-list">
+          {
+            features.map((feat) => (
+              <article class:list={['feature-row', { reverse: feat.reverse }]}>
+                <div class="feature-text">
+                  <span class="feature-label">{tr(`features.${feat.key}.label`)}</span>
+                  <h3>{tr(`features.${feat.key}.title`)}</h3>
+                  <p>{tr(`features.${feat.key}.body`)}</p>
+                </div>
+                <div class="feature-media">
+                  <button type="button" class="shot-trigger" data-shot-trigger>
+                    <span class="shot-window" style="--shot-w: 1160">
+                      <span class="shot-traffic-lights" aria-hidden="true">
+                        <span class="shot-dot shot-dot-close"></span>
+                        <span class="shot-dot shot-dot-min"></span>
+                        <span class="shot-dot shot-dot-max"></span>
+                      </span>
+                      <img
+                        class="shot-img-light"
+                        src={feat.shot.light}
+                        alt={tr(`features.${feat.key}.image_alt`)}
+                        width="1160"
+                        height="740"
+                        loading="lazy"
+                      />
+                      <img
+                        class="shot-img-dark"
+                        src={feat.shot.dark}
+                        alt={tr(`features.${feat.key}.image_alt`)}
+                        width="1160"
+                        height="740"
+                        loading="lazy"
+                      />
+                    </span>
+                  </button>
+                </div>
+              </article>
+            ))
+          }
+        </div>
+      </div>
+    </section>
+
+    <section id="formats" class="section section-tight">
       <div class="container">
         <div class="section-header">
           <span class="eyebrow">{tr('targets.eyebrow')}</span>
@@ -349,6 +406,13 @@ const features = [
                       <rect x="2" y="3" width="20" height="14" rx="2" />
                       <line x1="8" y1="21" x2="16" y2="21" />
                       <line x1="12" y1="17" x2="12" y2="21" />
+                    </svg>
+                  )}
+                  {group.id === 'windows' && (
+                    <svg class="target-group-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path
+                        d="M3 5.55 10.35 4.5v7.05H3V5.55Zm8.35-1.2L21 3v8.55h-9.65V4.35ZM3 12.55h7.35v7.05L3 18.55v-6Zm8.35 0H21V21l-9.65-1.35v-7.1Z"
+                      />
                     </svg>
                   )}
                   {group.id === 'web' && (
@@ -405,57 +469,6 @@ const features = [
             </div>
           </div>
         </details>
-      </div>
-    </section>
-
-    <section id="features" class="section">
-      <div class="container">
-        <div class="section-header">
-          <span class="eyebrow">{tr('features.eyebrow')}</span>
-          <h2>{tr('features.heading')}</h2>
-          <p>{tr('features.subtitle')}</p>
-        </div>
-
-        <div class="features-list">
-          {
-            features.map((feat) => (
-              <article class:list={['feature-row', { reverse: feat.reverse }]}>
-                <div class="feature-text">
-                  <span class="feature-label">{tr(`features.${feat.key}.label`)}</span>
-                  <h3>{tr(`features.${feat.key}.title`)}</h3>
-                  <p>{tr(`features.${feat.key}.body`)}</p>
-                </div>
-                <div class="feature-media">
-                  <button type="button" class="shot-trigger" data-shot-trigger>
-                    <span class="shot-window" style="--shot-w: 1160">
-                      <span class="shot-traffic-lights" aria-hidden="true">
-                        <span class="shot-dot shot-dot-close"></span>
-                        <span class="shot-dot shot-dot-min"></span>
-                        <span class="shot-dot shot-dot-max"></span>
-                      </span>
-                      <img
-                        class="shot-img-light"
-                        src={feat.shot.light}
-                        alt={tr(`features.${feat.key}.image_alt`)}
-                        width="1160"
-                        height="740"
-                        loading="lazy"
-                      />
-                      <img
-                        class="shot-img-dark"
-                        src={feat.shot.dark}
-                        alt={tr(`features.${feat.key}.image_alt`)}
-                        width="1160"
-                        height="740"
-                        loading="lazy"
-                      />
-                    </span>
-                  </button>
-                </div>
-              </article>
-            ))
-          }
-        </div>
       </div>
     </section>
 
