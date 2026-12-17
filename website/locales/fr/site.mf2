@@ -6,12 +6,18 @@ meta.description = Un studio de bureau et une CLI qui compilent les fichiers ICU
 
 # Navigation supérieure
 nav.brand = Polyglot
+nav.brand_title = Accueil Polyglot
 nav.features = Fonctionnalités
+nav.features_title = Découvrir les fonctionnalités de Polyglot
 nav.targets = Formats
+nav.targets_title = Voir les formats de localisation pris en charge
 nav.cli = CLI
 nav.downloads = Téléchargements
+nav.downloads_title = Télécharger Polyglot
 nav.docs = Docs
+nav.docs_title = Lire la documentation de Polyglot
 nav.github = GitHub
+nav.github_title = Voir Polyglot sur GitHub
 theme.switcher_label = Thème de couleur
 theme.system = Système
 theme.light = Clair
@@ -57,6 +63,7 @@ downloads.item_windows_gui_exe = Exécutable de bureau
 downloads.item_windows_cli_exe = Exécutable CLI
 downloads.checksums_label = Vérifiez votre téléchargement :
 downloads.checksums = SHA256SUMS.txt
+downloads.checksums_title = Télécharger les sommes de contrôle SHA-256 de la version
 
 # Bande des cibles de sortie prises en charge
 targets.eyebrow = Importez et compilez tous les formats

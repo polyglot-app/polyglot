@@ -60,7 +60,9 @@ export function TargetsList() {
       {TARGET_SPECS.map((target) => (
         <section key={target.id} id={target.id} className="scroll-mt-24 border-b pb-5 last:border-b-0">
           <h3 className="flex flex-wrap items-baseline gap-2 mt-0 mb-2">
-            <span>{t(`docs.targets.format.${target.id}.name`)}</span>
+            <span>
+              <T id={`docs.targets.format.${target.id}.name`} />
+            </span>
             <code className="text-xs font-normal">{target.id}</code>
           </h3>
           <p className="mt-0 mb-2">

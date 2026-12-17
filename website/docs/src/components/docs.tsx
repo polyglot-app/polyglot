@@ -8,6 +8,7 @@ import {
   MarkdownCopyButton,
   ViewOptionsPopover,
 } from 'fumadocs-ui/layouts/docs/page';
+import { AbbrText } from '@/components/i18n';
 import { Provider, type ProviderProps } from '@/components/provider';
 import { baseOptions } from '@/lib/layout.shared';
 
@@ -39,8 +40,14 @@ export function Docs({
     <Provider {...props}>
       <DocsLayout {...baseOptions(props.locale)} tree={data.tree}>
         <DocsPage toc={toc}>
-          <DocsTitle>{title}</DocsTitle>
-          <DocsDescription>{description}</DocsDescription>
+          <DocsTitle>
+            <AbbrText text={title} locale={props.locale} />
+          </DocsTitle>
+          {description ? (
+            <DocsDescription>
+              <AbbrText text={description} locale={props.locale} />
+            </DocsDescription>
+          ) : null}
           <div className="flex flex-row gap-2 items-center border-b -mt-4 pb-6">
             <MarkdownCopyButton markdownUrl={markdownUrl} />
             <ViewOptionsPopover markdownUrl={markdownUrl} githubUrl={githubUrl} />

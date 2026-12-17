@@ -6,12 +6,18 @@ meta.description = A desktop studio and CLI that compiles ICU MessageFormat v2 a
 
 # Top navigation
 nav.brand = Polyglot
+nav.brand_title = Polyglot home
 nav.features = Features
+nav.features_title = Explore Polyglot features
 nav.targets = Formats
+nav.targets_title = View supported localization formats
 nav.cli = CLI
 nav.downloads = Downloads
+nav.downloads_title = Download Polyglot
 nav.docs = Docs
+nav.docs_title = Read Polyglot documentation
 nav.github = GitHub
+nav.github_title = View Polyglot on GitHub
 theme.switcher_label = Color theme
 theme.system = System
 theme.light = Light
@@ -20,7 +26,7 @@ theme.dark = Dark
 # Hero section
 hero.badge = {$version} · Open source · AGPL-3.0
 hero.title = Write once. Build for every language and platform.
-hero.subtitle = Polyglot is an AI-assisted translation studio. Keep your strings in ICU MessageFormat v2 or Fluent then compile them for the Web, Apple, Android and many other formats.
+hero.subtitle = Polyglot is a modern AI-assisted translation studio. Keep your strings in ICU MessageFormat v2 or Fluent then compile them for the Web, Apple, Android and many other formats.
 hero.screenshot_alt = Polyglot desktop app showing the workspace project tree, syntax-highlighted .mf2 editor, live diagnostics panel and AI translation sidebar.
 
 # Download buttons and downloads section
@@ -57,6 +63,7 @@ downloads.item_windows_gui_exe = Desktop Executable
 downloads.item_windows_cli_exe = CLI Executable
 downloads.checksums_label = Verify your download:
 downloads.checksums = SHA256SUMS.txt
+downloads.checksums_title = Download SHA-256 release checksums
 
 # Supported output targets strip
 targets.eyebrow = Import & compile every format

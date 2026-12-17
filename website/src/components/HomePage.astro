@@ -2,7 +2,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Layout from '../layouts/Layout.astro';
-import { SUPPORTED_LOCALES, defaultLocale, localePath, t, type Locale } from '../i18n';
+import {
+  SUPPORTED_LOCALES,
+  abbrTitle,
+  defaultLocale,
+  localePath,
+  t,
+  tHtml,
+  type Locale,
+} from '../i18n';
 import { GITHUB_REPO, PLATFORM_DOWNLOADS, RELEASE_URLS, RELEASE_VERSION } from '../data/releases';
 
 interface Props {
@@ -11,6 +19,8 @@ interface Props {
 
 const { locale = defaultLocale } = Astro.props;
 const tr = (key: string, params?: Record<string, string | number>) => t(key, params, locale);
+const trHtml = (key: string, params?: Record<string, string | number>) => tHtml(key, params, locale);
+const trAbbrTitle = (acronym: string) => abbrTitle(acronym, locale);
 
 interface ScreenshotPair {
   light: string;
@@ -161,16 +171,16 @@ const features = [
 <Layout locale={locale}>
   <header class="site-header">
     <div class="container nav-inner">
-      <a class="brand" href="#">
+      <a class="brand" href="#" title={tr('nav.brand_title')}>
         <img src="/logo.svg" alt="" width="30" height="30" />
         <span>{tr('nav.brand')}</span>
       </a>
       <nav class="nav-links" aria-label={tr('nav.brand')}>
-        <a href="#features">{tr('nav.features')}</a>
-        <a href="#formats">{tr('nav.targets')}</a>
-        <a href="#cli">{tr('nav.cli')}</a>
-        <a href="#downloads">{tr('nav.downloads')}</a>
-        <a href="/docs">{tr('nav.docs')}</a>
+        <a href="#features" title={tr('nav.features_title')}>{tr('nav.features')}</a>
+        <a href="#formats" title={tr('nav.targets_title')}>{tr('nav.targets')}</a>
+        <a href="#cli" title={trAbbrTitle('CLI')}>{tr('nav.cli')}</a>
+        <a href="#downloads" title={tr('nav.downloads_title')}>{tr('nav.downloads')}</a>
+        <a href="/docs" title={tr('nav.docs_title')}>{tr('nav.docs')}</a>
 
         <div class="theme-switcher" role="group" aria-label={tr('theme.switcher_label')}>
           <button
@@ -221,7 +231,7 @@ const features = [
           </button>
         </div>
 
-        <a class="nav-github" href={GITHUB_REPO} target="_blank" rel="noopener noreferrer">
+        <a class="nav-github" href={GITHUB_REPO} target="_blank" rel="noopener noreferrer" title={tr('nav.github_title')}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path
               d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"
@@ -237,16 +247,16 @@ const features = [
     <section class="hero">
       <div class="container">
         <div class="hero-copy">
-          <a class="hero-badge" href="#downloads">
+          <a class="hero-badge" href="#downloads" title={tr('nav.downloads_title')}>
             <span class="hero-badge-dot" aria-hidden="true"></span>
             <span>{tr('hero.badge', { version: RELEASE_VERSION })}</span>
           </a>
 
-          <h1>{tr('hero.title')}</h1>
-          <p class="hero-subtitle">{tr('hero.subtitle')}</p>
+          <h1 set:html={trHtml('hero.title')} />
+          <p class="hero-subtitle" set:html={trHtml('hero.subtitle')} />
 
           <div class="download-group">
-            <a class="dl-btn dl-btn-primary" data-platform-dl="macos" href={RELEASE_URLS.macosDmg} download>
+            <a class="dl-btn dl-btn-primary" data-platform-dl="macos" href={RELEASE_URLS.macosDmg} download title={`${tr('downloads.macos_label')} (${tr('downloads.macos_meta')})`}>
               <svg class="dl-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path
                   d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.71-1.15 1.87-1.01 2.98 1.08.08 2.16-.54 2.83-1.35Z"
@@ -258,7 +268,7 @@ const features = [
               </span>
             </a>
 
-            <a class="dl-btn dl-btn-primary" data-platform-dl="linux" href={RELEASE_URLS.linuxTarGz} download>
+            <a class="dl-btn dl-btn-primary" data-platform-dl="linux" href={RELEASE_URLS.linuxTarGz} download title={`${tr('downloads.linux_label')} (${tr('downloads.linux_meta')})`}>
               <svg class="dl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                 <polyline points="7 10 12 15 17 10" />
@@ -270,7 +280,7 @@ const features = [
               </span>
             </a>
 
-            <a class="dl-btn dl-btn-primary" data-platform-dl="windows" href={RELEASE_URLS.windowsZip} download>
+            <a class="dl-btn dl-btn-primary" data-platform-dl="windows" href={RELEASE_URLS.windowsZip} download title={`${tr('downloads.windows_label')} (${tr('downloads.windows_meta')})`}>
               <svg class="dl-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path
                   d="M3 5.55 10.35 4.5v7.05H3V5.55Zm8.35-1.2L21 3v8.55h-9.65V4.35ZM3 12.55h7.35v7.05L3 18.55v-6Zm8.35 0H21V21l-9.65-1.35v-7.1Z"
@@ -282,7 +292,7 @@ const features = [
               </span>
             </a>
 
-            <a class="dl-btn dl-btn-primary" data-platform-dl="fallback" href="#downloads">
+            <a class="dl-btn dl-btn-primary" data-platform-dl="fallback" href="#downloads" title={`${tr('downloads.fallback_label')} (${tr('downloads.fallback_meta')})`}>
               <svg class="dl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                 <polyline points="7 10 12 15 17 10" />
@@ -296,7 +306,7 @@ const features = [
           </div>
 
           <div class="more-downloads hero-all-downloads">
-            <a href="#downloads">{tr('downloads.all_platforms')} &darr;</a>
+            <a href="#downloads" title={tr('downloads.all_platforms')}>{tr('downloads.all_platforms')} &darr;</a>
           </div>
         </div>
 
@@ -333,9 +343,9 @@ const features = [
     <section id="features" class="section section-tinted">
       <div class="container">
         <div class="section-header">
-          <span class="eyebrow">{tr('features.eyebrow')}</span>
-          <h2>{tr('features.heading')}</h2>
-          <p>{tr('features.subtitle')}</p>
+          <span class="eyebrow" set:html={trHtml('features.eyebrow')} />
+          <h2 set:html={trHtml('features.heading')} />
+          <p set:html={trHtml('features.subtitle')} />
         </div>
 
         <div class="features-list">
@@ -343,9 +353,9 @@ const features = [
             features.map((feat) => (
               <article class:list={['feature-row', { reverse: feat.reverse }]}>
                 <div class="feature-text">
-                  <span class="feature-label">{tr(`features.${feat.key}.label`)}</span>
-                  <h3>{tr(`features.${feat.key}.title`)}</h3>
-                  <p>{tr(`features.${feat.key}.body`)}</p>
+                  <span class="feature-label" set:html={trHtml(`features.${feat.key}.label`)} />
+                  <h3 set:html={trHtml(`features.${feat.key}.title`)} />
+                  <p set:html={trHtml(`features.${feat.key}.body`)} />
                 </div>
                 <div class="feature-media">
                   <button type="button" class="shot-trigger" data-shot-trigger>
@@ -384,9 +394,9 @@ const features = [
     <section id="formats" class="section section-tight">
       <div class="container">
         <div class="section-header">
-          <span class="eyebrow">{tr('targets.eyebrow')}</span>
-          <h2>{tr('targets.heading')}</h2>
-          <p>{tr('targets.subtitle')}</p>
+          <span class="eyebrow" set:html={trHtml('targets.eyebrow')} />
+          <h2 set:html={trHtml('targets.heading')} />
+          <p set:html={trHtml('targets.subtitle')} />
         </div>
 
         <div class="targets-groups">
@@ -429,13 +439,13 @@ const features = [
                       <path d="M2 12h20" />
                     </svg>
                   )}
-                  <span>{tr(group.titleKey)}</span>
+                  <span set:html={trHtml(group.titleKey)} />
                 </h3>
                 <div class="targets-grid">
                   {group.keys.map((key) => (
                     <span class="target-pill">
                       <span class="target-dot" aria-hidden="true" />
-                      <span>{tr(key)}</span>
+                      <span set:html={trHtml(key)} />
                     </span>
                   ))}
                 </div>
@@ -469,7 +479,7 @@ const features = [
                 moreTargetKeys.map((key) => (
                   <span class="target-pill">
                     <span class="target-dot" aria-hidden="true" />
-                    <span>{tr(key)}</span>
+                    <span set:html={trHtml(key)} />
                   </span>
                 ))
               }
@@ -482,10 +492,10 @@ const features = [
     <section id="cli" class="section section-tinted">
       <div class="container cli-grid">
         <div>
-          <span class="eyebrow">{tr('cli.eyebrow')}</span>
-          <h2 class="cli-heading">{tr('cli.heading')}</h2>
-          <p class="cli-body">{tr('cli.body')}</p>
-          <div class="dogfood-box">{tr('cli.dogfood_note')}</div>
+          <span class="eyebrow" set:html={trHtml('cli.eyebrow')} />
+          <h2 class="cli-heading" set:html={trHtml('cli.heading')} />
+          <p class="cli-body" set:html={trHtml('cli.body')} />
+          <div class="dogfood-box" set:html={trHtml('cli.dogfood_note')} />
         </div>
 
         <div class="terminal-card">
@@ -512,9 +522,9 @@ const features = [
     <section id="downloads" class="section">
       <div class="container">
         <div class="section-header">
-          <span class="eyebrow">{tr('downloads.eyebrow', { version: RELEASE_VERSION })}</span>
-          <h2>{tr('downloads.heading')}</h2>
-          <p>{tr('downloads.subtitle')}</p>
+          <span class="eyebrow" set:html={trHtml('downloads.eyebrow', { version: RELEASE_VERSION })} />
+          <h2 set:html={trHtml('downloads.heading')} />
+          <p set:html={trHtml('downloads.subtitle')} />
         </div>
 
         <div class="downloads-grid">
@@ -555,10 +565,11 @@ const features = [
                         class:list={['download-row', { 'download-row-primary': item.recommended }]}
                         href={item.href}
                         download
+                        title={`${tr(item.labelKey)} (${item.filename})`}
                       >
                         <span class="download-row-info">
                           <span class="download-row-title">
-                            <span>{tr(item.labelKey)}</span>
+                            <span set:html={trHtml(item.labelKey)} />
                             <span class="download-format-pill">{item.format}</span>
                           </span>
                           <span class="download-filename">{item.filename}</span>
@@ -579,7 +590,7 @@ const features = [
 
         <div class="downloads-footer">
           <span>{tr('downloads.checksums_label')}</span>
-          <a class="checksum-link" href={RELEASE_URLS.checksums} download>
+          <a class="checksum-link" href={RELEASE_URLS.checksums} download title={tr('downloads.checksums_title')}>
             {tr('downloads.checksums')}
           </a>
         </div>
@@ -591,16 +602,16 @@ const features = [
     <div class="container footer-inner">
       <div class="footer-left">
         <img src="/logo.svg" alt="" width="26" height="26" />
-        <span class="footer-tagline">{tr('footer.tagline')}</span>
+        <span class="footer-tagline" set:html={trHtml('footer.tagline')} />
       </div>
 
       <div class="footer-links">
-        <a href={GITHUB_REPO} target="_blank" rel="noopener noreferrer">{tr('footer.github')}</a>
-        <a href={RELEASE_URLS.allReleases} target="_blank" rel="noopener noreferrer">
+        <a href={GITHUB_REPO} target="_blank" rel="noopener noreferrer" title={tr('nav.github_title')}>{tr('footer.github')}</a>
+        <a href={RELEASE_URLS.allReleases} target="_blank" rel="noopener noreferrer" title={tr('footer.releases')}>
           {tr('footer.releases')}
         </a>
-        <span>{tr('footer.license')}</span>
-        <span class="footer-note">{tr('footer.built_with')}</span>
+        <span set:html={trHtml('footer.license')} />
+        <span class="footer-note" set:html={trHtml('footer.built_with')} />
 
         <label class="lang-picker">
           <svg class="lang-picker-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

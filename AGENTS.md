@@ -35,6 +35,7 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 - **Canonical Location**: `website/docs` (served at `/docs` on the website) is the canonical location for all project documentation.
 - **Polyglot Message Strings**: All documentation copy (page titles, descriptions, navigation labels, headings, prose, lists and table text) MUST be stored in the Polyglot `.mf2` source files under `website/docs/locales/` so it can be localized. Never hardcode user-facing strings directly in `.mdx` files or `meta.json`.
 - **Simplified Technical English (STE)**: Write all technical documentation source copy in Simplified Technical English (STE) — short, direct, unambiguous sentences in active voice and present tense, imperative mood for instructions and consistent terminology.
+- **Website Acronyms (`<abbr>`)**: On the website (`website/` and `website/docs/`), always wrap acronyms in `<abbr title="...">` elements with the full expansion of the acronym (for example, `<abbr title="Command-Line Interface">CLI</abbr>`). For navigation menu links that display an acronym, put the expansion in the link's `title` attribute instead of nesting an `<abbr>` element.
 
 ## Prose
 

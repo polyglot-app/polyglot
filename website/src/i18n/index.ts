@@ -1,5 +1,8 @@
 import enMessages from './en.json';
 import frMessages from './fr.json';
+import { abbrTitle, formatAbbrHtml } from './abbr';
+
+export { abbrTitle, formatAbbrHtml };
 
 type MessageTree = {
   [key: string]: string | MessageTree;
@@ -57,4 +60,16 @@ export function t(
   return template.replace(/\{([A-Za-z0-9_]+)\}/g, (match, name: string) =>
     Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match,
   );
+}
+
+/**
+ * Resolves a compiled message and wraps known acronyms in `<abbr title="...">` elements
+ * for safe rendering via Astro `set:html`.
+ */
+export function tHtml(
+  key: string,
+  params?: Record<string, string | number>,
+  locale: Locale = defaultLocale,
+): string {
+  return formatAbbrHtml(t(key, params, locale), locale);
 }
