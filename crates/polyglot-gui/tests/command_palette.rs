@@ -950,3 +950,114 @@ fn import_wizard_resolves_duplicate_key_conflicts_interactively(cx: &mut TestApp
     assert!(!android_en.contains("cta-save ="));
     assert!(android_en.contains("strings.welcome ="));
 }
+
+#[gpui_kit::test]
+fn delete_summary_message_removes_multiline_declaration_and_recompiles_outputs(
+    cx: &mut TestAppContext,
+) {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let root = std::env::temp_dir().join(format!(
+        "polyglot-gui-delete-msg-{}-{nanos}",
+        std::process::id()
+    ));
+    let _cleanup = TempPreviewProject(root.clone());
+
+    std::fs::create_dir_all(root.join("locales/en")).expect("create en dir");
+    std::fs::create_dir_all(root.join("locales/fr")).expect("create fr dir");
+    std::fs::write(
+        root.join("polyglot.toml"),
+        concat!(
+            "version = 1\n\n",
+            "[project]\n",
+            "name = \"DeleteMsgTest\"\n",
+            "source_format = \"icu_v2\"\n",
+            "source_locale = \"en\"\n",
+            "locales = [\"en\", \"fr\"]\n",
+            "source_dir = \"locales\"\n\n",
+            "[[targets]]\n",
+            "id = \"icu_v1\"\n",
+            "format = \"icu_v1\"\n",
+            "output = \"build/icu_v1\"\n",
+        ),
+    )
+    .expect("write polyglot.toml");
+
+    std::fs::write(
+        root.join("locales/en/messages.mf2"),
+        concat!(
+            "# Welcome greeting\n",
+            "welcome = Hello, {$name}!\n\n",
+            "# Multiline plural count\n",
+            "items-count =\n",
+            "    .input {$count :number}\n",
+            "    .match $count\n",
+            "    one {{{$count} item}}\n",
+            "    *   {{{$count} items}}\n",
+        ),
+    )
+    .expect("write en messages.mf2");
+
+    std::fs::write(
+        root.join("locales/fr/messages.mf2"),
+        concat!(
+            "# Welcome greeting\n",
+            "welcome = Bonjour, {$name} !\n\n",
+            "# Multiline plural count\n",
+            "items-count =\n",
+            "    .input {$count :number}\n",
+            "    .match $count\n",
+            "    one {{{$count} élément}}\n",
+            "    *   {{{$count} éléments}}\n",
+        ),
+    )
+    .expect("write fr messages.mf2");
+
+    let win_size = size(px(1280.), px(800.));
+    let (handle, studio) = common::open_studio_window(cx, win_size, vec![root.clone()]);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        studio.update(cx, |s, cx| {
+            s.delete_summary_message(None, "items-count", window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .expect("delete_summary_message should succeed");
+
+    // Verify multiline declaration and attached comment were removed across all language files.
+    let en_after =
+        std::fs::read_to_string(root.join("locales/en/messages.mf2")).expect("read en mf2");
+    assert!(en_after.contains("welcome = Hello, {$name}!"));
+    assert!(!en_after.contains("items-count"));
+    assert!(!en_after.contains(".input"));
+    assert!(!en_after.contains(".match"));
+
+    let fr_after =
+        std::fs::read_to_string(root.join("locales/fr/messages.mf2")).expect("read fr mf2");
+    assert!(fr_after.contains("welcome = Bonjour, {$name} !"));
+    assert!(!fr_after.contains("items-count"));
+    assert!(!fr_after.contains(".match"));
+
+    // Wait briefly for the scheduled re-compile (10ms debounce) to write updated build outputs.
+    for _ in 0..30 {
+        cx.run_until_parked();
+        if let Ok(en_out) = std::fs::read_to_string(root.join("build/icu_v1/en.json"))
+            && en_out.contains("welcome")
+            && !en_out.contains("items-count")
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    let en_out =
+        std::fs::read_to_string(root.join("build/icu_v1/en.json")).expect("read compiled en.json");
+    assert!(en_out.contains("welcome"));
+    assert!(
+        !en_out.contains("items-count"),
+        "recompiled output must no longer contain deleted message"
+    );
+}

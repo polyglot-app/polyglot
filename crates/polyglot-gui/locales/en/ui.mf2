@@ -504,6 +504,8 @@ preview-modal-locales-empty = No languages available.
 tooltip-preview-schema-toggle = Show or hide variable values to test this message
 tooltip-preview-schema-reset = Reset all variable values to their defaults
 tooltip-preview-var-input = Experiment with different values for {$name}
+summary-ctx-preview-message = Preview
+summary-ctx-delete-message = Delete message
 
 # Command Palette & Sidebar Status Bar
 command-palette-title = Command Palette

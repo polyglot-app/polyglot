@@ -7,6 +7,7 @@ use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tag::Tag;
@@ -40,6 +41,12 @@ pub enum ProjectSummaryEvent {
     OpenConfig,
     /// Open the live message preview modal for a source message key.
     PreviewMessage {
+        project_ix: Option<usize>,
+        key: String,
+    },
+    /// Delete a message key (including multiline declarations) across all language files in the
+    /// project and re-compile outputs.
+    DeleteMessage {
         project_ix: Option<usize>,
         key: String,
     },
@@ -661,11 +668,13 @@ impl ProjectSummaryView {
         let radius = cx.theme().radius;
 
         let row_source_span = source_span.clone();
-        let preview_key = item.key.clone();
-        let preview_btn = self.render_item_preview_button(ix, project_ix, preview_key, cx);
+        let menu_key = item.key.clone();
+        let summary_view = cx.entity().clone();
 
         h_flex()
             .id(("summary-item-row", ix))
+            .accessibility_id(format!("summary.item.{ix}"))
+            .aria_label(item.key.clone())
             .w_full()
             .px_3()
             .py_2()
@@ -876,38 +885,37 @@ impl ProjectSummaryView {
                         ))
                     }),
             )
-            .child(preview_btn)
-    }
-
-    fn render_item_preview_button(
-        &self,
-        ix: usize,
-        project_ix: Option<usize>,
-        key: String,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let preview_tip = tf(
-            keys::TOOLTIP_SUMMARY_PREVIEW_MESSAGE,
-            &[("key", key.as_str().into())],
-        );
-
-        div().flex_shrink_0().child(with_tooltip(
-            ("summary-item-preview-tip", ix),
-            preview_tip.clone(),
-            Button::new(("summary-item-preview-btn", ix))
-                .accessibility_id(format!("summary.item.{ix}.preview"))
-                .accessibility_label(preview_tip)
-                .ghost()
-                .xsmall()
-                .icon(IconName::Play)
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    cx.emit(ProjectSummaryEvent::PreviewMessage {
-                        project_ix,
-                        key: key.clone(),
-                    });
-                })),
-        ))
+            .context_menu(move |menu, _window, _cx| {
+                let view_preview = summary_view.clone();
+                let key_preview = menu_key.clone();
+                let view_delete = summary_view.clone();
+                let key_delete = menu_key.clone();
+                menu.item(
+                    PopupMenuItem::new(t(keys::SUMMARY_CTX_PREVIEW_MESSAGE))
+                        .icon(IconName::Play)
+                        .on_click(move |_, _window, cx| {
+                            view_preview.update(cx, |_, cx| {
+                                cx.emit(ProjectSummaryEvent::PreviewMessage {
+                                    project_ix,
+                                    key: key_preview.clone(),
+                                });
+                            });
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(t(keys::SUMMARY_CTX_DELETE_MESSAGE))
+                        .icon(IconName::Trash)
+                        .on_click(move |_, _window, cx| {
+                            view_delete.update(cx, |_, cx| {
+                                cx.emit(ProjectSummaryEvent::DeleteMessage {
+                                    project_ix,
+                                    key: key_delete.clone(),
+                                });
+                            });
+                        }),
+                )
+            })
     }
 
     #[allow(clippy::too_many_arguments)]

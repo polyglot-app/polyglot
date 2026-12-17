@@ -747,6 +747,76 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Deletes `key` (including multiline declarations and attached comments) across all language
+    /// source files of the target project, refreshes the summary view, and schedules a re-compile
+    /// so all compiled output formats stay in sync.
+    pub fn delete_summary_message(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let (all_files, source_format, active_file_in_proj, root_dir, config, config_path) = {
+            let Some(proj) = self.model.projects.get(target_proj_ix) else {
+                return;
+            };
+            let files: Vec<PathBuf> = proj
+                .files_by_locale
+                .iter()
+                .flat_map(|(_, list)| list.iter().cloned())
+                .collect();
+            (
+                files,
+                proj.config.project.source_format,
+                proj.active_file.clone(),
+                proj.root_dir.clone(),
+                proj.config.clone(),
+                proj.config_path.clone(),
+            )
+        };
+
+        match polyglot_core::delete_message_from_project_files(&all_files, key, source_format) {
+            Ok(removed) if removed > 0 => {
+                if let Some(open_path) = active_file_in_proj
+                    && all_files.contains(&open_path)
+                    && self.model.active_project_ix == Some(target_proj_ix)
+                    && self.model.active_workspace_summary_ix.is_none()
+                    && matches!(
+                        self.model
+                            .projects
+                            .get(target_proj_ix)
+                            .and_then(|p| p.active_doc.as_ref()),
+                        Some(ActiveDocument::Source { .. })
+                    )
+                {
+                    self.load_file_into_editor(&open_path, window, cx);
+                }
+
+                if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
+                    let fresh_status = polyglot_core::compute_project_status(&catalog);
+                    self.model
+                        .status_cache
+                        .insert(canonical_config_key(&config_path), fresh_status.clone());
+                    if let Some(proj) = self.model.projects.get_mut(target_proj_ix) {
+                        proj.status_summary = Some(fresh_status);
+                    }
+                }
+
+                self.sync_project_summary_view(false, window, cx);
+                self.schedule_compile(target_proj_ix, Duration::ZERO, window, cx);
+                cx.notify();
+            }
+            Ok(_) => {}
+            Err(err) => {
+                warn!(error = %err, key = key, "failed to delete message from source files");
+            }
+        }
+    }
+
     fn close_message_preview_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.message_preview_modal_open {
             return;
@@ -2248,6 +2318,9 @@ impl PolyglotStudio {
             }
             ProjectSummaryEvent::PreviewMessage { project_ix, key } => {
                 self.open_message_preview(*project_ix, key, window, cx);
+            }
+            ProjectSummaryEvent::DeleteMessage { project_ix, key } => {
+                self.delete_summary_message(*project_ix, key, window, cx);
             }
         }
     }
