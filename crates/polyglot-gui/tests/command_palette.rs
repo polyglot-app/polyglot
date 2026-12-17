@@ -1061,3 +1061,43 @@ fn delete_summary_message_removes_multiline_declaration_and_recompiles_outputs(
         "recompiled output must no longer contain deleted message"
     );
 }
+
+#[gpui_kit::test]
+fn multi_window_registry_opens_new_window_and_switches_focus(cx: &mut TestAppContext) {
+    let win_size = size(px(1280.), px(800.));
+    let (_handle1, _studio1) = common::open_studio_window(cx, win_size, Vec::new());
+
+    cx.update(|cx| {
+        let entries = polyglot_gui::window_menu_entries(cx);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].is_active);
+
+        polyglot_gui::open_new_studio_window(cx);
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let entries = polyglot_gui::window_menu_entries(cx);
+        assert_eq!(
+            entries.len(),
+            2,
+            "opening a new window should register a second window"
+        );
+        let first_id = entries[0].window_id;
+        let second_id = entries[1].window_id;
+        assert_ne!(first_id, second_id);
+
+        // Switching window cycles active window in the registry.
+        let before_active = entries.iter().find(|e| e.is_active).map(|e| e.window_id);
+        polyglot_gui::switch_to_next_window(cx);
+        let after_entries = polyglot_gui::window_menu_entries(cx);
+        let after_active = after_entries
+            .iter()
+            .find(|e| e.is_active)
+            .map(|e| e.window_id);
+        assert_ne!(
+            before_active, after_active,
+            "switch_to_next_window should activate the other window"
+        );
+    });
+}

@@ -1,9 +1,10 @@
 use crate::command_palette::{
     ADD_LANGUAGE_SHORTCUT, ADD_TARGET_SHORTCUT, BUILD_PROJECT_SHORTCUT, CLOSE_PROJECT_TAB_SHORTCUT,
     COMMAND_PALETTE_SHORTCUT, IMPORT_PROJECT_SHORTCUT, NEW_PROJECT_SHORTCUT,
-    NEW_SOURCE_FILE_SHORTCUT, NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT,
-    OPEN_SETTINGS_SHORTCUT, PREV_PROJECT_TAB_SHORTCUT, SHOW_PROJECT_SHORTCUT,
-    TOGGLE_AI_ASSISTANT_SHORTCUT, TOGGLE_DIAGNOSTICS_SHORTCUT,
+    NEW_SOURCE_FILE_SHORTCUT, NEW_WINDOW_SHORTCUT, NEXT_PROJECT_TAB_SHORTCUT,
+    OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT, PREV_PROJECT_TAB_SHORTCUT,
+    SHOW_PROJECT_SHORTCUT, SWITCH_WINDOW_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT,
+    TOGGLE_DIAGNOSTICS_SHORTCUT,
 };
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -13,6 +14,8 @@ use std::path::{Path, PathBuf};
 gpui_kit::actions!(
     polyglot,
     [
+        NewWindow,
+        SwitchWindow,
         OpenProject,
         NewProject,
         ImportProject,
@@ -46,6 +49,13 @@ pub struct OpenRecentProject {
     pub path: PathBuf,
 }
 
+/// Focuses a specific open window from the Window menu.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = polyglot, no_json)]
+pub struct FocusWindow {
+    pub window_id: u64,
+}
+
 /// Registers global keyboard shortcuts, app-level menu handlers, and the native macOS menu bar.
 pub fn init_app_menu(
     show_diagnostics: bool,
@@ -54,6 +64,8 @@ pub fn init_app_menu(
     cx: &mut App,
 ) {
     cx.bind_keys([
+        KeyBinding::new(NEW_WINDOW_SHORTCUT, NewWindow, None),
+        KeyBinding::new(SWITCH_WINDOW_SHORTCUT, SwitchWindow, None),
         KeyBinding::new(OPEN_SETTINGS_SHORTCUT, OpenSettings, None),
         KeyBinding::new(OPEN_PROJECT_SHORTCUT, OpenProject, None),
         KeyBinding::new(NEW_PROJECT_SHORTCUT, NewProject, None),
@@ -75,6 +87,9 @@ pub fn init_app_menu(
         KeyBinding::new("cmd-q", Quit, None),
     ]);
 
+    cx.on_action(|_: &NewWindow, cx| crate::open_new_studio_window(cx));
+    cx.on_action(|_: &SwitchWindow, cx| crate::switch_to_next_window(cx));
+    cx.on_action(|act: &FocusWindow, cx| crate::focus_window_by_id(act.window_id, cx));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -124,6 +139,8 @@ pub fn set_app_menus(
             MenuItem::action(t(keys::MENU_QUIT), Quit),
         ]),
         Menu::new(t(keys::MENU_FILE)).items([
+            MenuItem::action(t(keys::MENU_NEW_WINDOW), NewWindow),
+            MenuItem::separator(),
             MenuItem::action(t(keys::MENU_NEW_PROJECT), NewProject),
             MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
             MenuItem::action(t(keys::MENU_IMPORT_PROJECT), ImportProject),
@@ -154,11 +171,34 @@ pub fn set_app_menus(
             MenuItem::action(t(keys::MENU_VIEW_AI_ASSISTANT), ToggleAiChatPanel)
                 .checked(show_ai_chat),
         ]),
-        Menu::new(t(keys::MENU_WINDOW)).items([
-            MenuItem::action(t(keys::MENU_MINIMIZE), MinimizeWindow),
-            MenuItem::action(t(keys::MENU_ZOOM), ZoomWindow),
-        ]),
+        Menu::new(t(keys::MENU_WINDOW)).items(build_window_menu_items(cx)),
     ]);
+}
+
+fn build_window_menu_items(cx: &App) -> Vec<MenuItem> {
+    let windows = crate::window_menu_entries(cx);
+    let mut items = vec![
+        MenuItem::action(t(keys::MENU_MINIMIZE), MinimizeWindow),
+        MenuItem::action(t(keys::MENU_ZOOM), ZoomWindow),
+        MenuItem::separator(),
+        MenuItem::action(t(keys::MENU_NEW_WINDOW), NewWindow),
+        MenuItem::action(t(keys::MENU_SWITCH_WINDOW), SwitchWindow).disabled(windows.len() < 2),
+    ];
+    if !windows.is_empty() {
+        items.push(MenuItem::separator());
+        for win in windows {
+            items.push(
+                MenuItem::action(
+                    win.title,
+                    FocusWindow {
+                        window_id: win.window_id,
+                    },
+                )
+                .checked(win.is_active),
+            );
+        }
+    }
+    items
 }
 
 /// Formats a recent project path for the File → Open Recent submenu (e.g. `my-app — ~/work/my-app`).

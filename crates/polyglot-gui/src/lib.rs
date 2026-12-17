@@ -16,9 +16,10 @@ mod workspace_model;
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::tooltip::{Tooltip, TooltipDefaults};
 use gpui_kit::{
-    AnyView, App, AppContext as _, Bounds, ElementId, InteractiveElement as _, IntoElement,
-    KeyBinding, NoAction, ParentElement as _, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, TaskExt as _, Window, WindowBounds, WindowOptions, div, px,
+    AnyView, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, ElementId,
+    Global, InteractiveElement as _, IntoElement, KeyBinding, NoAction, ParentElement as _, Point,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, TaskExt as _, Window,
+    WindowBounds, WindowOptions, div, px,
 };
 use std::path::PathBuf;
 use std::time::Duration;
@@ -122,6 +123,169 @@ fn default_startup(
     (saved, paths, bounds)
 }
 
+/// Snapshot of an open window for rendering inside the native Window menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowMenuEntry {
+    pub window_id: u64,
+    pub title: String,
+    pub is_active: bool,
+}
+
+struct OpenWindowEntry {
+    id: u64,
+    handle: AnyWindowHandle,
+    title: String,
+}
+
+/// Application-wide registry of open `PolyglotStudio` windows for the Window menu and
+/// Switch Window command.
+#[derive(Default)]
+pub struct WindowRegistry {
+    windows: Vec<OpenWindowEntry>,
+    active_window_id: Option<u64>,
+    isolated_mode: bool,
+}
+
+impl Global for WindowRegistry {}
+
+pub(crate) fn register_window(handle: AnyWindowHandle, title: String, cx: &mut App) {
+    let id = handle.window_id().as_u64();
+    if !cx.has_global::<WindowRegistry>() {
+        cx.set_global(WindowRegistry::default());
+    }
+    cx.update_global::<WindowRegistry, _>(|reg, _| {
+        if let Some(existing) = reg.windows.iter_mut().find(|w| w.id == id) {
+            existing.title = title;
+        } else {
+            reg.windows.push(OpenWindowEntry { id, handle, title });
+        }
+        reg.active_window_id = Some(id);
+    });
+}
+
+pub(crate) fn unregister_window(window_id: u64, cx: &mut App) {
+    if !cx.has_global::<WindowRegistry>() {
+        return;
+    }
+    cx.update_global::<WindowRegistry, _>(|reg, _| {
+        reg.windows.retain(|w| w.id != window_id);
+        if reg.active_window_id == Some(window_id) {
+            reg.active_window_id = reg.windows.last().map(|w| w.id);
+        }
+    });
+}
+
+pub(crate) fn set_window_title_in_registry(window_id: u64, title: String, cx: &mut App) {
+    if !cx.has_global::<WindowRegistry>() {
+        return;
+    }
+    cx.update_global::<WindowRegistry, _>(|reg, _| {
+        if let Some(existing) = reg.windows.iter_mut().find(|w| w.id == window_id) {
+            existing.title = title;
+        }
+    });
+}
+
+pub(crate) fn set_active_window_in_registry(window_id: u64, cx: &mut App) {
+    if !cx.has_global::<WindowRegistry>() {
+        return;
+    }
+    cx.update_global::<WindowRegistry, _>(|reg, _| {
+        if reg.windows.iter().any(|w| w.id == window_id) {
+            reg.active_window_id = Some(window_id);
+        }
+    });
+}
+
+/// Returns the list of currently open windows for the native Window menu.
+pub fn window_menu_entries(cx: &App) -> Vec<WindowMenuEntry> {
+    let Some(reg) = cx.try_global::<WindowRegistry>() else {
+        return Vec::new();
+    };
+    reg.windows
+        .iter()
+        .map(|w| WindowMenuEntry {
+            window_id: w.id,
+            title: w.title.clone(),
+            is_active: reg.active_window_id == Some(w.id),
+        })
+        .collect()
+}
+
+/// Activates and focuses the open window with `window_id`, if it still exists.
+pub fn focus_window_by_id(window_id: u64, cx: &mut App) {
+    let handle = cx
+        .try_global::<WindowRegistry>()
+        .and_then(|reg| reg.windows.iter().find(|w| w.id == window_id))
+        .map(|w| w.handle);
+    if let Some(handle) = handle {
+        set_active_window_in_registry(window_id, cx);
+        let _ = handle.update(cx, |_, window, _| {
+            window.activate_window();
+        });
+    }
+}
+
+/// Cycles focus to the next open `PolyglotStudio` window.
+pub fn switch_to_next_window(cx: &mut App) {
+    let next_id = cx.try_global::<WindowRegistry>().and_then(|reg| {
+        if reg.windows.len() < 2 {
+            return None;
+        }
+        let cur_ix = reg
+            .active_window_id
+            .and_then(|id| reg.windows.iter().position(|w| w.id == id))
+            .unwrap_or(0);
+        let next_ix = (cur_ix + 1) % reg.windows.len();
+        Some(reg.windows[next_ix].id)
+    });
+    if let Some(id) = next_id {
+        focus_window_by_id(id, cx);
+    }
+}
+
+/// Opens a new empty `PolyglotStudio` window (starting at the launch screen) cascaded slightly
+/// from existing windows.
+pub fn open_new_studio_window(cx: &mut App) {
+    let (count, isolated_mode) = cx
+        .try_global::<WindowRegistry>()
+        .map(|r| (r.windows.len(), r.isolated_mode))
+        .unwrap_or((0, false));
+
+    let offset = px(((count % 6) as f32) * 28.0);
+    let mut bounds = Bounds::centered(
+        None,
+        Size {
+            width: px(1320.),
+            height: px(840.),
+        },
+        cx,
+    );
+    bounds.origin = Point {
+        x: bounds.origin.x + offset,
+        y: bounds.origin.y + offset,
+    };
+
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(Size {
+            width: px(900.),
+            height: px(580.),
+        }),
+        ..TitleBar::window_options()
+    };
+
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        #[cfg(debug_assertions)]
+        if isolated_mode {
+            return cx.new(|cx| PolyglotStudio::new_isolated(Vec::new(), window, cx));
+        }
+        let _ = isolated_mode;
+        cx.new(|cx| PolyglotStudio::new_empty_window(window, cx))
+    })
+    .detach_and_log_err(cx);
+}
+
 /// Initializes `gpui-kit` and installs Polyglot's dialog accessibility keybindings.
 ///
 /// Unbinds `gpui-base`'s `Dialog` `"enter" -> Confirm` keybinding so pressing Return on any
@@ -152,6 +316,13 @@ pub fn run() {
         .run(move |cx| {
             init_gui_kit(cx);
             cx.set_global(TooltipDefaults::new().with_show_delay(TOOLTIP_SHOW_DELAY));
+            #[cfg(debug_assertions)]
+            cx.set_global(WindowRegistry {
+                isolated_mode: isolated,
+                ..WindowRegistry::default()
+            });
+            #[cfg(not(debug_assertions))]
+            cx.set_global(WindowRegistry::default());
 
             #[cfg(debug_assertions)]
             let (saved_settings, startup_paths, window_bounds) = if isolated {

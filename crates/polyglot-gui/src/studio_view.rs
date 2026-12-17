@@ -470,6 +470,8 @@ pub struct PolyglotStudio {
     watch_task: Option<Task<()>>,
     _watcher: Option<RecommendedWatcher>,
     last_self_save: Option<(PathBuf, Instant)>,
+    window_id: u64,
+    persist_empty_session: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -479,6 +481,18 @@ impl PolyglotStudio {
         let mut studio = Self::build_studio(settings, false, window, cx);
         studio.refresh_ai_models(window, cx);
         studio.restore_saved_session(initial_paths, window, cx);
+        studio.sync_window_title_and_menus(window, cx);
+        studio
+    }
+
+    /// Creates a fresh empty studio window (starting on the launch screen without restoring
+    /// previous session tabs or overwriting the primary window's saved session if closed empty).
+    pub fn new_empty_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = GuiSettings::load();
+        let mut studio = Self::build_studio(settings, false, window, cx);
+        studio.persist_empty_session = false;
+        studio.refresh_ai_models(window, cx);
+        studio.sync_window_title_and_menus(window, cx);
         studio
     }
 
@@ -1258,6 +1272,12 @@ impl PolyglotStudio {
             "prev-project" => {
                 self.select_adjacent_project_tab(-1, window, cx);
             }
+            "new-window" => {
+                crate::open_new_studio_window(cx);
+            }
+            "switch-window" => {
+                crate::switch_to_next_window(cx);
+            }
             _ => {}
         }
     }
@@ -1361,14 +1381,35 @@ impl PolyglotStudio {
             ));
             studio.schedule_session_save(window, cx);
         });
+        let window_id = window.window_handle().window_id().as_u64();
+        let initial_title = t(keys::MENU_APP_NAME);
+        crate::register_window(window.window_handle(), initial_title.clone(), cx);
+        window.set_window_title(&initial_title);
+
+        let activation_sub = cx.observe_window_activation(window, |studio, window, cx| {
+            if window.is_window_active() {
+                crate::set_active_window_in_registry(studio.window_id, cx);
+                studio.sync_app_menus(cx);
+            }
+        });
         let weak_close = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
+            let mut menu_state: Option<(bool, bool, Vec<PathBuf>)> = None;
             let _ = weak_close.update(cx, |studio, cx| {
                 studio.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
                     window.window_bounds(),
                 ));
                 studio.persist_session(cx);
+                menu_state = Some((
+                    studio.show_diagnostics,
+                    studio.show_ai_chat,
+                    studio.settings.recent_projects.clone(),
+                ));
             });
+            crate::unregister_window(window_id, cx);
+            if let Some((show_diag, show_ai, recents)) = menu_state {
+                set_app_menus(show_diag, show_ai, &recents, cx);
+            }
             true
         });
         let quit_sub = cx.on_app_quit(|studio, cx| {
@@ -1478,6 +1519,8 @@ impl PolyglotStudio {
             watch_task: None,
             _watcher: None,
             last_self_save: None,
+            window_id,
+            persist_empty_session: true,
             _subscriptions: vec![
                 sub,
                 config_sub,
@@ -1488,6 +1531,7 @@ impl PolyglotStudio {
                 model_sub,
                 appearance_sub,
                 bounds_sub,
+                activation_sub,
                 quit_sub,
                 command_palette_sub,
                 project_action_modal_sub,
@@ -1831,6 +1875,12 @@ impl PolyglotStudio {
         if self.restoring_session || self.is_persist_disabled() {
             return;
         }
+        if !self.persist_empty_session
+            && self.model.projects.is_empty()
+            && self.model.workspaces.is_empty()
+        {
+            return;
+        }
         self.save_active_chat_draft(cx);
 
         self.settings.layout.show_diagnostics = self.show_diagnostics;
@@ -2131,7 +2181,28 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    fn window_title(&self) -> String {
+        let app_name = t(keys::MENU_APP_NAME);
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix
+            && let Some(ws) = self.model.workspaces.get(ws_ix)
+        {
+            return format!("{} — {app_name}", ws.name);
+        }
+        if let Some(proj) = self.model.active_project() {
+            return format!("{} — {app_name}", proj.config.project.name);
+        }
+        app_name
+    }
+
+    fn sync_window_title_and_menus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.window_title();
+        window.set_window_title(&title);
+        crate::set_window_title_in_registry(self.window_id, title, cx);
+        self.sync_app_menus(cx);
+    }
+
     fn sync_app_menus(&self, cx: &mut Context<Self>) {
+        crate::set_window_title_in_registry(self.window_id, self.window_title(), cx);
         set_app_menus(
             self.show_diagnostics,
             self.show_ai_chat,
@@ -2187,6 +2258,7 @@ impl PolyglotStudio {
         }
         self.restore_active_chat_draft(window, cx);
         self.persist_session(cx);
+        self.sync_window_title_and_menus(window, cx);
         cx.notify();
     }
 
@@ -2231,6 +2303,7 @@ impl PolyglotStudio {
         }
         self.restore_active_chat_draft(window, cx);
         self.persist_session(cx);
+        self.sync_window_title_and_menus(window, cx);
         cx.notify();
     }
 
@@ -2271,6 +2344,7 @@ impl PolyglotStudio {
             self.sync_tree_selection_to_active_doc(cx);
         }
         self.rebuild_watchers(window, cx);
+        self.sync_window_title_and_menus(window, cx);
         cx.notify();
     }
 

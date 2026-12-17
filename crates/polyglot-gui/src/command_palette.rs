@@ -24,6 +24,7 @@ pub enum CommandGroup {
     Translate,
     Projects,
     View,
+    Windows,
     Footer,
 }
 
@@ -33,6 +34,7 @@ impl CommandGroup {
             Self::Translate => Some(keys::COMMAND_GROUP_TRANSLATE),
             Self::Projects => Some(keys::COMMAND_GROUP_PROJECTS),
             Self::View => Some(keys::COMMAND_GROUP_VIEW),
+            Self::Windows => Some(keys::COMMAND_GROUP_WINDOWS),
             Self::Footer => None,
         }
     }
@@ -78,6 +80,8 @@ pub const TOGGLE_DIAGNOSTICS_SHORTCUT: &str = primary_shortcut!("shift-m");
 pub const TOGGLE_AI_ASSISTANT_SHORTCUT: &str = primary_shortcut!("alt-a");
 pub const NEXT_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("shift-]");
 pub const PREV_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("shift-[");
+pub const NEW_WINDOW_SHORTCUT: &str = primary_shortcut!("alt-shift-n");
+pub const SWITCH_WINDOW_SHORTCUT: &str = primary_shortcut!("`");
 
 /// Returns the mocked catalog of commands shown in the command palette.
 pub fn mock_commands() -> &'static [CommandSpec] {
@@ -191,6 +195,23 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             keywords: &["tab", "switch", "previous", "project", "view"],
             shortcut: PREV_PROJECT_TAB_SHORTCUT,
             icon: IconName::ChevronRight,
+        },
+        // Windows
+        CommandSpec {
+            id: "new-window",
+            group: CommandGroup::Windows,
+            label_key: keys::COMMAND_NEW_WINDOW,
+            keywords: &["window", "new", "open", "frame"],
+            shortcut: NEW_WINDOW_SHORTCUT,
+            icon: IconName::Plus,
+        },
+        CommandSpec {
+            id: "switch-window",
+            group: CommandGroup::Windows,
+            label_key: keys::COMMAND_SWITCH_WINDOW,
+            keywords: &["window", "switch", "next", "focus", "cycle"],
+            shortcut: SWITCH_WINDOW_SHORTCUT,
+            icon: IconName::ArrowRight,
         },
         // Footer (after divider)
         CommandSpec {
@@ -781,6 +802,7 @@ mod tests {
                 CommandGroup::Translate,
                 CommandGroup::Projects,
                 CommandGroup::View,
+                CommandGroup::Windows,
                 CommandGroup::Footer,
             ]
         );
