@@ -1101,3 +1101,143 @@ fn multi_window_registry_opens_new_window_and_switches_focus(cx: &mut TestAppCon
         );
     });
 }
+
+#[gpui_kit::test]
+fn command_palette_add_language_supports_workspace_tree_and_single_project(
+    cx: &mut TestAppContext,
+) {
+    let dir = TempTestDir::new("cmd-palette-ws-add-lang");
+    let ws_root = dir.path().join("my-ws");
+    let app_a = ws_root.join("app-a");
+    let app_b = ws_root.join("app-b");
+    let standalone = dir.path().join("standalone");
+
+    for (proj_dir, name) in [
+        (&app_a, "App A"),
+        (&app_b, "App B"),
+        (&standalone, "Standalone"),
+    ] {
+        std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+        std::fs::write(
+            proj_dir.join("polyglot.toml"),
+            format!(
+                "version = 1\n\n[project]\nname = \"{name}\"\nsource_format = \"icu_v2\"\nsource_locale = \"en\"\nlocales = [\"en\"]\nsource_dir = \"locales\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(proj_dir.join("locales/en/messages.mf2"), "hello = Hello\n").unwrap();
+    }
+
+    std::fs::write(
+        ws_root.join("polyglot.toml"),
+        "version = 1\n\n[workspace]\nname = \"Suite\"\nmembers = [\"app-a\", \"app-b\"]\n",
+    )
+    .unwrap();
+
+    let (handle, studio) = common::open_studio_window(
+        cx,
+        size(px(1280.), px(800.)),
+        vec![ws_root.clone(), standalone.clone()],
+    );
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    // Disable auto-translate so adding a language only creates files synchronously without AI.
+    vcx.update(|_, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_auto_translate_new_language(false, cx);
+        });
+    });
+
+    // 1. Open Add Language via Command Palette -> verify workspace + nested projects + standalone.
+    vcx.simulate_keystrokes(COMMAND_PALETTE_SHORTCUT);
+    vcx.simulate_input("add language");
+    vcx.simulate_keystrokes("enter");
+    let mut ws_row_center = point(px(0.), px(0.));
+    let mut app_a_row_center = point(px(0.), px(0.));
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_project_action_modal_open());
+        assert!(
+            studio
+                .read(cx)
+                .is_project_action_modal_selecting_project(cx)
+        );
+        let ws_row = window.find("project-action-project-0");
+        assert!(
+            ws_row.visible(),
+            "workspace row should be visible in Add Language picker"
+        );
+        let app_a_row = window.find("project-action-project-1");
+        assert!(
+            app_a_row.visible(),
+            "nested workspace member project row should be visible"
+        );
+        assert!(
+            window.find("project-action-project-3").visible(),
+            "standalone project row should be visible"
+        );
+        ws_row_center = ws_row.bounds().center();
+        app_a_row_center = app_a_row.bounds().center();
+    });
+
+    // Click the workspace row (pos 0) to add French ("fr") to the entire workspace.
+    vcx.simulate_click(ws_row_center, Modifiers::default());
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio
+                .read(cx)
+                .is_project_action_modal_selecting_project(cx),
+            "clicking workspace row should advance to language picker"
+        );
+    });
+
+    vcx.simulate_input("french");
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!studio.read(cx).is_project_action_modal_open());
+    });
+
+    assert!(
+        app_a.join("locales/fr/messages.mf2").exists(),
+        "App A in workspace should receive fr"
+    );
+    assert!(
+        app_b.join("locales/fr/messages.mf2").exists(),
+        "App B in workspace should receive fr"
+    );
+    assert!(
+        !standalone.join("locales/fr/messages.mf2").exists(),
+        "Standalone project outside workspace should not receive fr"
+    );
+
+    // 2. Open Add Language again and click only App A (pos 1) -> add German ("de").
+    vcx.simulate_keystrokes(COMMAND_PALETTE_SHORTCUT);
+    vcx.simulate_input("add language");
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            studio
+                .read(cx)
+                .is_project_action_modal_selecting_project(cx)
+        );
+    });
+    vcx.simulate_click(app_a_row_center, Modifiers::default());
+    vcx.simulate_input("german");
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!studio.read(cx).is_project_action_modal_open());
+    });
+
+    assert!(
+        app_a.join("locales/de/messages.mf2").exists(),
+        "App A should receive de"
+    );
+    assert!(
+        !app_b.join("locales/de/messages.mf2").exists(),
+        "App B should NOT receive de when only App A was selected"
+    );
+}

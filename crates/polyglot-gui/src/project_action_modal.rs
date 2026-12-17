@@ -157,6 +157,8 @@ pub enum ProjectActionKind {
 pub struct ProjectOption {
     pub project_ix: usize,
     pub workspace_ix: Option<usize>,
+    /// Visual tree nesting level (`0` for workspaces and standalone projects, `1` for workspace members).
+    pub indent_level: u8,
     pub display_name: String,
     pub source_locale: String,
     pub is_configured: bool,
@@ -273,20 +275,32 @@ impl ProjectActionModal {
         }
     }
 
-    /// Opens the modal on Step 1 (Select Project) for `kind`.
+    /// Opens the modal on Step 1 (Select Project / Workspace) for `kind`.
     pub fn open(
         &mut self,
         kind: ProjectActionKind,
         projects: Vec<ProjectOption>,
         active_project_ix: Option<usize>,
+        active_workspace_ix: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.kind = kind;
         self.step = ModalStep::SelectProject;
         self.allow_back = true;
-        self.selected_project_pos = active_project_ix
-            .and_then(|active| projects.iter().position(|p| p.project_ix == active))
+        self.selected_project_pos = active_workspace_ix
+            .and_then(|active_ws| {
+                projects
+                    .iter()
+                    .position(|p| p.workspace_ix == Some(active_ws))
+            })
+            .or_else(|| {
+                active_project_ix.and_then(|active| {
+                    projects
+                        .iter()
+                        .position(|p| p.workspace_ix.is_none() && p.project_ix == active)
+                })
+            })
             .unwrap_or(0);
         self.projects = projects;
         self.file_error = None;
@@ -783,11 +797,21 @@ impl ProjectActionModal {
     ) -> AnyElement {
         let is_selected = pos == self.selected_project_pos;
         let selectable = proj.is_selectable();
+        let is_workspace = proj.workspace_ix.is_some();
         let row_id = SharedString::from(format!("project-action-project-{pos}"));
-        let a11y_id = format!("project-action-modal.project.{pos}");
+        let a11y_id = if let Some(ws_ix) = proj.workspace_ix {
+            format!("project-action-modal.workspace.{ws_ix}")
+        } else {
+            format!("project-action-modal.project.{pos}")
+        };
         let label = SharedString::from(proj.display_name.clone());
         let locale_tag = proj.source_locale.clone();
         let unconfigured = !proj.is_configured;
+        let icon = if is_workspace {
+            IconName::Boxes
+        } else {
+            IconName::Languages
+        };
 
         h_flex()
             .id(row_id)
@@ -795,7 +819,10 @@ impl ProjectActionModal {
             .accessibility_id(a11y_id)
             .aria_label(label.clone())
             .w_full()
-            .px_2p5()
+            .when(proj.indent_level == 0, |row| row.px_2p5())
+            .when(proj.indent_level > 0, |row| {
+                row.pl(px(28.0 * f32::from(proj.indent_level))).pr_2p5()
+            })
             .py_2()
             .rounded(cx.theme().radius)
             .items_center()
@@ -826,14 +853,22 @@ impl ProjectActionModal {
                     .min_w_0()
                     .items_center()
                     .gap_2p5()
-                    .child(Icon::new(IconName::Folder).size_4().text_color(
-                        if is_selected && selectable {
-                            cx.theme().primary
-                        } else {
-                            cx.theme().muted_foreground
-                        },
-                    ))
-                    .child(div().text_sm().truncate().child(label)),
+                    .child(
+                        Icon::new(icon)
+                            .size_4()
+                            .text_color(if is_selected && selectable {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .when(is_workspace, |d| d.font_medium())
+                            .truncate()
+                            .child(label),
+                    ),
             )
             .child(
                 h_flex()

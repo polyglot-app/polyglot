@@ -612,11 +612,12 @@ impl PolyglotStudio {
         cx.notify();
     }
 
-    fn build_project_option(&self, ix: usize) -> Option<ProjectOption> {
+    fn build_project_option(&self, ix: usize, indent_level: u8) -> Option<ProjectOption> {
         let proj = self.model.projects.get(ix)?;
         Some(ProjectOption {
             project_ix: ix,
             workspace_ix: None,
+            indent_level,
             display_name: if !proj.draft.project.name.trim().is_empty() {
                 proj.draft.project.name.clone()
             } else {
@@ -638,6 +639,81 @@ impl PolyglotStudio {
         })
     }
 
+    fn build_workspace_option(&self, workspace_ix: usize) -> Option<ProjectOption> {
+        let ws = self.model.workspaces.get(workspace_ix)?;
+        let member_indices = self.model.workspace_member_project_indices(workspace_ix);
+        let mut common_locales: Option<HashSet<String>> = None;
+        let mut any_configured = false;
+        let mut any_unlocked_configured = false;
+
+        for proj_ix in member_indices {
+            let Some(proj) = self.model.projects.get(proj_ix) else {
+                continue;
+            };
+            if !proj.is_configured {
+                continue;
+            }
+            any_configured = true;
+            if self.is_project_ai_running(&proj.config_path) {
+                continue;
+            }
+            any_unlocked_configured = true;
+            let set = project_used_locales(proj);
+            common_locales = Some(match common_locales {
+                Some(prev) => prev.intersection(&set).cloned().collect(),
+                None => set,
+            });
+        }
+
+        Some(ProjectOption {
+            project_ix: 0,
+            workspace_ix: Some(workspace_ix),
+            indent_level: 0,
+            display_name: ws.name.clone(),
+            source_locale: String::new(),
+            is_configured: any_configured,
+            is_locked: any_configured && !any_unlocked_configured,
+            source_ext: String::new(),
+            used_targets: HashSet::new(),
+            used_locales: common_locales.unwrap_or_default(),
+        })
+    }
+
+    fn build_add_language_tree_options(&self) -> Vec<ProjectOption> {
+        let mut options = Vec::new();
+        let mut claimed_projects = HashSet::new();
+
+        for workspace_ix in 0..self.model.workspaces.len() {
+            let member_indices: Vec<usize> = self
+                .model
+                .workspace_member_project_indices(workspace_ix)
+                .into_iter()
+                .filter(|&proj_ix| claimed_projects.insert(proj_ix))
+                .collect();
+            if member_indices.is_empty() {
+                continue;
+            }
+            if let Some(ws_option) = self.build_workspace_option(workspace_ix) {
+                options.push(ws_option);
+            }
+            for proj_ix in member_indices {
+                if let Some(proj_opt) = self.build_project_option(proj_ix, 1) {
+                    options.push(proj_opt);
+                }
+            }
+        }
+
+        for proj_ix in 0..self.model.projects.len() {
+            if !claimed_projects.contains(&proj_ix)
+                && let Some(proj_opt) = self.build_project_option(proj_ix, 0)
+            {
+                options.push(proj_opt);
+            }
+        }
+
+        options
+    }
+
     fn open_project_action_modal(
         &mut self,
         kind: ProjectActionKind,
@@ -646,13 +722,22 @@ impl PolyglotStudio {
     ) {
         self.command_palette_open = false;
         self.message_preview_modal_open = false;
-        let options: Vec<ProjectOption> = (0..self.model.projects.len())
-            .filter_map(|ix| self.build_project_option(ix))
-            .collect();
+        let options: Vec<ProjectOption> = if kind == ProjectActionKind::AddLanguage {
+            self.build_add_language_tree_options()
+        } else {
+            (0..self.model.projects.len())
+                .filter_map(|ix| self.build_project_option(ix, 0))
+                .collect()
+        };
         let active_ix = self.model.active_project_ix;
+        let active_ws_ix = if kind == ProjectActionKind::AddLanguage {
+            self.model.active_workspace_summary_ix
+        } else {
+            None
+        };
         self.project_action_modal_open = true;
         self.project_action_modal.update(cx, |modal, cx| {
-            modal.open(kind, options, active_ix, window, cx);
+            modal.open(kind, options, active_ix, active_ws_ix, window, cx);
         });
         cx.notify();
     }
@@ -664,7 +749,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(option) = self.build_project_option(project_ix) else {
+        let Some(option) = self.build_project_option(project_ix, 0) else {
             return;
         };
         if option.is_locked || (kind != ProjectActionKind::AddTarget && !option.is_configured) {
@@ -685,35 +770,12 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ws) = self.model.workspaces.get(workspace_ix) else {
+        let Some(option) = self.build_workspace_option(workspace_ix) else {
             return;
         };
-        let ws_name = ws.name.clone();
-        let mut common_locales: Option<HashSet<String>> = None;
-        for proj_ix in self.model.workspace_member_project_indices(workspace_ix) {
-            let Some(proj) = self.model.projects.get(proj_ix) else {
-                continue;
-            };
-            if !proj.is_configured || self.is_project_ai_running(&proj.config_path) {
-                continue;
-            }
-            let set = project_used_locales(proj);
-            common_locales = Some(match common_locales {
-                Some(prev) => prev.intersection(&set).cloned().collect(),
-                None => set,
-            });
+        if !option.is_selectable() {
+            return;
         }
-        let option = ProjectOption {
-            project_ix: 0,
-            workspace_ix: Some(workspace_ix),
-            display_name: ws_name,
-            source_locale: String::new(),
-            is_configured: true,
-            is_locked: false,
-            source_ext: String::new(),
-            used_targets: HashSet::new(),
-            used_locales: common_locales.unwrap_or_default(),
-        };
         self.command_palette_open = false;
         self.message_preview_modal_open = false;
         self.project_action_modal_open = true;
@@ -3030,7 +3092,7 @@ impl PolyglotStudio {
 
         if notify_user {
             let project_name = self
-                .build_project_option(project_ix)
+                .build_project_option(project_ix, 0)
                 .map(|p| p.display_name)
                 .unwrap_or_default();
             let language_label = format_language_notification_label(&locale);
@@ -3196,7 +3258,7 @@ impl PolyglotStudio {
         self.rebuild_watchers(window, cx);
 
         let project_name = self
-            .build_project_option(project_ix)
+            .build_project_option(project_ix, 0)
             .map(|p| p.display_name)
             .unwrap_or_default();
         let target_label = target_format_label(format);
