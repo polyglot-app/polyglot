@@ -652,3 +652,5 @@ tooltip-import-back = Return to the previous step
 tooltip-import-next = Continue to output settings
 tooltip-import-submit = Create the new Polyglot project and import selected files
 tooltip-empty-import = Import existing localizations from Apple, Android, Flutter, Gettext, XLIFF, JSON, YAML, and more
+notification-already-open-other-window = This project or workspace is already open in another window. Switched to that window.
+ai-chat-project-locked-other-window = Another AI assistant is currently modifying this project in another window. Wait for it to finish before starting a new turn.

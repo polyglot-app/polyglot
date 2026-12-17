@@ -21,7 +21,9 @@ use gpui_kit::{
     SharedString, Size, StatefulInteractiveElement as _, Styled as _, TaskExt as _, Window,
     WindowBounds, WindowOptions, div, px,
 };
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 pub use studio_view::PolyglotStudio;
 use tracing_subscriber::EnvFilter;
@@ -135,6 +137,70 @@ struct OpenWindowEntry {
     id: u64,
     handle: AnyWindowHandle,
     title: String,
+    /// Canonical `polyglot.toml` paths of all workspaces and projects currently open in this window.
+    owned_paths: HashSet<PathBuf>,
+}
+
+/// Process-wide RAII guard holding exclusive in-memory AI write locks for one or more canonical
+/// project `polyglot.toml` paths. Automatically releases all held locks when dropped.
+#[derive(Debug)]
+pub struct ProjectLockGuard {
+    owner_window_id: u64,
+    keys: Vec<PathBuf>,
+}
+
+impl Drop for ProjectLockGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = project_lock_table().lock() {
+            for key in &self.keys {
+                if map.get(key) == Some(&self.owner_window_id) {
+                    map.remove(key);
+                }
+            }
+        }
+    }
+}
+
+fn project_lock_table() -> &'static Mutex<HashMap<PathBuf, u64>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Atomically acquires exclusive in-memory AI write locks for all canonical project paths in `keys`.
+///
+/// All-or-nothing: if any path is already locked, no locks are acquired and the first conflicting
+/// path is returned in `Err`.
+pub fn try_acquire_project_locks(
+    owner_window_id: u64,
+    keys: &[PathBuf],
+) -> Result<ProjectLockGuard, PathBuf> {
+    let mut map = project_lock_table()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for key in keys {
+        if map.contains_key(key) {
+            return Err(key.clone());
+        }
+    }
+    let mut unique = Vec::with_capacity(keys.len());
+    for key in keys {
+        if !map.contains_key(key) {
+            map.insert(key.clone(), owner_window_id);
+            unique.push(key.clone());
+        }
+    }
+    Ok(ProjectLockGuard {
+        owner_window_id,
+        keys: unique,
+    })
+}
+
+/// Returns `true` if `canonical_config_path` is currently locked by any window's active AI run.
+pub fn is_project_locked_globally(canonical_config_path: &Path) -> bool {
+    project_lock_table()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains_key(canonical_config_path)
 }
 
 /// Application-wide registry of open `PolyglotStudio` windows for the Window menu and
@@ -157,7 +223,12 @@ pub(crate) fn register_window(handle: AnyWindowHandle, title: String, cx: &mut A
         if let Some(existing) = reg.windows.iter_mut().find(|w| w.id == id) {
             existing.title = title;
         } else {
-            reg.windows.push(OpenWindowEntry { id, handle, title });
+            reg.windows.push(OpenWindowEntry {
+                id,
+                handle,
+                title,
+                owned_paths: HashSet::new(),
+            });
         }
         reg.active_window_id = Some(id);
     });
@@ -195,6 +266,38 @@ pub(crate) fn set_active_window_in_registry(window_id: u64, cx: &mut App) {
             reg.active_window_id = Some(window_id);
         }
     });
+}
+
+/// Updates the set of canonical workspace/project `polyglot.toml` paths owned by `window_id`.
+pub(crate) fn set_window_owned_paths(window_id: u64, paths: HashSet<PathBuf>, cx: &mut App) {
+    if !cx.has_global::<WindowRegistry>() {
+        return;
+    }
+    cx.update_global::<WindowRegistry, _>(|reg, _| {
+        if let Some(existing) = reg.windows.iter_mut().find(|w| w.id == window_id) {
+            existing.owned_paths = paths;
+        }
+    });
+}
+
+/// Returns `(owner_window_id, conflicting_path)` if any OTHER open window already owns one of `paths`.
+pub(crate) fn find_window_owning_any_path(
+    exclude_window_id: u64,
+    paths: &[PathBuf],
+    cx: &App,
+) -> Option<(u64, PathBuf)> {
+    let reg = cx.try_global::<WindowRegistry>()?;
+    for entry in &reg.windows {
+        if entry.id == exclude_window_id {
+            continue;
+        }
+        for path in paths {
+            if entry.owned_paths.contains(path) {
+                return Some((entry.id, path.clone()));
+            }
+        }
+    }
+    None
 }
 
 /// Returns the list of currently open windows for the native Window menu.
@@ -384,5 +487,38 @@ mod tests {
         let parsed = parse_launch_args(["/tmp/my_project"]);
         assert_eq!(parsed.paths, vec![PathBuf::from("/tmp/my_project")]);
         assert!(!parsed.isolated);
+    }
+
+    #[test]
+    fn project_lock_registry_is_atomic_and_releases_on_drop() {
+        let p_a = PathBuf::from("/tmp/polyglot-lock-test-a/polyglot.toml");
+        let p_b = PathBuf::from("/tmp/polyglot-lock-test-b/polyglot.toml");
+        let p_c = PathBuf::from("/tmp/polyglot-lock-test-c/polyglot.toml");
+
+        let guard1 = try_acquire_project_locks(1, &[p_a.clone(), p_b.clone()])
+            .expect("initial workspace lock should succeed");
+        assert!(is_project_locked_globally(&p_a));
+        assert!(is_project_locked_globally(&p_b));
+        assert!(!is_project_locked_globally(&p_c));
+
+        // Attempting to lock an overlapping set [p_c, p_b] from window 2 must fail atomically
+        // without leaving p_c locked.
+        let err = try_acquire_project_locks(2, &[p_c.clone(), p_b.clone()])
+            .expect_err("overlapping lock must fail");
+        assert_eq!(err, p_b);
+        assert!(
+            !is_project_locked_globally(&p_c),
+            "atomic all-or-nothing acquisition must not leave p_c locked"
+        );
+
+        // Dropping guard1 releases both p_a and p_b immediately.
+        drop(guard1);
+        assert!(!is_project_locked_globally(&p_a));
+        assert!(!is_project_locked_globally(&p_b));
+
+        let _guard2 = try_acquire_project_locks(2, &[p_c.clone(), p_b.clone()])
+            .expect("lock should succeed after previous guard is dropped");
+        assert!(is_project_locked_globally(&p_b));
+        assert!(is_project_locked_globally(&p_c));
     }
 }

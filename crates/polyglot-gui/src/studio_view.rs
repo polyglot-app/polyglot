@@ -359,6 +359,8 @@ struct WindowAiSession {
     dirty_uncompiled: bool,
     /// Canonical `polyglot.toml` paths targeted by the active (or most recently finished) AI turn.
     active_target_keys: Vec<PathBuf>,
+    /// Process-wide RAII write lock preventing concurrent AI edits across windows.
+    lock_guard: Option<crate::ProjectLockGuard>,
     task: Option<Task<()>>,
     watch_mute_until: Option<Instant>,
 }
@@ -372,6 +374,7 @@ impl WindowAiSession {
             streaming: false,
             dirty_uncompiled: false,
             active_target_keys: Vec::new(),
+            lock_guard: None,
             task: None,
             watch_mute_until: None,
         }
@@ -411,6 +414,31 @@ enum TurnChannelMsg {
 
 fn canonical_config_key(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Resolves all canonical `polyglot.toml` paths represented by `path` (the project config itself,
+/// or the workspace config plus all member project configs).
+fn manifest_config_keys(path: &Path) -> Vec<PathBuf> {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match polyglot_core::PolyglotManifest::load(&abs) {
+        Ok(polyglot_core::PolyglotManifest::Project(_)) => {
+            let cfg = if abs.is_file() {
+                abs
+            } else {
+                abs.join("polyglot.toml")
+            };
+            vec![canonical_config_key(&cfg)]
+        }
+        Ok(polyglot_core::PolyglotManifest::Workspace(ws)) => {
+            let mut keys = Vec::with_capacity(1 + ws.member_configs.len());
+            keys.push(canonical_config_key(&ws.config_path));
+            for member in &ws.member_configs {
+                keys.push(canonical_config_key(member));
+            }
+            keys
+        }
+        Err(_) => Vec::new(),
+    }
 }
 
 /// Main Polyglot localization studio window view supporting multiple open project tabs.
@@ -2025,11 +2053,9 @@ impl PolyglotStudio {
     }
 
     fn is_project_ai_running(&self, config_path: &Path) -> bool {
-        if !self.ai_session.streaming {
-            return false;
-        }
         let key = canonical_config_key(config_path);
-        self.ai_session.active_target_keys.contains(&key)
+        (self.ai_session.streaming && self.ai_session.active_target_keys.contains(&key))
+            || crate::is_project_locked_globally(&key)
     }
 
     fn is_active_project_ai_locked(&self) -> bool {
@@ -2067,12 +2093,24 @@ impl PolyglotStudio {
         });
     }
 
-    fn open_project_path(
+    pub fn open_project_path(
         &mut self,
         path: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
+        let candidate_keys = manifest_config_keys(path);
+        if let Some((owner_window_id, _)) =
+            crate::find_window_owning_any_path(self.window_id, &candidate_keys, cx)
+        {
+            crate::focus_window_by_id(owner_window_id, cx);
+            window.push_notification(
+                Notification::info(t(keys::NOTIFICATION_ALREADY_OPEN_OTHER_WINDOW)),
+                cx,
+            );
+            return Ok(());
+        }
+
         let opened = self.model.open_path(path)?;
         let (focus_ix, compile_indices) = match opened {
             OpenPathResult::Project(proj_ix) => {
@@ -2097,6 +2135,7 @@ impl PolyglotStudio {
         if let Err(err) = self.settings.save() {
             warn!(error = %err, "failed to persist recent projects");
         }
+        self.sync_window_owned_paths(cx);
         self.sync_app_menus(cx);
 
         if let Some(proj_ix) = focus_ix {
@@ -2169,9 +2208,21 @@ impl PolyglotStudio {
         app_name
     }
 
+    fn sync_window_owned_paths(&self, cx: &mut Context<Self>) {
+        let mut owned = HashSet::new();
+        for ws in &self.model.workspaces {
+            owned.insert(canonical_config_key(&ws.config_path));
+        }
+        for proj in &self.model.projects {
+            owned.insert(canonical_config_key(&proj.config_path));
+        }
+        crate::set_window_owned_paths(self.window_id, owned, cx);
+    }
+
     fn sync_window_title_and_menus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.window_title();
         window.set_window_title(&title);
+        self.sync_window_owned_paths(cx);
         crate::set_window_title_in_registry(self.window_id, title, cx);
         self.sync_app_menus(cx);
     }
@@ -5876,6 +5927,18 @@ impl PolyglotStudio {
             return;
         };
 
+        let lock_guard = match crate::try_acquire_project_locks(self.window_id, &compile_keys) {
+            Ok(guard) => guard,
+            Err(_) => {
+                self.ai_session.entries.push(ChatEntry::Notice {
+                    is_error: true,
+                    content: t(keys::AI_CHAT_PROJECT_LOCKED_OTHER_WINDOW),
+                });
+                cx.notify();
+                return;
+            }
+        };
+
         // Cancel any pending auto-compile for the targeted project(s) so build outputs never race.
         for key in &compile_keys {
             self.compile_tasks.remove(key);
@@ -5895,6 +5958,7 @@ impl PolyglotStudio {
             session.streaming = true;
             session.dirty_uncompiled = false;
             session.active_target_keys = compile_keys;
+            session.lock_guard = Some(lock_guard);
             session.history.clone()
         };
 
@@ -6135,6 +6199,7 @@ impl PolyglotStudio {
             }
             session.streaming = false;
             session.task = None;
+            session.lock_guard = None;
             session.watch_mute_until =
                 Some(Instant::now() + Duration::from_millis(AI_WATCH_GRACE_MS));
             let dirty = session.dirty_uncompiled;

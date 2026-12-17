@@ -1241,3 +1241,69 @@ fn command_palette_add_language_supports_workspace_tree_and_single_project(
         "App B should NOT receive de when only App A was selected"
     );
 }
+
+#[gpui_kit::test]
+fn multi_window_prevents_opening_duplicate_workspace_or_member_project(cx: &mut TestAppContext) {
+    let dir = TempTestDir::new("multi-window-single-owner");
+    let ws_root = dir.path().join("ws");
+    let app_a = ws_root.join("app-a");
+    let app_b = ws_root.join("app-b");
+    let other = dir.path().join("other");
+
+    for (proj_dir, name) in [(&app_a, "App A"), (&app_b, "App B"), (&other, "Other")] {
+        std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+        std::fs::write(
+            proj_dir.join("polyglot.toml"),
+            format!(
+                "version = 1\n\n[project]\nname = \"{name}\"\nsource_format = \"icu_v2\"\nsource_locale = \"en\"\nlocales = [\"en\"]\nsource_dir = \"locales\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(proj_dir.join("locales/en/messages.mf2"), "hi = Hi\n").unwrap();
+    }
+    std::fs::write(
+        ws_root.join("polyglot.toml"),
+        "version = 1\n\n[workspace]\nname = \"Suite\"\nmembers = [\"app-a\", \"app-b\"]\n",
+    )
+    .unwrap();
+
+    let win_size = size(px(1280.), px(800.));
+    let (_handle1, studio1) = common::open_studio_window(cx, win_size, vec![ws_root.clone()]);
+    let (handle2, studio2) = common::open_studio_window(cx, win_size, Vec::new());
+
+    cx.update_window(handle2.into(), |_, window, cx| {
+        assert_eq!(studio1.read(cx).open_project_count(), 2);
+        assert_eq!(studio2.read(cx).open_project_count(), 0);
+
+        // Attempting to open a member project of Window 1's workspace focuses Window 1 instead.
+        studio2.update(cx, |s, cx| {
+            s.open_project_path(&app_a, window, cx).unwrap();
+        });
+        assert_eq!(
+            studio2.read(cx).open_project_count(),
+            0,
+            "Window 2 must not open a member project already owned by Window 1"
+        );
+
+        // Attempting to open the workspace itself also redirects to Window 1.
+        studio2.update(cx, |s, cx| {
+            s.open_project_path(&ws_root, window, cx).unwrap();
+        });
+        assert_eq!(
+            studio2.read(cx).open_project_count(),
+            0,
+            "Window 2 must not open a workspace already owned by Window 1"
+        );
+
+        // Opening an unrelated project in Window 2 succeeds normally.
+        studio2.update(cx, |s, cx| {
+            s.open_project_path(&other, window, cx).unwrap();
+        });
+        assert_eq!(
+            studio2.read(cx).open_project_count(),
+            1,
+            "Window 2 should be able to open an unrelated standalone project"
+        );
+    })
+    .expect("multi-window ownership check should succeed");
+}
