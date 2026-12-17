@@ -773,7 +773,7 @@ impl WorkspaceModel {
             .join(locale);
         let target_path = locale_dir.join(&file_name);
         if target_path.exists() {
-            bail!("file \"{file_name}\" already exists in locale \"{locale}\"");
+            bail!("file \"{file_name}\" already exists in language \"{locale}\"");
         }
         std::fs::create_dir_all(&locale_dir)
             .with_context(|| format!("failed to create {}", locale_dir.display()))?;
@@ -897,7 +897,7 @@ impl WorkspaceModel {
                 .source_locale
                 .eq_ignore_ascii_case(locale)
         {
-            bail!("cannot delete the source locale '{locale}'");
+            bail!("cannot delete the source language '{locale}'");
         }
 
         let root_dir = proj.root_dir.clone();
