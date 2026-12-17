@@ -3547,13 +3547,17 @@ impl PolyglotStudio {
 
         match watcher_res {
             Ok(mut watcher) => {
-                let mut watched_parents = HashSet::new();
+                let mut watched_non_recursive = HashSet::new();
                 for proj in &self.model.projects {
                     if let Some(parent) = proj.root_dir.parent()
                         && parent.exists()
-                        && watched_parents.insert(parent.to_path_buf())
+                        && watched_non_recursive.insert(parent.to_path_buf())
                     {
                         let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+                    }
+                    if proj.root_dir.exists() && watched_non_recursive.insert(proj.root_dir.clone())
+                    {
+                        let _ = watcher.watch(&proj.root_dir, RecursiveMode::NonRecursive);
                     }
                     if proj.is_missing {
                         continue;
