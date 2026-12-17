@@ -59,9 +59,14 @@ downloads.checksums_label = Verify your download:
 downloads.checksums = SHA256SUMS.txt
 
 # Supported output targets strip
-targets.eyebrow = Import & compile twenty-nine formats
+targets.eyebrow = Import & compile every format
 targets.heading = Import existing translations and compile to every platform
-targets.subtitle = Start from any supported format by importing your existing files into ICU MessageFormat v2 or Fluent, or pick your targets in polyglot.toml to compile ready-to-ship files with clear lossy-conversion warnings.
+targets.subtitle = Start from any supported format by importing your existing files into ICU MessageFormat v2 or Fluent, then compile ready-to-ship files for every platform you target with clear lossy-conversion warnings.
+targets.group_apple = Apple
+targets.group_android = Android
+targets.group_desktop = Desktop
+targets.group_web = Web
+targets.group_more = Many more
 targets.apple_xcstrings = Apple String Catalogs (.xcstrings)
 targets.apple_strings = Apple .strings & .stringsdict
 targets.apple_xcloc = Apple Xcode Catalog (.xcloc)
@@ -86,6 +91,7 @@ targets.wix_wxl = WiX Localization (.wxl)
 targets.wpf_xaml = WPF XAML (.xaml)
 targets.mozilla_dtd = Mozilla DTD (.dtd)
 targets.gettext_po = GNU gettext (.po)
+targets.xliff_v1 = XLIFF 1.2 (.xlf)
 targets.xliff_v2 = XLIFF 2.0 (.xlf)
 targets.qt_ts_id = Qt Linguist ID-based (.ts)
 targets.qt_ts_context = Qt Linguist Context-based (.ts)
@@ -109,8 +115,8 @@ features.editor.image_alt = Polyglot studio editor showing syntax-highlighted IC
 
 features.config.label = Workspaces & visual config
 features.config.title = Manage workspaces, locales, and output targets
-features.config.body = Group multiple apps under a single workspace polyglot.toml to open and compile them together. Configure source languages, add locales from the BCP 47 catalog, and add or remove output targets from the visual editor or sidebar tree.
-features.config.image_alt = Polyglot visual polyglot.toml editor showing source format picker, BCP 47 locale badges, and configured output targets.
+features.config.body = Group multiple apps into a single workspace to open and compile them together. Configure source languages, add locales from the BCP 47 catalog, and add or remove output targets from the visual editor or sidebar tree.
+features.config.image_alt = Polyglot visual project configuration editor showing source format picker, BCP 47 locale badges, and configured output targets.
 
 features.import.label = Multi-format import wizard
 features.import.title = Migrate existing projects from any supported format
@@ -131,7 +137,7 @@ features.themes.image_alt = Polyglot Settings dialog showing appearance mode sel
 cli.eyebrow = Same engine in the terminal
 cli.heading = Use the CLI in scripts and CI
 cli.body = The desktop app and CLI run the exact same compiler library. Validate translations on pull requests with strict mode, watch folders during local development, or run builds from any CI runner.
-cli.dogfood_note = This page is localized with Polyglot too. Every string here comes from website/locales/en/site.mf2 compiled via website/polyglot.toml.
+cli.dogfood_note = This page is localized with Polyglot too. Every string here is authored in ICU MessageFormat v2 and compiled by the Polyglot CLI during the site build.
 cli.cmd_init_comment = # Start a new project
 cli.cmd_check_comment = # Validate sources and target warnings without writing files
 cli.cmd_build_comment = # Compile all configured targets

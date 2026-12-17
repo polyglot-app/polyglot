@@ -674,22 +674,43 @@ button:focus-visible {
   font-size: 1rem;
 }
 
-/* Targets Grid */
+/* Targets Groups & Pills */
+.targets-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.target-group-card {
+  padding: 20px 22px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.target-group-title {
+  margin: 0 0 14px;
+  font-size: 0.92rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--heading);
+}
+
 .targets-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
 .target-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
+  gap: 7px;
+  padding: 7px 12px;
   border-radius: 999px;
-  background: var(--bg);
+  background: var(--surface);
   border: 1px solid var(--border);
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 500;
   color: var(--ink);
 }
@@ -699,6 +720,71 @@ button:focus-visible {
   height: 6px;
   border-radius: 50%;
   background: var(--accent-dot);
+}
+
+.targets-more {
+  margin-top: 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.targets-more-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 22px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--heading);
+  user-select: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.targets-more-summary::-webkit-details-marker {
+  display: none;
+}
+
+.targets-more-summary:hover {
+  background: var(--surface-subtle);
+  color: var(--accent-strong);
+}
+
+.targets-more-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.targets-more-count {
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--badge-bg);
+  border: 1px solid var(--badge-border);
+  color: var(--badge-ink);
+}
+
+.targets-more-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-muted);
+  transition: transform 160ms ease;
+}
+
+.targets-more[open] .targets-more-chevron {
+  transform: rotate(180deg);
+}
+
+.targets-more-body {
+  padding: 0 22px 20px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
 }
 
 /* Feature Rows */
@@ -1166,7 +1252,8 @@ button:focus-visible {
 @media (max-width: 860px) {
   .feature-row,
   .cli-grid,
-  .downloads-grid {
+  .downloads-grid,
+  .targets-groups {
     grid-template-columns: 1fr;
     gap: 28px;
   }

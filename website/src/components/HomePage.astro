@@ -44,34 +44,58 @@ function screenshotPair(name: string): ScreenshotPair {
 
 const heroShot = screenshotPair('studio-overview');
 
-const targetKeys = [
-  'targets.apple_xcstrings',
-  'targets.apple_strings',
-  'targets.apple_xcloc',
-  'targets.apple_plist',
-  'targets.android_xml',
-  'targets.compose_resources',
-  'targets.flutter_arb',
-  'targets.fluent',
+const targetGroups = [
+  {
+    titleKey: 'targets.group_apple',
+    keys: [
+      'targets.apple_xcstrings',
+      'targets.apple_strings',
+      'targets.apple_xcloc',
+      'targets.apple_plist',
+    ],
+  },
+  {
+    titleKey: 'targets.group_android',
+    keys: [
+      'targets.android_xml',
+      'targets.compose_resources',
+      'targets.flutter_arb',
+    ],
+  },
+  {
+    titleKey: 'targets.group_desktop',
+    keys: [
+      'targets.fluent',
+      'targets.gettext_po',
+      'targets.qt_ts_id',
+      'targets.qt_ts_context',
+    ],
+  },
+  {
+    titleKey: 'targets.group_web',
+    keys: [
+      'targets.i18next',
+      'targets.next_intl',
+      'targets.vue_i18n_json',
+      'targets.vue_i18n_yaml',
+      'targets.icu_v2',
+      'targets.icu_v1',
+    ],
+  },
+] as const;
+
+const moreTargetKeys = [
   'targets.rust_keys',
-  'targets.icu_v2',
-  'targets.icu_v1',
-  'targets.i18next',
-  'targets.next_intl',
-  'targets.vue_i18n_json',
-  'targets.vue_i18n_yaml',
   'targets.go_i18n_json',
   'targets.go_i18n_toml',
   'targets.java_properties',
+  'targets.xliff_v1',
+  'targets.xliff_v2',
   'targets.windows_resjson',
   'targets.windows_rc',
   'targets.wix_wxl',
   'targets.wpf_xaml',
   'targets.mozilla_dtd',
-  'targets.gettext_po',
-  'targets.xliff_v2',
-  'targets.qt_ts_id',
-  'targets.qt_ts_context',
   'targets.csv',
   'targets.tsv',
 ] as const;
@@ -290,16 +314,56 @@ const features = [
           <p>{tr('targets.subtitle')}</p>
         </div>
 
-        <div class="targets-grid">
+        <div class="targets-groups">
           {
-            targetKeys.map((key) => (
-              <span class="target-pill">
-                <span class="target-dot" aria-hidden="true" />
-                <span>{tr(key)}</span>
-              </span>
+            targetGroups.map((group) => (
+              <div class="target-group-card">
+                <h3 class="target-group-title">{tr(group.titleKey)}</h3>
+                <div class="targets-grid">
+                  {group.keys.map((key) => (
+                    <span class="target-pill">
+                      <span class="target-dot" aria-hidden="true" />
+                      <span>{tr(key)}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
             ))
           }
         </div>
+
+        <details class="targets-more">
+          <summary class="targets-more-summary">
+            <span class="targets-more-label">
+              <span>{tr('targets.group_more')}</span>
+              <span class="targets-more-count">+{moreTargetKeys.length}</span>
+            </span>
+            <svg
+              class="targets-more-chevron"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </summary>
+          <div class="targets-more-body">
+            <div class="targets-grid">
+              {
+                moreTargetKeys.map((key) => (
+                  <span class="target-pill">
+                    <span class="target-dot" aria-hidden="true" />
+                    <span>{tr(key)}</span>
+                  </span>
+                ))
+              }
+            </div>
+          </div>
+        </details>
       </div>
     </section>
 
