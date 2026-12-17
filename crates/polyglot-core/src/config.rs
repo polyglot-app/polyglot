@@ -122,6 +122,7 @@ pub enum TargetFormat {
     ComposeResources,
     VueI18nJson,
     VueI18nYaml,
+    JavaProperties,
 }
 
 impl TargetFormat {
@@ -154,6 +155,7 @@ impl TargetFormat {
         Self::ComposeResources,
         Self::VueI18nJson,
         Self::VueI18nYaml,
+        Self::JavaProperties,
         Self::Csv,
         Self::Tsv,
     ];
@@ -196,6 +198,7 @@ impl TargetFormat {
             Self::ComposeResources => "Compose Resources (.xml)",
             Self::VueI18nJson => "Vue I18n (.json)",
             Self::VueI18nYaml => "Vue I18n (.yaml)",
+            Self::JavaProperties => "Java Properties (.properties)",
         }
     }
 
@@ -231,6 +234,7 @@ impl TargetFormat {
             Self::ComposeResources => "compose_resources",
             Self::VueI18nJson => "vue_i18n_json",
             Self::VueI18nYaml => "vue_i18n_yaml",
+            Self::JavaProperties => "java_properties",
         }
     }
 
@@ -266,6 +270,7 @@ impl TargetFormat {
             Self::ComposeResources => "build/composeResources",
             Self::VueI18nJson => "build/vue_i18n_json",
             Self::VueI18nYaml => "build/vue_i18n_yaml",
+            Self::JavaProperties => "build/properties",
         })
     }
 

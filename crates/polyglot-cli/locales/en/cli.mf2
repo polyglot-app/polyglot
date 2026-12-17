@@ -55,6 +55,7 @@ target-format-go-i18n-toml = Go go-i18n (.toml)
 target-format-compose-resources = Compose Resources (.xml)
 target-format-vue-i18n-json = Vue I18n (.json)
 target-format-vue-i18n-yaml = Vue I18n (.yaml)
+target-format-java-properties = Java Properties (.properties)
 
 # Init Command Output
 init-already-exists = {$path} already exists (pass --force to overwrite)

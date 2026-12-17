@@ -43,12 +43,13 @@ const STATIC_FORMAT_FIXTURES: &[(TargetFormat, &str, bool)] = &[
     (TargetFormat::GoI18nToml, "go_i18n_toml", true),
     (TargetFormat::VueI18nJson, "vue_i18n_json", false),
     (TargetFormat::VueI18nYaml, "vue_i18n_yaml", true),
+    (TargetFormat::JavaProperties, "java_properties", true),
     (TargetFormat::Csv, "csv", true),
     (TargetFormat::Tsv, "tsv", true),
 ];
 
 #[test]
-fn static_codec_fixtures_cover_all_28_importable_targets_and_import_to_mf2_and_fluent() {
+fn static_codec_fixtures_cover_all_importable_targets_and_import_to_mf2_and_fluent() {
     let importable: Vec<TargetFormat> = TargetFormat::ALL
         .iter()
         .copied()
@@ -229,4 +230,45 @@ fn smart_scanner_and_importer_handle_mixed_codec_fixture() {
         "mixed import compile errors: {:?}",
         report.all_diagnostics().collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn imports_java_properties_with_continuations_unicode_escapes_and_alt_syntax() {
+    let dir = tempdir().expect("create java properties tmpdir");
+    std::fs::write(
+        dir.path().join("messages_en.properties"),
+        concat!(
+            "! Bang-style comment\n",
+            "plugin.title: Polyglot\\u0020Plugin\n",
+            "# Multi-line continuation\n",
+            "plugin.desc = First part \\\n",
+            "    and second part for {player}\n",
+        ),
+    )
+    .expect("write messages_en.properties");
+
+    let scan = scan_directory_for_imports(dir.path()).expect("scan java properties");
+    assert_eq!(scan.files.len(), 1);
+    assert_eq!(scan.files[0].format, TargetFormat::JavaProperties);
+    assert_eq!(scan.suggested_source_locale.as_deref(), Some("en"));
+
+    let opts = ImportOptions {
+        project_name: "MinecraftPlugin".to_string(),
+        source_locale: "en".to_string(),
+        output_format: SourceFormat::IcuV2,
+        include_comments: true,
+        add_imported_targets: true,
+        selected_files: vec![ImportSelection {
+            path: scan.files[0].path.clone(),
+            format: TargetFormat::JavaProperties,
+            logical_stem: Some(scan.files[0].logical_stem.clone()),
+            locale_override: None,
+        }],
+    };
+    let result = import_sources(&opts).expect("import java properties");
+    let en = &result.files[0].content;
+    assert!(en.contains("# Bang-style comment"));
+    assert!(en.contains("plugin.title = Polyglot Plugin"));
+    assert!(en.contains("# Multi-line continuation"));
+    assert!(en.contains("plugin.desc = First part and second part for {$player}"));
 }

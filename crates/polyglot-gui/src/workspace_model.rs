@@ -129,6 +129,7 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::GoI18nJson | TargetFormat::GoI18nToml => keys::OUTPUT_GROUP_GO,
         TargetFormat::ComposeResources => keys::OUTPUT_GROUP_KOTLIN,
         TargetFormat::VueI18nJson | TargetFormat::VueI18nYaml => keys::OUTPUT_GROUP_VUE,
+        TargetFormat::JavaProperties => keys::OUTPUT_GROUP_JAVA,
     };
     t(key)
 }

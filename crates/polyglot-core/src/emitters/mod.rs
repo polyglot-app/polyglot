@@ -8,6 +8,7 @@ pub mod gettext;
 pub mod go_i18n;
 pub mod i18next;
 pub mod icu;
+pub mod java_properties;
 pub mod mf2_source;
 pub mod mozilla_dtd;
 pub mod next_intl;
@@ -61,5 +62,6 @@ pub fn compile_target(
         TargetFormat::ComposeResources => compose::emit_compose_resources(catalog, target),
         TargetFormat::VueI18nJson => vue_i18n::emit_vue_i18n_json(catalog, target),
         TargetFormat::VueI18nYaml => Ok(vue_i18n::emit_vue_i18n_yaml(catalog, target)),
+        TargetFormat::JavaProperties => Ok(java_properties::emit_java_properties(catalog, target)),
     }
 }

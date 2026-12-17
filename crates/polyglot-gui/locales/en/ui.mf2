@@ -77,6 +77,7 @@ output-group-mozilla = Mozilla
 output-group-go = Go
 output-group-kotlin = Kotlin / Compose
 output-group-vue = Vue
+output-group-java = Java
 
 # Tabs, Editor, Empty State & Status Bar
 tab-project-label = {$name} ({$locale})
@@ -105,6 +106,7 @@ lang-gettext-po = Gettext PO
 lang-csv = CSV
 lang-tsv = TSV
 lang-rust = Rust
+lang-java-properties = Java Properties
 lang-plain-text = Plain Text
 
 # Target Format Display Names
@@ -137,6 +139,7 @@ target-format-go-i18n-toml = Go go-i18n (.toml)
 target-format-compose-resources = Compose Resources (.xml)
 target-format-vue-i18n-json = Vue I18n (.json)
 target-format-vue-i18n-yaml = Vue I18n (.yaml)
+target-format-java-properties = Java Properties (.properties)
 
 # Source Format Display Names
 source-format-icu-v2 = ICU MessageFormat v2 (.mf2)

@@ -59,6 +59,7 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::ComposeResources => keys::TARGET_FORMAT_COMPOSE_RESOURCES,
         TargetFormat::VueI18nJson => keys::TARGET_FORMAT_VUE_I18N_JSON,
         TargetFormat::VueI18nYaml => keys::TARGET_FORMAT_VUE_I18N_YAML,
+        TargetFormat::JavaProperties => keys::TARGET_FORMAT_JAVA_PROPERTIES,
     };
     t(key)
 }

@@ -22,6 +22,7 @@ pub enum PolyglotLanguage {
     Csv,
     Tsv,
     Rust,
+    Properties,
     PlainText,
 }
 
@@ -39,6 +40,7 @@ impl PolyglotLanguage {
             "csv" => Self::Csv,
             "tsv" => Self::Tsv,
             "rust" | "rs" => Self::Rust,
+            "properties" | "java_properties" => Self::Properties,
             _ => Self::PlainText,
         }
     }
@@ -55,6 +57,7 @@ impl PolyglotLanguage {
             Self::Csv => "csv",
             Self::Tsv => "tsv",
             Self::Rust => "rust",
+            Self::Properties => "properties",
             Self::PlainText => "plaintext",
         }
     }
@@ -71,6 +74,7 @@ impl PolyglotLanguage {
             Self::Csv => keys::LANG_CSV,
             Self::Tsv => keys::LANG_TSV,
             Self::Rust => keys::LANG_RUST,
+            Self::Properties => keys::LANG_JAVA_PROPERTIES,
             Self::PlainText => keys::LANG_PLAIN_TEXT,
         };
         t(key)
@@ -90,6 +94,7 @@ impl PolyglotLanguage {
             Some("csv") => Self::Csv,
             Some("tsv") => Self::Tsv,
             Some("rs") => Self::Rust,
+            Some("properties") => Self::Properties,
             _ => Self::PlainText,
         }
     }
@@ -138,6 +143,7 @@ impl PolyglotLanguage {
             TargetFormat::Csv => Self::Csv,
             TargetFormat::Tsv => Self::Tsv,
             TargetFormat::GettextPo => Self::GettextPo,
+            TargetFormat::JavaProperties => Self::Properties,
             TargetFormat::WindowsRc | TargetFormat::VueI18nYaml => Self::PlainText,
         }
     }
@@ -243,6 +249,7 @@ fn tokenize(lang: PolyglotLanguage, text: &str) -> Vec<(Range<usize>, &'static s
         PolyglotLanguage::Csv => tokenize_delimited(text, ','),
         PolyglotLanguage::Tsv => tokenize_delimited(text, '\t'),
         PolyglotLanguage::Rust => tokenize_rust(text),
+        PolyglotLanguage::Properties => tokenize_properties(text),
         PolyglotLanguage::PlainText => Vec::new(),
     };
     normalize_spans(raw, text)
@@ -1174,6 +1181,76 @@ fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')
 }
 
+fn tokenize_properties(text: &str) -> Vec<(Range<usize>, &'static str)> {
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+
+    for raw_line in text.split_inclusive('\n') {
+        let line_len = raw_line.len();
+        let content_end = raw_line.trim_end_matches(['\r', '\n']).len();
+        let line = &raw_line[..content_end];
+        let trimmed_start = line.len() - line.trim_start_matches([' ', '\t', '\u{000C}']).len();
+        let trimmed = &line[trimmed_start..];
+
+        if trimmed.starts_with('#') || trimmed.starts_with('!') {
+            out.push((offset + trimmed_start..offset + content_end, "comment"));
+        } else if !trimmed.is_empty() {
+            tokenize_properties_entry(line, offset, trimmed_start, &mut out);
+        }
+
+        offset += line_len;
+    }
+
+    out
+}
+
+fn tokenize_properties_entry(
+    line: &str,
+    offset: usize,
+    key_start: usize,
+    out: &mut Vec<(Range<usize>, &'static str)>,
+) {
+    let bytes = line.as_bytes();
+    let mut i = key_start;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if b == b'\\' {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if matches!(b, b'=' | b':' | b' ' | b'\t' | 0x0C) {
+            break;
+        }
+        i += 1;
+    }
+    if i > key_start {
+        out.push((offset + key_start..offset + i, "property"));
+    }
+
+    let mut j = i;
+    while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | 0x0C) {
+        j += 1;
+    }
+    if j < bytes.len() && matches!(bytes[j], b'=' | b':') {
+        out.push((offset + j..offset + j + 1, "operator"));
+        j += 1;
+        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | 0x0C) {
+            j += 1;
+        }
+    }
+
+    if j < line.len() {
+        out.push((offset + j..offset + line.len(), "string"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1252,5 +1329,8 @@ mod tests {
 
         let rust = "// @generated 日本語\npub const HI: &str = \"¡hola!\";\n";
         assert_contiguous_styles(PolyglotLanguage::Rust, rust);
+
+        let props = "# Comment 日本語\n! Alt comment\ngreeting = ¡Bienvenido, {user}! 🎉\npath\\:key: value\\nline2\n";
+        assert_contiguous_styles(PolyglotLanguage::Properties, props);
     }
 }

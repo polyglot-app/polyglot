@@ -11,7 +11,7 @@ use crate::config::SourceFormat;
 use crate::error::PolyglotError;
 use crate::importers::common::{
     clean_comment, get_or_create_locale, insert_imported_message, parse_brace_pattern,
-    parse_mustache_pattern, parse_printf_pattern, try_parse_locale_token,
+    parse_icu_v1_pattern, parse_mustache_pattern, parse_printf_pattern, try_parse_locale_token,
 };
 use crate::importers::json_formats::parse_vue_pattern;
 use crate::ir::{InlineExpr, LocaleResource, Pattern, PatternElement, SelectVariant, VariantKey};
@@ -663,4 +663,171 @@ pub fn import_fluent_ftl(
         res.messages.insert(id, msg);
     }
     Ok(())
+}
+
+/// Imports a Java `.properties` file (`key = value`, `key: value`, `key value`), supporting
+/// `#` and `!` translator comments, backslash line continuations, and `\uXXXX` escapes.
+pub fn import_java_properties(
+    path: &Path,
+    content: &str,
+    locale_tag: &str,
+    source_format: SourceFormat,
+    locales: &mut IndexMap<LanguageIdentifier, LocaleResource>,
+) -> Result<(), PolyglotError> {
+    let Some(res) = get_or_create_locale(locales, locale_tag, source_format) else {
+        return Ok(());
+    };
+
+    let logical_lines = join_properties_logical_lines(content);
+    let mut pending_comments: Vec<String> = Vec::new();
+
+    for line in logical_lines {
+        let trimmed = line.trim_start_matches([' ', '\t', '\u{000C}']);
+        if trimmed.is_empty() {
+            pending_comments.clear();
+            continue;
+        }
+        if let Some(comment_body) = trimmed
+            .strip_prefix('#')
+            .or_else(|| trimmed.strip_prefix('!'))
+        {
+            if let Some(cleaned) = clean_comment(Some(comment_body.to_string())) {
+                pending_comments.push(cleaned);
+            }
+            continue;
+        }
+
+        let comment = if pending_comments.is_empty() {
+            None
+        } else {
+            let joined = pending_comments.join("\n");
+            pending_comments.clear();
+            Some(joined)
+        };
+
+        if let Some((raw_key, raw_val)) = split_properties_entry(trimmed) {
+            let key = unescape_properties(raw_key);
+            if key.is_empty() {
+                continue;
+            }
+            let val = unescape_properties(raw_val);
+            let pattern = parse_icu_v1_pattern(&val, false);
+            insert_imported_message(res, key, pattern, comment, Some(path), None);
+        }
+    }
+
+    Ok(())
+}
+
+fn join_properties_logical_lines(content: &str) -> Vec<String> {
+    let mut logical = Vec::new();
+    let mut current = String::new();
+    let mut continuing = false;
+
+    for raw_line in content.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if continuing {
+            current.push_str(line.trim_start_matches([' ', '\t', '\u{000C}']));
+        } else {
+            current.clear();
+            current.push_str(line);
+        }
+
+        let trimmed_start = current.trim_start_matches([' ', '\t', '\u{000C}']);
+        let is_comment =
+            !continuing && (trimmed_start.starts_with('#') || trimmed_start.starts_with('!'));
+        if !is_comment && ends_with_odd_backslashes(&current) {
+            current.pop();
+            continuing = true;
+        } else {
+            logical.push(std::mem::take(&mut current));
+            continuing = false;
+        }
+    }
+    if continuing {
+        logical.push(current);
+    }
+    logical
+}
+
+fn ends_with_odd_backslashes(s: &str) -> bool {
+    let count = s.chars().rev().take_while(|&c| c == '\\').count();
+    count % 2 == 1
+}
+
+fn split_properties_entry(line: &str) -> Option<(&str, &str)> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if b == b'\\' {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if matches!(b, b'=' | b':' | b' ' | b'\t' | 0x0C) {
+            break;
+        }
+        i += 1;
+    }
+
+    let key = &line[..i];
+    if key.is_empty() {
+        return None;
+    }
+
+    let mut j = i;
+    while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | 0x0C) {
+        j += 1;
+    }
+    if j < bytes.len() && matches!(bytes[j], b'=' | b':') {
+        j += 1;
+        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | 0x0C) {
+            j += 1;
+        }
+    }
+    Some((key, &line[j..]))
+}
+
+fn unescape_properties(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('f') => out.push('\u{000C}'),
+            Some('u') => {
+                let mut hex = String::with_capacity(4);
+                for _ in 0..4 {
+                    if let Some(h) = chars.next() {
+                        hex.push(h);
+                    }
+                }
+                if hex.len() == 4
+                    && let Ok(code) = u32::from_str_radix(&hex, 16)
+                    && let Some(decoded) = char::from_u32(code)
+                {
+                    out.push(decoded);
+                } else {
+                    out.push_str("\\u");
+                    out.push_str(&hex);
+                }
+            }
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
 }

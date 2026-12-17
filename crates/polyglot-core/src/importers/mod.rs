@@ -279,6 +279,7 @@ fn sniff_import_file(root: &Path, path: &Path) -> Option<DiscoveredImportFile> {
         "wxl" => sniff_wxl(&content),
         "xaml" => sniff_xaml(&content)?,
         "dtd" => sniff_dtd(&content)?,
+        "properties" => (TargetFormat::JavaProperties, Vec::new(), None),
         "toml" => sniff_go_i18n_toml(&content)?,
         "yaml" | "yml" => (TargetFormat::VueI18nYaml, Vec::new(), None),
         "csv" => sniff_tabular(&content, b',', TargetFormat::Csv)?,
@@ -1002,6 +1003,15 @@ fn import_single_selection(
         }
         TargetFormat::Fluent => {
             text_formats::import_fluent_ftl(
+                path,
+                &content,
+                &fallback_locale,
+                output_format,
+                locales,
+            )?;
+        }
+        TargetFormat::JavaProperties => {
+            text_formats::import_java_properties(
                 path,
                 &content,
                 &fallback_locale,

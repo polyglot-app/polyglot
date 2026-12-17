@@ -473,6 +473,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("compose_resources", TargetFormat::ComposeResources),
         target("vue_i18n_json", TargetFormat::VueI18nJson),
         target("vue_i18n_yaml", TargetFormat::VueI18nYaml),
+        target("java_properties", TargetFormat::JavaProperties),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -2317,4 +2318,61 @@ fn emits_valid_vue_i18n_json_and_yaml_with_pipe_plurals_and_safe_yaml_quoting() 
     let nested_yaml = &nested_rep.targets[1].files[0].content;
     assert!(nested_yaml.contains("nav:\n  home: \"Home\"\n"));
     assert!(nested_yaml.contains("confirm:\n  \"yes\": \"Yes\"\n  \"no\": \"No\"\n"));
+}
+
+#[test]
+fn emits_valid_java_properties_with_comments_escaping_and_icu_plurals() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![target(
+        "java_properties",
+        TargetFormat::JavaProperties,
+    )]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+    let res = &report.targets[0];
+    assert_eq!(res.format, TargetFormat::JavaProperties);
+    assert_eq!(res.files.len(), 2);
+
+    let en = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("messages_en.properties"))
+        .expect("messages_en.properties");
+    assert!(en.content.contains("# Greeting with term and attribute"));
+    assert!(
+        en.content
+            .contains("greeting = Welcome to Polyglot, {user}!")
+    );
+    assert!(
+        en.content
+            .contains("greeting.tooltip = Open Polyglot settings")
+    );
+    assert!(en.content.contains(
+        "inbox-count = {count, plural, =0 {No messages} one {{count, number} message} other {{count, number} messages}}"
+    ));
+
+    let es = res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("messages_es.properties"))
+        .expect("messages_es.properties");
+    assert!(
+        es.content
+            .contains("greeting = ¡Bienvenido a Polyglot, {user}!")
+    );
+
+    // Verify escaping of special characters (newlines and backslashes)
+    let mut esc_cfg = PolyglotConfig::default_sample_with_format("JavaEsc", SourceFormat::Fluent);
+    esc_cfg.project.locales = vec!["en".to_string()];
+    esc_cfg.targets = vec![target("java_properties", TargetFormat::JavaProperties)];
+    let mut esc_raw = BTreeMap::new();
+    esc_raw.insert(
+        "en".to_string(),
+        vec![(
+            PathBuf::from("locales/en.ftl"),
+            "# Multi-line note\nplugin-banner =\n    Line 1\n    Line 2\\end\n".to_string(),
+        )],
+    );
+    let esc_cat = build_catalog_from_sources(&esc_cfg, &esc_raw).unwrap();
+    let esc_rep = compile_catalog(&esc_cfg, &esc_cat, None).unwrap();
+    let out = &esc_rep.targets[0].files[0].content;
+    assert!(out.contains("# Multi-line note\nplugin-banner = Line 1\\nLine 2\\\\end\n"));
 }
