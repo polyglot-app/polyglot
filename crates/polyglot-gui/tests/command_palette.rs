@@ -1340,6 +1340,15 @@ fn moved_project_folder_shows_warning_icon_prunes_tree_and_displays_missing_view
             window.find("editor-missing-project").visible(),
             "main view should display missing project message"
         );
+
+        // Move the project folder back into place -> automatically detected and restored.
+        std::fs::rename(&moved_dir, &proj_dir).unwrap();
+        let restored = studio.update(cx, |s, cx| s.check_missing_projects(window, cx));
+        assert!(
+            restored,
+            "moved-back project should be detected and restored"
+        );
+        window.render_frame(cx);
     })
     .expect("missing project check should succeed");
 }

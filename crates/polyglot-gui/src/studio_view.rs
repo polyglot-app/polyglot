@@ -3539,6 +3539,12 @@ impl PolyglotStudio {
             Ok(mut watcher) => {
                 let mut watched_parents = HashSet::new();
                 for proj in &self.model.projects {
+                    if let Some(parent) = proj.root_dir.parent()
+                        && parent.exists()
+                        && watched_parents.insert(parent.to_path_buf())
+                    {
+                        let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+                    }
                     if proj.is_missing {
                         continue;
                     }
@@ -3548,12 +3554,6 @@ impl PolyglotStudio {
                     }
                     if proj.config_path.exists() {
                         let _ = watcher.watch(&proj.config_path, RecursiveMode::NonRecursive);
-                    }
-                    if let Some(parent) = proj.root_dir.parent()
-                        && parent.exists()
-                        && watched_parents.insert(parent.to_path_buf())
-                    {
-                        let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
                     }
                 }
                 self._watcher = Some(watcher);
@@ -3587,12 +3587,16 @@ impl PolyglotStudio {
 
     fn reconcile_missing_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let mut newly_missing = Vec::new();
+        let mut newly_restored = Vec::new();
         for (ix, proj) in self.model.projects.iter().enumerate() {
-            if !proj.is_missing && (!proj.root_dir.exists() || !proj.config_path.is_file()) {
+            let exists = proj.root_dir.exists() && proj.config_path.is_file();
+            if !proj.is_missing && !exists {
                 newly_missing.push((ix, canonical_config_key(&proj.config_path)));
+            } else if proj.is_missing && exists {
+                newly_restored.push(ix);
             }
         }
-        if newly_missing.is_empty() {
+        if newly_missing.is_empty() && newly_restored.is_empty() {
             return false;
         }
         let mut stop_ai = false;
@@ -3606,6 +3610,9 @@ impl PolyglotStudio {
         if stop_ai {
             self.finish_ai_session(true, window, cx);
         }
+        for &ix in &newly_restored {
+            self.restore_reappeared_project(ix, window, cx);
+        }
         self.refresh_tree(cx);
         self.rebuild_watchers(window, cx);
         if let Some(ws_ix) = self.model.active_workspace_summary_ix {
@@ -3613,6 +3620,31 @@ impl PolyglotStudio {
         }
         cx.notify();
         true
+    }
+
+    fn restore_reappeared_project(
+        &mut self,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.reload_project(project_ix).is_err() {
+            return;
+        }
+        if let Some(proj) = self.model.projects.get_mut(project_ix) {
+            if proj.is_configured {
+                proj.set_active_project_summary();
+            } else {
+                let cfg = proj.config_path.clone();
+                proj.set_active_source(cfg, None);
+            }
+        }
+        if self.model.active_project_ix == Some(project_ix)
+            && self.model.active_workspace_summary_ix.is_none()
+        {
+            self.activate_project_ui_with_tree(project_ix, false, window, cx);
+        }
+        self.schedule_compile(project_ix, Duration::from_millis(20), window, cx);
     }
 
     fn handle_watched_paths_batch(
