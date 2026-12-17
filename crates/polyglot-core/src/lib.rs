@@ -32,8 +32,10 @@ pub use emitters::mf2_source::{
 };
 pub use error::PolyglotError;
 pub use importers::{
-    DiscoveredImportFile, ImportOptions, ImportResult, ImportSelection, ScanResult, import_sources,
-    scan_directory_for_imports, write_imported_project,
+    DiscoveredImportFile, DuplicateKeyCandidate, DuplicateKeyReport, DuplicateKeyStrategy,
+    ImportDuplicateAnalysis, ImportOptions, ImportResult, ImportSelection, KeyConflictResolution,
+    ScanResult, analyze_import_duplicates, import_sources, scan_directory_for_imports,
+    write_imported_project,
 };
 pub use ir::{
     DuplicateKeyOccurrence, LocaleResource, MarkupKind, MatchVariant, MessageEntry, Pattern,

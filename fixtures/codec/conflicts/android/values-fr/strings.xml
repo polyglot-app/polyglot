@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Android welcome banner -->
+  <string name="welcome">Bienvenue sur notre application Android, {name} !</string>
+  <!-- Primary save button on Android -->
+  <string name="cta-save">Enregistrer</string>
+  <!-- Shared cancel label -->
+  <string name="common-cancel">Annuler</string>
+  <!-- Android-only notification channel -->
+  <string name="android-only">Notifications système</string>
+</resources>

@@ -5,10 +5,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use i18n::{count, keys, source_format_label, t, target_format_label, tf};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    BuildReport, ImportOptions, ImportSelection, PolyglotConfig, PolyglotManifest, Severity,
-    SourceFormat, compile_project_async, discover_source_files, import_sources, load_catalog_async,
-    resolve_config_path, scaffold_sample_project, scan_directory_for_imports,
-    write_build_outputs_async, write_imported_project,
+    BuildReport, DuplicateKeyStrategy, ImportOptions, ImportSelection, PolyglotConfig,
+    PolyglotManifest, Severity, SourceFormat, compile_project_async, discover_source_files,
+    import_sources, load_catalog_async, resolve_config_path, scaffold_sample_project,
+    scan_directory_for_imports, write_build_outputs_async, write_imported_project,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -26,6 +26,23 @@ impl From<CliSourceFormat> for SourceFormat {
         match value {
             CliSourceFormat::IcuV2 => SourceFormat::IcuV2,
             CliSourceFormat::Fluent => SourceFormat::Fluent,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliDuplicateStrategy {
+    Deduplicate,
+    Prefix,
+    Keep,
+}
+
+impl From<CliDuplicateStrategy> for DuplicateKeyStrategy {
+    fn from(value: CliDuplicateStrategy) -> Self {
+        match value {
+            CliDuplicateStrategy::Deduplicate => DuplicateKeyStrategy::Deduplicate,
+            CliDuplicateStrategy::Prefix => DuplicateKeyStrategy::PrefixWithStem,
+            CliDuplicateStrategy::Keep => DuplicateKeyStrategy::KeepAll,
         }
     }
 }
@@ -110,6 +127,13 @@ enum Commands {
         no_comments: bool,
         #[arg(long, help = t(keys::CLI_IMPORT_NO_TARGETS_HELP))]
         no_targets: bool,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = CliDuplicateStrategy::Deduplicate,
+            help = t(keys::CLI_IMPORT_ON_DUPLICATE_HELP)
+        )]
+        on_duplicate: CliDuplicateStrategy,
         #[arg(long, help = t(keys::CLI_IMPORT_FORCE_HELP))]
         force: bool,
     },
@@ -155,6 +179,7 @@ async fn main() -> Result<()> {
             name,
             no_comments,
             no_targets,
+            on_duplicate,
             force,
         } => {
             cmd_import(
@@ -165,6 +190,7 @@ async fn main() -> Result<()> {
                 name,
                 !no_comments,
                 !no_targets,
+                on_duplicate.into(),
                 force,
             )
             .await
@@ -181,6 +207,7 @@ async fn cmd_import(
     name: Option<String>,
     include_comments: bool,
     add_imported_targets: bool,
+    duplicate_strategy: DuplicateKeyStrategy,
     force: bool,
 ) -> Result<()> {
     let config_path = dest_dir.join("polyglot.toml");
@@ -235,6 +262,8 @@ async fn cmd_import(
         include_comments,
         add_imported_targets,
         selected_files: selections,
+        duplicate_strategy,
+        key_resolutions: Default::default(),
     })?;
 
     let written_cfg = write_imported_project(dest_dir, &result)?;

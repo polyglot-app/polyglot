@@ -14,19 +14,20 @@ use crate::config::{
     AndroidPluralStyle, PolyglotConfig, ProjectConfig, SourceFormat, TargetConfig, TargetFormat,
     parse_langid,
 };
-use crate::diagnostics::CompilerDiagnostic;
+use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::CompiledFile;
 use crate::emitters::mf2_source::serialize_locale_source;
 use crate::error::PolyglotError;
 use crate::importers::common::{
     infer_locale_from_path, infer_logical_stem, try_parse_locale_token,
 };
-use crate::ir::{LocaleResource, ProjectCatalog};
+use crate::ir::{LocaleResource, MessageEntry, ProjectCatalog};
 use crate::locales::parse_and_canonicalize_bcp47;
+use crate::status::{hash_pattern, preview_pattern};
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use unic_langid::LanguageIdentifier;
 use walkdir::WalkDir;
@@ -80,6 +81,78 @@ pub struct ImportSelection {
     pub locale_override: Option<String>,
 }
 
+/// Policy applied when multiple imported files define the same message key.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DuplicateKeyStrategy {
+    /// Keep the first stem's definition and drop subsequent duplicates (warning if values differ).
+    #[default]
+    Deduplicate,
+    /// Namespace colliding keys with their file stem (`<stem>.<key>` for MF2, `<stem>-<key>` for Fluent).
+    PrefixWithStem,
+    /// Preserve all colliding keys as-is so the user can resolve them manually in the editor.
+    KeepAll,
+}
+
+/// Per-key override chosen by the user in a conflict resolver UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeyConflictResolution {
+    /// Keep the message from this logical stem and drop it from other stems.
+    KeepStem(String),
+    /// Namespace this key across all colliding stems (`<stem>.<key>` or `<stem>-<key>`).
+    PrefixWithStem,
+}
+
+/// One candidate definition of a duplicate key discovered before writing an imported project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateKeyCandidate {
+    pub stem: String,
+    pub format: TargetFormat,
+    pub source_path: PathBuf,
+    pub preview: String,
+    pub comment: Option<String>,
+    pub locales: Vec<String>,
+}
+
+/// Report for a single message key defined in more than one imported logical stem.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateKeyReport {
+    pub key: String,
+    /// `true` when at least two stems have different message patterns in the same language.
+    pub has_value_conflict: bool,
+    pub candidates: Vec<DuplicateKeyCandidate>,
+}
+
+/// Summary of all cross-stem duplicate keys detected prior to writing an import.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportDuplicateAnalysis {
+    pub duplicates: Vec<DuplicateKeyReport>,
+}
+
+impl ImportDuplicateAnalysis {
+    pub fn is_empty(&self) -> bool {
+        self.duplicates.is_empty()
+    }
+
+    pub fn total_count(&self) -> usize {
+        self.duplicates.len()
+    }
+
+    pub fn conflicting_count(&self) -> usize {
+        self.duplicates
+            .iter()
+            .filter(|d| d.has_value_conflict)
+            .count()
+    }
+
+    pub fn identical_count(&self) -> usize {
+        self.duplicates
+            .iter()
+            .filter(|d| !d.has_value_conflict)
+            .count()
+    }
+}
+
 /// Configuration for [`import_sources`].
 #[derive(Debug, Clone)]
 pub struct ImportOptions {
@@ -89,6 +162,9 @@ pub struct ImportOptions {
     pub include_comments: bool,
     pub add_imported_targets: bool,
     pub selected_files: Vec<ImportSelection>,
+    pub duplicate_strategy: DuplicateKeyStrategy,
+    /// Optional per-key conflict overrides taking precedence over `duplicate_strategy`.
+    pub key_resolutions: BTreeMap<String, KeyConflictResolution>,
 }
 
 /// Output produced by [`import_sources`], ready to be inspected or written via [`write_imported_project`].
@@ -673,37 +749,185 @@ fn extract_xml_attr(content: &str, attr_name: &str) -> Option<String> {
     }
 }
 
-/// Imports all `options.selected_files` into IR, preserving logical file stems, and emits
-/// Polyglot source files in `options.output_format` (`.mf2` or `.ftl`).
-pub fn import_sources(options: &ImportOptions) -> Result<ImportResult, PolyglotError> {
-    let source_locale_canonical = parse_and_canonicalize_bcp47(&options.source_locale)?;
-    let source_langid = parse_langid(&source_locale_canonical)?;
+struct LoadedStems {
+    stem_locales: IndexMap<String, IndexMap<LanguageIdentifier, LocaleResource>>,
+    stem_meta: IndexMap<String, (TargetFormat, PathBuf)>,
+    imported_formats: IndexSet<TargetFormat>,
+    diagnostics: Vec<CompilerDiagnostic>,
+}
 
+fn load_stems_from_selections(
+    selections: &[ImportSelection],
+    source_locale_canonical: &str,
+    output_format: SourceFormat,
+) -> Result<LoadedStems, PolyglotError> {
     let mut stem_locales: IndexMap<String, IndexMap<LanguageIdentifier, LocaleResource>> =
         IndexMap::new();
+    let mut stem_meta: IndexMap<String, (TargetFormat, PathBuf)> = IndexMap::new();
     let mut diagnostics = Vec::new();
-    let mut imported_formats_set: IndexSet<TargetFormat> = IndexSet::new();
+    let mut imported_formats: IndexSet<TargetFormat> = IndexSet::new();
 
-    for selection in &options.selected_files {
+    for selection in selections {
         if !selection.format.is_importable() {
             continue;
         }
-        imported_formats_set.insert(selection.format);
+        imported_formats.insert(selection.format);
         let stem = selection
             .logical_stem
             .clone()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| infer_logical_stem(&selection.path));
+        stem_meta
+            .entry(stem.clone())
+            .or_insert_with(|| (selection.format, selection.path.clone()));
         let locales_map = stem_locales.entry(stem).or_default();
 
         import_single_selection(
             selection,
-            &source_locale_canonical,
-            options.output_format,
+            source_locale_canonical,
+            output_format,
             locales_map,
             &mut diagnostics,
         )?;
     }
+
+    Ok(LoadedStems {
+        stem_locales,
+        stem_meta,
+        imported_formats,
+        diagnostics,
+    })
+}
+
+/// Analyzes `selected_files` for message keys that collide across multiple logical file stems,
+/// distinguishing identical duplicates from conflicting values so the CLI or GUI can resolve them.
+pub fn analyze_import_duplicates(
+    selected_files: &[ImportSelection],
+    source_locale: &str,
+    output_format: SourceFormat,
+) -> Result<ImportDuplicateAnalysis, PolyglotError> {
+    let source_locale_canonical = parse_and_canonicalize_bcp47(source_locale)?;
+    let source_langid = parse_langid(&source_locale_canonical)?;
+    let loaded =
+        load_stems_from_selections(selected_files, &source_locale_canonical, output_format)?;
+
+    let mut key_stems: IndexMap<String, Vec<String>> = IndexMap::new();
+    for (stem, loc_map) in &loaded.stem_locales {
+        let mut keys_in_stem: IndexSet<String> = IndexSet::new();
+        for res in loc_map.values() {
+            for key in res.messages.keys() {
+                keys_in_stem.insert(key.clone());
+            }
+        }
+        for key in keys_in_stem {
+            key_stems.entry(key).or_default().push(stem.clone());
+        }
+    }
+
+    let mut duplicates = Vec::new();
+    for (key, stems) in key_stems {
+        if stems.len() < 2 {
+            continue;
+        }
+        let report = build_duplicate_key_report(&key, &stems, &source_langid, &loaded);
+        duplicates.push(report);
+    }
+
+    // Sort conflicting keys first, then identical duplicates, preserving order within each group.
+    duplicates.sort_by_key(|d| !d.has_value_conflict);
+
+    Ok(ImportDuplicateAnalysis { duplicates })
+}
+
+fn build_duplicate_key_report(
+    key: &str,
+    stems: &[String],
+    source_langid: &LanguageIdentifier,
+    loaded: &LoadedStems,
+) -> DuplicateKeyReport {
+    let mut locale_hashes: IndexMap<LanguageIdentifier, HashSet<u64>> = IndexMap::new();
+    let mut candidates = Vec::with_capacity(stems.len());
+
+    for stem in stems {
+        let Some(loc_map) = loaded.stem_locales.get(stem) else {
+            continue;
+        };
+        let (format, source_path) = loaded
+            .stem_meta
+            .get(stem)
+            .cloned()
+            .unwrap_or_else(|| (TargetFormat::IcuV2, PathBuf::from(stem)));
+
+        let mut locs = Vec::new();
+        let mut preview = String::new();
+        let mut comment = None;
+
+        if let Some(src_res) = loc_map.get(source_langid)
+            && let Some(msg) = src_res.messages.get(key)
+        {
+            preview = message_preview(msg);
+            comment = msg.comment.clone();
+        }
+
+        for (langid, res) in loc_map {
+            let Some(msg) = res.messages.get(key) else {
+                continue;
+            };
+            locs.push(langid.to_string());
+            locale_hashes
+                .entry(langid.clone())
+                .or_default()
+                .insert(message_hash(msg));
+            if preview.is_empty() {
+                preview = message_preview(msg);
+                comment = msg.comment.clone();
+            }
+        }
+
+        candidates.push(DuplicateKeyCandidate {
+            stem: stem.clone(),
+            format,
+            source_path,
+            preview,
+            comment,
+            locales: locs,
+        });
+    }
+
+    let has_value_conflict = locale_hashes.values().any(|hashes| hashes.len() > 1);
+
+    DuplicateKeyReport {
+        key: key.to_string(),
+        has_value_conflict,
+        candidates,
+    }
+}
+
+/// Imports all `options.selected_files` into IR, preserving logical file stems, resolving any
+/// duplicate keys according to `options.duplicate_strategy` and `options.key_resolutions`, and
+/// emits Polyglot source files in `options.output_format` (`.mf2` or `.ftl`).
+pub fn import_sources(options: &ImportOptions) -> Result<ImportResult, PolyglotError> {
+    let source_locale_canonical = parse_and_canonicalize_bcp47(&options.source_locale)?;
+    let source_langid = parse_langid(&source_locale_canonical)?;
+
+    let LoadedStems {
+        mut stem_locales,
+        imported_formats: imported_formats_set,
+        mut diagnostics,
+        ..
+    } = load_stems_from_selections(
+        &options.selected_files,
+        &source_locale_canonical,
+        options.output_format,
+    )?;
+
+    resolve_stem_duplicates(
+        &mut stem_locales,
+        options.duplicate_strategy,
+        &options.key_resolutions,
+        options.output_format,
+        &mut diagnostics,
+    );
 
     // Build merged catalog + emit per-stem source files.
     let ext = options
@@ -720,6 +944,9 @@ pub fn import_sources(options: &ImportOptions) -> Result<ImportResult, PolyglotE
 
     for (stem, loc_map) in &stem_locales {
         for (langid, res) in loc_map {
+            if res.messages.is_empty() && res.terms.is_empty() {
+                continue;
+            }
             let loc_str = langid.to_string();
             all_locale_tags.insert(loc_str.clone());
 
@@ -788,6 +1015,178 @@ pub fn import_sources(options: &ImportOptions) -> Result<ImportResult, PolyglotE
         diagnostics,
         imported_formats,
     })
+}
+
+fn resolve_stem_duplicates(
+    stem_locales: &mut IndexMap<String, IndexMap<LanguageIdentifier, LocaleResource>>,
+    strategy: DuplicateKeyStrategy,
+    key_resolutions: &BTreeMap<String, KeyConflictResolution>,
+    output_format: SourceFormat,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) {
+    let mut key_stems: IndexMap<String, Vec<String>> = IndexMap::new();
+    for (stem, loc_map) in stem_locales.iter() {
+        let mut seen_in_stem: IndexSet<String> = IndexSet::new();
+        for res in loc_map.values() {
+            for key in res.messages.keys() {
+                seen_in_stem.insert(key.clone());
+            }
+        }
+        for key in seen_in_stem {
+            key_stems.entry(key).or_default().push(stem.clone());
+        }
+    }
+
+    for (key, stems) in key_stems {
+        if stems.len() < 2 {
+            continue;
+        }
+        let resolution = match key_resolutions.get(&key) {
+            Some(explicit) => Some(explicit.clone()),
+            None => match strategy {
+                DuplicateKeyStrategy::Deduplicate => {
+                    stems.first().cloned().map(KeyConflictResolution::KeepStem)
+                }
+                DuplicateKeyStrategy::PrefixWithStem => Some(KeyConflictResolution::PrefixWithStem),
+                DuplicateKeyStrategy::KeepAll => None,
+            },
+        };
+        let Some(resolution) = resolution else {
+            continue;
+        };
+
+        match resolution {
+            KeyConflictResolution::KeepStem(winner) => {
+                keep_single_stem_for_key(stem_locales, &key, &stems, &winner, diagnostics);
+            }
+            KeyConflictResolution::PrefixWithStem => {
+                prefix_key_across_stems(stem_locales, &key, &stems, output_format);
+            }
+        }
+    }
+}
+
+fn keep_single_stem_for_key(
+    stem_locales: &mut IndexMap<String, IndexMap<LanguageIdentifier, LocaleResource>>,
+    key: &str,
+    stems: &[String],
+    winner: &str,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) {
+    let chosen_stem = if stems.iter().any(|s| s == winner) {
+        winner
+    } else if let Some(first) = stems.first() {
+        first.as_str()
+    } else {
+        return;
+    };
+
+    let mut winner_hashes: IndexMap<LanguageIdentifier, u64> = IndexMap::new();
+    if let Some(win_map) = stem_locales.get(chosen_stem) {
+        for (langid, res) in win_map {
+            if let Some(msg) = res.messages.get(key) {
+                winner_hashes.insert(langid.clone(), message_hash(msg));
+            }
+        }
+    }
+
+    for stem in stems {
+        if stem == chosen_stem {
+            continue;
+        }
+        let Some(loc_map) = stem_locales.get_mut(stem) else {
+            continue;
+        };
+        for (langid, res) in loc_map.iter_mut() {
+            let Some(dropped) = res.messages.shift_remove(key) else {
+                continue;
+            };
+            let differs = winner_hashes
+                .get(langid)
+                .is_some_and(|&h| h != message_hash(&dropped));
+            if differs {
+                diagnostics.push(
+                    CompilerDiagnostic::warning(
+                        WarningCode::BundleValidation,
+                        format!(
+                            "duplicate key '{}' in '{}' differed from '{}' ({}) and was dropped",
+                            key, stem, chosen_stem, langid
+                        ),
+                    )
+                    .with_locale(langid.to_string())
+                    .with_message_id(key),
+                );
+            }
+        }
+    }
+}
+
+fn message_hash(msg: &MessageEntry) -> u64 {
+    msg.value.as_ref().map(hash_pattern).unwrap_or(0)
+}
+
+fn message_preview(msg: &MessageEntry) -> String {
+    msg.value
+        .as_ref()
+        .map(|p| preview_pattern(p, 120))
+        .unwrap_or_default()
+}
+
+fn prefix_key_across_stems(
+    stem_locales: &mut IndexMap<String, IndexMap<LanguageIdentifier, LocaleResource>>,
+    key: &str,
+    stems: &[String],
+    output_format: SourceFormat,
+) {
+    for stem in stems {
+        let Some(loc_map) = stem_locales.get_mut(stem) else {
+            continue;
+        };
+        let base_prefixed = format_prefixed_key(stem, key, output_format);
+        for res in loc_map.values_mut() {
+            let Some(mut msg) = res.messages.shift_remove(key) else {
+                continue;
+            };
+            let mut new_key = base_prefixed.clone();
+            let mut n = 2usize;
+            while res.messages.contains_key(&new_key) {
+                new_key = format!("{base_prefixed}_{n}");
+                n += 1;
+            }
+            msg.id = new_key.clone();
+            res.messages.insert(new_key, msg);
+        }
+    }
+}
+
+fn format_prefixed_key(stem: &str, key: &str, output_format: SourceFormat) -> String {
+    let sep = match output_format {
+        SourceFormat::IcuV2 => '.',
+        SourceFormat::Fluent => '-',
+    };
+    let clean_stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = clean_stem.trim_matches('-');
+    let prefix = if trimmed.is_empty() {
+        "imported"
+    } else if trimmed
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic())
+    {
+        trimmed
+    } else {
+        "imported"
+    };
+    format!("{prefix}{sep}{key}")
 }
 
 fn build_targets_for_imported_formats(

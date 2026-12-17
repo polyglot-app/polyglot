@@ -1,9 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use polyglot_core::{
-    ImportOptions, ImportSelection, SourceFormat, TargetFormat, compile_project, import_sources,
+    DuplicateKeyStrategy, ImportOptions, ImportSelection, KeyConflictResolution, SourceFormat,
+    TargetFormat, analyze_import_duplicates, compile_project, import_sources,
     scan_directory_for_imports, write_imported_project,
 };
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
@@ -103,6 +105,8 @@ fn static_codec_fixtures_cover_all_importable_targets_and_import_to_mf2_and_flue
                 include_comments: true,
                 add_imported_targets: true,
                 selected_files: selections.clone(),
+                duplicate_strategy: DuplicateKeyStrategy::default(),
+                key_resolutions: BTreeMap::new(),
             })
             .unwrap_or_else(|e| {
                 panic!("import_sources failed for {dir_name} -> {output_format:?}: {e}")
@@ -186,6 +190,8 @@ fn smart_scanner_and_importer_handle_mixed_codec_fixture() {
         include_comments: true,
         add_imported_targets: true,
         selected_files: selections,
+        duplicate_strategy: DuplicateKeyStrategy::default(),
+        key_resolutions: BTreeMap::new(),
     })
     .expect("import mixed fixture");
 
@@ -264,6 +270,8 @@ fn imports_java_properties_with_continuations_unicode_escapes_and_alt_syntax() {
             logical_stem: Some(scan.files[0].logical_stem.clone()),
             locale_override: None,
         }],
+        duplicate_strategy: DuplicateKeyStrategy::default(),
+        key_resolutions: BTreeMap::new(),
     };
     let result = import_sources(&opts).expect("import java properties");
     let en = &result.files[0].content;
@@ -271,4 +279,133 @@ fn imports_java_properties_with_continuations_unicode_escapes_and_alt_syntax() {
     assert!(en.contains("plugin.title = Polyglot Plugin"));
     assert!(en.contains("# Multi-line continuation"));
     assert!(en.contains("plugin.desc = First part and second part for {$player}"));
+}
+
+#[test]
+fn detects_and_resolves_duplicate_keys_in_conflicts_codec_fixture() {
+    let fixture_dir = codec_fixtures_root().join("conflicts");
+    let scan = scan_directory_for_imports(&fixture_dir).expect("scan conflicts fixture");
+    assert_eq!(scan.files.len(), 6);
+    assert_eq!(scan.suggested_source_locale.as_deref(), Some("en"));
+
+    let selections: Vec<ImportSelection> = scan
+        .files
+        .iter()
+        .map(|f| ImportSelection {
+            path: f.path.clone(),
+            format: f.format,
+            logical_stem: Some(f.logical_stem.clone()),
+            locale_override: None,
+        })
+        .collect();
+
+    let analysis = analyze_import_duplicates(&selections, "en", SourceFormat::IcuV2)
+        .expect("analyze duplicates");
+    assert_eq!(analysis.total_count(), 3);
+    assert_eq!(analysis.conflicting_count(), 2);
+    assert_eq!(analysis.identical_count(), 1);
+
+    let welcome = analysis
+        .duplicates
+        .iter()
+        .find(|d| d.key == "welcome")
+        .expect("welcome duplicate");
+    assert!(welcome.has_value_conflict);
+    assert_eq!(welcome.candidates.len(), 3);
+
+    let cta_save = analysis
+        .duplicates
+        .iter()
+        .find(|d| d.key == "cta-save")
+        .expect("cta-save duplicate");
+    assert!(cta_save.has_value_conflict);
+    assert_eq!(cta_save.candidates.len(), 2);
+
+    let cancel = analysis
+        .duplicates
+        .iter()
+        .find(|d| d.key == "common-cancel")
+        .expect("common-cancel duplicate");
+    assert!(!cancel.has_value_conflict);
+    assert_eq!(cancel.candidates.len(), 3);
+
+    // 1. PrefixWithStem preserves every value under `<stem>.<key>` and compiles cleanly.
+    let prefixed = import_sources(&ImportOptions {
+        project_name: "ConflictsPrefixed".to_string(),
+        source_locale: "en".to_string(),
+        output_format: SourceFormat::IcuV2,
+        include_comments: true,
+        add_imported_targets: false,
+        selected_files: selections.clone(),
+        duplicate_strategy: DuplicateKeyStrategy::PrefixWithStem,
+        key_resolutions: BTreeMap::new(),
+    })
+    .expect("import with PrefixWithStem");
+    let prefixed_dir = tempdir().expect("prefixed tmpdir");
+    let prefixed_cfg = write_imported_project(prefixed_dir.path(), &prefixed).expect("write");
+    let (_, _, prefixed_report) = compile_project(&prefixed_cfg, None).expect("compile");
+    assert_eq!(prefixed_report.error_count(), 0);
+    let en_strings = prefixed
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("locales/en/strings.mf2"))
+        .expect("en/strings.mf2");
+    assert!(en_strings.content.contains("strings.welcome ="));
+    assert!(en_strings.content.contains("android-only ="));
+
+    // 2. Deduplicate drops subsequent duplicates and compiles cleanly.
+    let deduped = import_sources(&ImportOptions {
+        project_name: "ConflictsDeduped".to_string(),
+        source_locale: "en".to_string(),
+        output_format: SourceFormat::IcuV2,
+        include_comments: true,
+        add_imported_targets: false,
+        selected_files: selections.clone(),
+        duplicate_strategy: DuplicateKeyStrategy::Deduplicate,
+        key_resolutions: BTreeMap::new(),
+    })
+    .expect("import with Deduplicate");
+    let dedup_dir = tempdir().expect("dedup tmpdir");
+    let dedup_cfg = write_imported_project(dedup_dir.path(), &deduped).expect("write");
+    let (_, _, dedup_report) = compile_project(&dedup_cfg, None).expect("compile");
+    assert_eq!(dedup_report.error_count(), 0);
+
+    // 3. Per-key overrides: keep `localizable` ("Done") for `cta-save`, prefix `welcome`, dedup `common-cancel`.
+    let mut overrides = BTreeMap::new();
+    overrides.insert(
+        "cta-save".to_string(),
+        KeyConflictResolution::KeepStem("localizable".to_string()),
+    );
+    overrides.insert("welcome".to_string(), KeyConflictResolution::PrefixWithStem);
+    let custom = import_sources(&ImportOptions {
+        project_name: "ConflictsCustom".to_string(),
+        source_locale: "en".to_string(),
+        output_format: SourceFormat::IcuV2,
+        include_comments: true,
+        add_imported_targets: false,
+        selected_files: selections,
+        duplicate_strategy: DuplicateKeyStrategy::Deduplicate,
+        key_resolutions: overrides,
+    })
+    .expect("import with per-key overrides");
+    let custom_dir = tempdir().expect("custom tmpdir");
+    let custom_cfg = write_imported_project(custom_dir.path(), &custom).expect("write");
+    let (_, _, custom_report) = compile_project(&custom_cfg, None).expect("compile");
+    assert_eq!(custom_report.error_count(), 0);
+
+    let custom_ios = custom
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("locales/en/localizable.mf2"))
+        .expect("en/localizable.mf2");
+    assert!(custom_ios.content.contains("cta-save = Done"));
+    assert!(custom_ios.content.contains("localizable.welcome ="));
+
+    let custom_android = custom
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("locales/en/strings.mf2"))
+        .expect("en/strings.mf2");
+    assert!(!custom_android.content.contains("cta-save ="));
+    assert!(custom_android.content.contains("strings.welcome ="));
 }

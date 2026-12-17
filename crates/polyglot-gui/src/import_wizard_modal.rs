@@ -21,9 +21,12 @@ use gpui_kit::{
     div, px,
 };
 use polyglot_core::{
-    DiscoveredImportFile, ImportOptions, ImportSelection, ScanResult, SourceFormat, import_sources,
-    scan_directory_for_imports, write_imported_project,
+    DiscoveredImportFile, DuplicateKeyCandidate, DuplicateKeyReport, DuplicateKeyStrategy,
+    ImportDuplicateAnalysis, ImportOptions, ImportSelection, KeyConflictResolution, ScanResult,
+    SourceFormat, analyze_import_duplicates, import_sources, scan_directory_for_imports,
+    write_imported_project,
 };
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const MODAL_WIDTH_PX: f32 = 680.0;
@@ -47,6 +50,7 @@ pub enum ImportWizardEvent {
 enum WizardStep {
     SelectFolder,
     ReviewFiles,
+    ResolveDuplicates,
     ConfigureOutput,
 }
 
@@ -68,8 +72,12 @@ pub struct ImportWizardModal {
     include_comments: bool,
     add_imported_targets: bool,
     project_name_input: Entity<InputState>,
+    duplicate_analysis: ImportDuplicateAnalysis,
+    duplicate_strategy: DuplicateKeyStrategy,
+    key_resolutions: BTreeMap<String, KeyConflictResolution>,
     error_message: Option<String>,
     list_scroll: ScrollHandle,
+    conflicts_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,8 +115,12 @@ impl ImportWizardModal {
             include_comments: true,
             add_imported_targets: true,
             project_name_input,
+            duplicate_analysis: ImportDuplicateAnalysis::default(),
+            duplicate_strategy: DuplicateKeyStrategy::Deduplicate,
+            key_resolutions: BTreeMap::new(),
             error_message: None,
             list_scroll: ScrollHandle::new(),
+            conflicts_scroll: ScrollHandle::new(),
             _subscriptions: vec![name_sub],
         }
     }
@@ -123,6 +135,9 @@ impl ImportWizardModal {
         self.output_format = SourceFormat::IcuV2;
         self.include_comments = true;
         self.add_imported_targets = true;
+        self.duplicate_analysis = ImportDuplicateAnalysis::default();
+        self.duplicate_strategy = DuplicateKeyStrategy::Deduplicate;
+        self.key_resolutions.clear();
         self.error_message = None;
         self.project_name_input.update(cx, |inp, cx| {
             inp.set_value("", window, cx);
@@ -231,6 +246,83 @@ impl ImportWizardModal {
         cx.notify();
     }
 
+    pub fn duplicate_count(&self) -> usize {
+        self.duplicate_analysis.total_count()
+    }
+
+    pub fn conflicting_duplicate_count(&self) -> usize {
+        self.duplicate_analysis.conflicting_count()
+    }
+
+    pub fn set_duplicate_strategy(
+        &mut self,
+        strategy: DuplicateKeyStrategy,
+        cx: &mut Context<Self>,
+    ) {
+        self.duplicate_strategy = strategy;
+        self.key_resolutions.clear();
+        self.error_message = None;
+        cx.notify();
+    }
+
+    pub fn set_key_resolution(
+        &mut self,
+        key: String,
+        resolution: KeyConflictResolution,
+        cx: &mut Context<Self>,
+    ) {
+        self.key_resolutions.insert(key, resolution);
+        self.error_message = None;
+        cx.notify();
+    }
+
+    /// Analyzes selected files for duplicate keys and advances either to the duplicate conflict
+    /// resolver step (when duplicates exist) or directly to output configuration.
+    pub fn advance_from_review(&mut self, cx: &mut Context<Self>) {
+        let Some(source_locale) = self.source_locale.clone() else {
+            return;
+        };
+        let selections = self.selected_import_selections();
+        if selections.is_empty() {
+            return;
+        }
+        match analyze_import_duplicates(&selections, &source_locale, self.output_format) {
+            Ok(analysis) => {
+                self.key_resolutions.clear();
+                self.error_message = None;
+                if analysis.is_empty() {
+                    self.duplicate_analysis = analysis;
+                    self.step = WizardStep::ConfigureOutput;
+                } else {
+                    self.duplicate_analysis = analysis;
+                    self.step = WizardStep::ResolveDuplicates;
+                    self.conflicts_scroll.scroll_to_item(0);
+                }
+                cx.notify();
+            }
+            Err(err) => {
+                self.error_message = Some(tf(
+                    keys::IMPORT_WIZARD_IMPORT_ERROR,
+                    &[("error", err.to_string().into())],
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    fn selected_import_selections(&self) -> Vec<ImportSelection> {
+        self.files
+            .iter()
+            .filter(|f| f.selected)
+            .map(|f| ImportSelection {
+                path: f.discovered.path.clone(),
+                format: f.discovered.format,
+                logical_stem: Some(f.discovered.logical_stem.clone()),
+                locale_override: None,
+            })
+            .collect()
+    }
+
     pub fn execute_import(&mut self, cx: &mut Context<Self>) {
         let project_name = self.project_name_input.read(cx).value().trim().to_string();
         if project_name.is_empty() {
@@ -250,17 +342,7 @@ impl ImportWizardModal {
         let Some(source_locale) = self.source_locale.clone() else {
             return;
         };
-        let selections: Vec<ImportSelection> = self
-            .files
-            .iter()
-            .filter(|f| f.selected)
-            .map(|f| ImportSelection {
-                path: f.discovered.path.clone(),
-                format: f.discovered.format,
-                logical_stem: Some(f.discovered.logical_stem.clone()),
-                locale_override: None,
-            })
-            .collect();
+        let selections = self.selected_import_selections();
         if selections.is_empty() {
             return;
         }
@@ -272,6 +354,8 @@ impl ImportWizardModal {
             include_comments: self.include_comments,
             add_imported_targets: self.add_imported_targets,
             selected_files: selections,
+            duplicate_strategy: self.duplicate_strategy,
+            key_resolutions: self.key_resolutions.clone(),
         };
 
         match import_sources(&options).and_then(|res| {
@@ -527,9 +611,7 @@ impl ImportWizardModal {
                             .disabled(!can_next)
                             .label(t(keys::IMPORT_WIZARD_NEXT_BTN))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.step = WizardStep::ConfigureOutput;
-                                this.error_message = None;
-                                cx.notify();
+                                this.advance_from_review(cx);
                             })),
                     )),
             )
@@ -678,6 +760,382 @@ impl ImportWizardModal {
             .into_any_element()
     }
 
+    fn effective_resolution_for_key(
+        &self,
+        report: &DuplicateKeyReport,
+    ) -> Option<KeyConflictResolution> {
+        if let Some(explicit) = self.key_resolutions.get(&report.key) {
+            return Some(explicit.clone());
+        }
+        match self.duplicate_strategy {
+            DuplicateKeyStrategy::Deduplicate => report
+                .candidates
+                .first()
+                .map(|c| KeyConflictResolution::KeepStem(c.stem.clone())),
+            DuplicateKeyStrategy::PrefixWithStem => Some(KeyConflictResolution::PrefixWithStem),
+            DuplicateKeyStrategy::KeepAll => None,
+        }
+    }
+
+    fn render_resolve_duplicates_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let total = self.duplicate_analysis.total_count();
+        let conflicting = self.duplicate_analysis.conflicting_count();
+        let identical = self.duplicate_analysis.identical_count();
+        let summary = tf(
+            keys::IMPORT_WIZARD_DUPLICATES_SUMMARY,
+            &[
+                ("total", total.into()),
+                ("conflicting", conflicting.into()),
+                ("identical", identical.into()),
+            ],
+        );
+
+        let mut cards = Vec::with_capacity(self.duplicate_analysis.duplicates.len());
+        for (ix, report) in self.duplicate_analysis.duplicates.iter().enumerate() {
+            cards.push(self.render_duplicate_key_card(ix, report, cx));
+        }
+
+        v_flex()
+            .id("import-wizard-step-duplicates")
+            .test_support()
+            .p_4()
+            .gap_3()
+            .child(
+                v_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .gap_0p5()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().warning.opacity(0.45))
+                    .bg(cx.theme().warning.opacity(0.10))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(summary),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::IMPORT_WIZARD_DUPLICATES_HINT)),
+                    ),
+            )
+            .child(self.render_duplicate_strategy_picker(cx))
+            .child(
+                v_flex()
+                    .id("import-wizard-duplicates-list")
+                    .accessibility_id("import-wizard.duplicates.list")
+                    .max_h(px(LIST_MAX_HEIGHT_PX))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.conflicts_scroll)
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .p_2()
+                    .gap_2()
+                    .children(cards),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .pt_1()
+                    .child(with_tooltip(
+                        "import-wizard-dup-back-tip",
+                        t(keys::TOOLTIP_IMPORT_BACK),
+                        Button::new("import-wizard-dup-back-btn")
+                            .accessibility_id("import-wizard.duplicates.back")
+                            .outline()
+                            .small()
+                            .label(t(keys::IMPORT_WIZARD_BACK_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.step = WizardStep::ReviewFiles;
+                                this.error_message = None;
+                                cx.notify();
+                            })),
+                    ))
+                    .child(with_tooltip(
+                        "import-wizard-dup-next-tip",
+                        t(keys::TOOLTIP_IMPORT_NEXT),
+                        Button::new("import-wizard-dup-next-btn")
+                            .accessibility_id("import-wizard.duplicates.next")
+                            .primary()
+                            .small()
+                            .label(t(keys::IMPORT_WIZARD_NEXT_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.step = WizardStep::ConfigureOutput;
+                                this.error_message = None;
+                                cx.notify();
+                            })),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn render_duplicate_strategy_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let strategies = [
+            (
+                DuplicateKeyStrategy::Deduplicate,
+                "import-dup-dedup-btn",
+                "import-wizard.dup-strategy.deduplicate",
+                "import-dup-dedup-tip",
+                t(keys::IMPORT_WIZARD_DUP_STRATEGY_DEDUPLICATE),
+                t(keys::TOOLTIP_IMPORT_DUP_DEDUPLICATE),
+            ),
+            (
+                DuplicateKeyStrategy::PrefixWithStem,
+                "import-dup-prefix-btn",
+                "import-wizard.dup-strategy.prefix",
+                "import-dup-prefix-tip",
+                t(keys::IMPORT_WIZARD_DUP_STRATEGY_PREFIX),
+                t(keys::TOOLTIP_IMPORT_DUP_PREFIX),
+            ),
+            (
+                DuplicateKeyStrategy::KeepAll,
+                "import-dup-keep-btn",
+                "import-wizard.dup-strategy.keep",
+                "import-dup-keep-tip",
+                t(keys::IMPORT_WIZARD_DUP_STRATEGY_KEEP),
+                t(keys::TOOLTIP_IMPORT_DUP_KEEP),
+            ),
+        ];
+
+        let mut btns = Vec::with_capacity(strategies.len());
+        for (strategy, id, acc_id, tip_id, label, tip) in strategies {
+            let selected = self.duplicate_strategy == strategy && self.key_resolutions.is_empty();
+            let btn = Button::new(id)
+                .accessibility_id(acc_id)
+                .accessibility_label(label.clone())
+                .xsmall()
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_duplicate_strategy(strategy, cx);
+                }));
+            let styled = if selected {
+                btn.primary()
+            } else {
+                btn.outline()
+            };
+            btns.push(with_tooltip(tip_id, tip, styled));
+        }
+
+        v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::IMPORT_WIZARD_DUP_STRATEGY_LABEL)),
+            )
+            .child(h_flex().flex_wrap().gap_1p5().children(btns))
+    }
+
+    fn render_duplicate_key_card(
+        &self,
+        ix: usize,
+        report: &DuplicateKeyReport,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let effective = self.effective_resolution_for_key(report);
+        let is_prefixed = matches!(effective, Some(KeyConflictResolution::PrefixWithStem));
+        let key_owned = report.key.clone();
+        let prefix_tip = tf(
+            keys::TOOLTIP_IMPORT_DUP_PREFIX_KEY,
+            &[("key", report.key.as_str().into())],
+        );
+
+        let prefix_btn = Button::new(SharedString::from(format!("import-dup-prefix-key-{ix}")))
+            .accessibility_id(format!("import-wizard.conflict.{ix}.prefix"))
+            .accessibility_label(prefix_tip.clone())
+            .xsmall()
+            .label(t(keys::IMPORT_WIZARD_DUP_PREFIX_KEY_BTN))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_key_resolution(
+                    key_owned.clone(),
+                    KeyConflictResolution::PrefixWithStem,
+                    cx,
+                );
+            }));
+        let styled_prefix_btn = if is_prefixed {
+            prefix_btn.primary()
+        } else {
+            prefix_btn.outline()
+        };
+
+        let badge = if report.has_value_conflict {
+            Tag::danger()
+                .xsmall()
+                .child(t(keys::IMPORT_WIZARD_DUP_BADGE_CONFLICT))
+        } else {
+            Tag::secondary()
+                .xsmall()
+                .child(t(keys::IMPORT_WIZARD_DUP_BADGE_IDENTICAL))
+        };
+
+        let mut candidate_rows = Vec::with_capacity(report.candidates.len());
+        for (c_ix, cand) in report.candidates.iter().enumerate() {
+            let is_winner = matches!(
+                effective.as_ref(),
+                Some(KeyConflictResolution::KeepStem(stem)) if stem == &cand.stem
+            );
+            candidate_rows.push(self.render_duplicate_candidate_row(
+                ix,
+                c_ix,
+                &report.key,
+                cand,
+                is_winner,
+                is_prefixed,
+                cx,
+            ));
+        }
+
+        v_flex()
+            .id(("import-wizard-conflict-card", ix))
+            .w_full()
+            .p_2()
+            .gap_1p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.15))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(SharedString::from(report.key.clone())),
+                            )
+                            .child(badge),
+                    )
+                    .child(with_tooltip(
+                        SharedString::from(format!("import-dup-prefix-key-tip-{ix}")),
+                        prefix_tip,
+                        styled_prefix_btn,
+                    )),
+            )
+            .child(v_flex().gap_1().children(candidate_rows))
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_duplicate_candidate_row(
+        &self,
+        key_ix: usize,
+        cand_ix: usize,
+        key: &str,
+        cand: &DuplicateKeyCandidate,
+        is_winner: bool,
+        is_prefixed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key_owned = key.to_string();
+        let stem_owned = cand.stem.clone();
+        let fmt_label = target_format_label(cand.format);
+        let tip = tf(
+            keys::TOOLTIP_IMPORT_DUP_KEEP_STEM,
+            &[("key", key.into()), ("stem", cand.stem.as_str().into())],
+        );
+
+        let row = h_flex()
+            .id(("import-wizard-cand", key_ix * 100 + cand_ix))
+            .accessibility_id(format!(
+                "import-wizard.conflict.{key_ix}.candidate.{cand_ix}"
+            ))
+            .aria_label(tip.clone())
+            .w_full()
+            .px_2()
+            .py_1()
+            .gap_2()
+            .items_center()
+            .justify_between()
+            .rounded(cx.theme().radius)
+            .cursor_pointer()
+            .bg(if is_winner || is_prefixed {
+                cx.theme().primary.opacity(0.10)
+            } else {
+                cx.theme().background
+            })
+            .hover(|s| s.bg(cx.theme().secondary.opacity(0.35)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_key_resolution(
+                    key_owned.clone(),
+                    KeyConflictResolution::KeepStem(stem_owned.clone()),
+                    cx,
+                );
+            }))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Icon::new(if is_winner || is_prefixed {
+                            IconName::Check
+                        } else {
+                            IconName::Square
+                        })
+                        .size_3p5()
+                        .text_color(if is_winner || is_prefixed {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().muted_foreground
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(SharedString::from(cand.preview.clone())),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Tag::secondary()
+                            .xsmall()
+                            .child(SharedString::from(cand.stem.clone())),
+                    )
+                    .child(
+                        Tag::secondary()
+                            .xsmall()
+                            .child(SharedString::from(fmt_label)),
+                    ),
+            );
+
+        with_tooltip(
+            SharedString::from(format!("import-cand-tip-{key_ix}-{cand_ix}")),
+            tip,
+            row,
+        )
+        .into_any_element()
+    }
+
     fn render_configure_output_step(&self, cx: &mut Context<Self>) -> AnyElement {
         let dest_text = self
             .dest_dir
@@ -803,7 +1261,11 @@ impl ImportWizardModal {
                             .small()
                             .label(t(keys::IMPORT_WIZARD_BACK_BTN))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.step = WizardStep::ReviewFiles;
+                                this.step = if this.duplicate_analysis.is_empty() {
+                                    WizardStep::ReviewFiles
+                                } else {
+                                    WizardStep::ResolveDuplicates
+                                };
                                 this.error_message = None;
                                 cx.notify();
                             })),
@@ -1000,6 +1462,7 @@ impl Render for ImportWizardModal {
         let body = match self.step {
             WizardStep::SelectFolder => self.render_select_folder_step(cx),
             WizardStep::ReviewFiles => self.render_review_files_step(cx),
+            WizardStep::ResolveDuplicates => self.render_resolve_duplicates_step(cx),
             WizardStep::ConfigureOutput => self.render_configure_output_step(cx),
         };
 

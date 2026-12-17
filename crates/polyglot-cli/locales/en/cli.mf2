@@ -133,6 +133,7 @@ cli-import-source-format-help = Output source format (icu-v2 or fluent)
 cli-import-name-help = Project name (defaults to destination directory name)
 cli-import-no-comments-help = Omit translator comments from generated source files
 cli-import-no-targets-help = Do not auto-configure build targets for imported formats
+cli-import-on-duplicate-help = How to handle duplicate keys across imported files (deduplicate, prefix, or keep)
 cli-import-force-help = Overwrite an existing polyglot.toml in the destination directory
 import-no-files = No supported localization files found in {$path}
 import-no-source-locale = Could not determine source language; pass --source-locale <TAG>

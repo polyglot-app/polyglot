@@ -1,0 +1,11 @@
+/* iOS welcome banner */
+"welcome" = "Welcome to our iOS app, %@!";
+
+/* Primary save button on iOS */
+"cta-save" = "Done";
+
+/* Shared cancel label */
+"common-cancel" = "Cancel";
+
+/* iOS-only Face ID prompt */
+"ios-only" = "Unlock with Face ID";

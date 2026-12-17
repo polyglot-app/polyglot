@@ -856,3 +856,97 @@ fn import_wizard_scans_mixed_fixture_and_creates_open_project(cx: &mut TestAppCo
         .expect("read strings.mf2");
     assert!(strings_en.contains("# Greeting shown on the Android home screen"));
 }
+
+#[gpui_kit::test]
+fn import_wizard_resolves_duplicate_key_conflicts_interactively(cx: &mut TestAppContext) {
+    let fixture_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codec/conflicts")
+        .canonicalize()
+        .expect("fixtures/codec/conflicts must exist");
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dest_root = std::env::temp_dir().join(format!(
+        "polyglot-gui-conflicts-test-{}-{nanos}",
+        std::process::id()
+    ));
+    let _cleanup = TempPreviewProject(dest_root.clone());
+
+    let win_size = size(px(1280.), px(800.));
+    let (handle, studio) = common::open_studio_window(cx, win_size, Vec::new());
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_import_wizard(window, cx);
+        });
+        window.render_frame(cx);
+
+        let wizard = studio.read(cx).import_wizard();
+        wizard.update(cx, |w, cx| {
+            w.load_source_folder(&fixture_dir, window, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.find("import-wizard-step-review").visible());
+        assert_eq!(wizard.read(cx).discovered_file_count(), 6);
+
+        // Advancing from Review detects duplicates and opens the conflict resolver step.
+        wizard.update(cx, |w, cx| {
+            w.advance_from_review(cx);
+        });
+        window.render_frame(cx);
+        assert!(
+            window.find("import-wizard-step-duplicates").visible(),
+            "conflict resolver step should appear when duplicates exist"
+        );
+        assert_eq!(wizard.read(cx).duplicate_count(), 3);
+        assert_eq!(wizard.read(cx).conflicting_duplicate_count(), 2);
+
+        // Choose per-key overrides: keep iOS ("Done") for `cta-save`, prefix `welcome`, dedup `common-cancel`.
+        wizard.update(cx, |w, cx| {
+            w.set_key_resolution(
+                "cta-save".to_string(),
+                polyglot_core::KeyConflictResolution::KeepStem("localizable".to_string()),
+                cx,
+            );
+            w.set_key_resolution(
+                "welcome".to_string(),
+                polyglot_core::KeyConflictResolution::PrefixWithStem,
+                cx,
+            );
+            w.set_dest_folder(dest_root.clone(), cx);
+            w.set_project_name("resolved-conflicts", window, cx);
+            w.execute_import(cx);
+        });
+    })
+    .expect("conflict resolution import should succeed");
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!studio.read(cx).is_import_wizard_open());
+        assert_eq!(studio.read(cx).open_project_count(), 1);
+    })
+    .expect("post-import frame should succeed");
+
+    let project_dir = dest_root.join("resolved-conflicts");
+    let cfg_path = project_dir.join("polyglot.toml");
+    assert!(cfg_path.exists());
+    let (_, _, report) =
+        polyglot_core::compile_project(&cfg_path, None).expect("compile resolved project");
+    assert_eq!(
+        report.error_count(),
+        0,
+        "resolved project should compile with 0 errors"
+    );
+
+    let ios_en = std::fs::read_to_string(project_dir.join("locales/en/localizable.mf2"))
+        .expect("read localizable.mf2");
+    assert!(ios_en.contains("cta-save = Done"));
+    assert!(ios_en.contains("localizable.welcome ="));
+
+    let android_en = std::fs::read_to_string(project_dir.join("locales/en/strings.mf2"))
+        .expect("read strings.mf2");
+    assert!(!android_en.contains("cta-save ="));
+    assert!(android_en.contains("strings.welcome ="));
+}
