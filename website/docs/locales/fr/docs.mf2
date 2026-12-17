@@ -9,9 +9,10 @@ meta.not_found = Page introuvable
 # Navigation
 nav.brand = Polyglot
 nav.technical = Technique
-nav.sources = Sources
-nav.targets = Cibles
 nav.configuration = Configuration
+nav.sources = Sources
+nav.compiler_ir = IR du compilateur
+nav.targets = Cibles
 
 # Page d'accueil
 docs.index.title = Documentation

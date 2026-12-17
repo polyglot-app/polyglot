@@ -1,0 +1,104 @@
+---
+title: docs.ir.title
+description: docs.ir.description
+---
+
+import { t } from '@/i18n';
+
+<P id="docs.ir.intro" />
+
+## {t('docs.ir.pipeline.heading')} [#pipeline]
+
+<P id="docs.ir.pipeline.body" />
+
+1. <T id="docs.ir.pipeline.step1" />
+2. <T id="docs.ir.pipeline.step2" />
+3. <T id="docs.ir.pipeline.step3" />
+4. <T id="docs.ir.pipeline.step4" />
+
+```text
+.mf2 / .ftl  ──▶  SourceParser  ──▶  ProjectCatalog (IR)  ──▶  Resolver  ──▶  Target Emitters
+```
+
+## {t('docs.ir.hierarchy.heading')} [#hierarchy]
+
+<P id="docs.ir.hierarchy.body" />
+
+| {t('docs.ir.hierarchy.col.type')} | {t('docs.ir.hierarchy.col.fields')} | {t('docs.ir.hierarchy.col.role')} |
+| --- | --- | --- |
+| `ProjectCatalog` | <T id="docs.ir.hierarchy.catalog.fields" /> | <T id="docs.ir.hierarchy.catalog.role" /> |
+| `LocaleResource` | <T id="docs.ir.hierarchy.locale.fields" /> | <T id="docs.ir.hierarchy.locale.role" /> |
+| `SpanInfo` | <T id="docs.ir.hierarchy.span.fields" /> | <T id="docs.ir.hierarchy.span.role" /> |
+
+## {t('docs.ir.entries.heading')} [#entries]
+
+<P id="docs.ir.entries.body" />
+
+- <T id="docs.ir.entries.message" />
+- <T id="docs.ir.entries.term" />
+
+```rust
+pub struct MessageEntry {
+    pub id: String,
+    pub comment: Option<String>,
+    pub value: Option<Pattern>,
+    pub attributes: IndexMap<String, Pattern>,
+    pub span: SpanInfo,
+}
+
+pub struct TermEntry {
+    pub id: String,
+    pub comment: Option<String>,
+    pub value: Pattern,
+    pub attributes: IndexMap<String, Pattern>,
+    pub span: SpanInfo,
+}
+```
+
+## {t('docs.ir.patterns.heading')} [#patterns]
+
+<P id="docs.ir.patterns.body" />
+
+| {t('docs.ir.patterns.col.variant')} | {t('docs.ir.patterns.col.sources')} | {t('docs.ir.patterns.col.desc')} |
+| --- | --- | --- |
+| `Text(String)` | <T id="docs.ir.patterns.src.both" /> | <T id="docs.ir.patterns.text.desc" /> |
+| `Variable(String)` | <T id="docs.ir.patterns.src.both" /> | <T id="docs.ir.patterns.variable.desc" /> |
+| `StringLiteral(String)` | <T id="docs.ir.patterns.src.both" /> | <T id="docs.ir.patterns.string_literal.desc" /> |
+| `NumberLiteral(String)` | <T id="docs.ir.patterns.src.both" /> | <T id="docs.ir.patterns.number_literal.desc" /> |
+| `FunctionCall` | <T id="docs.ir.patterns.src.both" /> | <T id="docs.ir.patterns.function_call.desc" /> |
+| `MessageRef` | <T id="docs.ir.patterns.src.fluent" /> | <T id="docs.ir.patterns.message_ref.desc" /> |
+| `TermRef` | <T id="docs.ir.patterns.src.fluent" /> | <T id="docs.ir.patterns.term_ref.desc" /> |
+| `Select` | <T id="docs.ir.patterns.src.both" /> | <T id="docs.ir.patterns.select.desc" /> |
+| `MultiSelect` | <T id="docs.ir.patterns.src.mf2" /> | <T id="docs.ir.patterns.multi_select.desc" /> |
+| `Markup` | <T id="docs.ir.patterns.src.mf2" /> | <T id="docs.ir.patterns.markup.desc" /> |
+
+## {t('docs.ir.expressions.heading')} [#expressions-and-variants]
+
+<P id="docs.ir.expressions.body" />
+
+- <T id="docs.ir.expressions.inline" />
+- <T id="docs.ir.expressions.select_variant" />
+- <T id="docs.ir.expressions.match_variant" />
+- <T id="docs.ir.expressions.variant_key" />
+
+```rust
+pub enum VariantKey {
+    Identifier(String),
+    Number(String),
+}
+
+pub enum MarkupKind {
+    Open,
+    Standalone,
+    Close,
+}
+```
+
+## {t('docs.ir.resolution.heading')} [#resolution]
+
+<P id="docs.ir.resolution.body" />
+
+- <T id="docs.ir.resolution.functions" />
+- <T id="docs.ir.resolution.refs" />
+- <T id="docs.ir.resolution.bidi" />
+- <T id="docs.ir.resolution.fallbacks" />
