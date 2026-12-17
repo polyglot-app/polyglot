@@ -41,7 +41,7 @@ menu-switch-window = Switch Window
 status-no-project = No project
 status-needs-setup = Setup required
 status-up-to-date = Up to date
-status-dirty = Dirty (pending compile)
+status-building = Building...
 status-compiling = Compiling...
 
 status-warnings =

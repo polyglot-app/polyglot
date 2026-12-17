@@ -33,14 +33,13 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 ## Documentation
 
 - **Canonical Location**: `website/docs` (served at `/docs` on the website) is the canonical location for all project documentation.
-- **Polyglot Message Strings**: All documentation copy (page titles, descriptions, navigation labels, headings, prose, lists, and table text) MUST be stored in the Polyglot `.mf2` source files under `website/docs/locales/` so it can be localized. Never hardcode user-facing strings directly in `.mdx` files or `meta.json`.
-- **Simplified Technical English (STE)**: Write all technical documentation source copy in Simplified Technical English (STE) — short, direct, unambiguous sentences in active voice and present tense, imperative mood for instructions, and consistent terminology.
+- **Polyglot Message Strings**: All documentation copy (page titles, descriptions, navigation labels, headings, prose, lists and table text) MUST be stored in the Polyglot `.mf2` source files under `website/docs/locales/` so it can be localized. Never hardcode user-facing strings directly in `.mdx` files or `meta.json`.
+- **Simplified Technical English (STE)**: Write all technical documentation source copy in Simplified Technical English (STE) — short, direct, unambiguous sentences in active voice and present tense, imperative mood for instructions and consistent terminology.
 
-## Documentation
+## Prose
 
-- **Canonical Location**: `website/docs` (served at `/docs` on the website) is the canonical location for all project documentation.
-- **Polyglot Message Strings**: All documentation copy (page titles, descriptions, navigation labels, headings, prose, lists, and table text) MUST be stored in the Polyglot `.mf2` source files under `website/docs/locales/` so it can be localized. Never hardcode user-facing strings directly in `.mdx` files or `meta.json`.
-- **Simplified Technical English (STE)**: Write all technical documentation source copy in Simplified Technical English (STE) — short, direct, unambiguous sentences in active voice and present tense, imperative mood for instructions, and consistent terminology.
+- **No trailing (Oxford) comma**: Do not place a comma before "and", "or" or the final item in a list (for example, write "macOS, Linux and Windows", not "macOS, Linux, and Windows").
+- **Avoid over-using commas**: Prefer direct, concise phrasing and split long multi-clause sentences instead of stringing clauses together with commas.
 
 ## Task Execution & Verification
 

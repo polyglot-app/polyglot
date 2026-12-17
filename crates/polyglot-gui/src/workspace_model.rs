@@ -31,7 +31,7 @@ impl CompileStatus {
             Self::NoProject => t(keys::STATUS_NO_PROJECT),
             Self::NeedsSetup => t(keys::STATUS_NEEDS_SETUP),
             Self::UpToDate => t(keys::STATUS_UP_TO_DATE),
-            Self::Dirty => t(keys::STATUS_DIRTY),
+            Self::Dirty => t(keys::STATUS_BUILDING),
             Self::Compiling => t(keys::STATUS_COMPILING),
             Self::Warnings(n) => tf(keys::STATUS_WARNINGS, &[("count", n.into())]),
             Self::Errors(n) => tf(keys::STATUS_ERRORS, &[("count", n.into())]),
