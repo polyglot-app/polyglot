@@ -36,6 +36,7 @@ use crate::settings::{
     ThemePreference,
 };
 use crate::themes::ThemePalette;
+use crate::workspace_config_editor::{WorkspaceConfigEditorEvent, WorkspaceConfigEditorView};
 use crate::workspace_model::{
     ActiveDocument, CompileStatus, OpenPathResult, TreeDescriptor, TreeNodeKind, WorkspaceModel,
     compile_and_write_async, create_empty_project,
@@ -487,6 +488,8 @@ pub struct PolyglotStudio {
     source_editor: Entity<EditorState>,
     output_editor: Entity<EditorState>,
     config_editor: Entity<ConfigEditorView>,
+    workspace_config_editor: Entity<WorkspaceConfigEditorView>,
+    editing_workspace_config: bool,
     project_summary: Entity<ProjectSummaryView>,
     command_palette: Entity<CommandPaletteView>,
     command_palette_open: bool,
@@ -1462,6 +1465,7 @@ impl PolyglotStudio {
             state
         });
         let config_editor = cx.new(|cx| ConfigEditorView::new(window, cx));
+        let workspace_config_editor = cx.new(|cx| WorkspaceConfigEditorView::new(window, cx));
         let project_summary = cx.new(|cx| ProjectSummaryView::new(window, cx));
         let chat_input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -1495,6 +1499,11 @@ impl PolyglotStudio {
 
         let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
         let config_sub = cx.subscribe_in(&config_editor, window, Self::on_config_editor_event);
+        let ws_config_sub = cx.subscribe_in(
+            &workspace_config_editor,
+            window,
+            Self::on_workspace_config_editor_event,
+        );
         let summary_sub = cx.subscribe_in(&project_summary, window, Self::on_project_summary_event);
         let tree_event_sub = cx.subscribe_in(&tree_state, window, Self::on_tree_event);
         let tree_observe_sub = cx.observe_in(&tree_state, window, Self::on_tree_state_changed);
@@ -1607,6 +1616,8 @@ impl PolyglotStudio {
             source_editor,
             output_editor,
             config_editor,
+            workspace_config_editor,
+            editing_workspace_config: false,
             project_summary,
             command_palette,
             command_palette_open: false,
@@ -1657,6 +1668,7 @@ impl PolyglotStudio {
             _subscriptions: vec![
                 sub,
                 config_sub,
+                ws_config_sub,
                 summary_sub,
                 tree_event_sub,
                 tree_observe_sub,
@@ -2345,6 +2357,7 @@ impl PolyglotStudio {
         if stop_ai {
             self.finish_ai_session(true, window, cx);
         }
+        self.editing_workspace_config = false;
         let next_active = self.model.close_workspace(workspace_ix);
         if let Some(active_ix) = next_active {
             self.activate_project_ui(active_ix, window, cx);
@@ -2497,6 +2510,7 @@ impl PolyglotStudio {
             return;
         }
         let switched = self.model.active_workspace_summary_ix != Some(workspace_ix);
+        self.editing_workspace_config = false;
         self.model.set_active_workspace_summary(workspace_ix);
         self.sync_workspace_summary_view(workspace_ix, switched, window, cx);
         self.sync_tree_selection_to_active_doc(cx);
@@ -2524,6 +2538,22 @@ impl PolyglotStudio {
                     self.load_file_into_editor(&cfg_path, window, cx);
                     self.sync_tree_selection_to_active_doc(cx);
                     self.persist_session(cx);
+                }
+            }
+            ProjectSummaryEvent::OpenWorkspaceConfig => {
+                if let Some(ws_ix) = self.model.active_workspace_summary_ix
+                    && let Some(cfg_path) = self
+                        .model
+                        .workspaces
+                        .get(ws_ix)
+                        .map(|w| w.config_path.clone())
+                {
+                    let mode = self.settings.config_editor_mode;
+                    self.workspace_config_editor.update(cx, |editor, cx| {
+                        editor.load_workspace(ws_ix, &cfg_path, mode, window, cx);
+                    });
+                    self.editing_workspace_config = true;
+                    cx.notify();
                 }
             }
             ProjectSummaryEvent::PreviewMessage { project_ix, key } => {
@@ -2871,6 +2901,100 @@ impl PolyglotStudio {
             }
             self.sync_config_editor_readonly(cx);
             cx.notify();
+        }
+    }
+
+    fn on_workspace_config_editor_event(
+        &mut self,
+        _state: &Entity<WorkspaceConfigEditorView>,
+        event: &WorkspaceConfigEditorEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            WorkspaceConfigEditorEvent::Close => {
+                self.editing_workspace_config = false;
+                if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+                    self.sync_workspace_summary_view(ws_ix, false, window, cx);
+                }
+                cx.notify();
+            }
+            WorkspaceConfigEditorEvent::Changed {
+                workspace_ix,
+                config_path,
+                config,
+            } => {
+                let toml_text = match config.to_toml_string() {
+                    Ok(text) => text,
+                    Err(err) => {
+                        self.workspace_config_editor.update(cx, |ed, cx| {
+                            ed.set_validation_error(Some(err.to_string()), cx);
+                        });
+                        return;
+                    }
+                };
+                self.last_self_save = Some((config_path.clone(), Instant::now()));
+                if let Err(err) = self.model.save_file(config_path, &toml_text) {
+                    self.workspace_config_editor.update(cx, |ed, cx| {
+                        ed.set_validation_error(Some(err.to_string()), cx);
+                    });
+                    return;
+                }
+                self.workspace_config_editor.update(cx, |ed, cx| {
+                    ed.sync_toml_text(toml_text, window, cx);
+                });
+                self.apply_workspace_config_reload(*workspace_ix, window, cx);
+            }
+            WorkspaceConfigEditorEvent::TomlChanged {
+                workspace_ix,
+                config_path,
+                content,
+            } => {
+                self.last_self_save = Some((config_path.clone(), Instant::now()));
+                if let Err(err) = self.model.save_file(config_path, content) {
+                    self.workspace_config_editor.update(cx, |ed, cx| {
+                        ed.set_validation_error(Some(err.to_string()), cx);
+                    });
+                    return;
+                }
+                self.apply_workspace_config_reload(*workspace_ix, window, cx);
+            }
+        }
+    }
+
+    fn apply_workspace_config_reload(
+        &mut self,
+        workspace_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.model.reload_workspace(workspace_ix) {
+            Ok(new_indices) => {
+                self.workspace_config_editor.update(cx, |ed, cx| {
+                    ed.set_validation_error(None, cx);
+                });
+                self.refresh_tree(cx);
+                self.rebuild_watchers(window, cx);
+                self.persist_session(cx);
+                self.sync_workspace_summary_view(workspace_ix, false, window, cx);
+                for proj_ix in new_indices {
+                    if self
+                        .model
+                        .projects
+                        .get(proj_ix)
+                        .is_some_and(|p| p.is_configured)
+                    {
+                        self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
+                    }
+                }
+                cx.notify();
+            }
+            Err(err) => {
+                self.workspace_config_editor.update(cx, |ed, cx| {
+                    ed.set_validation_error(Some(err.to_string()), cx);
+                });
+                cx.notify();
+            }
         }
     }
 
@@ -7186,8 +7310,9 @@ impl PolyglotStudio {
 
     fn render_center_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_workspace_summary = self.model.is_viewing_workspace_summary();
+        let is_workspace_config = is_workspace_summary && self.editing_workspace_config;
         let is_project_summary = self.model.is_viewing_project_summary();
-        let is_summary = is_workspace_summary || is_project_summary;
+        let is_summary = (is_workspace_summary && !is_workspace_config) || is_project_summary;
         let is_output = self.model.is_viewing_output();
         let is_ai_locked = !is_workspace_summary && self.is_active_project_ai_locked();
         let is_config_file = !is_workspace_summary && self.is_active_config_file();
@@ -7202,12 +7327,12 @@ impl PolyglotStudio {
                 keys::SUMMARY_WORKSPACE_PROJECTS_COUNT,
                 &[("count", member_count.into())],
             );
-            (
-                ws.name.clone(),
-                None,
-                Some(t(keys::SUMMARY_WORKSPACE_VIEW_LABEL)),
-                Some(projects_badge),
-            )
+            let label = if is_workspace_config {
+                t(keys::WS_CONFIG_EDITOR_TITLE)
+            } else {
+                t(keys::SUMMARY_WORKSPACE_VIEW_LABEL)
+            };
+            (ws.name.clone(), None, Some(label), Some(projects_badge))
         } else if is_project_summary {
             let project_name = self
                 .model
@@ -7354,6 +7479,12 @@ impl PolyglotStudio {
                     .flatten()
                 {
                     self.render_missing_project_state(proj_ix, name, path_str, cx)
+                } else if is_workspace_config {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.workspace_config_editor.clone())
+                        .into_any_element()
                 } else if is_summary {
                     div()
                         .flex_1()

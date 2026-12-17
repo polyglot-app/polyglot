@@ -39,6 +39,8 @@ pub enum ProjectSummaryEvent {
     },
     /// Open `polyglot.toml` to configure locales or targets.
     OpenConfig,
+    /// Open the workspace configuration editor for the active workspace overview.
+    OpenWorkspaceConfig,
     /// Open the live message preview modal for a source message key.
     PreviewMessage {
         project_ix: Option<usize>,
@@ -1619,8 +1621,9 @@ impl ProjectSummaryView {
             .into_any_element()
     }
 
-    fn render_header_row(&self, cx: &App) -> AnyElement {
+    fn render_header_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let is_compiling = self.compile_status == CompileStatus::Compiling;
+        let is_workspace = self.workspace_agg.is_some();
 
         let left = if let Some(agg) = self.workspace_agg.as_ref() {
             let projects_badge = tf(
@@ -1668,17 +1671,11 @@ impl ProjectSummaryView {
                 .child(Tag::secondary().small().outline().child(source_badge))
         };
 
-        h_flex()
-            .w_full()
-            .pt_5()
-            .pb_5()
+        let right = h_flex()
             .items_center()
-            .justify_between()
             .gap_2()
-            .flex_wrap()
-            .child(left)
-            .when(is_compiling, |hdr| {
-                hdr.child(
+            .when(is_compiling, |row| {
+                row.child(
                     h_flex()
                         .items_center()
                         .gap_1p5()
@@ -1691,6 +1688,33 @@ impl ProjectSummaryView {
                         ),
                 )
             })
+            .when(is_workspace, |row| {
+                row.child(with_tooltip(
+                    "summary-workspace-config-tip",
+                    t(keys::TOOLTIP_SUMMARY_WORKSPACE_CONFIG),
+                    Button::new("summary-workspace-config-btn")
+                        .accessibility_id("summary.workspace.configuration")
+                        .accessibility_label(t(keys::SUMMARY_WORKSPACE_CONFIG_BTN))
+                        .small()
+                        .outline()
+                        .icon(IconName::FileCog)
+                        .label(t(keys::SUMMARY_WORKSPACE_CONFIG_BTN))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ProjectSummaryEvent::OpenWorkspaceConfig);
+                        })),
+                ))
+            });
+
+        h_flex()
+            .w_full()
+            .pt_5()
+            .pb_5()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .flex_wrap()
+            .child(left)
+            .when(is_compiling || is_workspace, |hdr| hdr.child(right))
             .into_any_element()
     }
 

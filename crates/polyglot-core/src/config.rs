@@ -822,6 +822,11 @@ impl WorkspaceConfig {
         Ok(config)
     }
 
+    /// Serializes this workspace configuration as formatted TOML.
+    pub fn to_toml_string(&self) -> Result<String, PolyglotError> {
+        Ok(toml::to_string_pretty(self)?)
+    }
+
     /// Validates workspace version and member path declarations.
     pub fn validate(&self) -> Result<(), PolyglotError> {
         if self.version != 1 {

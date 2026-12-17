@@ -180,6 +180,25 @@ dialog-new-project-error-title = Unable to Create Project
 
 # Visual polyglot.toml Project Configuration Editor
 config-editor-title = Project Configuration
+ws-config-editor-title = Workspace Configuration
+ws-config-close-btn = Close
+tooltip-ws-config-close = Return to Workspace Overview
+ws-config-field-name = Workspace Name
+ws-config-field-name-placeholder = Optional workspace display name
+tooltip-ws-config-name = Display name shown for this workspace (optional; defaults to folder name)
+ws-config-section-members = Workspace Members
+ws-config-remove-note = Removing a member from the workspace only updates polyglot.toml and does not delete any files from disk.
+ws-config-add-member-placeholder = Relative path to project folder (e.g. apps/web)
+ws-config-add-member-btn = Add Member
+ws-config-browse-member-btn = Browse…
+tooltip-ws-config-add-member-input = Enter a relative or absolute path to a member project directory
+tooltip-ws-config-add-member-browse = Choose a member project folder on disk
+tooltip-ws-config-add-member-submit = Add this project to workspace members
+tooltip-ws-config-remove-member = Remove this member from the workspace (files on disk are kept)
+tooltip-ws-config-remove-member-last = A workspace must contain at least one member
+ws-config-err-empty-path = Enter a project folder path to add.
+ws-config-err-duplicate = This project is already a member of the workspace.
+ws-config-err-parse-banner = Failed to parse workspace polyglot.toml. Fix the syntax in TOML mode.
 config-editor-subtitle = Configure your project metadata, languages, and build targets. Changes are saved automatically to polyglot.toml.
 config-editor-setup-banner = Finish setting up your project by selecting a source format and source language below.
 config-editor-parse-error = Could not parse polyglot.toml ({$error}). Fix the syntax in TOML source mode to re-enable the visual editor.
@@ -373,6 +392,8 @@ dialog-info-no-projects = No projects in workspace
 # Project Status Overview
 summary-view-label = Project Overview
 summary-workspace-view-label = Workspace Overview
+summary-workspace-config-btn = Configuration
+tooltip-summary-workspace-config = Edit workspace configuration and members
 summary-workspace-projects-count =
     .input {$count :number}
     .match $count

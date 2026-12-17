@@ -180,6 +180,25 @@ dialog-new-project-error-title = Impossible de créer le projet
 
 # Éditeur visuel de configuration du projet polyglot.toml
 config-editor-title = Configuration du projet
+ws-config-editor-title = Configuration de l'espace de travail
+ws-config-close-btn = Fermer
+tooltip-ws-config-close = Revenir à la vue d'ensemble de l'espace de travail
+ws-config-field-name = Nom de l'espace de travail
+ws-config-field-name-placeholder = Nom d'affichage facultatif de l'espace de travail
+tooltip-ws-config-name = Nom affiché pour cet espace de travail (facultatif ; nom du dossier par défaut)
+ws-config-section-members = Membres de l'espace de travail
+ws-config-remove-note = Retirer un membre de l'espace de travail met uniquement à jour polyglot.toml et ne supprime aucun fichier sur le disque.
+ws-config-add-member-placeholder = Chemin relatif du dossier de projet (ex. apps/web)
+ws-config-add-member-btn = Ajouter un membre
+ws-config-browse-member-btn = Parcourir…
+tooltip-ws-config-add-member-input = Saisir un chemin relatif ou absolu vers un dossier de projet membre
+tooltip-ws-config-add-member-browse = Choisir un dossier de projet membre sur le disque
+tooltip-ws-config-add-member-submit = Ajouter ce projet aux membres de l'espace de travail
+tooltip-ws-config-remove-member = Retirer ce membre de l'espace de travail (les fichiers sur le disque sont conservés)
+tooltip-ws-config-remove-member-last = Un espace de travail doit contenir au moins un membre
+ws-config-err-empty-path = Saisissez un chemin de dossier de projet à ajouter.
+ws-config-err-duplicate = Ce projet est déjà membre de l'espace de travail.
+ws-config-err-parse-banner = Impossible d'analyser le fichier polyglot.toml de l'espace de travail. Corrigez la syntaxe en mode TOML.
 config-editor-subtitle = Configurez les métadonnées de votre projet, les langues et les cibles de compilation. Les modifications sont enregistrées automatiquement dans polyglot.toml.
 config-editor-setup-banner = Terminez la configuration de votre projet en sélectionnant un format source et une langue source ci-dessous.
 config-editor-parse-error = Impossible d'analyser polyglot.toml ({$error}). Corrigez la syntaxe en mode source TOML pour réactiver l'éditeur visuel.
@@ -373,6 +392,8 @@ dialog-info-no-projects = Aucun projet dans l'espace de travail
 # Vue d'ensemble de l'état du projet
 summary-view-label = Vue d'ensemble du projet
 summary-workspace-view-label = Vue d'ensemble de l'espace de travail
+summary-workspace-config-btn = Configuration
+tooltip-summary-workspace-config = Modifier la configuration et les membres de l'espace de travail
 summary-workspace-projects-count =
     .input {$count :number}
     .match $count

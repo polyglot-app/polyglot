@@ -450,6 +450,84 @@ impl WorkspaceModel {
         indices
     }
 
+    /// Reloads a workspace's `polyglot.toml` after edits, opening any newly added members and
+    /// closing members removed from this workspace (without deleting any files on disk).
+    ///
+    /// Returns the indices of newly added member projects in `self.projects`.
+    pub fn reload_workspace(&mut self, workspace_ix: usize) -> Result<Vec<usize>> {
+        let Some(ws) = self.workspaces.get(workspace_ix) else {
+            bail!("workspace index out of range");
+        };
+        let config_path = ws.config_path.clone();
+        let prev_members = ws.member_config_paths.clone();
+
+        let resolved = match PolyglotManifest::load(&config_path)? {
+            PolyglotManifest::Workspace(resolved) => resolved,
+            PolyglotManifest::Project(_) => {
+                bail!(
+                    "{} is a project manifest, expected [workspace]",
+                    config_path.display()
+                );
+            }
+        };
+
+        let mut new_member_canon_paths = Vec::with_capacity(resolved.member_configs.len());
+        let mut newly_added_canons = Vec::new();
+        for member_cfg in &resolved.member_configs {
+            let ix = self.open_project(member_cfg)?;
+            let canon = self.projects[ix]
+                .config_path
+                .canonicalize()
+                .unwrap_or_else(|_| self.projects[ix].config_path.clone());
+            if !prev_members.contains(&canon) {
+                newly_added_canons.push(canon.clone());
+            }
+            new_member_canon_paths.push(canon);
+        }
+
+        self.workspaces[workspace_ix] = LoadedWorkspace {
+            name: resolved.name,
+            root_dir: resolved.root_dir,
+            config_path: resolved.config_path,
+            member_config_paths: new_member_canon_paths.clone(),
+        };
+
+        // Close projects removed from this workspace unless another open workspace still owns them.
+        for old_canon in prev_members {
+            if new_member_canon_paths.contains(&old_canon) {
+                continue;
+            }
+            let referenced_elsewhere = self.workspaces.iter().enumerate().any(|(ix, other)| {
+                ix != workspace_ix && other.member_config_paths.contains(&old_canon)
+            });
+            if referenced_elsewhere {
+                continue;
+            }
+            if let Some(proj_ix) = self.projects.iter().position(|p| {
+                p.config_path
+                    .canonicalize()
+                    .unwrap_or_else(|_| p.config_path.clone())
+                    == old_canon
+            }) {
+                self.close_project(proj_ix);
+            }
+        }
+
+        let newly_added_indices = newly_added_canons
+            .into_iter()
+            .filter_map(|canon| {
+                self.projects.iter().position(|p| {
+                    p.config_path
+                        .canonicalize()
+                        .unwrap_or_else(|_| p.config_path.clone())
+                        == canon
+                })
+            })
+            .collect();
+
+        Ok(newly_added_indices)
+    }
+
     /// Closes a workspace and all of its open member projects, returning the next active project.
     pub fn close_workspace(&mut self, workspace_ix: usize) -> Option<usize> {
         if workspace_ix >= self.workspaces.len() {
