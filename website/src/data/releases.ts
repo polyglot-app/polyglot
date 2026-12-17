@@ -1,29 +1,17 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import releaseVersionToml from '../../release-version.toml?raw';
 
 export const GITHUB_REPO = 'https://github.com/polyglot-app/polyglot';
 
-function readReleaseVersion(): string {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(here, '../../release-version.toml'),
-    path.resolve(process.cwd(), 'release-version.toml'),
-  ];
-
-  for (const filePath of candidates) {
-    if (!fs.existsSync(filePath)) continue;
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const match = raw.match(/^\s*version\s*=\s*"([^"]+)"/m);
-    if (match?.[1]) {
-      return match[1].trim().replace(/^v/, '');
-    }
+function parseReleaseVersion(raw: string): string {
+  const match = raw.match(/^\s*version\s*=\s*"([^"]+)"/m);
+  if (match?.[1]) {
+    return match[1].trim().replace(/^v/, '');
   }
 
   throw new Error('Could not read version from website/release-version.toml');
 }
 
-export const VERSION_NUM = readReleaseVersion();
+export const VERSION_NUM = parseReleaseVersion(releaseVersionToml);
 export const RELEASE_VERSION = `v${VERSION_NUM}`;
 
 const DOWNLOAD_BASE = '/downloads';

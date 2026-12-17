@@ -24,12 +24,12 @@ docs-dev *args:
 docs-check:
     pnpm --filter polyglot-docs run types:check
 
-# Start Astro dev server exposed on the local network (--host) for phone/LAN testing (builds docs first)
-dev *args: docs-build
+# Start Astro dev server exposed on the local network (--host) for phone/LAN testing (ensures docs and downloads are up to date)
+dev *args: docs-build fetch-download
     pnpm run dev {{args}}
 
-# Build static production site (builds docs and compiles Polyglot i18n strings first)
-build *args: docs-build
+# Build static production site (ensures docs, downloads, and Polyglot i18n strings are up to date)
+build *args: docs-build fetch-download
     pnpm run build {{args}}
 
 # Preview the built static site on the local network (--host)
@@ -44,18 +44,45 @@ check *args: docs-check
 screenshots *args:
     just --justfile ../justfile --working-directory .. capture-website-screenshots {{args}}
 
-# Download GitHub Release assets for the version in release-version.toml into public/downloads
-fetch-download:
+# Download GitHub Release assets for the version in release-version.toml into public/downloads (pass --force to re-download)
+fetch-download *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    force=0
+    for arg in {{args}}; do
+        if [[ "$arg" == "--force" || "$arg" == "-f" ]]; then
+            force=1
+        fi
+    done
+
     version="$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' release-version.toml | head -n 1)"
     if [[ -z "$version" ]]; then
         echo "error: could not read version from release-version.toml" >&2
         exit 1
     fi
     tag="v${version#v}"
+    stamp_file=".astro/downloads-version"
+
+    if [[ "$force" -eq 0 && -f "$stamp_file" && "$(cat "$stamp_file")" == "$tag" && -f "public/downloads/SHA256SUMS.txt" ]]; then
+        all_present=1
+        while read -r _hash filename; do
+            [[ -z "${filename:-}" ]] && continue
+            if [[ ! -f "public/downloads/${filename}" ]]; then
+                all_present=0
+                break
+            fi
+        done < "public/downloads/SHA256SUMS.txt"
+
+        if [[ "$all_present" -eq 1 ]]; then
+            echo "Downloads for ${tag} are already up to date in public/downloads."
+            exit 0
+        fi
+    fi
+
     rm -rf public/downloads
     mkdir -p public/downloads
     echo "Downloading Polyglot ${tag} release assets into public/downloads..."
     gh release download "${tag}" --repo polyglot-app/polyglot --dir public/downloads --clobber
+    mkdir -p "$(dirname "$stamp_file")"
+    printf '%s\n' "${tag}" > "$stamp_file"
     ls -lh public/downloads
