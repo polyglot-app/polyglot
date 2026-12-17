@@ -349,18 +349,21 @@ enum ChatEntry {
     },
 }
 
-/// Independent AI conversation & background turn state scoped to a single project.
-struct ProjectAiSession {
+/// Window-scoped AI conversation & background turn state shared across all open projects
+/// and workspaces in this window.
+struct WindowAiSession {
     entries: Vec<ChatEntry>,
     history: Vec<genai::chat::ChatMessage>,
     draft_input: String,
     streaming: bool,
     dirty_uncompiled: bool,
+    /// Canonical `polyglot.toml` paths targeted by the active (or most recently finished) AI turn.
+    active_target_keys: Vec<PathBuf>,
     task: Option<Task<()>>,
     watch_mute_until: Option<Instant>,
 }
 
-impl ProjectAiSession {
+impl WindowAiSession {
     fn new() -> Self {
         Self {
             entries: vec![ChatEntry::Welcome],
@@ -368,6 +371,7 @@ impl ProjectAiSession {
             draft_input: String::new(),
             streaming: false,
             dirty_uncompiled: false,
+            active_target_keys: Vec::new(),
             task: None,
             watch_mute_until: None,
         }
@@ -453,8 +457,7 @@ pub struct PolyglotStudio {
     ai_has_models: bool,
     model_select: Entity<SelectState<ModelSelectDelegate>>,
     selected_model: Option<String>,
-    ai_sessions: HashMap<PathBuf, ProjectAiSession>,
-    no_project_ai_session: ProjectAiSession,
+    ai_session: WindowAiSession,
     settings_active_tab: usize,
     settings_expanded_provider: Option<&'static str>,
     settings_key_inputs: HashMap<&'static str, Entity<InputState>>,
@@ -1506,8 +1509,8 @@ impl PolyglotStudio {
             .diagnostics_height
             .unwrap_or(DEFAULT_DIAGNOSTICS_HEIGHT)
             .clamp(110.0, 460.0);
-        let mut no_project_ai_session = ProjectAiSession::new();
-        no_project_ai_session.draft_input = settings.session.no_project_ai_draft.clone();
+        let mut ai_session = WindowAiSession::new();
+        ai_session.draft_input = settings.session.no_project_ai_draft.clone();
 
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -1574,8 +1577,7 @@ impl PolyglotStudio {
             ai_has_models: false,
             model_select,
             selected_model,
-            ai_sessions: HashMap::new(),
-            no_project_ai_session,
+            ai_session,
             settings_active_tab: 0,
             settings_expanded_provider: None,
             settings_key_inputs: HashMap::new(),
@@ -1757,43 +1759,20 @@ impl PolyglotStudio {
             })
             .collect();
 
-        if let Some(key) = self.active_project_key()
-            && let Some(session) = self.ai_sessions.get_mut(&key)
-        {
-            session.entries = entries;
-        }
+        self.ai_session.entries = entries;
         cx.notify();
-    }
-
-    fn ensure_ai_session_for_project(&mut self, proj_ix: usize) {
-        if let Some(proj) = self.model.projects.get(proj_ix) {
-            let key = canonical_config_key(&proj.config_path);
-            self.ai_sessions
-                .entry(key)
-                .or_insert_with(ProjectAiSession::new);
-        }
     }
 
     fn restore_saved_workspace(&mut self, saved_ws_root: &Path) {
         if !saved_ws_root.join("polyglot.toml").exists() {
             return;
         }
-        match self.model.open_path(saved_ws_root) {
-            Ok(OpenPathResult::Workspace {
-                project_indices, ..
-            }) => {
-                for proj_ix in project_indices {
-                    self.ensure_ai_session_for_project(proj_ix);
-                }
-            }
-            Ok(OpenPathResult::Project(_)) => {}
-            Err(err) => {
-                warn!(
-                    error = %err,
-                    path = %saved_ws_root.display(),
-                    "skipping saved session workspace that failed to load"
-                );
-            }
+        if let Err(err) = self.model.open_path(saved_ws_root) {
+            warn!(
+                error = %err,
+                path = %saved_ws_root.display(),
+                "skipping saved session workspace that failed to load"
+            );
         }
     }
 
@@ -1820,9 +1799,9 @@ impl PolyglotStudio {
             return;
         };
         let key = canonical_config_key(&proj.config_path);
-        let mut ai_sess = ProjectAiSession::new();
-        ai_sess.draft_input = saved_proj.ai_draft_prompt;
-        self.ai_sessions.insert(key.clone(), ai_sess);
+        if self.ai_session.draft_input.is_empty() && !saved_proj.ai_draft_prompt.is_empty() {
+            self.ai_session.draft_input = saved_proj.ai_draft_prompt;
+        }
 
         match saved_proj.active_doc {
             Some(SavedActiveDocument::ProjectSummary) if proj.is_configured => {
@@ -1849,7 +1828,6 @@ impl PolyglotStudio {
     fn open_startup_path(&mut self, path: &Path, projects_to_compile: &mut Vec<usize>) {
         match self.model.open_path(path) {
             Ok(OpenPathResult::Project(proj_ix)) => {
-                self.ensure_ai_session_for_project(proj_ix);
                 if let Some(root_dir) = self.model.projects.get(proj_ix).map(|p| p.root_dir.clone())
                 {
                     self.settings.record_recent_project(&root_dir);
@@ -1868,7 +1846,6 @@ impl PolyglotStudio {
                     self.settings.record_recent_project(&ws_root);
                 }
                 for proj_ix in project_indices {
-                    self.ensure_ai_session_for_project(proj_ix);
                     let is_configured = self
                         .model
                         .projects
@@ -1989,16 +1966,10 @@ impl PolyglotStudio {
                     }),
                 None => None,
             };
-            let ai_draft_prompt = self
-                .ai_sessions
-                .get(&key)
-                .map(|s| s.draft_input.clone())
-                .unwrap_or_default();
-
             open_projects.push(SavedProjectSession {
                 root_dir: proj.root_dir.clone(),
                 active_doc,
-                ai_draft_prompt,
+                ai_draft_prompt: String::new(),
             });
         }
 
@@ -2011,7 +1982,7 @@ impl PolyglotStudio {
         self.settings.session.open_projects = open_projects;
         self.settings.session.active_project =
             self.model.active_project().map(|p| p.root_dir.clone());
-        self.settings.session.no_project_ai_draft = self.no_project_ai_session.draft_input.clone();
+        self.settings.session.no_project_ai_draft = self.ai_session.draft_input.clone();
 
         if let Err(err) = self.settings.save() {
             warn!(error = %err, "failed to persist GUI session");
@@ -2038,29 +2009,6 @@ impl PolyglotStudio {
             .map(|p| canonical_config_key(&p.config_path))
     }
 
-    fn workspace_session_key(&self, workspace_ix: usize) -> Option<PathBuf> {
-        self.model
-            .workspaces
-            .get(workspace_ix)
-            .map(|w| canonical_config_key(&w.config_path))
-    }
-
-    fn active_ai_session_key(&self) -> Option<PathBuf> {
-        if let Some(ws_ix) = self.model.active_workspace_summary_ix
-            && let Some(key) = self.workspace_session_key(ws_ix)
-        {
-            return Some(key);
-        }
-        self.active_project_key()
-    }
-
-    fn workspace_index_by_key(&self, key: &Path) -> Option<usize> {
-        self.model
-            .workspaces
-            .iter()
-            .position(|w| canonical_config_key(&w.config_path) == key)
-    }
-
     fn project_index_by_key(&self, key: &Path) -> Option<usize> {
         self.model
             .projects
@@ -2068,83 +2016,52 @@ impl PolyglotStudio {
             .position(|p| canonical_config_key(&p.config_path) == key)
     }
 
-    fn ai_session_for(&self, key: Option<&Path>) -> Option<&ProjectAiSession> {
-        match key {
-            Some(k) => self.ai_sessions.get(k),
-            None => Some(&self.no_project_ai_session),
-        }
+    fn has_active_ai_scope(&self) -> bool {
+        self.model.active_workspace_summary_ix.is_some() || self.model.active_project_ix.is_some()
     }
 
-    fn active_ai_session(&self) -> &ProjectAiSession {
-        if let Some(key) = self.active_ai_session_key()
-            && let Some(session) = self.ai_sessions.get(&key)
-        {
-            return session;
-        }
-        &self.no_project_ai_session
-    }
-
-    fn ai_session_mut(&mut self, key: Option<&Path>) -> &mut ProjectAiSession {
-        match key {
-            Some(k) => self
-                .ai_sessions
-                .entry(k.to_path_buf())
-                .or_insert_with(ProjectAiSession::new),
-            None => &mut self.no_project_ai_session,
-        }
+    fn active_ai_session(&self) -> &WindowAiSession {
+        &self.ai_session
     }
 
     fn is_project_ai_running(&self, config_path: &Path) -> bool {
-        let key = canonical_config_key(config_path);
-        if self.ai_sessions.get(&key).is_some_and(|s| s.streaming) {
-            return true;
+        if !self.ai_session.streaming {
+            return false;
         }
-        self.model.workspaces.iter().any(|ws| {
-            ws.member_config_paths.contains(&key)
-                && self
-                    .ai_sessions
-                    .get(&canonical_config_key(&ws.config_path))
-                    .is_some_and(|s| s.streaming)
-        })
+        let key = canonical_config_key(config_path);
+        self.ai_session.active_target_keys.contains(&key)
     }
 
     fn is_active_project_ai_locked(&self) -> bool {
-        if let Some(ws_ix) = self.model.active_workspace_summary_ix
-            && let Some(ws_key) = self.workspace_session_key(ws_ix)
-            && self.ai_sessions.get(&ws_key).is_some_and(|s| s.streaming)
-        {
-            return true;
+        if !self.ai_session.streaming {
+            return false;
+        }
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+            return self
+                .model
+                .workspace_member_project_indices(ws_ix)
+                .into_iter()
+                .filter_map(|ix| self.model.projects.get(ix))
+                .any(|p| self.is_project_ai_running(&p.config_path));
         }
         self.active_project_key()
             .is_some_and(|key| self.is_project_ai_running(&key))
     }
 
     fn is_project_watch_muted(&self, config_path: &Path) -> bool {
-        let key = canonical_config_key(config_path);
-        if self
-            .ai_sessions
-            .get(&key)
-            .is_some_and(ProjectAiSession::is_watch_muted)
-        {
-            return true;
+        if !self.ai_session.is_watch_muted() {
+            return false;
         }
-        self.model.workspaces.iter().any(|ws| {
-            ws.member_config_paths.contains(&key)
-                && self
-                    .ai_sessions
-                    .get(&canonical_config_key(&ws.config_path))
-                    .is_some_and(ProjectAiSession::is_watch_muted)
-        })
+        let key = canonical_config_key(config_path);
+        self.ai_session.active_target_keys.contains(&key)
     }
 
     fn save_active_chat_draft(&mut self, cx: &mut Context<Self>) {
-        let draft = self.chat_input.read(cx).value().to_string();
-        let key = self.active_ai_session_key();
-        self.ai_session_mut(key.as_deref()).draft_input = draft;
+        self.ai_session.draft_input = self.chat_input.read(cx).value().to_string();
     }
 
     fn restore_active_chat_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let draft = self.active_ai_session().draft_input.clone();
+        let draft = self.ai_session.draft_input.clone();
         self.chat_input.update(cx, |input, cx| {
             input.set_value(draft, window, cx);
         });
@@ -2156,16 +2073,11 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        self.save_active_chat_draft(cx);
         let opened = self.model.open_path(path)?;
         let (focus_ix, compile_indices) = match opened {
             OpenPathResult::Project(proj_ix) => {
                 if let Some(proj) = self.model.projects.get(proj_ix) {
-                    let key = canonical_config_key(&proj.config_path);
                     let root_dir = proj.root_dir.clone();
-                    self.ai_sessions
-                        .entry(key)
-                        .or_insert_with(ProjectAiSession::new);
                     self.settings.record_recent_project(&root_dir);
                 }
                 (Some(proj_ix), vec![proj_ix])
@@ -2177,14 +2089,6 @@ impl PolyglotStudio {
                 if let Some(ws) = self.model.workspaces.get(workspace_ix) {
                     let ws_root = ws.root_dir.clone();
                     self.settings.record_recent_project(&ws_root);
-                }
-                for &proj_ix in &project_indices {
-                    if let Some(proj) = self.model.projects.get(proj_ix) {
-                        let key = canonical_config_key(&proj.config_path);
-                        self.ai_sessions
-                            .entry(key)
-                            .or_insert_with(ProjectAiSession::new);
-                    }
                 }
                 (project_indices.first().copied(), project_indices)
             }
@@ -2200,7 +2104,6 @@ impl PolyglotStudio {
         } else {
             self.refresh_tree(cx);
         }
-        self.restore_active_chat_draft(window, cx);
         self.persist_session(cx);
         for proj_ix in compile_indices {
             if self
@@ -2287,10 +2190,8 @@ impl PolyglotStudio {
         if self.model.active_project_ix == Some(proj_ix) {
             return;
         }
-        self.save_active_chat_draft(cx);
         if self.model.select_project(proj_ix).is_some() {
             self.activate_project_ui_with_tree(proj_ix, false, window, cx);
-            self.restore_active_chat_draft(window, cx);
             self.persist_session(cx);
             if self.model.active_project().is_some_and(|p| {
                 p.is_configured && p.report.is_none() && !self.is_project_ai_running(&p.config_path)
@@ -2301,11 +2202,11 @@ impl PolyglotStudio {
     }
 
     fn close_project_tab(&mut self, proj_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_active_chat_draft(cx);
         if let Some(proj) = self.model.projects.get(proj_ix) {
             let key = canonical_config_key(&proj.config_path);
-            // Dropping the closed project's session cancels only its in-flight AI stream & compile task.
-            self.ai_sessions.remove(&key);
+            if self.ai_session.streaming && self.ai_session.active_target_keys.contains(&key) {
+                self.finish_ai_session(true, window, cx);
+            }
             self.compile_tasks.remove(&key);
             self.force_gui_config_paths.remove(&key);
             self.pending_output_restore.remove(&key);
@@ -2328,7 +2229,6 @@ impl PolyglotStudio {
             self._watcher = None;
             self.watch_task = None;
         }
-        self.restore_active_chat_draft(window, cx);
         self.persist_session(cx);
         self.sync_window_title_and_menus(window, cx);
         cx.notify();
@@ -2340,21 +2240,26 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.save_active_chat_draft(cx);
         if let Some(ws) = self.model.workspaces.get(workspace_ix) {
             let ws_key = format!("ws:{}", canonical_config_key(&ws.root_dir).display());
             self.tree_expanded_state.remove(&ws_key);
         }
         let member_indices = self.model.workspace_member_project_indices(workspace_ix);
+        let mut stop_ai = false;
         for proj_ix in member_indices {
             if let Some(proj) = self.model.projects.get(proj_ix) {
                 let key = canonical_config_key(&proj.config_path);
-                self.ai_sessions.remove(&key);
+                if self.ai_session.streaming && self.ai_session.active_target_keys.contains(&key) {
+                    stop_ai = true;
+                }
                 self.compile_tasks.remove(&key);
                 self.force_gui_config_paths.remove(&key);
                 self.pending_output_restore.remove(&key);
                 self.clear_project_tree_expanded_state(&key);
             }
+        }
+        if stop_ai {
+            self.finish_ai_session(true, window, cx);
         }
         let next_active = self.model.close_workspace(workspace_ix);
         if let Some(active_ix) = next_active {
@@ -2373,7 +2278,6 @@ impl PolyglotStudio {
             self._watcher = None;
             self.watch_task = None;
         }
-        self.restore_active_chat_draft(window, cx);
         self.persist_session(cx);
         self.sync_window_title_and_menus(window, cx);
         cx.notify();
@@ -2509,13 +2413,7 @@ impl PolyglotStudio {
             return;
         }
         let switched = self.model.active_workspace_summary_ix != Some(workspace_ix);
-        if switched {
-            self.save_active_chat_draft(cx);
-        }
         self.model.set_active_workspace_summary(workspace_ix);
-        if switched {
-            self.restore_active_chat_draft(window, cx);
-        }
         self.sync_workspace_summary_view(workspace_ix, switched, window, cx);
         self.sync_tree_selection_to_active_doc(cx);
         cx.notify();
@@ -3853,9 +3751,7 @@ impl PolyglotStudio {
                 window.close_dialog(cx);
 
                 if self.model.active_project_ix != Some(project_ix) {
-                    self.save_active_chat_draft(cx);
                     self.model.select_project(project_ix);
-                    self.restore_active_chat_draft(window, cx);
                 }
                 self.load_file_into_editor(&new_path, window, cx);
                 self.refresh_tree(cx);
@@ -5299,11 +5195,9 @@ impl PolyglotStudio {
         if self.model.active_project_ix == Some(project_ix) {
             return false;
         }
-        self.save_active_chat_draft(cx);
         if self.model.select_project(project_ix).is_none() {
             return false;
         }
-        self.restore_active_chat_draft(window, cx);
         if load_active_doc {
             let active_doc = self
                 .model
@@ -5715,10 +5609,8 @@ impl PolyglotStudio {
         match event {
             InputEvent::Change => {
                 let next_draft = state.read(cx).value().to_string();
-                let key = self.active_ai_session_key();
-                let session = self.ai_session_mut(key.as_deref());
-                if session.draft_input != next_draft {
-                    session.draft_input = next_draft;
+                if self.ai_session.draft_input != next_draft {
+                    self.ai_session.draft_input = next_draft;
                     self.schedule_session_save(window, cx);
                 }
             }
@@ -5730,10 +5622,7 @@ impl PolyglotStudio {
     }
 
     fn submit_chat_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_ai_session_key().is_none()
-            || self.active_ai_session().streaming
-            || !self.ai_has_models
-        {
+        if !self.has_active_ai_scope() || self.ai_session.streaming || !self.ai_has_models {
             return;
         }
         let raw = self.chat_input.read(cx).value().to_string();
@@ -5744,8 +5633,7 @@ impl PolyglotStudio {
         self.chat_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
-        let key = self.active_ai_session_key();
-        self.ai_session_mut(key.as_deref()).draft_input.clear();
+        self.ai_session.draft_input.clear();
         self.persist_session(cx);
         self.start_ai_turn(prompt, window, cx);
     }
@@ -5904,7 +5792,6 @@ impl PolyglotStudio {
         let prompt =
             build_auto_translate_project_prompt(&project_name, &source_locale, target_locale);
         self.start_ai_turn_with_scope(
-            Some(session_key.clone()),
             prompt,
             Some(AiPromptContext::Project(ctx)),
             Some(ToolTarget::Project(handle)),
@@ -5925,11 +5812,11 @@ impl PolyglotStudio {
         if !self.settings.auto_translate_new_language || added_projects.is_empty() {
             return;
         }
-        let Some((ws_name, session_key)) = self
+        let Some(ws_name) = self
             .model
             .workspaces
             .get(workspace_ix)
-            .map(|w| (w.name.clone(), canonical_config_key(&w.config_path)))
+            .map(|w| w.name.clone())
         else {
             return;
         };
@@ -5962,37 +5849,19 @@ impl PolyglotStudio {
         let (prompt_ctx, tool_target, compile_keys) =
             self.build_workspace_ai_scope(workspace_ix, Some(added_projects));
         let prompt = build_auto_translate_workspace_prompt(&ws_name, target_locale, &project_pairs);
-        self.start_ai_turn_with_scope(
-            Some(session_key),
-            prompt,
-            prompt_ctx,
-            tool_target,
-            compile_keys,
-            window,
-            cx,
-        );
+        self.start_ai_turn_with_scope(prompt, prompt_ctx, tool_target, compile_keys, window, cx);
     }
 
     fn start_ai_turn(&mut self, prompt: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target_key) = self.active_ai_session_key() else {
+        if !self.has_active_ai_scope() {
             return;
-        };
+        }
         let (prompt_ctx, tool_target, compile_keys) = self.build_active_ai_scope();
-        self.start_ai_turn_with_scope(
-            Some(target_key),
-            prompt,
-            prompt_ctx,
-            tool_target,
-            compile_keys,
-            window,
-            cx,
-        );
+        self.start_ai_turn_with_scope(prompt, prompt_ctx, tool_target, compile_keys, window, cx);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn start_ai_turn_with_scope(
         &mut self,
-        target_key: Option<PathBuf>,
         prompt: String,
         prompt_ctx: Option<AiPromptContext>,
         tool_target: Option<ToolTarget>,
@@ -6000,22 +5869,16 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if target_key.is_none() {
+        if compile_keys.is_empty() || self.ai_session.streaming {
             return;
         }
         let Some(model_spec) = self.selected_model.clone() else {
             return;
         };
-        if self
-            .ai_session_for(target_key.as_deref())
-            .is_some_and(|s| s.streaming)
-        {
-            return;
-        }
 
         // Cancel any pending auto-compile for the targeted project(s) so build outputs never race.
-        for key in compile_keys {
-            self.compile_tasks.remove(&key);
+        for key in &compile_keys {
+            self.compile_tasks.remove(key);
         }
 
         let system = system_prompt_for_scope(prompt_ctx.as_ref());
@@ -6024,13 +5887,14 @@ impl PolyglotStudio {
         );
 
         let history_snapshot = {
-            let session = self.ai_session_mut(target_key.as_deref());
+            let session = &mut self.ai_session;
             session.entries.push(ChatEntry::User {
                 content: prompt.clone(),
             });
             session.history.push(genai::chat::ChatMessage::user(prompt));
             session.streaming = true;
             session.dirty_uncompiled = false;
+            session.active_target_keys = compile_keys;
             session.history.clone()
         };
 
@@ -6055,33 +5919,25 @@ impl PolyglotStudio {
         });
         let abort_guard = AbortOnDrop(tokio_handle.abort_handle());
 
-        let key_for_loop = target_key.clone();
         let ui_task = cx.spawn_in(window, async move |this, cx| {
             let _abort_guard = abort_guard;
             while let Some(msg) = rx.recv().await {
                 let _ = this.update_in(cx, |studio, window, cx| {
-                    studio.handle_ai_turn_msg(
-                        key_for_loop.as_deref(),
-                        &provider_label,
-                        msg,
-                        window,
-                        cx,
-                    );
+                    studio.handle_ai_turn_msg(&provider_label, msg, window, cx);
                 });
             }
             let _ = this.update_in(cx, |studio, window, cx| {
-                studio.finish_ai_session(key_for_loop.as_deref(), false, window, cx);
+                studio.finish_ai_session(false, window, cx);
             });
         });
 
-        self.ai_session_mut(target_key.as_deref()).task = Some(ui_task);
+        self.ai_session.task = Some(ui_task);
         self.sync_config_editor_readonly(cx);
         cx.notify();
     }
 
     fn handle_ai_turn_msg(
         &mut self,
-        target_key: Option<&Path>,
         provider_label: &SharedString,
         msg: TurnChannelMsg,
         window: &mut Window,
@@ -6090,7 +5946,7 @@ impl PolyglotStudio {
         let mut pending_effect: Option<ToolUiEffect> = None;
 
         {
-            let session = self.ai_session_mut(target_key);
+            let session = &mut self.ai_session;
             match msg {
                 TurnChannelMsg::History(history) => {
                     session.history = history;
@@ -6259,24 +6115,17 @@ impl PolyglotStudio {
     }
 
     fn stop_active_ai_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.active_ai_session_key();
-        self.finish_ai_session(key.as_deref(), true, window, cx);
+        self.finish_ai_session(true, window, cx);
     }
 
     fn finish_ai_session(
         &mut self,
-        target_key: Option<&Path>,
         stopped_by_user: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let needs_reconcile_compile = {
-            let Some(session) = (match target_key {
-                Some(k) => self.ai_sessions.get_mut(k),
-                None => Some(&mut self.no_project_ai_session),
-            }) else {
-                return;
-            };
+        let (needs_reconcile_compile, target_keys) = {
+            let session = &mut self.ai_session;
             if !session.streaming && session.task.is_none() {
                 return;
             }
@@ -6290,7 +6139,7 @@ impl PolyglotStudio {
                 Some(Instant::now() + Duration::from_millis(AI_WATCH_GRACE_MS));
             let dirty = session.dirty_uncompiled;
             session.dirty_uncompiled = false;
-            dirty
+            (dirty, session.active_target_keys.clone())
         };
 
         // Rebuild watchers so newly created locale directories are watched once unlocked.
@@ -6299,49 +6148,29 @@ impl PolyglotStudio {
 
         // If files were modified without a subsequent compile_project (e.g. user clicked Stop),
         // schedule one clean compile for the affected project(s) to reconcile diagnostics and outputs.
-        if needs_reconcile_compile && let Some(key) = target_key {
-            self.reconcile_ai_session_compiles(key, window, cx);
+        if needs_reconcile_compile {
+            for key in &target_keys {
+                if let Some(proj_ix) = self.project_index_by_key(key)
+                    && self
+                        .model
+                        .projects
+                        .get(proj_ix)
+                        .is_some_and(|p| p.is_configured)
+                {
+                    self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
+                }
+            }
         }
 
         cx.notify();
     }
 
-    fn reconcile_ai_session_compiles(
-        &mut self,
-        key: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(proj_ix) = self.project_index_by_key(key) {
-            self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
-            return;
-        }
-        let Some(ws_ix) = self.workspace_index_by_key(key) else {
-            return;
-        };
-        for proj_ix in self.model.workspace_member_project_indices(ws_ix) {
-            if self
-                .model
-                .projects
-                .get(proj_ix)
-                .is_some_and(|p| p.is_configured)
-            {
-                self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
-            }
-        }
-    }
-
     fn clear_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.active_ai_session_key();
-        if self
-            .ai_session_for(key.as_deref())
-            .is_some_and(|s| s.streaming)
-        {
-            self.finish_ai_session(key.as_deref(), true, window, cx);
+        if self.ai_session.streaming {
+            self.finish_ai_session(true, window, cx);
         }
-        let session = self.ai_session_mut(key.as_deref());
-        session.entries = vec![ChatEntry::Welcome];
-        session.history.clear();
+        self.ai_session.entries = vec![ChatEntry::Welcome];
+        self.ai_session.history.clear();
         cx.notify();
     }
 
@@ -8948,7 +8777,7 @@ fn forward_watched_event(res: notify::Result<Event>, tx: &mpsc::UnboundedSender<
 }
 
 fn record_tool_finished(
-    session: &mut ProjectAiSession,
+    session: &mut WindowAiSession,
     call_id: String,
     name: String,
     summary: String,
@@ -8995,7 +8824,7 @@ fn record_tool_finished(
     }
 }
 
-fn mark_running_tools_aborted(session: &mut ProjectAiSession) {
+fn mark_running_tools_aborted(session: &mut WindowAiSession) {
     for entry in &mut session.entries {
         if let ChatEntry::ToolCall { status, detail, .. } = entry
             && matches!(status, ToolCallStatus::Preparing | ToolCallStatus::Running)
