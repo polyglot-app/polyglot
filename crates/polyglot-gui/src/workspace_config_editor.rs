@@ -205,6 +205,7 @@ impl WorkspaceConfigEditorView {
                     }
                     Err(err) => {
                         self.load_error = Some(err.to_string());
+                        self.validation_error = None;
                     }
                 }
                 self.sync_inputs_from_state(&raw, window, cx);
@@ -580,11 +581,13 @@ impl WorkspaceConfigEditorView {
                     .max_w(px(680.))
                     .gap_5()
                     .when_some(self.load_error.as_deref(), |col, err| {
-                        let msg = format!("{} ({err})", t(keys::WS_CONFIG_ERR_PARSE_BANNER));
+                        let msg = format!("{}\n{err}", t(keys::WS_CONFIG_ERR_PARSE_BANNER));
                         col.child(self.render_error_banner(&msg, true, cx))
                     })
-                    .when_some(self.validation_error.as_deref(), |col, err| {
-                        col.child(self.render_error_banner(err, false, cx))
+                    .when(self.load_error.is_none(), |col| {
+                        col.when_some(self.validation_error.as_deref(), |col, err| {
+                            col.child(self.render_error_banner(err, false, cx))
+                        })
                     })
                     .child(
                         v_flex()
