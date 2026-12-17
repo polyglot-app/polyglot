@@ -2,7 +2,8 @@
 
 use crate::ai::MAX_TOOL_ROUNDS;
 use crate::ai::tools::{
-    ProjectHandle, ToolUiEffect, describe_tool_call, execute_tool, tool_definitions,
+    ProjectHandle, ToolTarget, ToolUiEffect, describe_tool_call, execute_tool_for_target,
+    tool_definitions_for_target,
 };
 use anyhow::Result;
 use futures::{Stream, StreamExt};
@@ -77,7 +78,8 @@ impl ChatStreamer for Client {
     }
 }
 
-/// Runs a full streaming assistant turn using a real `genai::Client`.
+/// Runs a full streaming assistant turn using a real `genai::Client` for a single project.
+#[allow(dead_code)]
 pub async fn run_turn(
     client: &Client,
     model_spec: &str,
@@ -86,7 +88,27 @@ pub async fn run_turn(
     project: Option<ProjectHandle>,
     on_event: impl FnMut(AgentEvent),
 ) {
-    run_turn_with_streamer(client, model_spec, system, history, project, on_event).await;
+    run_turn_for_target(
+        client,
+        model_spec,
+        system,
+        history,
+        project.map(ToolTarget::Project),
+        on_event,
+    )
+    .await;
+}
+
+/// Runs a full streaming assistant turn using a real `genai::Client` for a project or workspace.
+pub async fn run_turn_for_target(
+    client: &Client,
+    model_spec: &str,
+    system: String,
+    history: &mut Vec<ChatMessage>,
+    target: Option<ToolTarget>,
+    on_event: impl FnMut(AgentEvent),
+) {
+    run_turn_with_streamer_for_target(client, model_spec, system, history, target, on_event).await;
 }
 
 const POLYGLOT_APP_NAME: &str = "Polyglot";
@@ -113,22 +135,47 @@ fn build_chat_options(model_spec: &str) -> ChatOptions {
     chat_options
 }
 
-/// Core streaming + tool-calling loop, generic over [`ChatStreamer`] for offline unit testing.
+/// Core streaming + tool-calling loop for a single project (used by tests).
+#[allow(dead_code)]
 pub async fn run_turn_with_streamer(
     streamer: &dyn ChatStreamer,
     model_spec: &str,
     system: String,
     history: &mut Vec<ChatMessage>,
     project: Option<ProjectHandle>,
+    on_event: impl FnMut(AgentEvent),
+) {
+    run_turn_with_streamer_for_target(
+        streamer,
+        model_spec,
+        system,
+        history,
+        project.map(ToolTarget::Project),
+        on_event,
+    )
+    .await;
+}
+
+/// Core streaming + tool-calling loop, generic over [`ChatStreamer`] for offline unit testing.
+pub async fn run_turn_with_streamer_for_target(
+    streamer: &dyn ChatStreamer,
+    model_spec: &str,
+    system: String,
+    history: &mut Vec<ChatMessage>,
+    target: Option<ToolTarget>,
     mut on_event: impl FnMut(AgentEvent),
 ) {
-    let tools = project.as_ref().map(|h| tool_definitions(h.source_format));
+    let tools = target.as_ref().map(tool_definitions_for_target);
+    let max_rounds = target
+        .as_ref()
+        .map(|t| (MAX_TOOL_ROUNDS * t.project_count()).min(64))
+        .unwrap_or(MAX_TOOL_ROUNDS);
 
     // Enable content, tool-call, and reasoning capture so `StreamEnd::into_assistant_message_for_tool_use`
     // preserves Gemini thought signatures and Anthropic signed thinking blocks across tool rounds.
     let chat_options = build_chat_options(model_spec);
 
-    for _round in 0..MAX_TOOL_ROUNDS {
+    for _round in 0..max_rounds {
         let mut req = ChatRequest::from_messages(history.clone()).with_system(system.clone());
         if let Some(ref defs) = tools {
             req = req.with_tools(defs.clone());
@@ -217,8 +264,8 @@ pub async fn run_turn_with_streamer(
                     summary: start_summary,
                 });
 
-                let outcome = match &project {
-                    Some(handle) => execute_tool(handle, &tc).await,
+                let outcome = match &target {
+                    Some(t) => execute_tool_for_target(t, &tc).await,
                     None => crate::ai::tools::ToolOutcome {
                         content: serde_json::json!({
                             "error": "No Polyglot project is open."

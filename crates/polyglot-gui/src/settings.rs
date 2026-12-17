@@ -218,7 +218,7 @@ pub struct SavedWorkspaceSession {
 
 /// Persistent desktop GUI preferences and workspace session stored locally
 /// (never stores secrets or API keys).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GuiSettings {
     #[serde(default)]
     pub theme: ThemePreference,
@@ -227,6 +227,9 @@ pub struct GuiSettings {
     /// Last selected `genai` namespaced model specification (`"provider::model"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_model: Option<String>,
+    /// Whether adding a new language automatically sends a translation prompt to the AI assistant.
+    #[serde(default = "default_true")]
+    pub auto_translate_new_language: bool,
     /// Last selected editing mode for `polyglot.toml` (GUI vs TOML source).
     #[serde(default)]
     pub config_editor_mode: ConfigEditorMode,
@@ -239,6 +242,21 @@ pub struct GuiSettings {
     /// Saved open projects, active document per project, and unsent AI drafts.
     #[serde(default)]
     pub session: SavedWorkspaceSession,
+}
+
+impl Default for GuiSettings {
+    fn default() -> Self {
+        Self {
+            theme: ThemePreference::default(),
+            palette: ThemePalette::default(),
+            ai_model: None,
+            auto_translate_new_language: true,
+            config_editor_mode: ConfigEditorMode::default(),
+            recent_projects: Vec::new(),
+            layout: SavedLayoutState::default(),
+            session: SavedWorkspaceSession::default(),
+        }
+    }
 }
 
 impl GuiSettings {
@@ -412,6 +430,7 @@ mod tests {
             theme: ThemePreference::Dark,
             palette: ThemePalette::Catppuccin,
             ai_model: Some("anthropic::claude-sonnet-4-5".to_string()),
+            auto_translate_new_language: false,
             config_editor_mode: ConfigEditorMode::Toml,
             recent_projects: vec![PathBuf::from("/tmp/alpha"), PathBuf::from("/tmp/beta")],
             layout: SavedLayoutState {
@@ -475,6 +494,8 @@ mod tests {
         assert_eq!(legacy.config_editor_mode, ConfigEditorMode::Toml);
         assert_eq!(legacy.ai_model.as_deref(), Some("openai::gpt-4o"));
         assert_eq!(legacy.recent_projects, vec![PathBuf::from("/tmp/legacy")]);
+        assert!(legacy.auto_translate_new_language);
+        assert!(GuiSettings::default().auto_translate_new_language);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,11 +1,14 @@
-use crate::ai::agent::{AgentEvent, run_turn};
+use crate::ai::agent::{AgentEvent, run_turn_for_target};
 use crate::ai::keystore::{KeySource, KeyStore, build_genai_client};
-use crate::ai::prompt::{ProjectContext, system_prompt};
+use crate::ai::prompt::{
+    AiPromptContext, ProjectContext, WorkspacePromptContext, build_auto_translate_project_prompt,
+    build_auto_translate_workspace_prompt, system_prompt_for_scope,
+};
 use crate::ai::providers::{
     ProviderInfo, ProviderModels, all_configurable_providers, detect_available_providers,
     load_model_catalog, process_env, provider_label_from_spec,
 };
-use crate::ai::tools::{ProjectHandle, ToolUiEffect};
+use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
 use crate::app_menu::{
     AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow,
     NewProject, NewSourceFile, NextProjectTab, OpenProject, OpenRecentProject, OpenSettings,
@@ -50,6 +53,7 @@ use gpui_kit::component::select::{
     Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
 };
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
@@ -534,6 +538,21 @@ impl PolyglotStudio {
 
     pub fn is_ai_chat_visible(&self) -> bool {
         self.show_ai_chat
+    }
+
+    pub fn auto_translate_new_language(&self) -> bool {
+        self.settings.auto_translate_new_language
+    }
+
+    pub fn last_ai_user_prompt(&self) -> Option<&str> {
+        self.active_ai_session()
+            .entries
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                ChatEntry::User { content } => Some(content.as_str()),
+                _ => None,
+            })
     }
 
     pub fn last_selected_command_id(&self, cx: &App) -> Option<&'static str> {
@@ -1618,6 +1637,29 @@ impl PolyglotStudio {
             .map(|p| canonical_config_key(&p.config_path))
     }
 
+    fn workspace_session_key(&self, workspace_ix: usize) -> Option<PathBuf> {
+        self.model
+            .workspaces
+            .get(workspace_ix)
+            .map(|w| canonical_config_key(&w.config_path))
+    }
+
+    fn active_ai_session_key(&self) -> Option<PathBuf> {
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix
+            && let Some(key) = self.workspace_session_key(ws_ix)
+        {
+            return Some(key);
+        }
+        self.active_project_key()
+    }
+
+    fn workspace_index_by_key(&self, key: &Path) -> Option<usize> {
+        self.model
+            .workspaces
+            .iter()
+            .position(|w| canonical_config_key(&w.config_path) == key)
+    }
+
     fn project_index_by_key(&self, key: &Path) -> Option<usize> {
         self.model
             .projects
@@ -1633,7 +1675,7 @@ impl PolyglotStudio {
     }
 
     fn active_ai_session(&self) -> &ProjectAiSession {
-        if let Some(key) = self.active_project_key()
+        if let Some(key) = self.active_ai_session_key()
             && let Some(session) = self.ai_sessions.get(&key)
         {
             return session;
@@ -1653,24 +1695,50 @@ impl PolyglotStudio {
 
     fn is_project_ai_running(&self, config_path: &Path) -> bool {
         let key = canonical_config_key(config_path);
-        self.ai_sessions.get(&key).is_some_and(|s| s.streaming)
+        if self.ai_sessions.get(&key).is_some_and(|s| s.streaming) {
+            return true;
+        }
+        self.model.workspaces.iter().any(|ws| {
+            ws.member_config_paths.contains(&key)
+                && self
+                    .ai_sessions
+                    .get(&canonical_config_key(&ws.config_path))
+                    .is_some_and(|s| s.streaming)
+        })
     }
 
     fn is_active_project_ai_locked(&self) -> bool {
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix
+            && let Some(ws_key) = self.workspace_session_key(ws_ix)
+            && self.ai_sessions.get(&ws_key).is_some_and(|s| s.streaming)
+        {
+            return true;
+        }
         self.active_project_key()
-            .is_some_and(|key| self.ai_sessions.get(&key).is_some_and(|s| s.streaming))
+            .is_some_and(|key| self.is_project_ai_running(&key))
     }
 
     fn is_project_watch_muted(&self, config_path: &Path) -> bool {
         let key = canonical_config_key(config_path);
-        self.ai_sessions
+        if self
+            .ai_sessions
             .get(&key)
             .is_some_and(ProjectAiSession::is_watch_muted)
+        {
+            return true;
+        }
+        self.model.workspaces.iter().any(|ws| {
+            ws.member_config_paths.contains(&key)
+                && self
+                    .ai_sessions
+                    .get(&canonical_config_key(&ws.config_path))
+                    .is_some_and(ProjectAiSession::is_watch_muted)
+        })
     }
 
     fn save_active_chat_draft(&mut self, cx: &mut Context<Self>) {
         let draft = self.chat_input.read(cx).value().to_string();
-        let key = self.active_project_key();
+        let key = self.active_ai_session_key();
         self.ai_session_mut(key.as_deref()).draft_input = draft;
     }
 
@@ -2016,7 +2084,13 @@ impl PolyglotStudio {
             return;
         }
         let switched = self.model.active_workspace_summary_ix != Some(workspace_ix);
+        if switched {
+            self.save_active_chat_draft(cx);
+        }
         self.model.set_active_workspace_summary(workspace_ix);
+        if switched {
+            self.restore_active_chat_draft(window, cx);
+        }
         self.sync_workspace_summary_view(workspace_ix, switched, window, cx);
         self.sync_tree_selection_to_active_doc(cx);
         cx.notify();
@@ -2462,7 +2536,8 @@ impl PolyglotStudio {
 
                 // Seed newly added target locales with source-locale files & messages so they
                 // immediately show as untranslated in the project summary.
-                seed_new_target_locales(&project_root, draft, &prev_locales);
+                let newly_added_locales =
+                    seed_new_target_locales(&project_root, draft, &prev_locales);
 
                 let _ = self.model.reload_project(project_ix);
                 self.refresh_tree(cx);
@@ -2484,6 +2559,14 @@ impl PolyglotStudio {
                         window,
                         cx,
                     );
+                    if let Some(last_new_locale) = newly_added_locales.last() {
+                        self.trigger_auto_translate_for_project(
+                            project_ix,
+                            last_new_locale,
+                            window,
+                            cx,
+                        );
+                    }
                 } else {
                     cx.notify();
                 }
@@ -2498,7 +2581,9 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.add_target_locale_inner(project_ix, locale, true, window, cx);
+        if self.add_target_locale_inner(project_ix, locale.clone(), true, window, cx) {
+            self.trigger_auto_translate_for_project(project_ix, &locale, window, cx);
+        }
     }
 
     fn add_target_locale_inner(
@@ -2634,7 +2719,7 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         let member_indices = self.model.workspace_member_project_indices(workspace_ix);
-        let mut added_any = false;
+        let mut added_projects = Vec::new();
         for proj_ix in member_indices {
             let is_configured = self
                 .model
@@ -2644,10 +2729,10 @@ impl PolyglotStudio {
             if is_configured
                 && self.add_target_locale_inner(proj_ix, locale.clone(), false, window, cx)
             {
-                added_any = true;
+                added_projects.push(proj_ix);
             }
         }
-        if added_any {
+        if !added_projects.is_empty() {
             let ws_name = self
                 .model
                 .workspaces
@@ -2669,6 +2754,15 @@ impl PolyglotStudio {
         }
         if self.model.active_workspace_summary_ix == Some(workspace_ix) {
             self.sync_workspace_summary_view(workspace_ix, false, window, cx);
+        }
+        if !added_projects.is_empty() {
+            self.trigger_auto_translate_for_workspace(
+                workspace_ix,
+                &locale,
+                &added_projects,
+                window,
+                cx,
+            );
         }
     }
 
@@ -4003,7 +4097,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings_active_tab = initial_tab.min(1);
+        self.settings_active_tab = initial_tab.min(2);
         self.settings_key_error = None;
 
         // Create (or clear) the AI providers search filter input so reopening starts unfiltered.
@@ -4064,10 +4158,13 @@ impl PolyglotStudio {
             let active_tab = studio.read(cx).settings_active_tab;
             let current_pref = studio.read(cx).settings.theme;
             let current_palette = studio.read(cx).settings.palette;
+            let auto_translate_new_language = studio.read(cx).settings.auto_translate_new_language;
             let studio_for_tabs = studio.clone();
 
             let tab_body = if active_tab == 0 {
                 Self::render_settings_appearance_tab(&studio, current_pref, current_palette, cx)
+            } else if active_tab == 2 {
+                Self::render_settings_translate_tab(&studio, auto_translate_new_language, cx)
             } else {
                 let backend_err = studio
                     .read(cx)
@@ -4211,6 +4308,16 @@ impl PolyglotStudio {
                                         .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                         .label(t(keys::SETTINGS_TAB_AI_PROVIDERS)),
                                 )
+                                .child(
+                                    Tab::new()
+                                        .accessibility_id("settings.tab.translate")
+                                        .aria_label(t(keys::SETTINGS_TAB_TRANSLATE))
+                                        .tooltip(text_tooltip(t(
+                                            keys::TOOLTIP_SETTINGS_TAB_TRANSLATE,
+                                        )))
+                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                        .label(t(keys::SETTINGS_TAB_TRANSLATE)),
+                                )
                                 .on_click(move |ix, _, cx| {
                                     let chosen = *ix;
                                     studio_for_tabs.update(cx, |studio, cx| {
@@ -4301,6 +4408,91 @@ impl PolyglotStudio {
             }
         }
         cx.notify();
+    }
+
+    pub fn set_auto_translate_new_language(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.auto_translate_new_language == enabled {
+            return;
+        }
+        self.settings.auto_translate_new_language = enabled;
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
+            warn!(error = %err, "failed to persist auto-translate setting");
+        }
+        cx.notify();
+    }
+
+    fn render_settings_translate_tab(
+        studio: &Entity<Self>,
+        auto_translate_new_language: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let studio_for_switch = studio.clone();
+        let switch_label = t(keys::SETTINGS_TRANSLATE_AUTO_NEW_LANG);
+        let switch_tip = t(keys::TOOLTIP_SETTINGS_TRANSLATE_AUTO_NEW_LANG);
+
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .child(t(keys::SETTINGS_TRANSLATE_HEADING)),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2p5()
+                    .gap_4()
+                    .items_center()
+                    .justify_between()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary.opacity(0.25))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .child(switch_label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t(keys::SETTINGS_TRANSLATE_AUTO_NEW_LANG_DESC)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("settings-translate-auto-new-lang-wrap")
+                            .flex_shrink_0()
+                            .accessibility_id("settings.translate.auto-new-language")
+                            .tooltip(text_tooltip(switch_tip))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                            .child(
+                                Switch::new("settings-translate-auto-new-lang-switch")
+                                    .accessibility_label(switch_label)
+                                    .small()
+                                    .checked(auto_translate_new_language)
+                                    .on_click(move |checked, _, cx| {
+                                        let enabled = *checked;
+                                        studio_for_switch.update(cx, |studio, cx| {
+                                            studio.set_auto_translate_new_language(enabled, cx);
+                                        });
+                                    }),
+                            ),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn render_settings_appearance_tab(
@@ -4950,7 +5142,7 @@ impl PolyglotStudio {
         cx.notify();
     }
 
-    fn set_ai_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    pub fn set_ai_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_ai_chat = visible;
         self.sync_app_menus(cx);
         self.persist_session(cx);
@@ -5095,7 +5287,7 @@ impl PolyglotStudio {
         match event {
             InputEvent::Change => {
                 let next_draft = state.read(cx).value().to_string();
-                let key = self.active_project_key();
+                let key = self.active_ai_session_key();
                 let session = self.ai_session_mut(key.as_deref());
                 if session.draft_input != next_draft {
                     session.draft_input = next_draft;
@@ -5110,7 +5302,7 @@ impl PolyglotStudio {
     }
 
     fn submit_chat_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.active_project().is_none()
+        if self.active_ai_session_key().is_none()
             || self.active_ai_session().streaming
             || !self.ai_has_models
         {
@@ -5124,25 +5316,34 @@ impl PolyglotStudio {
         self.chat_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
-        let key = self.active_project_key();
+        let key = self.active_ai_session_key();
         self.ai_session_mut(key.as_deref()).draft_input.clear();
         self.persist_session(cx);
         self.start_ai_turn(prompt, window, cx);
     }
 
-    fn build_active_project_context(&self) -> (Option<ProjectContext>, Option<ProjectHandle>) {
-        let Some(proj) = self.model.active_project() else {
-            return (None, None);
-        };
+    fn build_project_context_for(
+        &self,
+        project_ix: usize,
+    ) -> Option<(ProjectContext, ProjectHandle)> {
+        let proj = self.model.projects.get(project_ix)?;
         if !proj.is_configured {
-            return (None, None);
+            return None;
         }
-        let active_file = self
-            .model
-            .active_file()
-            .and_then(|p| p.strip_prefix(&proj.root_dir).ok())
-            .map(|p| p.to_string_lossy().replace('\\', "/"));
-        let active_locale = self.model.active_file_locale().map(str::to_owned);
+        let is_active = self.model.active_project_ix == Some(project_ix);
+        let active_file = if is_active {
+            self.model
+                .active_file()
+                .and_then(|p| p.strip_prefix(&proj.root_dir).ok())
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+        } else {
+            None
+        };
+        let active_locale = if is_active {
+            self.model.active_file_locale().map(str::to_owned)
+        } else {
+            None
+        };
         let ctx = ProjectContext {
             project_name: proj.config.project.name.clone(),
             source_format: proj.config.project.source_format,
@@ -5168,17 +5369,215 @@ impl PolyglotStudio {
             proj.config_path.clone(),
             proj.config.project.source_format,
         );
-        (Some(ctx), Some(handle))
+        Some((ctx, handle))
+    }
+
+    fn build_workspace_ai_scope(
+        &self,
+        workspace_ix: usize,
+        only_project_indices: Option<&[usize]>,
+    ) -> (Option<AiPromptContext>, Option<ToolTarget>, Vec<PathBuf>) {
+        let Some(ws) = self.model.workspaces.get(workspace_ix) else {
+            return (None, None, Vec::new());
+        };
+        let member_indices: Vec<usize> = match only_project_indices {
+            Some(list) => list.to_vec(),
+            None => self.model.workspace_member_project_indices(workspace_ix),
+        };
+        let mut contexts = Vec::new();
+        let mut handles = Vec::new();
+        let mut compile_keys = Vec::new();
+        for proj_ix in member_indices {
+            if let Some((ctx, handle)) = self.build_project_context_for(proj_ix) {
+                compile_keys.push(canonical_config_key(&handle.config_path));
+                handles.push(NamedProjectHandle {
+                    name: ctx.project_name.clone(),
+                    handle,
+                });
+                contexts.push(ctx);
+            }
+        }
+        if handles.is_empty() {
+            return (None, None, Vec::new());
+        }
+        let ws_ctx = WorkspacePromptContext {
+            workspace_name: ws.name.clone(),
+            projects: contexts,
+        };
+        let target = ToolTarget::Workspace { projects: handles };
+        (
+            Some(AiPromptContext::Workspace(ws_ctx)),
+            Some(target),
+            compile_keys,
+        )
+    }
+
+    fn build_active_ai_scope(&self) -> (Option<AiPromptContext>, Option<ToolTarget>, Vec<PathBuf>) {
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+            return self.build_workspace_ai_scope(ws_ix, None);
+        }
+        let Some(proj_ix) = self.model.active_project_ix else {
+            return (None, None, Vec::new());
+        };
+        match self.build_project_context_for(proj_ix) {
+            Some((ctx, handle)) => {
+                let key = canonical_config_key(&handle.config_path);
+                (
+                    Some(AiPromptContext::Project(ctx)),
+                    Some(ToolTarget::Project(handle)),
+                    vec![key],
+                )
+            }
+            None => (None, None, Vec::new()),
+        }
+    }
+
+    fn trigger_auto_translate_for_project(
+        &mut self,
+        project_ix: usize,
+        target_locale: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings.auto_translate_new_language {
+            return;
+        }
+        let Some((project_name, source_locale, session_key)) = self
+            .model
+            .projects
+            .get(project_ix)
+            .filter(|p| p.is_configured)
+            .map(|p| {
+                (
+                    p.config.project.name.clone(),
+                    p.config.project.source_locale.clone(),
+                    canonical_config_key(&p.config_path),
+                )
+            })
+        else {
+            return;
+        };
+
+        if !self.show_ai_chat {
+            self.set_ai_chat_visible(true, cx);
+        }
+        if self.model.active_workspace_summary_ix.is_some()
+            || self.model.active_project_ix != Some(project_ix)
+        {
+            self.focus_project_from_tree(project_ix, false, window, cx);
+        }
+        if self.selected_model.is_none() {
+            return;
+        }
+
+        let Some((ctx, handle)) = self.build_project_context_for(project_ix) else {
+            return;
+        };
+        let prompt =
+            build_auto_translate_project_prompt(&project_name, &source_locale, target_locale);
+        self.start_ai_turn_with_scope(
+            Some(session_key.clone()),
+            prompt,
+            Some(AiPromptContext::Project(ctx)),
+            Some(ToolTarget::Project(handle)),
+            vec![session_key],
+            window,
+            cx,
+        );
+    }
+
+    fn trigger_auto_translate_for_workspace(
+        &mut self,
+        workspace_ix: usize,
+        target_locale: &str,
+        added_projects: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings.auto_translate_new_language || added_projects.is_empty() {
+            return;
+        }
+        let Some((ws_name, session_key)) = self
+            .model
+            .workspaces
+            .get(workspace_ix)
+            .map(|w| (w.name.clone(), canonical_config_key(&w.config_path)))
+        else {
+            return;
+        };
+
+        if !self.show_ai_chat {
+            self.set_ai_chat_visible(true, cx);
+        }
+        if self.model.active_workspace_summary_ix != Some(workspace_ix) {
+            self.open_workspace_overview(workspace_ix, window, cx);
+        }
+        if self.selected_model.is_none() {
+            return;
+        }
+
+        let project_pairs: Vec<(String, String)> = added_projects
+            .iter()
+            .filter_map(|&ix| self.model.projects.get(ix))
+            .filter(|p| p.is_configured)
+            .map(|p| {
+                (
+                    p.config.project.name.clone(),
+                    p.config.project.source_locale.clone(),
+                )
+            })
+            .collect();
+        if project_pairs.is_empty() {
+            return;
+        }
+
+        let (prompt_ctx, tool_target, compile_keys) =
+            self.build_workspace_ai_scope(workspace_ix, Some(added_projects));
+        let prompt = build_auto_translate_workspace_prompt(&ws_name, target_locale, &project_pairs);
+        self.start_ai_turn_with_scope(
+            Some(session_key),
+            prompt,
+            prompt_ctx,
+            tool_target,
+            compile_keys,
+            window,
+            cx,
+        );
     }
 
     fn start_ai_turn(&mut self, prompt: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.active_project().is_none() {
+        let Some(target_key) = self.active_ai_session_key() else {
+            return;
+        };
+        let (prompt_ctx, tool_target, compile_keys) = self.build_active_ai_scope();
+        self.start_ai_turn_with_scope(
+            Some(target_key),
+            prompt,
+            prompt_ctx,
+            tool_target,
+            compile_keys,
+            window,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_ai_turn_with_scope(
+        &mut self,
+        target_key: Option<PathBuf>,
+        prompt: String,
+        prompt_ctx: Option<AiPromptContext>,
+        tool_target: Option<ToolTarget>,
+        compile_keys: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if target_key.is_none() {
             return;
         }
         let Some(model_spec) = self.selected_model.clone() else {
             return;
         };
-        let target_key = self.active_project_key();
         if self
             .ai_session_for(target_key.as_deref())
             .is_some_and(|s| s.streaming)
@@ -5186,13 +5585,12 @@ impl PolyglotStudio {
             return;
         }
 
-        // Cancel any pending auto-compile for the targeted project so build outputs never race.
-        if let Some(ref key) = target_key {
-            self.compile_tasks.remove(key);
+        // Cancel any pending auto-compile for the targeted project(s) so build outputs never race.
+        for key in compile_keys {
+            self.compile_tasks.remove(&key);
         }
 
-        let (project_ctx, project_handle) = self.build_active_project_context();
-        let system = system_prompt(project_ctx.as_ref());
+        let system = system_prompt_for_scope(prompt_ctx.as_ref());
         let provider_label = SharedString::from(
             provider_label_from_spec(&model_spec).unwrap_or_else(|| model_spec.clone()),
         );
@@ -5214,12 +5612,12 @@ impl PolyglotStudio {
         let tokio_handle = self.tokio_rt.spawn(async move {
             let mut history = history_snapshot;
             let tx_events = tx.clone();
-            run_turn(
+            run_turn_for_target(
                 &client,
                 &model_for_task,
                 system,
                 &mut history,
-                project_handle,
+                tool_target,
                 move |event| {
                     let _ = tx_events.send(TurnChannelMsg::Event(event));
                 },
@@ -5377,11 +5775,13 @@ impl PolyglotStudio {
             }
         }
 
-        // Apply deterministic project synchronization for the targeted project (even if another tab is active).
-        if let (Some(key), Some(effect)) = (target_key, pending_effect)
-            && let Some(proj_ix) = self.project_index_by_key(key)
-        {
-            self.apply_tool_ui_effect(proj_ix, effect, window, cx);
+        // Apply deterministic project synchronization for the affected project (works for both
+        // single-project turns and multi-project workspace turns).
+        if let Some(effect) = pending_effect {
+            let effect_key = canonical_config_key(effect.config_path());
+            if let Some(proj_ix) = self.project_index_by_key(&effect_key) {
+                self.apply_tool_ui_effect(proj_ix, effect, window, cx);
+            }
         }
 
         cx.notify();
@@ -5395,7 +5795,7 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         match effect {
-            ToolUiEffect::ProjectFilesChanged { modified_path } => {
+            ToolUiEffect::ProjectFilesChanged { modified_path, .. } => {
                 let _ = self.model.reload_project(proj_ix);
                 self.refresh_tree(cx);
                 if self.model.active_project_ix == Some(proj_ix)
@@ -5409,7 +5809,7 @@ impl PolyglotStudio {
                     self.load_file_into_editor(&mod_path, window, cx);
                 }
             }
-            ToolUiEffect::CompileFinished { config, report } => {
+            ToolUiEffect::CompileFinished { config, report, .. } => {
                 self.model.apply_compile_result(proj_ix, *config, *report);
                 self.refresh_tree(cx);
                 if let Some(ws_ix) = self.model.active_workspace_summary_ix {
@@ -5431,7 +5831,7 @@ impl PolyglotStudio {
     }
 
     fn stop_active_ai_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.active_project_key();
+        let key = self.active_ai_session_key();
         self.finish_ai_session(key.as_deref(), true, window, cx);
     }
 
@@ -5470,19 +5870,41 @@ impl PolyglotStudio {
         self.sync_config_editor_readonly(cx);
 
         // If files were modified without a subsequent compile_project (e.g. user clicked Stop),
-        // schedule one clean compile for that project to reconcile diagnostics and outputs.
-        if needs_reconcile_compile
-            && let Some(key) = target_key
-            && let Some(proj_ix) = self.project_index_by_key(key)
-        {
-            self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
+        // schedule one clean compile for the affected project(s) to reconcile diagnostics and outputs.
+        if needs_reconcile_compile && let Some(key) = target_key {
+            self.reconcile_ai_session_compiles(key, window, cx);
         }
 
         cx.notify();
     }
 
+    fn reconcile_ai_session_compiles(
+        &mut self,
+        key: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(proj_ix) = self.project_index_by_key(key) {
+            self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
+            return;
+        }
+        let Some(ws_ix) = self.workspace_index_by_key(key) else {
+            return;
+        };
+        for proj_ix in self.model.workspace_member_project_indices(ws_ix) {
+            if self
+                .model
+                .projects
+                .get(proj_ix)
+                .is_some_and(|p| p.is_configured)
+            {
+                self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
+            }
+        }
+    }
+
     fn clear_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.active_project_key();
+        let key = self.active_ai_session_key();
         if self
             .ai_session_for(key.as_deref())
             .is_some_and(|s| s.streaming)
@@ -8149,9 +8571,10 @@ fn seed_new_target_locales(
     project_root: &Path,
     draft: &polyglot_core::PolyglotConfigDraft,
     prev_locales: &HashSet<String>,
-) {
+) -> Vec<String> {
+    let mut newly_added = Vec::new();
     let Ok(validated_cfg) = draft.try_into_config() else {
-        return;
+        return newly_added;
     };
     for loc in &validated_cfg.project.locales {
         if prev_locales.contains(&loc.to_ascii_lowercase())
@@ -8159,6 +8582,7 @@ fn seed_new_target_locales(
         {
             continue;
         }
+        newly_added.push(loc.clone());
         if let Err(err) = seed_target_locale_from_source(project_root, &validated_cfg, loc) {
             warn!(
                 error = %err,
@@ -8167,6 +8591,7 @@ fn seed_new_target_locales(
             );
         }
     }
+    newly_added
 }
 
 type BatchCompileResult = (

@@ -33,17 +33,54 @@ impl ProjectHandle {
     }
 }
 
+/// Named project handle used when targeting multiple projects inside a workspace.
+#[derive(Debug, Clone)]
+pub struct NamedProjectHandle {
+    pub name: String,
+    pub handle: ProjectHandle,
+}
+
+/// Target scope for an AI assistant turn: either a single project or an entire workspace.
+#[derive(Debug, Clone)]
+pub enum ToolTarget {
+    Project(ProjectHandle),
+    Workspace { projects: Vec<NamedProjectHandle> },
+}
+
+impl ToolTarget {
+    /// Returns the number of configured projects addressable by this target.
+    pub fn project_count(&self) -> usize {
+        match self {
+            Self::Project(_) => 1,
+            Self::Workspace { projects, .. } => projects.len().max(1),
+        }
+    }
+}
+
 /// Side effect produced by a tool call that the GUI should apply deterministically to the
 /// targeted project's state on the GPUI thread.
 #[derive(Debug, Clone)]
 pub enum ToolUiEffect {
     /// Configuration or source files changed on disk.
-    ProjectFilesChanged { modified_path: Option<PathBuf> },
+    ProjectFilesChanged {
+        config_path: PathBuf,
+        modified_path: Option<PathBuf>,
+    },
     /// Project compiled via `compile_project`.
     CompileFinished {
+        config_path: PathBuf,
         config: Box<PolyglotConfig>,
         report: Box<BuildReport>,
     },
+}
+
+impl ToolUiEffect {
+    pub fn config_path(&self) -> &Path {
+        match self {
+            Self::ProjectFilesChanged { config_path, .. }
+            | Self::CompileFinished { config_path, .. } => config_path.as_path(),
+        }
+    }
 }
 
 /// Result returned from executing a single tool call.
@@ -173,9 +210,148 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
     ]
 }
 
+/// Returns the `genai::chat::Tool` definitions appropriate for `target`.
+pub fn tool_definitions_for_target(target: &ToolTarget) -> Vec<Tool> {
+    match target {
+        ToolTarget::Project(handle) => tool_definitions(handle.source_format),
+        ToolTarget::Workspace { projects, .. } => workspace_tool_definitions(projects),
+    }
+}
+
+fn workspace_tool_definitions(projects: &[NamedProjectHandle]) -> Vec<Tool> {
+    let names: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
+    let project_desc = format!(
+        "Target project name in this workspace. Valid projects: {}.",
+        names.join(", ")
+    );
+    let project_prop = json!({
+        "type": "string",
+        "description": project_desc,
+        "enum": names,
+    });
+
+    vec![
+        Tool::new("list_existing_locales")
+            .with_description(
+                "List the source locale, all locales currently configured in a workspace project's \
+                 polyglot.toml, display names, and how many source files exist for each locale.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop.clone()
+                },
+                "required": ["project"],
+                "additionalProperties": false
+            })),
+        Tool::new("list_supported_locales")
+            .with_description(
+                "List the curated catalog of standard BCP 47 locales supported by Polyglot \
+                 (tag, English name, native name, RTL flag). Pass an optional substring `query` \
+                 to filter by tag or name.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Optional case-insensitive filter on BCP 47 tag, English name, or native name (e.g. 'french', 'zh', 'arabic')."
+                    }
+                },
+                "additionalProperties": false
+            })),
+        Tool::new("add_locale")
+            .with_description(
+                "Add a new canonical BCP 47 locale to a workspace project's polyglot.toml and \
+                 scaffold its directory matching that project's source layout.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop.clone(),
+                    "locale": {
+                        "type": "string",
+                        "description": "BCP 47 locale tag to add (e.g. 'fr', 'es-MX', 'ja', 'zh-Hans')."
+                    }
+                },
+                "required": ["project", "locale"],
+                "additionalProperties": false
+            })),
+        Tool::new("list_source_files")
+            .with_description(
+                "List a workspace project's source format, source_dir, configured build targets, \
+                 and relative paths of localization source files grouped by locale.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop.clone(),
+                    "locale": {
+                        "type": "string",
+                        "description": "Optional BCP 47 locale tag to filter files to a single locale."
+                    }
+                },
+                "required": ["project"],
+                "additionalProperties": false
+            })),
+        Tool::new("read_source_file")
+            .with_description(
+                "Read the UTF-8 contents of a localization source file or polyglot.toml inside a \
+                 workspace project using a path relative to that project's root.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop.clone(),
+                    "path": {
+                        "type": "string",
+                        "description": "Path relative to the targeted project root (e.g. 'locales/en/app.mf2' or 'polyglot.toml')."
+                    }
+                },
+                "required": ["project", "path"],
+                "additionalProperties": false
+            })),
+        Tool::new("write_source_file")
+            .with_description(
+                "Create or overwrite a localization source file inside a workspace project's \
+                 source_dir (or its polyglot.toml) using a path relative to that project's root. \
+                 Always follow up with compile_project for that project to verify zero errors.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop.clone(),
+                    "path": {
+                        "type": "string",
+                        "description": "Path relative to the targeted project root (e.g. 'locales/fr/app.mf2')."
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Complete UTF-8 contents to write to the file."
+                    }
+                },
+                "required": ["project", "path", "content"],
+                "additionalProperties": false
+            })),
+        Tool::new("compile_project")
+            .with_description(
+                "Compile a workspace project from its source files, write build outputs when \
+                 there are zero errors, and return structured compiler errors and warnings.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop
+                },
+                "required": ["project"],
+                "additionalProperties": false
+            })),
+    ]
+}
+
 /// Formats a concise, human-friendly summary of an in-flight tool call before execution finishes.
 pub fn describe_tool_call(name: &str, args: &Value) -> String {
-    match name {
+    let base = match name {
         "list_existing_locales" => t(keys::AI_CHAT_TOOL_LISTED_LOCALES),
         "list_supported_locales" => match args.get("query").and_then(Value::as_str) {
             Some(q) if !q.trim().is_empty() => {
@@ -198,7 +374,64 @@ pub fn describe_tool_call(name: &str, args: &Value) -> String {
         }
         "compile_project" => t(keys::AI_CHAT_TOOL_COMPILING),
         other => format!("Tool `{other}`"),
+    };
+    if let Some(proj) = args
+        .get("project")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        format!("[{}] {base}", proj.trim())
+    } else {
+        base
     }
+}
+
+/// Executes a single `genai::chat::ToolCall` within `target`'s sandbox (single project or workspace).
+pub async fn execute_tool_for_target(target: &ToolTarget, call: &ToolCall) -> ToolOutcome {
+    match target {
+        ToolTarget::Project(handle) => execute_tool(handle, call).await,
+        ToolTarget::Workspace { projects, .. } => {
+            if call.fn_name == "list_supported_locales" {
+                return tool_list_supported_locales(&call.fn_arguments);
+            }
+            let Some(resolved) = resolve_workspace_project(projects, &call.fn_arguments) else {
+                let valid: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
+                return error_outcome(
+                    describe_tool_call(&call.fn_name, &call.fn_arguments),
+                    format!(
+                        "Missing or unknown `project` parameter. Valid workspace projects: {}",
+                        valid.join(", ")
+                    ),
+                );
+            };
+            let mut outcome = execute_tool(&resolved.handle, call).await;
+            outcome.summary = format!("[{}] {}", resolved.name, outcome.summary);
+            outcome
+        }
+    }
+}
+
+fn resolve_workspace_project<'a>(
+    projects: &'a [NamedProjectHandle],
+    args: &Value,
+) -> Option<&'a NamedProjectHandle> {
+    let raw = args.get("project").and_then(Value::as_str)?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    projects
+        .iter()
+        .find(|p| p.name == raw)
+        .or_else(|| projects.iter().find(|p| p.name.eq_ignore_ascii_case(raw)))
+        .or_else(|| {
+            projects.iter().find(|p| {
+                p.handle
+                    .root_dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|dir| dir.eq_ignore_ascii_case(raw))
+            })
+        })
 }
 
 /// Executes a single `genai::chat::ToolCall` within `handle`'s sandbox.
@@ -396,6 +629,7 @@ fn tool_add_locale(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
             None
         },
         ui_effect: Some(ToolUiEffect::ProjectFilesChanged {
+            config_path: handle.config_path.clone(),
             modified_path: Some(handle.config_path.clone()),
         }),
     }
@@ -618,6 +852,7 @@ fn tool_write_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         summary,
         detail: None,
         ui_effect: Some(ToolUiEffect::ProjectFilesChanged {
+            config_path: handle.config_path.clone(),
             modified_path: Some(full_path),
         }),
     }
@@ -698,6 +933,7 @@ async fn tool_compile_project(handle: &ProjectHandle) -> ToolOutcome {
                 summary,
                 detail: None,
                 ui_effect: Some(ToolUiEffect::CompileFinished {
+                    config_path: handle.config_path.clone(),
                     config: Box::new(config),
                     report: Box::new(report),
                 }),
@@ -1003,5 +1239,49 @@ mod tests {
                 Some(ToolUiEffect::CompileFinished { .. })
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn workspace_target_routes_tools_to_matching_project_and_rejects_unknown() {
+        let tmp_a = TempDir::new("ws-a");
+        let cfg_a = create_sample_project_with_format(&tmp_a.0, SourceFormat::IcuV2).unwrap();
+        let tmp_b = TempDir::new("ws-b");
+        let cfg_b = create_sample_project_with_format(&tmp_b.0, SourceFormat::Fluent).unwrap();
+
+        let target = ToolTarget::Workspace {
+            projects: vec![
+                NamedProjectHandle {
+                    name: "Alpha".to_string(),
+                    handle: ProjectHandle::new(tmp_a.0.clone(), cfg_a.clone(), SourceFormat::IcuV2),
+                },
+                NamedProjectHandle {
+                    name: "Beta".to_string(),
+                    handle: ProjectHandle::new(
+                        tmp_b.0.clone(),
+                        cfg_b.clone(),
+                        SourceFormat::Fluent,
+                    ),
+                },
+            ],
+        };
+
+        let defs = tool_definitions_for_target(&target);
+        assert_eq!(defs.len(), 7);
+
+        let missing =
+            execute_tool_for_target(&target, &make_call("list_existing_locales", json!({}))).await;
+        assert!(!missing.ok);
+
+        let ok_b = execute_tool_for_target(
+            &target,
+            &make_call("compile_project", json!({ "project": "Beta" })),
+        )
+        .await;
+        assert!(ok_b.ok, "compile Beta failed: {}", ok_b.content);
+        assert!(ok_b.summary.starts_with("[Beta] "));
+        assert_eq!(
+            ok_b.ui_effect.as_ref().map(ToolUiEffect::config_path),
+            Some(cfg_b.as_path())
+        );
     }
 }

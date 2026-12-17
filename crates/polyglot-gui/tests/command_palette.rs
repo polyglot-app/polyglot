@@ -596,3 +596,65 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
         );
     });
 }
+
+#[gpui_kit::test]
+fn auto_translate_setting_controls_ai_panel_visibility_on_add_language(cx: &mut TestAppContext) {
+    let project = TempPreviewProject::create();
+    let win_size = size(px(1280.), px(800.));
+    let (handle, studio) = common::open_studio_window(cx, win_size, vec![project.0.clone()]);
+
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    // 1. Default setting is enabled; hide AI chat, add Spanish -> AI chat is shown automatically.
+    vcx.update(|window, cx| {
+        assert!(
+            studio.read(cx).auto_translate_new_language(),
+            "auto_translate_new_language should be enabled by default"
+        );
+        studio.update(cx, |s, cx| {
+            s.set_ai_chat_visible(false, cx);
+            s.open_project_action_modal_for_project(ProjectActionKind::AddLanguage, 0, window, cx);
+        });
+        window.render_frame(cx);
+        assert!(!studio.read(cx).is_ai_chat_visible());
+    });
+
+    vcx.simulate_input("spanish");
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            studio.read(cx).is_ai_chat_visible(),
+            "adding a language with auto-translate enabled must show the AI assistant panel"
+        );
+    });
+    assert!(
+        project.0.join("locales/es/ui.mf2").exists(),
+        "seeded target locale file should exist"
+    );
+
+    // 2. Disable auto-translate, hide AI chat, add Italian -> AI chat stays hidden, files still copied.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_auto_translate_new_language(false, cx);
+            s.set_ai_chat_visible(false, cx);
+            s.open_project_action_modal_for_project(ProjectActionKind::AddLanguage, 0, window, cx);
+        });
+        window.render_frame(cx);
+        assert!(!studio.read(cx).is_ai_chat_visible());
+    });
+
+    vcx.simulate_input("italian");
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio.read(cx).is_ai_chat_visible(),
+            "adding a language with auto-translate disabled should keep AI assistant hidden"
+        );
+    });
+    assert!(
+        project.0.join("locales/it/ui.mf2").exists(),
+        "seeded target locale file should still be created when auto-translate is disabled"
+    );
+}
