@@ -714,6 +714,14 @@ impl PolyglotStudio {
         options
     }
 
+    fn workspace_for_project(&self, proj_ix: usize) -> Option<usize> {
+        (0..self.model.workspaces.len()).find(|&ws_ix| {
+            self.model
+                .workspace_member_project_indices(ws_ix)
+                .contains(&proj_ix)
+        })
+    }
+
     fn open_project_action_modal(
         &mut self,
         kind: ProjectActionKind,
@@ -731,7 +739,9 @@ impl PolyglotStudio {
         };
         let active_ix = self.model.active_project_ix;
         let active_ws_ix = if kind == ProjectActionKind::AddLanguage {
-            self.model.active_workspace_summary_ix
+            self.model
+                .active_workspace_summary_ix
+                .or_else(|| active_ix.and_then(|proj_ix| self.workspace_for_project(proj_ix)))
         } else {
             None
         };
