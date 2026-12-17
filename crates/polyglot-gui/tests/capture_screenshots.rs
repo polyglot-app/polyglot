@@ -319,7 +319,7 @@ mod headless {
             Arc::new(AllAssets),
             gpui_kit::platform::current_headless_renderer,
         );
-        cx.update(gpui_kit::init);
+        cx.update(polyglot_gui::init_gui_kit);
 
         let settings = scene.build_settings(theme, palette);
         let initial_paths = vec![workspace_toml.to_path_buf()];

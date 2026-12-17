@@ -15,7 +15,7 @@ pub fn open_studio_window(
     initial_paths: Vec<PathBuf>,
 ) -> (WindowHandle<Root>, Entity<PolyglotStudio>) {
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        polyglot_gui::init_gui_kit(cx);
         polyglot_gui::app_menu::init_app_menu(false, false, &[], cx);
     });
     let mut studio = None;

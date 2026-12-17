@@ -658,3 +658,106 @@ fn auto_translate_setting_controls_ai_panel_visibility_on_add_language(cx: &mut 
         "seeded target locale file should still be created when auto-translate is disabled"
     );
 }
+
+#[gpui_kit::test]
+fn focused_button_in_dialog_activates_on_enter_key(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::button::{Button, ButtonVariants as _};
+    use gpui_kit::component::h_flex;
+    use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, ParentElement as _, Styled as _};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let win_size = size(px(1280.), px(800.));
+    let (handle, _studio) = common::open_studio_window(cx, win_size, Vec::new());
+
+    let cancel_clicks = Rc::new(Cell::new(0usize));
+    let confirm_clicks = Rc::new(Cell::new(0usize));
+    let confirm_focus = cx.update(|cx| cx.focus_handle());
+
+    let cancel_clicks_c = cancel_clicks.clone();
+    let confirm_clicks_c = confirm_clicks.clone();
+    let confirm_focus_c = confirm_focus.clone();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.open_dialog(cx, move |dialog, _window, _cx| {
+            let cancel_clicks = cancel_clicks_c.clone();
+            let confirm_clicks = confirm_clicks_c.clone();
+            let confirm_focus = confirm_focus_c.clone();
+            dialog.title("Keyboard Activation Test").footer(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("test-dialog-cancel-btn")
+                            .accessibility_id("test.dialog.cancel")
+                            .label("Cancel")
+                            .on_click(move |_, window, cx| {
+                                cancel_clicks.set(cancel_clicks.get() + 1);
+                                window.close_dialog(cx);
+                            }),
+                    )
+                    .child(
+                        Button::new("test-dialog-confirm-btn")
+                            .accessibility_id("test.dialog.confirm")
+                            .track_focus(&confirm_focus)
+                            .primary()
+                            .label("Confirm Action")
+                            .on_click(move |_, window, cx| {
+                                confirm_clicks.set(confirm_clicks.get() + 1);
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
+        });
+        window.render_frame(cx);
+        confirm_focus.focus(window, cx);
+        window.render_frame(cx);
+    })
+    .expect("open dialog and focus button should succeed");
+
+    // Pressing Return on the focused Confirm button must execute its on_click handler
+    // (not be swallowed by Dialog's default Confirm action).
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| {
+        assert!(
+            confirm_focus.is_focused(window),
+            "confirm button should hold focus before pressing Return"
+        );
+    });
+    let enter = Keystroke::parse("enter").expect("parse enter keystroke");
+    vcx.simulate_event(KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    vcx.simulate_event(KeyUpEvent { keystroke: enter });
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            confirm_clicks.get(),
+            1,
+            "pressing Return on a focused dialog button must invoke its on_click handler"
+        );
+        assert_eq!(cancel_clicks.get(), 0);
+        assert!(
+            !window.has_active_dialog(cx),
+            "dialog should close after button action runs"
+        );
+    });
+
+    // Also verify Escape still dismisses a dialog cleanly.
+    vcx.update(|window, cx| {
+        window.open_dialog(cx, |dialog, _window, _cx| dialog.title("Escape Test"));
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+    });
+
+    vcx.simulate_keystrokes("escape");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !window.has_active_dialog(cx),
+            "pressing Escape must still dismiss dialogs"
+        );
+    });
+}

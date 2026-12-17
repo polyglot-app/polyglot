@@ -16,8 +16,8 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::tooltip::{Tooltip, TooltipDefaults};
 use gpui_kit::{
     AnyView, App, AppContext as _, Bounds, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
-    TaskExt as _, Window, WindowBounds, WindowOptions, div, px,
+    KeyBinding, NoAction, ParentElement as _, SharedString, Size, StatefulInteractiveElement as _,
+    Styled as _, TaskExt as _, Window, WindowBounds, WindowOptions, div, px,
 };
 use std::path::PathBuf;
 use std::time::Duration;
@@ -121,6 +121,17 @@ fn default_startup(
     (saved, paths, bounds)
 }
 
+/// Initializes `gpui-kit` and installs Polyglot's dialog accessibility keybindings.
+///
+/// Unbinds `gpui-base`'s `Dialog` `"enter" -> Confirm` keybinding so pressing Return on any
+/// keyboard-focused button inside a dialog invokes that focused button's `on_click` action
+/// via GPUI's native keyboard activation instead of being swallowed by the dialog's `Confirm`
+/// action (while preserving `Escape` -> `Cancel` to dismiss dialogs).
+pub fn init_gui_kit(cx: &mut App) {
+    gpui_kit::init(cx);
+    cx.bind_keys([KeyBinding::new("enter", NoAction, Some("Dialog"))]);
+}
+
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
@@ -138,7 +149,7 @@ pub fn run() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
-            gpui_kit::init(cx);
+            init_gui_kit(cx);
             cx.set_global(TooltipDefaults::new().with_show_delay(TOOLTIP_SHOW_DELAY));
 
             #[cfg(debug_assertions)]
