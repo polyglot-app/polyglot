@@ -122,3 +122,17 @@ watch-starting = Watching {$config} and {$dir} (Ctrl+C to stop)...
 watch-initial-build-failed = Initial build failed: {$error}
 watch-change-detected = Change detected, rebuilding...
 watch-rebuild-failed = Rebuild failed: {$error}
+
+# Import Command
+cli-import-about = Import localization files from supported formats into a new Polyglot project
+cli-import-source-help = Source directory containing localization files to scan and import
+cli-import-output-help = Destination directory for the new Polyglot project
+cli-import-source-locale-help = Source language BCP 47 tag (auto-detected if omitted)
+cli-import-source-format-help = Output source format (icu-v2 or fluent)
+cli-import-name-help = Project name (defaults to destination directory name)
+cli-import-no-comments-help = Omit translator comments from generated source files
+cli-import-no-targets-help = Do not auto-configure build targets for imported formats
+cli-import-force-help = Overwrite an existing polyglot.toml in the destination directory
+import-no-files = No supported localization files found in {$path}
+import-no-source-locale = Could not determine source language; pass --source-locale <TAG>
+import-complete = Imported {$files} into {$path} (format: {$format}, source: {$source})

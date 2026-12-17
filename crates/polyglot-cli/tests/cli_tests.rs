@@ -119,6 +119,62 @@ fn cli_init_fluent_and_strict_term_warning() {
 }
 
 #[test]
+fn cli_import_mixed_codec_fixture_to_mf2_and_fluent() {
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codec/mixed")
+        .canonicalize()
+        .unwrap();
+
+    // Default output format: ICU MF2
+    let mf2_dest = TempDir::new().unwrap();
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args([
+            "import",
+            fixture.to_str().unwrap(),
+            "--output",
+            mf2_dest.path().to_str().unwrap(),
+            "--name",
+            "ImportedMixed",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Imported"));
+
+    assert!(mf2_dest.path().join("polyglot.toml").exists());
+    assert!(mf2_dest.path().join("locales/en/strings.mf2").exists());
+    assert!(mf2_dest.path().join("locales/fr/strings.mf2").exists());
+    assert!(mf2_dest.path().join("locales/en/localizable.mf2").exists());
+    assert!(mf2_dest.path().join("locales/en/app.mf2").exists());
+    assert!(mf2_dest.path().join("locales/en/messages.mf2").exists());
+
+    // Verify imported project passes `polyglot check`
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["check", "--config", mf2_dest.path().to_str().unwrap()])
+        .assert()
+        .success();
+
+    // Fluent output format
+    let ftl_dest = TempDir::new().unwrap();
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args([
+            "import",
+            fixture.to_str().unwrap(),
+            "--output",
+            ftl_dest.path().to_str().unwrap(),
+            "--source-format",
+            "fluent",
+        ])
+        .assert()
+        .success();
+
+    assert!(ftl_dest.path().join("locales/en/strings.ftl").exists());
+    assert!(ftl_dest.path().join("locales/fr/strings.ftl").exists());
+}
+
+#[test]
 fn cli_build_fails_on_fluent_syntax_error() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path();

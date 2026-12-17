@@ -158,6 +158,12 @@ impl TargetFormat {
         Self::Tsv,
     ];
 
+    /// Returns `true` if this target format carries localization messages that can be imported
+    /// back into Polyglot IR (`RustKeys` only emits Rust key constants and is not importable).
+    pub fn is_importable(self) -> bool {
+        !matches!(self, Self::RustKeys)
+    }
+
     /// Human-readable display label for CLI/GUI output.
     pub fn display_name(self) -> &'static str {
         match self {

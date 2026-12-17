@@ -8,6 +8,7 @@ pub mod gettext;
 pub mod go_i18n;
 pub mod i18next;
 pub mod icu;
+pub mod mf2_source;
 pub mod mozilla_dtd;
 pub mod next_intl;
 pub mod qt_ts;

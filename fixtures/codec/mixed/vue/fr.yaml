@@ -1,0 +1,6 @@
+# Main navigation labels
+nav:
+  # Primary home link
+  home: "Accueil"
+  # Item counter
+  items: "{count} élément | {count} éléments"

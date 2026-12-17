@@ -5,6 +5,7 @@ pub mod config;
 pub mod diagnostics;
 pub mod emitters;
 pub mod error;
+pub mod importers;
 pub mod ir;
 pub mod locales;
 pub mod parser;
@@ -26,7 +27,14 @@ pub use config::{
 };
 pub use diagnostics::{CompilerDiagnostic, Severity, WarningCode};
 pub use emitters::common::{CompiledFile, TargetCompileResult};
+pub use emitters::mf2_source::{
+    emit_source_catalog, serialize_locale_mf2, serialize_locale_source,
+};
 pub use error::PolyglotError;
+pub use importers::{
+    DiscoveredImportFile, ImportOptions, ImportResult, ImportSelection, ScanResult, import_sources,
+    scan_directory_for_imports, write_imported_project,
+};
 pub use ir::{
     DuplicateKeyOccurrence, LocaleResource, MarkupKind, MatchVariant, MessageEntry, Pattern,
     PatternElement, ProjectCatalog, SpanInfo, TermEntry,

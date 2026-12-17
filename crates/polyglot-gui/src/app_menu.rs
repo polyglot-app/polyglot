@@ -1,9 +1,9 @@
 use crate::command_palette::{
     ADD_LANGUAGE_SHORTCUT, ADD_TARGET_SHORTCUT, BUILD_PROJECT_SHORTCUT, CLOSE_PROJECT_TAB_SHORTCUT,
-    COMMAND_PALETTE_SHORTCUT, NEW_PROJECT_SHORTCUT, NEW_SOURCE_FILE_SHORTCUT,
-    NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT,
-    PREV_PROJECT_TAB_SHORTCUT, SHOW_PROJECT_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT,
-    TOGGLE_DIAGNOSTICS_SHORTCUT,
+    COMMAND_PALETTE_SHORTCUT, IMPORT_PROJECT_SHORTCUT, NEW_PROJECT_SHORTCUT,
+    NEW_SOURCE_FILE_SHORTCUT, NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT,
+    OPEN_SETTINGS_SHORTCUT, PREV_PROJECT_TAB_SHORTCUT, SHOW_PROJECT_SHORTCUT,
+    TOGGLE_AI_ASSISTANT_SHORTCUT, TOGGLE_DIAGNOSTICS_SHORTCUT,
 };
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -15,6 +15,7 @@ gpui_kit::actions!(
     [
         OpenProject,
         NewProject,
+        ImportProject,
         CloseProjectTab,
         ClearRecentProjects,
         NoRecentProjects,
@@ -56,6 +57,7 @@ pub fn init_app_menu(
         KeyBinding::new(OPEN_SETTINGS_SHORTCUT, OpenSettings, None),
         KeyBinding::new(OPEN_PROJECT_SHORTCUT, OpenProject, None),
         KeyBinding::new(NEW_PROJECT_SHORTCUT, NewProject, None),
+        KeyBinding::new(IMPORT_PROJECT_SHORTCUT, ImportProject, None),
         KeyBinding::new(CLOSE_PROJECT_TAB_SHORTCUT, CloseProjectTab, None),
         KeyBinding::new(BUILD_PROJECT_SHORTCUT, BuildProject, None),
         KeyBinding::new(SHOW_PROJECT_SHORTCUT, ShowProject, None),
@@ -124,6 +126,7 @@ pub fn set_app_menus(
         Menu::new(t(keys::MENU_FILE)).items([
             MenuItem::action(t(keys::MENU_NEW_PROJECT), NewProject),
             MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
+            MenuItem::action(t(keys::MENU_IMPORT_PROJECT), ImportProject),
             MenuItem::submenu(Menu::new(t(keys::MENU_OPEN_RECENT)).items(recent_items)),
             MenuItem::separator(),
             MenuItem::action(t(keys::MENU_CLOSE_PROJECT_TAB), CloseProjectTab),

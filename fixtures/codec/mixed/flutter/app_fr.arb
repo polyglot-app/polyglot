@@ -1,0 +1,7 @@
+{
+  "@@locale": "fr",
+  "flutter_cart": "{count, plural, one{{count} article dans le panier} other{{count} articles dans le panier}}",
+  "@flutter_cart": {
+    "description": "Shopping cart item summary"
+  }
+}

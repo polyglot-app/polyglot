@@ -5,9 +5,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use i18n::{count, keys, source_format_label, t, target_format_label, tf};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    BuildReport, PolyglotConfig, PolyglotManifest, Severity, SourceFormat, compile_project_async,
-    discover_source_files, load_catalog_async, resolve_config_path, scaffold_sample_project,
-    write_build_outputs_async,
+    BuildReport, ImportOptions, ImportSelection, PolyglotConfig, PolyglotManifest, Severity,
+    SourceFormat, compile_project_async, discover_source_files, import_sources, load_catalog_async,
+    resolve_config_path, scaffold_sample_project, scan_directory_for_imports,
+    write_build_outputs_async, write_imported_project,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -88,6 +89,30 @@ enum Commands {
         #[arg(long, help = t(keys::CLI_WATCH_STRICT_HELP))]
         strict: bool,
     },
+    #[command(about = t(keys::CLI_IMPORT_ABOUT))]
+    Import {
+        #[arg(help = t(keys::CLI_IMPORT_SOURCE_HELP))]
+        source: PathBuf,
+        #[arg(short, long, help = t(keys::CLI_IMPORT_OUTPUT_HELP))]
+        output: PathBuf,
+        #[arg(long, help = t(keys::CLI_IMPORT_SOURCE_LOCALE_HELP))]
+        source_locale: Option<String>,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = CliSourceFormat::IcuV2,
+            help = t(keys::CLI_IMPORT_SOURCE_FORMAT_HELP)
+        )]
+        source_format: CliSourceFormat,
+        #[arg(long, help = t(keys::CLI_IMPORT_NAME_HELP))]
+        name: Option<String>,
+        #[arg(long, help = t(keys::CLI_IMPORT_NO_COMMENTS_HELP))]
+        no_comments: bool,
+        #[arg(long, help = t(keys::CLI_IMPORT_NO_TARGETS_HELP))]
+        no_targets: bool,
+        #[arg(long, help = t(keys::CLI_IMPORT_FORCE_HELP))]
+        force: bool,
+    },
 }
 
 #[tokio::main]
@@ -122,7 +147,111 @@ async fn main() -> Result<()> {
             target,
             strict,
         } => cmd_watch(&config, target.as_deref(), strict).await,
+        Commands::Import {
+            source,
+            output,
+            source_locale,
+            source_format,
+            name,
+            no_comments,
+            no_targets,
+            force,
+        } => {
+            cmd_import(
+                &source,
+                &output,
+                source_locale,
+                source_format.into(),
+                name,
+                !no_comments,
+                !no_targets,
+                force,
+            )
+            .await
+        }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn cmd_import(
+    source_dir: &Path,
+    dest_dir: &Path,
+    source_locale: Option<String>,
+    output_format: SourceFormat,
+    name: Option<String>,
+    include_comments: bool,
+    add_imported_targets: bool,
+    force: bool,
+) -> Result<()> {
+    let config_path = dest_dir.join("polyglot.toml");
+    if config_path.exists() && !force {
+        bail!(
+            "{}",
+            tf(
+                keys::INIT_ALREADY_EXISTS,
+                &[("path", config_path.display().to_string().into())],
+            )
+        );
+    }
+
+    let scan = scan_directory_for_imports(source_dir)?;
+    if scan.files.is_empty() {
+        bail!(
+            "{}",
+            tf(
+                keys::IMPORT_NO_FILES,
+                &[("path", source_dir.display().to_string().into())],
+            )
+        );
+    }
+
+    let resolved_source_locale = source_locale
+        .or(scan.suggested_source_locale)
+        .ok_or_else(|| anyhow::anyhow!("{}", t(keys::IMPORT_NO_SOURCE_LOCALE)))?;
+
+    let project_name = name.unwrap_or_else(|| {
+        dest_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Imported Project")
+            .to_string()
+    });
+
+    let selections: Vec<ImportSelection> = scan
+        .files
+        .into_iter()
+        .map(|f| ImportSelection {
+            path: f.path,
+            format: f.format,
+            logical_stem: Some(f.logical_stem),
+            locale_override: None,
+        })
+        .collect();
+
+    let result = import_sources(&ImportOptions {
+        project_name,
+        source_locale: resolved_source_locale.clone(),
+        output_format,
+        include_comments,
+        add_imported_targets,
+        selected_files: selections,
+    })?;
+
+    let written_cfg = write_imported_project(dest_dir, &result)?;
+    let files_str = count(keys::COUNT_GENERATED_FILES, result.files.len());
+    println!(
+        "{}",
+        tf(
+            keys::IMPORT_COMPLETE,
+            &[
+                ("files", files_str.as_str().into()),
+                ("path", written_cfg.display().to_string().into()),
+                ("format", source_format_label(output_format).into()),
+                ("source", resolved_source_locale.as_str().into()),
+            ],
+        )
+    );
+    Ok(())
 }
 
 async fn cmd_init(

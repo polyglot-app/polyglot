@@ -66,6 +66,7 @@ macro_rules! primary_shortcut {
 pub const OPEN_SETTINGS_SHORTCUT: &str = primary_shortcut!(",");
 pub const OPEN_PROJECT_SHORTCUT: &str = primary_shortcut!("o");
 pub const NEW_PROJECT_SHORTCUT: &str = primary_shortcut!("n");
+pub const IMPORT_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-i");
 pub const CLOSE_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("w");
 pub const BUILD_PROJECT_SHORTCUT: &str = primary_shortcut!("b");
 pub const COMMAND_PALETTE_SHORTCUT: &str = primary_shortcut!("shift-p");
@@ -114,6 +115,17 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             keywords: &["folder", "workspace", "open", "toml"],
             shortcut: OPEN_PROJECT_SHORTCUT,
             icon: IconName::Folder,
+        },
+        CommandSpec {
+            id: "import-localizations",
+            group: CommandGroup::Projects,
+            label_key: keys::COMMAND_IMPORT_LOCALIZATIONS,
+            keywords: &[
+                "import", "migrate", "convert", "android", "apple", "xliff", "po", "arb", "json",
+                "yaml",
+            ],
+            shortcut: IMPORT_PROJECT_SHORTCUT,
+            icon: IconName::FolderOpen,
         },
         CommandSpec {
             id: "show-project",

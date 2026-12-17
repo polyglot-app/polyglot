@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Greeting shown on the Android home screen -->
+    <string name="android_welcome">Hello, %1$s!</string>
+    <!-- Number of unread notifications -->
+    <plurals name="android_alerts">
+        <item quantity="one">%d alert</item>
+        <item quantity="other">%d alerts</item>
+    </plurals>
+</resources>

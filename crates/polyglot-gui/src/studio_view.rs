@@ -10,10 +10,10 @@ use crate::ai::providers::{
 };
 use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
 use crate::app_menu::{
-    AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, MinimizeWindow,
-    NewProject, NewSourceFile, NextProjectTab, OpenProject, OpenRecentProject, OpenSettings,
-    PrevProjectTab, ShowProject, ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel,
-    ZoomWindow, abbreviate_home, set_app_menus,
+    AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, ImportProject,
+    MinimizeWindow, NewProject, NewSourceFile, NextProjectTab, OpenProject, OpenRecentProject,
+    OpenSettings, PrevProjectTab, ShowProject, ToggleAiChatPanel, ToggleCommandPalette,
+    ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, kbd_for_shortcut,
@@ -21,6 +21,7 @@ use crate::command_palette::{
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
+use crate::import_wizard_modal::{ImportWizardEvent, ImportWizardModal};
 use crate::message_preview_modal::{MessagePreviewModal, MessagePreviewModalEvent};
 use crate::project_action_modal::{
     ProjectActionKind, ProjectActionModal, ProjectActionModalEvent, ProjectOption,
@@ -430,6 +431,8 @@ pub struct PolyglotStudio {
     project_action_modal_open: bool,
     message_preview_modal: Entity<MessagePreviewModal>,
     message_preview_modal_open: bool,
+    import_wizard: Entity<ImportWizardModal>,
+    import_wizard_open: bool,
     last_synced_source_text: Option<(PathBuf, String)>,
     force_gui_config_paths: HashSet<PathBuf>,
     show_diagnostics: bool,
@@ -532,6 +535,14 @@ impl PolyglotStudio {
         self.message_preview_modal.clone()
     }
 
+    pub fn is_import_wizard_open(&self) -> bool {
+        self.import_wizard_open
+    }
+
+    pub fn import_wizard(&self) -> Entity<ImportWizardModal> {
+        self.import_wizard.clone()
+    }
+
     pub fn is_diagnostics_visible(&self) -> bool {
         self.show_diagnostics
     }
@@ -569,6 +580,7 @@ impl PolyglotStudio {
         } else {
             self.project_action_modal_open = false;
             self.message_preview_modal_open = false;
+            self.import_wizard_open = false;
             self.command_palette_open = true;
             self.command_palette.update(cx, |palette, cx| {
                 palette.open(window, cx);
@@ -727,6 +739,7 @@ impl PolyglotStudio {
         };
         self.command_palette_open = false;
         self.project_action_modal_open = false;
+        self.import_wizard_open = false;
         self.message_preview_modal_open = true;
         self.message_preview_modal.update(cx, |modal, cx| {
             modal.open(snapshot, window, cx);
@@ -755,6 +768,111 @@ impl PolyglotStudio {
                 self.close_message_preview_modal(window, cx);
             }
         }
+    }
+
+    pub fn open_import_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.command_palette_open = false;
+        self.project_action_modal_open = false;
+        self.message_preview_modal_open = false;
+        self.import_wizard_open = true;
+        self.import_wizard.update(cx, |wizard, cx| {
+            wizard.open(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn close_import_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.import_wizard_open {
+            return;
+        }
+        self.import_wizard_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn on_import_wizard_event(
+        &mut self,
+        _modal: &Entity<ImportWizardModal>,
+        event: &ImportWizardEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ImportWizardEvent::Closed => {
+                self.close_import_wizard(window, cx);
+            }
+            ImportWizardEvent::PickSourceFolder => {
+                self.prompt_import_source_folder(window, cx);
+            }
+            ImportWizardEvent::PickDestFolder => {
+                self.prompt_import_dest_folder(window, cx);
+            }
+            ImportWizardEvent::ImportCompleted {
+                config_path,
+                file_count,
+                project_name,
+            } => {
+                self.close_import_wizard(window, cx);
+                let open_res = self.open_project_path(config_path, window, cx);
+                if open_res.is_ok() {
+                    window.push_notification(
+                        Notification::success(tf(
+                            keys::NOTIFICATION_IMPORT_COMPLETE_BODY,
+                            &[
+                                ("count", (*file_count).into()),
+                                ("project", project_name.as_str().into()),
+                            ],
+                        ))
+                        .title(t(keys::NOTIFICATION_IMPORT_COMPLETE_TITLE)),
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
+    fn prompt_import_source_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        let wizard = self.import_wizard.clone();
+        cx.spawn_in(window, async move |_this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(folder) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = wizard.update_in(cx, |w, window, cx| {
+                w.load_source_folder(&folder, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn prompt_import_dest_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        let wizard = self.import_wizard.clone();
+        cx.spawn_in(window, async move |_this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(folder) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = wizard.update_in(cx, |w, _window, cx| {
+                w.set_dest_folder(folder, cx);
+            });
+        })
+        .detach();
     }
 
     fn on_project_action_modal_event(
@@ -961,6 +1079,9 @@ impl PolyglotStudio {
             "open-project" => {
                 self.on_open_project_click(window, cx);
             }
+            "import-localizations" => {
+                self.open_import_wizard(window, cx);
+            }
             "show-project" => {
                 self.show_active_project_summary(window, cx);
             }
@@ -1141,6 +1262,9 @@ impl PolyglotStudio {
             window,
             Self::on_message_preview_modal_event,
         );
+        let import_wizard = cx.new(|cx| ImportWizardModal::new(window, cx));
+        let import_wizard_sub =
+            cx.subscribe_in(&import_wizard, window, Self::on_import_wizard_event);
 
         Self {
             focus_handle,
@@ -1163,6 +1287,8 @@ impl PolyglotStudio {
             project_action_modal_open: false,
             message_preview_modal,
             message_preview_modal_open: false,
+            import_wizard,
+            import_wizard_open: false,
             last_synced_source_text: None,
             force_gui_config_paths: HashSet::new(),
             show_diagnostics,
@@ -1214,6 +1340,7 @@ impl PolyglotStudio {
                 command_palette_sub,
                 project_action_modal_sub,
                 message_preview_modal_sub,
+                import_wizard_sub,
             ],
         }
     }
@@ -6712,6 +6839,20 @@ impl PolyglotStudio {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.on_new_project_click(window, cx);
                                     })),
+                            ))
+                            .child(with_tooltip(
+                                "empty-import-tip",
+                                t(keys::TOOLTIP_EMPTY_IMPORT),
+                                Button::new("empty-import-btn")
+                                    .accessibility_id("editor.empty.import-localizations")
+                                    .xsmall()
+                                    .text_xs()
+                                    .secondary()
+                                    .icon(IconName::FolderOpen)
+                                    .label(t(keys::EDITOR_EMPTY_IMPORT_BTN))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_import_wizard(window, cx);
+                                    })),
                             )),
                     )
                     .when(!self.settings.recent_projects.is_empty(), |col| {
@@ -7889,6 +8030,9 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &NewProject, window, cx| {
                 this.on_new_project_click(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ImportProject, window, cx| {
+                this.open_import_wizard(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CloseProjectTab, window, cx| {
                 if let Some(ix) = this.model.active_project_ix {
                     this.close_project_tab(ix, window, cx);
@@ -7980,6 +8124,11 @@ impl Render for PolyglotStudio {
                 root.child(
                     deferred(self.message_preview_modal.clone().into_any_element())
                         .with_priority(10),
+                )
+            })
+            .when(self.import_wizard_open, |root| {
+                root.child(
+                    deferred(self.import_wizard.clone().into_any_element()).with_priority(10),
                 )
             })
     }

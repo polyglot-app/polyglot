@@ -1,0 +1,1011 @@
+//! Centered multi-step Import Wizard modal for scanning a folder of localizations
+//! (single or mixed formats), picking the source language, and emitting a new Polyglot project
+//! in ICU MessageFormat 2 (`.mf2`, default) or Project Fluent (`.ftl`).
+
+use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
+use crate::{text_tooltip, with_tooltip};
+use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+use polyglot_core::{
+    DiscoveredImportFile, ImportOptions, ImportSelection, ScanResult, SourceFormat, import_sources,
+    scan_directory_for_imports, write_imported_project,
+};
+use std::path::{Path, PathBuf};
+
+const MODAL_WIDTH_PX: f32 = 680.0;
+const MODAL_MAX_HEIGHT_PX: f32 = 680.0;
+const LIST_MAX_HEIGHT_PX: f32 = 260.0;
+
+/// Events emitted by [`ImportWizardModal`] back to [`crate::PolyglotStudio`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportWizardEvent {
+    Closed,
+    PickSourceFolder,
+    PickDestFolder,
+    ImportCompleted {
+        config_path: PathBuf,
+        file_count: usize,
+        project_name: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WizardStep {
+    SelectFolder,
+    ReviewFiles,
+    ConfigureOutput,
+}
+
+#[derive(Debug, Clone)]
+struct SelectableFile {
+    discovered: DiscoveredImportFile,
+    selected: bool,
+}
+
+/// Centered modal wizard for importing localizations from any supported format into a new project.
+pub struct ImportWizardModal {
+    focus_handle: FocusHandle,
+    step: WizardStep,
+    scan_result: Option<ScanResult>,
+    files: Vec<SelectableFile>,
+    source_locale: Option<String>,
+    dest_dir: Option<PathBuf>,
+    output_format: SourceFormat,
+    include_comments: bool,
+    add_imported_targets: bool,
+    project_name_input: Entity<InputState>,
+    error_message: Option<String>,
+    list_scroll: ScrollHandle,
+}
+
+impl EventEmitter<ImportWizardEvent> for ImportWizardModal {}
+
+impl Focusable for ImportWizardModal {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl ImportWizardModal {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let project_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(keys::IMPORT_WIZARD_PROJECT_NAME_PLACEHOLDER))
+        });
+        Self {
+            focus_handle: cx.focus_handle(),
+            step: WizardStep::SelectFolder,
+            scan_result: None,
+            files: Vec::new(),
+            source_locale: None,
+            dest_dir: None,
+            output_format: SourceFormat::IcuV2,
+            include_comments: true,
+            add_imported_targets: true,
+            project_name_input,
+            error_message: None,
+            list_scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// Resets the wizard to Step 1 and focuses the modal.
+    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.step = WizardStep::SelectFolder;
+        self.scan_result = None;
+        self.files.clear();
+        self.source_locale = None;
+        self.dest_dir = None;
+        self.output_format = SourceFormat::IcuV2;
+        self.include_comments = true;
+        self.add_imported_targets = true;
+        self.error_message = None;
+        self.project_name_input.update(cx, |inp, cx| {
+            inp.set_value("", window, cx);
+        });
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Scans `source_dir` for supported localization files and advances to Step 2 if any are found.
+    pub fn load_source_folder(
+        &mut self,
+        source_dir: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match scan_directory_for_imports(source_dir) {
+            Ok(scan) => {
+                if scan.files.is_empty() {
+                    self.error_message = Some(tf(
+                        keys::IMPORT_WIZARD_NO_FILES,
+                        &[("path", source_dir.display().to_string().into())],
+                    ));
+                    cx.notify();
+                    return;
+                }
+                let default_name = source_dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Imported Project")
+                    .to_string();
+                self.project_name_input.update(cx, |inp, cx| {
+                    inp.set_value(default_name, window, cx);
+                });
+                self.files = scan
+                    .files
+                    .iter()
+                    .cloned()
+                    .map(|discovered| SelectableFile {
+                        discovered,
+                        selected: true,
+                    })
+                    .collect();
+                self.source_locale = scan.suggested_source_locale.clone();
+                self.scan_result = Some(scan);
+                self.error_message = None;
+                self.step = WizardStep::ReviewFiles;
+                self.list_scroll.scroll_to_item(0);
+                self.focus_handle.focus(window, cx);
+                cx.notify();
+            }
+            Err(err) => {
+                self.error_message = Some(tf(
+                    keys::IMPORT_WIZARD_SCAN_ERROR,
+                    &[("error", err.to_string().into())],
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Sets the destination folder for the newly imported Polyglot project.
+    pub fn set_dest_folder(&mut self, dest_dir: PathBuf, cx: &mut Context<Self>) {
+        self.dest_dir = Some(dest_dir);
+        self.error_message = None;
+        cx.notify();
+    }
+
+    pub fn discovered_file_count(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn selected_file_count(&self) -> usize {
+        self.files.iter().filter(|f| f.selected).count()
+    }
+
+    pub fn selected_source_locale(&self) -> Option<&str> {
+        self.source_locale.as_deref()
+    }
+
+    pub fn set_source_locale(&mut self, locale: String, cx: &mut Context<Self>) {
+        self.source_locale = Some(locale);
+        self.error_message = None;
+        cx.notify();
+    }
+
+    pub fn set_output_format(&mut self, format: SourceFormat, cx: &mut Context<Self>) {
+        self.output_format = format;
+        cx.notify();
+    }
+
+    pub fn execute_import(&mut self, cx: &mut Context<Self>) {
+        let Some(dest_dir) = self.dest_dir.clone() else {
+            return;
+        };
+        if dest_dir.join("polyglot.toml").exists() {
+            self.error_message = Some(tf(
+                keys::IMPORT_WIZARD_DEST_EXISTS,
+                &[("path", dest_dir.display().to_string().into())],
+            ));
+            cx.notify();
+            return;
+        }
+        let Some(source_locale) = self.source_locale.clone() else {
+            return;
+        };
+        let selections: Vec<ImportSelection> = self
+            .files
+            .iter()
+            .filter(|f| f.selected)
+            .map(|f| ImportSelection {
+                path: f.discovered.path.clone(),
+                format: f.discovered.format,
+                logical_stem: Some(f.discovered.logical_stem.clone()),
+                locale_override: None,
+            })
+            .collect();
+        if selections.is_empty() {
+            return;
+        }
+
+        let project_name = self.project_name_input.read(cx).value().trim().to_string();
+        let options = ImportOptions {
+            project_name: if project_name.is_empty() {
+                "Imported Project".to_string()
+            } else {
+                project_name
+            },
+            source_locale,
+            output_format: self.output_format,
+            include_comments: self.include_comments,
+            add_imported_targets: self.add_imported_targets,
+            selected_files: selections,
+        };
+
+        match import_sources(&options).and_then(|res| {
+            let cfg_path = write_imported_project(&dest_dir, &res)?;
+            Ok((cfg_path, res.files.len(), res.config.project.name))
+        }) {
+            Ok((config_path, file_count, project_name)) => {
+                self.error_message = None;
+                cx.emit(ImportWizardEvent::ImportCompleted {
+                    config_path,
+                    file_count,
+                    project_name,
+                });
+                cx.notify();
+            }
+            Err(err) => {
+                self.error_message = Some(tf(
+                    keys::IMPORT_WIZARD_IMPORT_ERROR,
+                    &[("error", err.to_string().into())],
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        cx.emit(ImportWizardEvent::Closed);
+        cx.notify();
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mods = event.keystroke.modifiers;
+        if mods.control || mods.alt || mods.platform || mods.function {
+            return;
+        }
+        if event.keystroke.key.as_str() == "escape" {
+            self.close(cx);
+            cx.stop_propagation();
+        }
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Icon::new(IconName::FolderOpen)
+                            .size_4()
+                            .text_color(cx.theme().primary),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(t(keys::IMPORT_WIZARD_TITLE)),
+                    ),
+            )
+            .child(with_tooltip(
+                "import-wizard-close-tip",
+                t(keys::TOOLTIP_MODAL_CLOSE),
+                Button::new("import-wizard-close-btn")
+                    .accessibility_id("import-wizard.close")
+                    .accessibility_label(t(keys::TOOLTIP_MODAL_CLOSE))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close(cx);
+                    })),
+            ))
+    }
+
+    fn render_select_folder_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .id("import-wizard-step-folder")
+            .test_support()
+            .p_5()
+            .gap_4()
+            .items_center()
+            .child(
+                Icon::new(IconName::FolderOpen)
+                    .size_8()
+                    .text_color(cx.theme().primary),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::IMPORT_WIZARD_STEP_FOLDER)),
+            )
+            .when_some(self.error_message.clone(), |col, err| {
+                col.child(
+                    div()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().danger.opacity(0.45))
+                        .bg(cx.theme().danger.opacity(0.10))
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(err),
+                )
+            })
+            .child(with_tooltip(
+                "import-wizard-pick-source-tip",
+                t(keys::TOOLTIP_IMPORT_PICK_SOURCE),
+                Button::new("import-wizard-pick-source-btn")
+                    .accessibility_id("import-wizard.pick-source")
+                    .accessibility_label(t(keys::IMPORT_WIZARD_PICK_FOLDER_BTN))
+                    .primary()
+                    .icon(IconName::FolderOpen)
+                    .label(t(keys::IMPORT_WIZARD_PICK_FOLDER_BTN))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(ImportWizardEvent::PickSourceFolder);
+                    })),
+            ))
+            .into_any_element()
+    }
+
+    fn render_review_files_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let selected_count = self.selected_file_count();
+        let total_count = self.files.len();
+        let summary_label = tf(
+            keys::IMPORT_WIZARD_FOUND_SUMMARY,
+            &[
+                ("selected", selected_count.into()),
+                ("total", total_count.into()),
+            ],
+        );
+        let candidates = self
+            .scan_result
+            .as_ref()
+            .map(|s| s.candidate_locales.clone())
+            .unwrap_or_default();
+        let can_next = selected_count > 0 && self.source_locale.is_some();
+
+        let mut file_rows = Vec::with_capacity(self.files.len());
+        for (ix, item) in self.files.iter().enumerate() {
+            file_rows.push(self.render_discovered_file_row(ix, item, cx));
+        }
+
+        v_flex()
+            .id("import-wizard-step-review")
+            .test_support()
+            .p_4()
+            .gap_3()
+            .child(self.render_source_language_picker(&candidates, cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(summary_label),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .child(with_tooltip(
+                                "import-wizard-select-all-tip",
+                                t(keys::TOOLTIP_IMPORT_SELECT_ALL),
+                                Button::new("import-wizard-select-all-btn")
+                                    .accessibility_id("import-wizard.select-all")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(t(keys::IMPORT_WIZARD_SELECT_ALL))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        for f in &mut this.files {
+                                            f.selected = true;
+                                        }
+                                        cx.notify();
+                                    })),
+                            ))
+                            .child(with_tooltip(
+                                "import-wizard-deselect-all-tip",
+                                t(keys::TOOLTIP_IMPORT_DESELECT_ALL),
+                                Button::new("import-wizard-deselect-all-btn")
+                                    .accessibility_id("import-wizard.deselect-all")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(t(keys::IMPORT_WIZARD_DESELECT_ALL))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        for f in &mut this.files {
+                                            f.selected = false;
+                                        }
+                                        cx.notify();
+                                    })),
+                            )),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .id("import-wizard-file-list")
+                    .accessibility_id("import-wizard.file-list")
+                    .max_h(px(LIST_MAX_HEIGHT_PX))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.list_scroll)
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .p_1p5()
+                    .gap_1()
+                    .children(file_rows),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .pt_1()
+                    .child(with_tooltip(
+                        "import-wizard-review-back-tip",
+                        t(keys::TOOLTIP_IMPORT_BACK),
+                        Button::new("import-wizard-review-back-btn")
+                            .accessibility_id("import-wizard.review.back")
+                            .outline()
+                            .small()
+                            .label(t(keys::IMPORT_WIZARD_BACK_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.step = WizardStep::SelectFolder;
+                                this.error_message = None;
+                                cx.notify();
+                            })),
+                    ))
+                    .child(with_tooltip(
+                        "import-wizard-review-next-tip",
+                        t(keys::TOOLTIP_IMPORT_NEXT),
+                        Button::new("import-wizard-review-next-btn")
+                            .accessibility_id("import-wizard.review.next")
+                            .primary()
+                            .small()
+                            .disabled(!can_next)
+                            .label(t(keys::IMPORT_WIZARD_NEXT_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.step = WizardStep::ConfigureOutput;
+                                this.error_message = None;
+                                cx.notify();
+                            })),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn render_source_language_picker(
+        &self,
+        candidates: &[String],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut buttons = Vec::with_capacity(candidates.len());
+        for loc in candidates {
+            let is_selected = self.source_locale.as_deref() == Some(loc.as_str());
+            let loc_owned = loc.clone();
+            let tip = tf(
+                keys::TOOLTIP_IMPORT_SOURCE_LANGUAGE,
+                &[("locale", loc.as_str().into())],
+            );
+            let btn = Button::new(SharedString::from(format!("import-src-lang-{loc}")))
+                .accessibility_id(format!("import-wizard.source-lang.{loc}"))
+                .accessibility_label(tip.clone())
+                .xsmall()
+                .label(loc.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_source_locale(loc_owned.clone(), cx);
+                }));
+            let styled_btn = if is_selected {
+                btn.primary()
+            } else {
+                btn.outline()
+            };
+            buttons.push(with_tooltip(
+                SharedString::from(format!("import-src-lang-tip-{loc}")),
+                tip,
+                styled_btn,
+            ));
+        }
+
+        v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::IMPORT_WIZARD_SOURCE_LANGUAGE_LABEL)),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::IMPORT_WIZARD_SOURCE_LANGUAGE_HINT)),
+            )
+            .child(h_flex().flex_wrap().gap_1p5().pt_0p5().children(buttons))
+    }
+
+    fn render_discovered_file_row(
+        &self,
+        ix: usize,
+        item: &SelectableFile,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rel_text = item
+            .discovered
+            .relative_path
+            .to_string_lossy()
+            .replace('\\', "/");
+        let fmt_label = target_format_label(item.discovered.format);
+        let locs_label = if item.discovered.detected_locales.is_empty() {
+            self.source_locale
+                .clone()
+                .unwrap_or_else(|| "default".to_string())
+        } else {
+            item.discovered.detected_locales.join(", ")
+        };
+
+        h_flex()
+            .id(("import-wizard-file-row", ix))
+            .accessibility_id(format!("import-wizard.file.{ix}"))
+            .aria_label(format!("{rel_text} ({fmt_label})"))
+            .w_full()
+            .px_2p5()
+            .py_1p5()
+            .gap_2()
+            .items_center()
+            .justify_between()
+            .rounded(cx.theme().radius)
+            .cursor_pointer()
+            .bg(if item.selected {
+                cx.theme().primary.opacity(0.08)
+            } else {
+                cx.theme().background
+            })
+            .hover(|s| s.bg(cx.theme().secondary.opacity(0.35)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(entry) = this.files.get_mut(ix) {
+                    entry.selected = !entry.selected;
+                    cx.notify();
+                }
+            }))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Icon::new(if item.selected {
+                            IconName::Check
+                        } else {
+                            IconName::Square
+                        })
+                        .size_3p5()
+                        .text_color(if item.selected {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().muted_foreground
+                        }),
+                    )
+                    .child(
+                        div()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(SharedString::from(rel_text)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        Tag::secondary()
+                            .xsmall()
+                            .child(SharedString::from(locs_label)),
+                    )
+                    .child(
+                        Tag::secondary()
+                            .xsmall()
+                            .child(SharedString::from(fmt_label)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_configure_output_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let dest_text = self
+            .dest_dir
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| t(keys::IMPORT_WIZARD_DEST_FOLDER_PLACEHOLDER));
+        let can_import = self.dest_dir.is_some();
+
+        v_flex()
+            .id("import-wizard-step-output")
+            .test_support()
+            .p_4()
+            .gap_3()
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(t(keys::IMPORT_WIZARD_PROJECT_NAME_LABEL)),
+                    )
+                    .child(
+                        Input::new(&self.project_name_input)
+                            .accessibility_id("import-wizard.project-name")
+                            .aria_label(t(keys::IMPORT_WIZARD_PROJECT_NAME_LABEL))
+                            .small(),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(t(keys::IMPORT_WIZARD_DEST_FOLDER_LABEL)),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().secondary.opacity(0.25))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_xs()
+                                    .text_color(if self.dest_dir.is_some() {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
+                                    .truncate()
+                                    .child(SharedString::from(dest_text)),
+                            )
+                            .child(with_tooltip(
+                                "import-wizard-pick-dest-tip",
+                                t(keys::TOOLTIP_IMPORT_PICK_DEST),
+                                Button::new("import-wizard-pick-dest-btn")
+                                    .accessibility_id("import-wizard.pick-dest")
+                                    .accessibility_label(t(keys::TOOLTIP_IMPORT_PICK_DEST))
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::FolderOpen)
+                                    .label(t(keys::IMPORT_WIZARD_PICK_FOLDER_BTN))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(ImportWizardEvent::PickDestFolder);
+                                    })),
+                            )),
+                    ),
+            )
+            .child(self.render_format_selector(cx))
+            .child(self.render_option_switches(cx))
+            .when_some(self.error_message.clone(), |col, err| {
+                col.child(
+                    div()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().danger.opacity(0.45))
+                        .bg(cx.theme().danger.opacity(0.10))
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(err),
+                )
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .pt_1()
+                    .child(with_tooltip(
+                        "import-wizard-output-back-tip",
+                        t(keys::TOOLTIP_IMPORT_BACK),
+                        Button::new("import-wizard-output-back-btn")
+                            .accessibility_id("import-wizard.output.back")
+                            .outline()
+                            .small()
+                            .label(t(keys::IMPORT_WIZARD_BACK_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.step = WizardStep::ReviewFiles;
+                                this.error_message = None;
+                                cx.notify();
+                            })),
+                    ))
+                    .child(with_tooltip(
+                        "import-wizard-submit-tip",
+                        t(keys::TOOLTIP_IMPORT_SUBMIT),
+                        Button::new("import-wizard-submit-btn")
+                            .accessibility_id("import-wizard.submit")
+                            .primary()
+                            .small()
+                            .disabled(!can_import)
+                            .label(t(keys::IMPORT_WIZARD_IMPORT_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.execute_import(cx);
+                            })),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn render_format_selector(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mf2_label = source_format_label(SourceFormat::IcuV2);
+        let ftl_label = source_format_label(SourceFormat::Fluent);
+        let mf2_tip = tf(
+            keys::TOOLTIP_IMPORT_FORMAT_OPTION,
+            &[("format", mf2_label.as_str().into())],
+        );
+        let ftl_tip = tf(
+            keys::TOOLTIP_IMPORT_FORMAT_OPTION,
+            &[("format", ftl_label.as_str().into())],
+        );
+
+        let mf2_btn = Button::new("import-format-mf2-btn")
+            .accessibility_id("import-wizard.format.icu-v2")
+            .accessibility_label(mf2_label.clone())
+            .small()
+            .label(mf2_label)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.set_output_format(SourceFormat::IcuV2, cx);
+            }));
+        let ftl_btn = Button::new("import-format-ftl-btn")
+            .accessibility_id("import-wizard.format.fluent")
+            .accessibility_label(ftl_label.clone())
+            .small()
+            .label(ftl_label)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.set_output_format(SourceFormat::Fluent, cx);
+            }));
+
+        v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::IMPORT_WIZARD_OUTPUT_FORMAT_LABEL)),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(with_tooltip(
+                        "import-format-mf2-tip",
+                        mf2_tip,
+                        if self.output_format == SourceFormat::IcuV2 {
+                            mf2_btn.primary()
+                        } else {
+                            mf2_btn.outline()
+                        },
+                    ))
+                    .child(with_tooltip(
+                        "import-format-ftl-tip",
+                        ftl_tip,
+                        if self.output_format == SourceFormat::Fluent {
+                            ftl_btn.primary()
+                        } else {
+                            ftl_btn.outline()
+                        },
+                    )),
+            )
+    }
+
+    fn render_option_switches(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary.opacity(0.2))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .child(t(keys::IMPORT_WIZARD_PRESERVE_COMMENTS)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t(keys::IMPORT_WIZARD_PRESERVE_COMMENTS_DESC)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("import-wizard-comments-wrap")
+                            .accessibility_id("import-wizard.preserve-comments")
+                            .tooltip(text_tooltip(t(keys::TOOLTIP_IMPORT_PRESERVE_COMMENTS)))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                            .child(
+                                Switch::new("import-wizard-comments-switch")
+                                    .accessibility_label(t(keys::IMPORT_WIZARD_PRESERVE_COMMENTS))
+                                    .small()
+                                    .checked(self.include_comments)
+                                    .on_click(cx.listener(|this, checked, _, cx| {
+                                        this.include_comments = *checked;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary.opacity(0.2))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .child(t(keys::IMPORT_WIZARD_ADD_TARGETS)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t(keys::IMPORT_WIZARD_ADD_TARGETS_DESC)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("import-wizard-targets-wrap")
+                            .accessibility_id("import-wizard.add-targets")
+                            .tooltip(text_tooltip(t(keys::TOOLTIP_IMPORT_ADD_TARGETS)))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                            .child(
+                                Switch::new("import-wizard-targets-switch")
+                                    .accessibility_label(t(keys::IMPORT_WIZARD_ADD_TARGETS))
+                                    .small()
+                                    .checked(self.add_imported_targets)
+                                    .on_click(cx.listener(|this, checked, _, cx| {
+                                        this.add_imported_targets = *checked;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+    }
+}
+
+impl Render for ImportWizardModal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        let panel_w = MODAL_WIDTH_PX.min((f32::from(viewport.width) - 32.0).max(320.0));
+        let panel_max_h = MODAL_MAX_HEIGHT_PX.min((f32::from(viewport.height) - 48.0).max(320.0));
+
+        let body = match self.step {
+            WizardStep::SelectFolder => self.render_select_folder_step(cx),
+            WizardStep::ReviewFiles => self.render_review_files_step(cx),
+            WizardStep::ConfigureOutput => self.render_configure_output_step(cx),
+        };
+
+        div()
+            .id("import-wizard-overlay")
+            .test_support()
+            .accessibility_id("import-wizard.overlay")
+            .absolute()
+            .inset_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(cx.theme().background.opacity(0.45))
+            .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.close(cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_scroll(|_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(
+                v_flex()
+                    .id("import-wizard-panel")
+                    .test_support()
+                    .accessibility_id("import-wizard.panel")
+                    .w(px(panel_w))
+                    .max_h(px(panel_max_h))
+                    .overflow_hidden()
+                    .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .text_color(cx.theme().popover_foreground)
+                    .shadow_xl()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(self.render_header(cx))
+                    .child(body),
+            )
+    }
+}

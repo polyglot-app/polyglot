@@ -761,3 +761,75 @@ fn focused_button_in_dialog_activates_on_enter_key(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui_kit::test]
+fn import_wizard_scans_mixed_fixture_and_creates_open_project(cx: &mut TestAppContext) {
+    let fixture_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codec/mixed")
+        .canonicalize()
+        .expect("fixtures/codec/mixed must exist");
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dest_root = std::env::temp_dir().join(format!(
+        "polyglot-gui-import-test-{}-{nanos}",
+        std::process::id()
+    ));
+    let _cleanup = TempPreviewProject(dest_root.clone());
+
+    let win_size = size(px(1280.), px(800.));
+    let (handle, studio) = common::open_studio_window(cx, win_size, Vec::new());
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_import_wizard(window, cx);
+        });
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_import_wizard_open());
+        assert!(window.find("import-wizard-step-folder").visible());
+
+        let wizard = studio.read(cx).import_wizard();
+        wizard.update(cx, |w, cx| {
+            w.load_source_folder(&fixture_dir, window, cx);
+        });
+        window.render_frame(cx);
+
+        assert!(window.find("import-wizard-step-review").visible());
+        assert_eq!(wizard.read(cx).discovered_file_count(), 8);
+        assert_eq!(wizard.read(cx).selected_file_count(), 8);
+        assert_eq!(wizard.read(cx).selected_source_locale(), Some("en"));
+
+        wizard.update(cx, |w, cx| {
+            w.set_dest_folder(dest_root.clone(), cx);
+            w.execute_import(cx);
+        });
+    })
+    .expect("import wizard execution should succeed");
+
+    // Flush emitted `ImportCompleted` event and verify wizard closed & project opened.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio.read(cx).is_import_wizard_open(),
+            "wizard should close after import completes"
+        );
+        assert_eq!(
+            studio.read(cx).open_project_count(),
+            1,
+            "newly imported project should open in PolyglotStudio"
+        );
+    })
+    .expect("post-import frame should succeed");
+
+    assert!(dest_root.join("polyglot.toml").exists());
+    assert!(dest_root.join("locales/en/strings.mf2").exists());
+    assert!(dest_root.join("locales/fr/strings.mf2").exists());
+    assert!(dest_root.join("locales/en/localizable.mf2").exists());
+    assert!(dest_root.join("locales/en/app.mf2").exists());
+    assert!(dest_root.join("locales/en/messages.mf2").exists());
+    let strings_en = std::fs::read_to_string(dest_root.join("locales/en/strings.mf2"))
+        .expect("read strings.mf2");
+    assert!(strings_en.contains("# Greeting shown on the Android home screen"));
+}

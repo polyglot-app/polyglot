@@ -1,0 +1,2 @@
+/* Title displayed in the iOS navigation bar */
+"ios_title" = "Welcome, %@";

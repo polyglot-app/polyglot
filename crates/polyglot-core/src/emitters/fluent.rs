@@ -126,7 +126,7 @@ fn to_rust_const_ident(raw: &str) -> String {
     ident
 }
 
-fn serialize_locale_ftl(
+pub(crate) fn serialize_locale_ftl(
     resource: &LocaleResource,
     target: &TargetConfig,
     warn_mf2_lossy: bool,
