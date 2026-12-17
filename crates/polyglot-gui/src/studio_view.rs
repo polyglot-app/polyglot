@@ -6995,7 +6995,7 @@ impl PolyglotStudio {
                                 t(keys::TOOLTIP_EDITOR_EMPTY_OPEN),
                                 Button::new("empty-open-btn")
                                     .accessibility_id("editor.empty.open-project")
-                                    .xsmall()
+                                    .small()
                                     .text_xs()
                                     .primary()
                                     .icon(IconName::FolderOpen)
@@ -7009,7 +7009,7 @@ impl PolyglotStudio {
                                 t(keys::TOOLTIP_EDITOR_EMPTY_NEW),
                                 Button::new("empty-new-btn")
                                     .accessibility_id("editor.empty.new-project")
-                                    .xsmall()
+                                    .small()
                                     .text_xs()
                                     .secondary()
                                     .icon(IconName::FilePlus)
@@ -7023,7 +7023,7 @@ impl PolyglotStudio {
                                 t(keys::TOOLTIP_EMPTY_IMPORT),
                                 Button::new("empty-import-btn")
                                     .accessibility_id("editor.empty.import-localizations")
-                                    .xsmall()
+                                    .small()
                                     .text_xs()
                                     .secondary()
                                     .icon(IconName::FolderOpen)
@@ -7046,24 +7046,28 @@ impl PolyglotStudio {
                                 .w(px(380.))
                                 .max_w_full()
                                 .mt_4()
-                                .p_2p5()
-                                .gap_1()
+                                .overflow_hidden()
                                 .rounded(cx.theme().radius_lg)
                                 .border_1()
                                 .border_color(cx.theme().border)
                                 .bg(cx.theme().secondary.opacity(0.25))
                                 .child(
                                     div()
-                                        .px_2()
-                                        .pb_1()
+                                        .w_full()
+                                        .px_3()
+                                        .py_2()
+                                        .border_b_1()
+                                        .border_color(cx.theme().border)
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(t(keys::EDITOR_EMPTY_RECENT_HEADING)),
                                 )
-                                .children(recents.into_iter().enumerate().map(|(ix, path)| {
-                                    self.render_empty_recent_project_row(ix, path, cx)
-                                })),
+                                .child(v_flex().p_1p5().gap_0p5().children(
+                                    recents.into_iter().enumerate().map(|(ix, path)| {
+                                        self.render_empty_recent_project_row(ix, path, cx)
+                                    }),
+                                )),
                         )
                     })
                     .into_any_element()
