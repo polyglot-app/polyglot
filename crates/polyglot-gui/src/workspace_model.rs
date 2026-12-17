@@ -1168,7 +1168,7 @@ impl WorkspaceModel {
 
         let mut children = vec![TreeDescriptor {
             id: cfg_id,
-            label: "polyglot.toml".to_string(),
+            label: t(keys::TREE_CONFIG),
             expanded: false,
             children: Vec::new(),
         }];

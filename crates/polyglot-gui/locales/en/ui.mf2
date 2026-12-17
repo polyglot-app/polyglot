@@ -58,6 +58,7 @@ status-errors =
 
 # Project & Output Sidebar Tree
 tree-no-project = No project loaded
+tree-config = Configuration
 tree-locale-source = {$locale} (source)
 tree-output-heading = Targets
 output-group-apple = Apple

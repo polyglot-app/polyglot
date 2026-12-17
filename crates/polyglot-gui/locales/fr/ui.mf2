@@ -58,6 +58,7 @@ status-errors =
 
 # Arborescence du projet et des sorties (barre latérale)
 tree-no-project = Aucun projet chargé
+tree-config = Configuration
 tree-locale-source = {$locale} (source)
 tree-output-heading = Cibles
 output-group-apple = Apple
