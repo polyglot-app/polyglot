@@ -1,0 +1,115 @@
+### Technique > Cibles
+
+# Métadonnées de la page
+docs.targets.title = Cibles
+docs.targets.description = Formats de sortie cibles et matrice de compatibilité des fonctionnalités dans Polyglot.
+docs.targets.intro = Polyglot compile les catalogues source en fichiers de localisation propres à chaque plateforme. Définissez `format` sur chaque entrée `[[targets]]` dans `polyglot.toml` pour choisir un format de sortie.
+
+# Matrice de compatibilité
+docs.targets.matrix.heading = Matrice de compatibilité
+docs.targets.matrix.body = Le tableau ci-dessous indique les fonctionnalités de localisation prises en charge par chaque émetteur cible. Lorsqu'une cible ne peut pas représenter une fonctionnalité nativement, Polyglot émet un avertissement de compilation.
+docs.targets.matrix.legend = `Oui` : prise en charge native. `Partiel` : prise en charge limitée ou avec perte (par exemple, nombres par spécificateur de format, pluriels à 2 formes ou balisage sans options). `Non` : non pris en charge par le format.
+docs.targets.matrix.col.format = Format
+docs.targets.matrix.col.variables = Variables
+docs.targets.matrix.col.plurals = Pluriels
+docs.targets.matrix.col.select = Sélection
+docs.targets.matrix.col.numbers = Nombres
+docs.targets.matrix.col.dates = Dates
+docs.targets.matrix.col.markup = Balisage
+docs.targets.matrix.col.comments = Commentaires
+docs.targets.matrix.support.yes = Oui
+docs.targets.matrix.support.partial = Partiel
+docs.targets.matrix.support.no = Non
+
+# Section des formats
+docs.targets.formats.heading = Formats de sortie
+docs.targets.formats.body = Chaque entrée ci-dessous décrit un format cible et renvoie vers sa spécification canonique.
+docs.targets.formats.spec_link = Spécification canonique
+
+# Formats individuels
+docs.targets.format.apple_xcstrings.name = Apple String Catalog (.xcstrings)
+docs.targets.format.apple_xcstrings.desc = Catalogue de chaînes Xcode au format JSON qui stocke toutes les locales, les pluriels et les commentaires de traduction dans un seul fichier pour les plateformes Apple.
+
+docs.targets.format.apple_strings.name = Apple Strings (.strings / .stringsdict)
+docs.targets.format.apple_strings.desc = Fichiers Apple clé-valeur `.strings` associés à des fichiers XML `.stringsdict` pour les règles de pluriel CLDR.
+
+docs.targets.format.apple_xcloc.name = Apple Xcode Localization Catalog (.xcloc)
+docs.targets.format.apple_xcloc.desc = Paquet d'échange de localisation Xcode contenant des fichiers XLIFF par locale et des métadonnées pour les outils de traduction externes.
+
+docs.targets.format.apple_plist.name = Apple Property List (.plist)
+docs.targets.format.apple_plist.desc = Dictionnaire XML Property List pour les ressources de localisation clé-valeur sur les plateformes Apple.
+
+docs.targets.format.android_xml.name = Android XML (strings.xml)
+docs.targets.format.android_xml.desc = XML de ressources Android avec des éléments `<string>` et `<plurals>`, ou des chaînes ICU MessageFormat lorsque `plural_style = "icu"` est défini.
+
+docs.targets.format.flutter_arb.name = Flutter ARB (.arb)
+docs.targets.format.flutter_arb.desc = Fichiers JSON Application Resource Bundle avec syntaxe ICU MessageFormat et métadonnées `@key` utilisés par Flutter `gen_l10n`.
+
+docs.targets.format.fluent.name = Project Fluent (.ftl)
+docs.targets.format.fluent.desc = Fichiers de ressources Project Fluent natifs conservant les messages, attributs, termes, sélecteurs et fonctions intégrées.
+
+docs.targets.format.rust_keys.name = Rust Keys (.rs)
+docs.targets.format.rust_keys.desc = Module Rust généré exportant des constantes de clés `pub const` et des commentaires de documentation facultatifs pour des recherches typées.
+
+docs.targets.format.icu_v2.name = ICU MessageFormat v2 (.json)
+docs.targets.format.icu_v2.desc = Catalogues JSON clé-valeur contenant des chaînes Unicode MessageFormat 2, y compris les sélecteurs `.match` et le balisage en ligne.
+
+docs.targets.format.icu_v1.name = ICU MessageFormat v1 (.json)
+docs.targets.format.icu_v1.desc = Catalogues JSON clé-valeur contenant des chaînes ICU MessageFormat v1 classiques avec expressions `plural`, `select`, `number` et `date`.
+
+docs.targets.format.i18next.name = i18next (.json)
+docs.targets.format.i18next.desc = Fichiers de traduction JSON utilisant les suffixes de pluriel i18next v4 (`_one`, `_other`) et l'interpolation `\{\{variable\}\}`.
+
+docs.targets.format.next_intl.name = next-intl (.json)
+docs.targets.format.next_intl.desc = Catalogues JSON imbriqués utilisant la syntaxe ICU MessageFormat v1 et le balisage texte riche `<tag>` pour les applications Next.js et React.
+
+docs.targets.format.gettext_po.name = GNU gettext (.po)
+docs.targets.format.gettext_po.desc = Fichiers de traduction Portable Object avec `msgid`, `msgstr`, formes plurielles `msgid_plural` et commentaires de traduction.
+
+docs.targets.format.xliff_v1.name = XLIFF 1.2 (.xlf)
+docs.targets.format.xliff_v1.desc = Format OASIS XML Localisation Interchange File Format 1.2 avec `<trans-unit>`, balises `<ph>` et commentaires `<note>`.
+
+docs.targets.format.xliff_v2.name = XLIFF 2.0 (.xlf)
+docs.targets.format.xliff_v2.desc = Format OASIS XML Localisation Interchange File Format 2.0 avec `<unit>`, `<segment>`, balises `<ph>` et métadonnées `<notes>`.
+
+docs.targets.format.qt_ts_id.name = Qt Linguist basé sur ID (.ts)
+docs.targets.format.qt_ts_id.desc = Fichiers source de traduction XML Qt Linguist indexés par identifiant de message (attribut `id`) pour `qtTrId()`.
+
+docs.targets.format.qt_ts_context.name = Qt Linguist basé sur contexte (.ts)
+docs.targets.format.qt_ts_context.desc = Fichiers source de traduction XML Qt Linguist regroupés par `<context>` et `<source>` pour `tr()`.
+
+docs.targets.format.windows_resjson.name = Windows RESJSON (.resjson)
+docs.targets.format.windows_resjson.desc = Fichiers de ressources JSON plats avec entrées `_key.comment` utilisés par les applications web et UWP Windows.
+
+docs.targets.format.windows_rc.name = Windows RC (.rc)
+docs.targets.format.windows_rc.desc = Scripts du compilateur de ressources Win32 contenant des entrées `STRINGTABLE` et un en-tête C associé.
+
+docs.targets.format.wix_wxl.name = WiX Localization (.wxl)
+docs.targets.format.wix_wxl.desc = Fichiers de localisation XML contenant des entrées `<String Id="...">` pour les installateurs Windows WiX Toolset.
+
+docs.targets.format.wpf_xaml.name = WPF XAML (.xaml)
+docs.targets.format.wpf_xaml.desc = Fichiers XAML `ResourceDictionary` pour Windows Presentation Foundation définissant des entrées `<sys:String>`.
+
+docs.targets.format.mozilla_dtd.name = Mozilla DTD (.dtd)
+docs.targets.format.mozilla_dtd.desc = Fichiers XML Document Type Definition déclarant des entités `<!ENTITY>` pour les anciennes applications Mozilla.
+
+docs.targets.format.go_i18n_json.name = Go go-i18n (.json)
+docs.targets.format.go_i18n_json.desc = Catalogues de messages JSON pour `go-i18n` avec variables de modèle Go et champs de pluriel CLDR.
+
+docs.targets.format.go_i18n_toml.name = Go go-i18n (.toml)
+docs.targets.format.go_i18n_toml.desc = Catalogues de messages TOML pour `go-i18n` avec variables de modèle Go et champs de pluriel CLDR.
+
+docs.targets.format.compose_resources.name = Compose Resources (.xml)
+docs.targets.format.compose_resources.desc = Fichiers XML Kotlin Multiplatform Compose Resources (`values/strings.xml`) avec entrées `<string>` et `<plurals>`.
+
+docs.targets.format.vue_i18n_json.name = Vue I18n (.json)
+docs.targets.format.vue_i18n_json.desc = Catalogues de messages JSON imbriqués utilisant l'interpolation `\{variable\}` et la pluralisation séparée par des barres verticales.
+
+docs.targets.format.vue_i18n_yaml.name = Vue I18n (.yaml)
+docs.targets.format.vue_i18n_yaml.desc = Catalogues de messages YAML imbriqués utilisant l'interpolation `\{variable\}`, la pluralisation séparée par des barres verticales et les commentaires YAML.
+
+docs.targets.format.csv.name = CSV (.csv)
+docs.targets.format.csv.desc = Export tabulaire séparé par des virgules avec une ligne par clé, une colonne par locale et une colonne de commentaires facultative.
+
+docs.targets.format.tsv.name = TSV (.tsv)
+docs.targets.format.tsv.desc = Export tabulaire séparé par des tabulations avec une ligne par clé, une colonne par locale et une colonne de commentaires facultative.

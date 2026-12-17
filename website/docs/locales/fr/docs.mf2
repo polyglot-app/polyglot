@@ -10,6 +10,7 @@ meta.not_found = Page introuvable
 nav.brand = Polyglot
 nav.technical = Technique
 nav.sources = Sources
+nav.targets = Cibles
 
 # Page d'accueil
 docs.index.title = Documentation

@@ -10,6 +10,7 @@ meta.not_found = Not Found
 nav.brand = Polyglot
 nav.technical = Technical
 nav.sources = Sources
+nav.targets = Targets
 
 # Index page
 docs.index.title = Documentation
