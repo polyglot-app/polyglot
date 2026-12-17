@@ -1,17 +1,24 @@
-//! OS credential-store management for AI provider API keys via `keyring-core`.
+//! OS credential-store management via `keyring-core` and `postcard`.
 //!
-//! All user-configured API keys are stored in a single JSON map inside the operating system's
-//! native credential store (`service = "app.polyglot"`, `user = "ai_provider_api_keys"`) and
-//! are never written to plain-text configuration files on disk.
+//! All user secrets are stored in a single `postcard`-encoded `HashMap<String, SecretValue>`
+//! keyed by URN inside the operating system's native credential store
+//! (`service = "app.polyglot"`, `user = "keystore"`) and are never written to plain-text
+//! configuration files on disk.
+//!
+//! AI provider API keys are stored under `urn:polyglot:ai:api-key:<ENV_NAME>` as
+//! [`SecretValue::Text`].
 
 use anyhow::{Context, Result, anyhow};
 use genai::adapter::AdapterKind;
 use genai::resolver::{AuthData, AuthResolver};
 use genai::{Client, ModelIden};
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
-use tracing::warn;
+use tracing::{info, warn};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Process-wide shared platform [`KeyStore`] so opening additional windows reuses the already
 /// unlocked in-memory credentials instead of prompting the OS keyring / Touch ID again.
@@ -19,8 +26,66 @@ static SHARED_PLATFORM_KEYSTORE: Mutex<Option<Arc<KeyStore>>> = Mutex::new(None)
 
 /// Service identifier registered in the OS credential store.
 pub const KEYRING_SERVICE: &str = "app.polyglot";
-/// Entry username holding the JSON map of provider API keys.
-pub const KEYRING_USER: &str = "ai_provider_api_keys";
+/// Entry username holding the `postcard`-encoded keystore map.
+pub const KEYRING_USER: &str = "keystore";
+/// Temporary (Stage 1 migration bridge): legacy entry username holding the old JSON API keys map.
+const LEGACY_KEYRING_USER: &str = "ai_provider_api_keys";
+
+/// URN prefix for AI provider API keys stored in the keystore.
+pub const AI_API_KEY_URN_PREFIX: &str = "urn:polyglot:ai:api-key:";
+
+/// Builds the canonical keystore URN for an AI provider API key environment variable.
+pub fn api_key_urn(env_name: &str) -> String {
+    format!("{AI_API_KEY_URN_PREFIX}{env_name}")
+}
+
+/// Typed secret payload stored in the keystore under a URN key.
+///
+/// Variant order is part of the `postcard` wire format; append new variants at the end.
+/// Memory is zeroed automatically when dropped via [`ZeroizeOnDrop`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub enum SecretValue {
+    /// UTF-8 text secret (for example an API key or bearer token).
+    Text(String),
+    /// Raw binary secret (for example a private key or certificate blob).
+    Bytes(Vec<u8>),
+}
+
+impl fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(_) => f.write_str("SecretValue::Text(<redacted>)"),
+            Self::Bytes(bytes) => write!(f, "SecretValue::Bytes(<{} bytes>)", bytes.len()),
+        }
+    }
+}
+
+impl SecretValue {
+    /// Returns the inner string slice if this value is [`Self::Text`].
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text.as_str()),
+            Self::Bytes(_) => None,
+        }
+    }
+
+    /// Returns `true` when the secret payload contains no meaningful data.
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Text(text) => text.trim().is_empty(),
+            Self::Bytes(bytes) => bytes.is_empty(),
+        }
+    }
+}
+
+/// Enforces format invariants on keystore entries: all AI API key URNs must store
+/// [`SecretValue::Text`].
+fn validate_entry(urn: &str, value: &SecretValue) -> Result<()> {
+    if urn.starts_with(AI_API_KEY_URN_PREFIX) && !matches!(value, SecretValue::Text(_)) {
+        return Err(anyhow!("API key URN '{urn}' must store SecretValue::Text"));
+    }
+    Ok(())
+}
 
 /// Where a provider's active API key is currently sourced from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,17 +98,17 @@ pub enum KeySource {
     None,
 }
 
-/// Thread-safe facade over the OS credential store + in-memory cache for AI provider API keys.
+/// Thread-safe facade over the OS credential store + in-memory cache for private secrets.
 pub struct KeyStore {
     store: Option<Arc<CredentialStore>>,
     require_user_presence: bool,
-    cache: RwLock<BTreeMap<String, String>>,
+    cache: RwLock<HashMap<String, SecretValue>>,
     backend_error: Option<String>,
 }
 
 impl KeyStore {
     /// Returns the process-wide native OS credential store for the current platform, initializing
-    /// it and loading any previously saved provider API keys into memory on first use.
+    /// it and loading any previously saved secrets into memory on first use.
     ///
     /// Subsequent calls (for example, when opening additional windows in the same process) reuse
     /// the same [`Arc<KeyStore>`] so the user is not prompted to re-authenticate with the OS
@@ -80,7 +145,7 @@ impl KeyStore {
                 Arc::new(Self {
                     store: None,
                     require_user_presence: false,
-                    cache: RwLock::new(BTreeMap::new()),
+                    cache: RwLock::new(HashMap::new()),
                     backend_error: Some(err.to_string()),
                 })
             }
@@ -106,7 +171,7 @@ impl KeyStore {
         Arc::new(Self {
             store,
             require_user_presence: false,
-            cache: RwLock::new(BTreeMap::new()),
+            cache: RwLock::new(HashMap::new()),
             backend_error: None,
         })
     }
@@ -122,8 +187,8 @@ impl KeyStore {
         let (initial_map, load_err) = match load_map_from_store(&store, require_user_presence) {
             Ok(map) => (map, None),
             Err(err) => {
-                warn!(error = %err, "failed to read saved API keys from OS credential store");
-                (BTreeMap::new(), Some(err.to_string()))
+                warn!(error = %err, "failed to read saved secrets from OS credential store");
+                (HashMap::new(), Some(err.to_string()))
             }
         };
         Self {
@@ -144,53 +209,60 @@ impl KeyStore {
         self.store.is_some()
     }
 
-    /// Saves or replaces an API key for `env_name` (e.g. `"ANTHROPIC_API_KEY"`) in the OS keyring.
-    pub fn set_key(&self, env_name: &str, raw_value: &str) -> Result<()> {
-        let value = raw_value.trim();
+    /// Saves or replaces a secret under `urn` in the OS keyring.
+    pub fn set_secret(&self, urn: &str, value: SecretValue) -> Result<()> {
+        validate_entry(urn, &value)?;
         if value.is_empty() {
-            return self.remove_key(env_name);
+            return self.remove_secret(urn);
         }
-        let store = self.store.as_ref().ok_or_else(|| {
-            anyhow!(
-                "{}",
-                self.backend_error
-                    .as_deref()
-                    .unwrap_or("OS credential store is unavailable")
-            )
-        })?;
+        let store = self.require_store()?;
 
         let mut next = self.snapshot();
-        next.insert(env_name.to_string(), value.to_string());
+        next.insert(urn.to_string(), value);
         persist_map_to_store(store, self.require_user_presence, &next)?;
         *self.cache.write().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
+    }
+
+    /// Removes a previously saved secret under `urn` from the OS keyring.
+    pub fn remove_secret(&self, urn: &str) -> Result<()> {
+        let store = self.require_store()?;
+
+        let mut next = self.snapshot();
+        next.remove(urn);
+        persist_map_to_store(store, self.require_user_presence, &next)?;
+        *self.cache.write().unwrap_or_else(|e| e.into_inner()) = next;
+        Ok(())
+    }
+
+    /// Returns the keyring-stored secret for `urn`, if any.
+    pub fn get_secret(&self, urn: &str) -> Option<SecretValue> {
+        self.cache
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(urn)
+            .cloned()
+    }
+
+    /// Saves or replaces an API key for `env_name` (e.g. `"ANTHROPIC_API_KEY"`) in the OS keyring.
+    pub fn set_key(&self, env_name: &str, raw_value: &str) -> Result<()> {
+        let value = raw_value.trim();
+        let urn = api_key_urn(env_name);
+        if value.is_empty() {
+            return self.remove_secret(&urn);
+        }
+        self.set_secret(&urn, SecretValue::Text(value.to_string()))
     }
 
     /// Removes a previously saved API key for `env_name` from the OS keyring.
     pub fn remove_key(&self, env_name: &str) -> Result<()> {
-        let store = self.store.as_ref().ok_or_else(|| {
-            anyhow!(
-                "{}",
-                self.backend_error
-                    .as_deref()
-                    .unwrap_or("OS credential store is unavailable")
-            )
-        })?;
-
-        let mut next = self.snapshot();
-        next.remove(env_name);
-        persist_map_to_store(store, self.require_user_presence, &next)?;
-        *self.cache.write().unwrap_or_else(|e| e.into_inner()) = next;
-        Ok(())
+        self.remove_secret(&api_key_urn(env_name))
     }
 
     /// Returns the keyring-stored key for `env_name`, if any.
     pub fn get_keyring_key(&self, env_name: &str) -> Option<String> {
-        self.cache
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(env_name)
-            .cloned()
+        self.get_secret(&api_key_urn(env_name))
+            .and_then(|value| value.as_text().map(str::to_owned))
     }
 
     /// Returns the keyring-stored key matching `adapter_kind`'s default key environment variable.
@@ -226,7 +298,18 @@ impl KeyStore {
             .unwrap_or(KeySource::None)
     }
 
-    fn snapshot(&self) -> BTreeMap<String, String> {
+    fn require_store(&self) -> Result<&Arc<CredentialStore>> {
+        self.store.as_ref().ok_or_else(|| {
+            anyhow!(
+                "{}",
+                self.backend_error
+                    .as_deref()
+                    .unwrap_or("OS credential store is unavailable")
+            )
+        })
+    }
+
+    fn snapshot(&self) -> HashMap<String, SecretValue> {
         self.cache.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
@@ -246,56 +329,119 @@ pub fn build_genai_client(keystore: Arc<KeyStore>) -> genai::Result<Client> {
     Client::builder().with_auth_resolver(auth_resolver).build()
 }
 
-fn open_entry(store: &Arc<CredentialStore>, require_user_presence: bool) -> Result<Entry> {
+fn open_entry(
+    store: &Arc<CredentialStore>,
+    require_user_presence: bool,
+    user: &str,
+) -> Result<Entry> {
     if require_user_presence {
         let modifiers = HashMap::from([("access-policy", "require-user-presence")]);
-        Entry::new_in_store_with_modifiers(store, KEYRING_SERVICE, KEYRING_USER, &modifiers)
+        Entry::new_in_store_with_modifiers(store, KEYRING_SERVICE, user, &modifiers)
             .context("failed to open OS keyring entry with userPresence access policy")
     } else {
-        Entry::new_in_store(store, KEYRING_SERVICE, KEYRING_USER)
-            .context("failed to open OS keyring entry")
+        Entry::new_in_store(store, KEYRING_SERVICE, user).context("failed to open OS keyring entry")
     }
 }
 
 fn load_map_from_store(
     store: &Arc<CredentialStore>,
     require_user_presence: bool,
-) -> Result<BTreeMap<String, String>> {
-    let entry = open_entry(store, require_user_presence)?;
-    match entry.get_password() {
-        Ok(raw) => {
-            if raw.trim().is_empty() {
-                return Ok(BTreeMap::new());
+) -> Result<HashMap<String, SecretValue>> {
+    let entry = open_entry(store, require_user_presence, KEYRING_USER)?;
+    match entry.get_secret() {
+        Ok(mut raw) => {
+            if raw.is_empty() {
+                return Ok(HashMap::new());
             }
-            let parsed: BTreeMap<String, String> = serde_json::from_str(&raw)
-                .context("failed to parse saved API keys JSON from OS keyring")?;
-            Ok(parsed
-                .into_iter()
-                .filter(|(_, v)| !v.trim().is_empty())
-                .collect())
+            let parsed_res = postcard::from_bytes::<HashMap<String, SecretValue>>(&raw)
+                .context("failed to decode saved keystore postcard data from OS keyring");
+            raw.zeroize();
+            let parsed = parsed_res?;
+            for (urn, value) in &parsed {
+                validate_entry(urn, value)?;
+            }
+            Ok(parsed.into_iter().filter(|(_, v)| !v.is_empty()).collect())
         }
-        Err(KeyringError::NoEntry) => Ok(BTreeMap::new()),
+        Err(KeyringError::NoEntry) => migrate_legacy_json_entry(store, require_user_presence),
         Err(err) => Err(anyhow!("failed to read OS keyring entry: {err}")),
     }
+}
+
+/// Temporary (Stage 1 bridge): reads the legacy JSON map from `ai_provider_api_keys`, converts
+/// each entry to `urn:polyglot:ai:api-key:<ENV_NAME>` -> `SecretValue::Text`, persists the new
+/// `postcard` payload under `user = "keystore"` and deletes the legacy entry.
+fn migrate_legacy_json_entry(
+    store: &Arc<CredentialStore>,
+    require_user_presence: bool,
+) -> Result<HashMap<String, SecretValue>> {
+    let legacy_entry = open_entry(store, require_user_presence, LEGACY_KEYRING_USER)?;
+    let mut raw = match legacy_entry.get_password() {
+        Ok(raw) => raw,
+        Err(KeyringError::NoEntry) => return Ok(HashMap::new()),
+        Err(err) => return Err(anyhow!("failed to read legacy OS keyring entry: {err}")),
+    };
+
+    let parsed_res = if raw.trim().is_empty() {
+        Ok(BTreeMap::new())
+    } else {
+        serde_json::from_str::<BTreeMap<String, String>>(&raw)
+            .context("failed to parse legacy API keys JSON from OS keyring")
+    };
+    raw.zeroize();
+    let parsed = parsed_res?;
+
+    let converted: HashMap<String, SecretValue> = parsed
+        .into_iter()
+        .filter_map(|(env_name, value)| {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some((
+                    api_key_urn(&env_name),
+                    SecretValue::Text(trimmed.to_string()),
+                ))
+            }
+        })
+        .collect();
+
+    if !converted.is_empty() {
+        persist_map_to_store(store, require_user_presence, &converted)?;
+    }
+
+    match legacy_entry.delete_credential() {
+        Ok(()) | Err(KeyringError::NoEntry) => {}
+        Err(err) => {
+            warn!(error = %err, "migrated keystore to postcard, but failed to delete legacy JSON entry");
+        }
+    }
+
+    info!(
+        count = converted.len(),
+        "migrated legacy JSON keystore entry to postcard format"
+    );
+    Ok(converted)
 }
 
 fn persist_map_to_store(
     store: &Arc<CredentialStore>,
     require_user_presence: bool,
-    map: &BTreeMap<String, String>,
+    map: &HashMap<String, SecretValue>,
 ) -> Result<()> {
-    let entry = open_entry(store, require_user_presence)?;
+    let entry = open_entry(store, require_user_presence, KEYRING_USER)?;
     if map.is_empty() {
         match entry.delete_credential() {
             Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
             Err(err) => Err(anyhow!("failed to delete OS keyring entry: {err}")),
         }
     } else {
-        let serialized =
-            serde_json::to_string(map).context("failed to serialize API keys map for keyring")?;
-        entry
-            .set_password(&serialized)
-            .map_err(|err| anyhow!("failed to write OS keyring entry: {err}"))
+        let mut serialized =
+            postcard::to_stdvec(map).context("failed to serialize keystore map with postcard")?;
+        let write_result = entry
+            .set_secret(&serialized)
+            .map_err(|err| anyhow!("failed to write OS keyring entry: {err}"));
+        serialized.zeroize();
+        write_result
     }
 }
 
@@ -356,6 +502,11 @@ mod tests {
         // Save both keys to keyring -> keyring takes priority over env.
         ks.set_key("OPENAI_API_KEY", "  kr-openai-key  ").unwrap();
         ks.set_key("ANTHROPIC_API_KEY", "kr-anthropic-key").unwrap();
+        ks.set_secret(
+            "urn:polyglot:sync:signing-key",
+            SecretValue::Bytes(vec![0xde, 0xad, 0xbe, 0xef]),
+        )
+        .unwrap();
         assert_eq!(
             ks.resolve_key("OPENAI_API_KEY", env_with_openai),
             Some(("kr-openai-key".to_string(), KeySource::Keyring))
@@ -365,7 +516,20 @@ mod tests {
             Some("kr-anthropic-key".to_string())
         );
 
-        // Re-opening from the same backing store reloads persisted keys.
+        // Verify the underlying keyring entry is valid postcard under user = "keystore".
+        let raw_entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
+        let raw_bytes = raw_entry.get_secret().unwrap();
+        let decoded: HashMap<String, SecretValue> = postcard::from_bytes(&raw_bytes).unwrap();
+        assert_eq!(
+            decoded.get("urn:polyglot:ai:api-key:OPENAI_API_KEY"),
+            Some(&SecretValue::Text("kr-openai-key".to_string()))
+        );
+        assert_eq!(
+            decoded.get("urn:polyglot:sync:signing-key"),
+            Some(&SecretValue::Bytes(vec![0xde, 0xad, 0xbe, 0xef]))
+        );
+
+        // Re-opening from the same backing store reloads persisted secrets.
         let reloaded = KeyStore::from_store(mock_store.clone());
         assert_eq!(
             reloaded.get_keyring_key("OPENAI_API_KEY").as_deref(),
@@ -375,16 +539,98 @@ mod tests {
             reloaded.get_keyring_key("ANTHROPIC_API_KEY").as_deref(),
             Some("kr-anthropic-key")
         );
+        assert_eq!(
+            reloaded.get_secret("urn:polyglot:sync:signing-key"),
+            Some(SecretValue::Bytes(vec![0xde, 0xad, 0xbe, 0xef]))
+        );
 
-        // Removing OPENAI falls back to env; removing ANTHROPIC deletes the keyring entry.
+        // Removing OPENAI falls back to env; removing all entries deletes the keyring entry.
         reloaded.remove_key("OPENAI_API_KEY").unwrap();
         assert_eq!(
             reloaded.resolve_key("OPENAI_API_KEY", env_with_openai),
             Some(("env-openai-key".to_string(), KeySource::Env))
         );
         reloaded.remove_key("ANTHROPIC_API_KEY").unwrap();
+        reloaded
+            .remove_secret("urn:polyglot:sync:signing-key")
+            .unwrap();
         let entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
-        assert!(matches!(entry.get_password(), Err(KeyringError::NoEntry)));
+        assert!(matches!(entry.get_secret(), Err(KeyringError::NoEntry)));
+    }
+
+    #[test]
+    fn api_key_urn_rejects_non_text_secret() {
+        let mock_store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
+        let ks = KeyStore::from_store(mock_store.clone());
+
+        let err = ks
+            .set_secret(
+                &api_key_urn("OPENAI_API_KEY"),
+                SecretValue::Bytes(vec![1, 2, 3]),
+            )
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("SecretValue::Text"),
+            "unexpected error: {err}"
+        );
+        assert!(ks.get_keyring_key("OPENAI_API_KEY").is_none());
+
+        // Corrupted payload with Bytes under an API key URN must fail on load.
+        let invalid_map = HashMap::from([(
+            api_key_urn("OPENAI_API_KEY"),
+            SecretValue::Bytes(vec![9, 9, 9]),
+        )]);
+        let bytes = postcard::to_stdvec(&invalid_map).unwrap();
+        let entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
+        entry.set_secret(&bytes).unwrap();
+
+        let reloaded = KeyStore::from_store(mock_store);
+        assert!(reloaded.backend_error().is_some());
+        assert!(reloaded.get_keyring_key("OPENAI_API_KEY").is_none());
+    }
+
+    #[test]
+    fn migrates_legacy_json_entry_to_postcard_urn_map() {
+        let mock_store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
+        let legacy_entry =
+            Entry::new_in_store(&mock_store, KEYRING_SERVICE, LEGACY_KEYRING_USER).unwrap();
+        legacy_entry
+            .set_password(
+                r#"{"OPENAI_API_KEY":"  sk-openai-legacy  ","ANTHROPIC_API_KEY":"sk-ant-legacy","EMPTY_KEY":"   "}"#,
+            )
+            .unwrap();
+
+        let ks = KeyStore::from_store(mock_store.clone());
+        assert!(ks.backend_error().is_none());
+        assert_eq!(
+            ks.get_keyring_key("OPENAI_API_KEY").as_deref(),
+            Some("sk-openai-legacy")
+        );
+        assert_eq!(
+            ks.get_keyring_key("ANTHROPIC_API_KEY").as_deref(),
+            Some("sk-ant-legacy")
+        );
+        assert_eq!(ks.get_keyring_key("EMPTY_KEY"), None);
+
+        // New postcard entry exists under user = "keystore".
+        let new_entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
+        let bytes = new_entry.get_secret().unwrap();
+        let decoded: HashMap<String, SecretValue> = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(
+            decoded.get("urn:polyglot:ai:api-key:OPENAI_API_KEY"),
+            Some(&SecretValue::Text("sk-openai-legacy".to_string()))
+        );
+        assert_eq!(
+            decoded.get("urn:polyglot:ai:api-key:ANTHROPIC_API_KEY"),
+            Some(&SecretValue::Text("sk-ant-legacy".to_string()))
+        );
+
+        // Legacy entry has been deleted.
+        assert!(matches!(
+            legacy_entry.get_password(),
+            Err(KeyringError::NoEntry)
+        ));
     }
 
     #[test]
