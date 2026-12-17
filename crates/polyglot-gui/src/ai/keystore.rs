@@ -14,10 +14,10 @@ use genai::resolver::{AuthData, AuthResolver};
 use genai::{Client, ModelIden};
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
-use tracing::{info, warn};
+use tracing::warn;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Process-wide shared platform [`KeyStore`] so opening additional windows reuses the already
@@ -28,8 +28,6 @@ static SHARED_PLATFORM_KEYSTORE: Mutex<Option<Arc<KeyStore>>> = Mutex::new(None)
 pub const KEYRING_SERVICE: &str = "app.polyglot";
 /// Entry username holding the `postcard`-encoded keystore map.
 pub const KEYRING_USER: &str = "keystore";
-/// Temporary (Stage 1 migration bridge): legacy entry username holding the old JSON API keys map.
-const LEGACY_KEYRING_USER: &str = "ai_provider_api_keys";
 
 /// URN prefix for AI provider API keys stored in the keystore.
 pub const AI_API_KEY_URN_PREFIX: &str = "urn:polyglot:ai:api-key:";
@@ -329,17 +327,14 @@ pub fn build_genai_client(keystore: Arc<KeyStore>) -> genai::Result<Client> {
     Client::builder().with_auth_resolver(auth_resolver).build()
 }
 
-fn open_entry(
-    store: &Arc<CredentialStore>,
-    require_user_presence: bool,
-    user: &str,
-) -> Result<Entry> {
+fn open_entry(store: &Arc<CredentialStore>, require_user_presence: bool) -> Result<Entry> {
     if require_user_presence {
         let modifiers = HashMap::from([("access-policy", "require-user-presence")]);
-        Entry::new_in_store_with_modifiers(store, KEYRING_SERVICE, user, &modifiers)
+        Entry::new_in_store_with_modifiers(store, KEYRING_SERVICE, KEYRING_USER, &modifiers)
             .context("failed to open OS keyring entry with userPresence access policy")
     } else {
-        Entry::new_in_store(store, KEYRING_SERVICE, user).context("failed to open OS keyring entry")
+        Entry::new_in_store(store, KEYRING_SERVICE, KEYRING_USER)
+            .context("failed to open OS keyring entry")
     }
 }
 
@@ -347,7 +342,7 @@ fn load_map_from_store(
     store: &Arc<CredentialStore>,
     require_user_presence: bool,
 ) -> Result<HashMap<String, SecretValue>> {
-    let entry = open_entry(store, require_user_presence, KEYRING_USER)?;
+    let entry = open_entry(store, require_user_presence)?;
     match entry.get_secret() {
         Ok(mut raw) => {
             if raw.is_empty() {
@@ -362,65 +357,9 @@ fn load_map_from_store(
             }
             Ok(parsed.into_iter().filter(|(_, v)| !v.is_empty()).collect())
         }
-        Err(KeyringError::NoEntry) => migrate_legacy_json_entry(store, require_user_presence),
+        Err(KeyringError::NoEntry) => Ok(HashMap::new()),
         Err(err) => Err(anyhow!("failed to read OS keyring entry: {err}")),
     }
-}
-
-/// Temporary (Stage 1 bridge): reads the legacy JSON map from `ai_provider_api_keys`, converts
-/// each entry to `urn:polyglot:ai:api-key:<ENV_NAME>` -> `SecretValue::Text`, persists the new
-/// `postcard` payload under `user = "keystore"` and deletes the legacy entry.
-fn migrate_legacy_json_entry(
-    store: &Arc<CredentialStore>,
-    require_user_presence: bool,
-) -> Result<HashMap<String, SecretValue>> {
-    let legacy_entry = open_entry(store, require_user_presence, LEGACY_KEYRING_USER)?;
-    let mut raw = match legacy_entry.get_password() {
-        Ok(raw) => raw,
-        Err(KeyringError::NoEntry) => return Ok(HashMap::new()),
-        Err(err) => return Err(anyhow!("failed to read legacy OS keyring entry: {err}")),
-    };
-
-    let parsed_res = if raw.trim().is_empty() {
-        Ok(BTreeMap::new())
-    } else {
-        serde_json::from_str::<BTreeMap<String, String>>(&raw)
-            .context("failed to parse legacy API keys JSON from OS keyring")
-    };
-    raw.zeroize();
-    let parsed = parsed_res?;
-
-    let converted: HashMap<String, SecretValue> = parsed
-        .into_iter()
-        .filter_map(|(env_name, value)| {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some((
-                    api_key_urn(&env_name),
-                    SecretValue::Text(trimmed.to_string()),
-                ))
-            }
-        })
-        .collect();
-
-    if !converted.is_empty() {
-        persist_map_to_store(store, require_user_presence, &converted)?;
-    }
-
-    match legacy_entry.delete_credential() {
-        Ok(()) | Err(KeyringError::NoEntry) => {}
-        Err(err) => {
-            warn!(error = %err, "migrated keystore to postcard, but failed to delete legacy JSON entry");
-        }
-    }
-
-    info!(
-        count = converted.len(),
-        "migrated legacy JSON keystore entry to postcard format"
-    );
-    Ok(converted)
 }
 
 fn persist_map_to_store(
@@ -428,7 +367,7 @@ fn persist_map_to_store(
     require_user_presence: bool,
     map: &HashMap<String, SecretValue>,
 ) -> Result<()> {
-    let entry = open_entry(store, require_user_presence, KEYRING_USER)?;
+    let entry = open_entry(store, require_user_presence)?;
     if map.is_empty() {
         match entry.delete_credential() {
             Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
@@ -587,50 +526,6 @@ mod tests {
         let reloaded = KeyStore::from_store(mock_store);
         assert!(reloaded.backend_error().is_some());
         assert!(reloaded.get_keyring_key("OPENAI_API_KEY").is_none());
-    }
-
-    #[test]
-    fn migrates_legacy_json_entry_to_postcard_urn_map() {
-        let mock_store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
-        let legacy_entry =
-            Entry::new_in_store(&mock_store, KEYRING_SERVICE, LEGACY_KEYRING_USER).unwrap();
-        legacy_entry
-            .set_password(
-                r#"{"OPENAI_API_KEY":"  sk-openai-legacy  ","ANTHROPIC_API_KEY":"sk-ant-legacy","EMPTY_KEY":"   "}"#,
-            )
-            .unwrap();
-
-        let ks = KeyStore::from_store(mock_store.clone());
-        assert!(ks.backend_error().is_none());
-        assert_eq!(
-            ks.get_keyring_key("OPENAI_API_KEY").as_deref(),
-            Some("sk-openai-legacy")
-        );
-        assert_eq!(
-            ks.get_keyring_key("ANTHROPIC_API_KEY").as_deref(),
-            Some("sk-ant-legacy")
-        );
-        assert_eq!(ks.get_keyring_key("EMPTY_KEY"), None);
-
-        // New postcard entry exists under user = "keystore".
-        let new_entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
-        let bytes = new_entry.get_secret().unwrap();
-        let decoded: HashMap<String, SecretValue> = postcard::from_bytes(&bytes).unwrap();
-        assert_eq!(decoded.len(), 2);
-        assert_eq!(
-            decoded.get("urn:polyglot:ai:api-key:OPENAI_API_KEY"),
-            Some(&SecretValue::Text("sk-openai-legacy".to_string()))
-        );
-        assert_eq!(
-            decoded.get("urn:polyglot:ai:api-key:ANTHROPIC_API_KEY"),
-            Some(&SecretValue::Text("sk-ant-legacy".to_string()))
-        );
-
-        // Legacy entry has been deleted.
-        assert!(matches!(
-            legacy_entry.get_password(),
-            Err(KeyringError::NoEntry)
-        ));
     }
 
     #[test]
