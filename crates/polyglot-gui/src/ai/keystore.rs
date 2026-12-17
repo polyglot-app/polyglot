@@ -10,8 +10,12 @@ use genai::resolver::{AuthData, AuthResolver};
 use genai::{Client, ModelIden};
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use tracing::warn;
+
+/// Process-wide shared platform [`KeyStore`] so opening additional windows reuses the already
+/// unlocked in-memory credentials instead of prompting the OS keyring / Touch ID again.
+static SHARED_PLATFORM_KEYSTORE: Mutex<Option<Arc<KeyStore>>> = Mutex::new(None);
 
 /// Service identifier registered in the OS credential store.
 pub const KEYRING_SERVICE: &str = "app.polyglot";
@@ -38,8 +42,13 @@ pub struct KeyStore {
 }
 
 impl KeyStore {
-    /// Initializes the native OS credential store for the current platform and loads any
-    /// previously saved provider API keys into the in-memory cache.
+    /// Returns the process-wide native OS credential store for the current platform, initializing
+    /// it and loading any previously saved provider API keys into memory on first use.
+    ///
+    /// Subsequent calls (for example, when opening additional windows in the same process) reuse
+    /// the same [`Arc<KeyStore>`] so the user is not prompted to re-authenticate with the OS
+    /// keyring / Touch ID for every window, and key updates in one window are immediately visible
+    /// to all other windows.
     ///
     /// On macOS this uses the Data Protection Keychain with `require-user-presence`
     /// (`kSecAccessControlUserPresence`) so biometric / Touch ID authentication is used.
@@ -49,7 +58,19 @@ impl KeyStore {
     /// Secret Service daemon), initialization degrades gracefully to env-var-only mode while
     /// recording [`Self::backend_error`] for display in Settings.
     pub fn init_platform() -> Arc<Self> {
-        match create_platform_store() {
+        Self::get_or_init_shared(&SHARED_PLATFORM_KEYSTORE, create_platform_store)
+    }
+
+    fn get_or_init_shared(
+        slot: &Mutex<Option<Arc<Self>>>,
+        factory: impl FnOnce() -> Result<(Arc<CredentialStore>, bool)>,
+    ) -> Arc<Self> {
+        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = guard.as_ref() {
+            return Arc::clone(existing);
+        }
+
+        let ks = match factory() {
             Ok((store, require_user_presence)) => {
                 keyring_core::set_default_store(store.clone());
                 Arc::new(Self::from_store_with_policy(store, require_user_presence))
@@ -63,7 +84,16 @@ impl KeyStore {
                     backend_error: Some(err.to_string()),
                 })
             }
+        };
+
+        // Cache when initialization succeeded (including empty keyring / `NoEntry`) or when the
+        // backend itself is unavailable. If reading from an available backend failed (e.g. the
+        // user dismissed the Touch ID prompt), leave the slot empty so a later attempt can retry.
+        if ks.backend_error.is_none() || ks.store.is_none() {
+            *guard = Some(Arc::clone(&ks));
         }
+
+        ks
     }
 
     /// Creates an isolated in-memory [`KeyStore`] that never prompts the OS keychain or touches
@@ -355,5 +385,36 @@ mod tests {
         reloaded.remove_key("ANTHROPIC_API_KEY").unwrap();
         let entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
         assert!(matches!(entry.get_password(), Err(KeyringError::NoEntry)));
+    }
+
+    #[test]
+    fn shared_keystore_reuses_instance_and_propagates_updates_across_windows() {
+        let slot: Mutex<Option<Arc<KeyStore>>> = Mutex::new(None);
+        let mock_store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
+        let mut init_calls = 0usize;
+
+        let window1 = KeyStore::get_or_init_shared(&slot, || {
+            init_calls += 1;
+            Ok((mock_store.clone(), false))
+        });
+        let window2 = KeyStore::get_or_init_shared(&slot, || {
+            init_calls += 1;
+            Ok((mock_store.clone(), false))
+        });
+
+        assert_eq!(init_calls, 1, "platform store should only be opened once");
+        assert!(
+            Arc::ptr_eq(&window1, &window2),
+            "windows must share the same KeyStore instance"
+        );
+
+        window1.set_key("OPENAI_API_KEY", "shared-secret").unwrap();
+        assert_eq!(
+            window2.get_keyring_key("OPENAI_API_KEY").as_deref(),
+            Some("shared-secret")
+        );
+
+        window2.remove_key("OPENAI_API_KEY").unwrap();
+        assert_eq!(window1.get_keyring_key("OPENAI_API_KEY"), None);
     }
 }
