@@ -118,7 +118,7 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::NextIntl => keys::OUTPUT_GROUP_NEXT_INTL,
         TargetFormat::Csv => keys::OUTPUT_GROUP_CSV,
         TargetFormat::Tsv => keys::OUTPUT_GROUP_TSV,
-        TargetFormat::GettextPo => keys::OUTPUT_GROUP_GETTEXT,
+        TargetFormat::GettextPo | TargetFormat::GettextPot => keys::OUTPUT_GROUP_GETTEXT,
         TargetFormat::XliffV1 | TargetFormat::XliffV2 => keys::OUTPUT_GROUP_XLIFF,
         TargetFormat::QtTsId | TargetFormat::QtTsContext => keys::OUTPUT_GROUP_QT,
         TargetFormat::WindowsResjson | TargetFormat::WindowsRc | TargetFormat::WixWxl => {
@@ -130,6 +130,10 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::ComposeResources => keys::OUTPUT_GROUP_KOTLIN,
         TargetFormat::VueI18nJson | TargetFormat::VueI18nYaml => keys::OUTPUT_GROUP_VUE,
         TargetFormat::JavaProperties => keys::OUTPUT_GROUP_JAVA,
+        TargetFormat::Yaml => keys::OUTPUT_GROUP_YAML,
+        TargetFormat::RubyI18n => keys::OUTPUT_GROUP_RUBY,
+        TargetFormat::PhpArray => keys::OUTPUT_GROUP_PHP,
+        TargetFormat::LaravelJson => keys::OUTPUT_GROUP_LARAVEL,
     };
     t(key)
 }

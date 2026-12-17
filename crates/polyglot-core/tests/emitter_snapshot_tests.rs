@@ -459,6 +459,7 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("i18next", TargetFormat::I18next),
         target("next_intl", TargetFormat::NextIntl),
         target("po", TargetFormat::GettextPo),
+        target("pot", TargetFormat::GettextPot),
         target("xliff_v1", TargetFormat::XliffV1),
         target("xliff", TargetFormat::XliffV2),
         target("qt_ts_id", TargetFormat::QtTsId),
@@ -474,6 +475,10 @@ fn all_targets_emit_rfc3339_utc_preamble_comment() {
         target("vue_i18n_json", TargetFormat::VueI18nJson),
         target("vue_i18n_yaml", TargetFormat::VueI18nYaml),
         target("java_properties", TargetFormat::JavaProperties),
+        target("yaml", TargetFormat::Yaml),
+        target("ruby_i18n", TargetFormat::RubyI18n),
+        target("php_array", TargetFormat::PhpArray),
+        target("laravel_json", TargetFormat::LaravelJson),
     ];
     let (cfg, catalog) = sample_catalog_and_config(all_targets);
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
@@ -2375,4 +2380,109 @@ fn emits_valid_java_properties_with_comments_escaping_and_icu_plurals() {
     let esc_rep = compile_catalog(&esc_cfg, &esc_cat, None).unwrap();
     let out = &esc_rep.targets[0].files[0].content;
     assert!(out.contains("# Multi-line note\nplugin-banner = Line 1\\nLine 2\\\\end\n"));
+}
+
+#[test]
+fn emits_valid_yaml_ruby_i18n_php_array_laravel_json_and_gettext_pot() {
+    let (cfg, catalog) = sample_catalog_and_config(vec![
+        target("yaml", TargetFormat::Yaml),
+        target("ruby_i18n", TargetFormat::RubyI18n),
+        target("php_array", TargetFormat::PhpArray),
+        target("laravel_json", TargetFormat::LaravelJson),
+        target("gettext_pot", TargetFormat::GettextPot),
+    ]);
+    let report = compile_catalog(&cfg, &catalog, None).unwrap();
+
+    // 1. Generic YAML
+    let yaml_res = &report.targets[0];
+    assert_eq!(yaml_res.format, TargetFormat::Yaml);
+    let yaml_en = yaml_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.yaml"))
+        .expect("en.yaml");
+    assert!(
+        yaml_en
+            .content
+            .contains("# Greeting with term and attribute")
+    );
+    assert!(
+        yaml_en
+            .content
+            .contains("greeting: \"Welcome to Polyglot, {user}!\"")
+    );
+    assert!(yaml_en.content.contains("inbox-count:\n"));
+    assert!(yaml_en.content.contains("  zero: \"No messages\""));
+
+    // 2. Ruby i18n
+    let ruby_res = &report.targets[1];
+    assert_eq!(ruby_res.format, TargetFormat::RubyI18n);
+    let ruby_en = ruby_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.yml"))
+        .expect("en.yml");
+    assert!(ruby_en.content.contains("\nen:\n"));
+    assert!(
+        ruby_en
+            .content
+            .contains("  greeting: \"Welcome to Polyglot, %{user}!\"")
+    );
+    assert!(ruby_en.content.contains("    one: \"%{count} message\""));
+
+    // 3. PHP Arrays
+    let php_res = &report.targets[2];
+    assert_eq!(php_res.format, TargetFormat::PhpArray);
+    let php_en = php_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en/messages.php"))
+        .expect("en/messages.php");
+    assert!(php_en.content.starts_with("<?php\n"));
+    assert!(
+        php_en
+            .content
+            .contains("// Greeting with term and attribute")
+    );
+    assert!(
+        php_en
+            .content
+            .contains("'greeting' => 'Welcome to Polyglot, :user!',")
+    );
+    assert!(
+        php_en.content.contains(
+            "'inbox-count' => '{0} No messages|{1} :count message|[2,*] :count messages',"
+        )
+    );
+
+    // 4. Laravel JSON
+    let laravel_res = &report.targets[3];
+    assert_eq!(laravel_res.format, TargetFormat::LaravelJson);
+    let laravel_en = laravel_res
+        .files
+        .iter()
+        .find(|f| f.relative_path == Path::new("en.json"))
+        .expect("en.json");
+    let laravel_val: serde_json::Value = serde_json::from_str(&laravel_en.content).unwrap();
+    assert_eq!(laravel_val["greeting"], "Welcome to Polyglot, :user!");
+    assert_eq!(
+        laravel_val["inbox-count"],
+        "{0} No messages|{1} :count message|[2,*] :count messages"
+    );
+
+    // 5. GNU gettext PO Template (.pot)
+    let pot_res = &report.targets[4];
+    assert_eq!(pot_res.format, TargetFormat::GettextPot);
+    assert_eq!(pot_res.files.len(), 1);
+    let pot = &pot_res.files[0];
+    assert_eq!(pot.relative_path, Path::new("messages.pot"));
+    assert!(pot.content.contains("#. Greeting with term and attribute"));
+    assert!(pot.content.contains("msgctxt \"greeting\""));
+    assert!(
+        pot.content
+            .contains("msgid \"Welcome to Polyglot, {user}!\"")
+    );
+    assert!(pot.content.contains("msgstr \"\""));
+    assert!(pot.content.contains("msgid_plural \"{count} messages\""));
+    assert!(pot.content.contains("msgstr[0] \"\""));
 }

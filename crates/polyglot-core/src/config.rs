@@ -123,6 +123,11 @@ pub enum TargetFormat {
     VueI18nJson,
     VueI18nYaml,
     JavaProperties,
+    Yaml,
+    RubyI18n,
+    PhpArray,
+    LaravelJson,
+    GettextPot,
 }
 
 impl TargetFormat {
@@ -141,6 +146,7 @@ impl TargetFormat {
         Self::I18next,
         Self::NextIntl,
         Self::GettextPo,
+        Self::GettextPot,
         Self::XliffV1,
         Self::XliffV2,
         Self::QtTsId,
@@ -156,6 +162,10 @@ impl TargetFormat {
         Self::VueI18nJson,
         Self::VueI18nYaml,
         Self::JavaProperties,
+        Self::Yaml,
+        Self::RubyI18n,
+        Self::PhpArray,
+        Self::LaravelJson,
         Self::Csv,
         Self::Tsv,
     ];
@@ -184,6 +194,7 @@ impl TargetFormat {
             Self::I18next => "i18next (.json)",
             Self::NextIntl => "next-intl (.json)",
             Self::GettextPo => "GNU gettext (.po)",
+            Self::GettextPot => "GNU gettext Template (.pot)",
             Self::XliffV1 => "XLIFF 1.2 (.xlf)",
             Self::XliffV2 => "XLIFF 2.0 (.xlf)",
             Self::QtTsId => "Qt Linguist ID-based (.ts)",
@@ -199,6 +210,10 @@ impl TargetFormat {
             Self::VueI18nJson => "Vue I18n (.json)",
             Self::VueI18nYaml => "Vue I18n (.yaml)",
             Self::JavaProperties => "Java Properties (.properties)",
+            Self::Yaml => "YAML (.yaml/.yml)",
+            Self::RubyI18n => "Ruby i18n (.yml)",
+            Self::PhpArray => "PHP Arrays (.php)",
+            Self::LaravelJson => "Laravel JSON (.json)",
         }
     }
 
@@ -220,6 +235,7 @@ impl TargetFormat {
             Self::I18next => "i18next",
             Self::NextIntl => "next_intl",
             Self::GettextPo => "gettext",
+            Self::GettextPot => "gettext_pot",
             Self::XliffV1 => "xliff_v1",
             Self::XliffV2 => "xliff",
             Self::QtTsId => "qt_ts_id",
@@ -235,6 +251,10 @@ impl TargetFormat {
             Self::VueI18nJson => "vue_i18n_json",
             Self::VueI18nYaml => "vue_i18n_yaml",
             Self::JavaProperties => "java_properties",
+            Self::Yaml => "yaml",
+            Self::RubyI18n => "ruby_i18n",
+            Self::PhpArray => "php_array",
+            Self::LaravelJson => "laravel_json",
         }
     }
 
@@ -256,6 +276,7 @@ impl TargetFormat {
             Self::I18next => "build/i18next",
             Self::NextIntl => "build/next_intl",
             Self::GettextPo => "build/po",
+            Self::GettextPot => "build/pot/messages.pot",
             Self::XliffV1 => "build/xliff_v1",
             Self::XliffV2 => "build/xliff",
             Self::QtTsId => "build/qt_id",
@@ -271,6 +292,10 @@ impl TargetFormat {
             Self::VueI18nJson => "build/vue_i18n_json",
             Self::VueI18nYaml => "build/vue_i18n_yaml",
             Self::JavaProperties => "build/properties",
+            Self::Yaml => "build/yaml",
+            Self::RubyI18n => "build/ruby_i18n",
+            Self::PhpArray => "build/php",
+            Self::LaravelJson => "build/laravel_json",
         })
     }
 

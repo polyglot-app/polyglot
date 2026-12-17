@@ -78,6 +78,10 @@ output-group-go = Go
 output-group-kotlin = Kotlin / Compose
 output-group-vue = Vue
 output-group-java = Java
+output-group-yaml = YAML
+output-group-ruby = Ruby
+output-group-php = PHP
+output-group-laravel = Laravel
 
 # Tabs, Editor, Empty State & Status Bar
 tab-project-label = {$name} ({$locale})
@@ -107,6 +111,8 @@ lang-csv = CSV
 lang-tsv = TSV
 lang-rust = Rust
 lang-java-properties = Java Properties
+lang-yaml = YAML
+lang-php = PHP
 lang-plain-text = Plain Text
 
 # Target Format Display Names
@@ -125,6 +131,7 @@ target-format-icu-v2 = ICU MessageFormat v2
 target-format-i18next = i18next (.json)
 target-format-next-intl = next-intl (.json)
 target-format-gettext-po = GNU gettext (.po)
+target-format-gettext-pot = GNU gettext Template (.pot)
 target-format-xliff-v1 = XLIFF 1.2 (.xlf)
 target-format-xliff-v2 = XLIFF 2.0 (.xlf)
 target-format-qt-ts-id = Qt Linguist ID-based (.ts)
@@ -140,6 +147,10 @@ target-format-compose-resources = Compose Resources (.xml)
 target-format-vue-i18n-json = Vue I18n (.json)
 target-format-vue-i18n-yaml = Vue I18n (.yaml)
 target-format-java-properties = Java Properties (.properties)
+target-format-yaml = YAML (.yaml/.yml)
+target-format-ruby-i18n = Ruby i18n (.yml)
+target-format-php-array = PHP Arrays (.php)
+target-format-laravel-json = Laravel JSON (.json)
 
 # Source Format Display Names
 source-format-icu-v2 = ICU MessageFormat v2 (.mf2)

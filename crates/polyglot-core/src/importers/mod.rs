@@ -7,6 +7,7 @@
 pub mod apple;
 pub mod common;
 pub mod json_formats;
+pub mod php_yaml;
 pub mod text_formats;
 pub mod xml_formats;
 
@@ -334,11 +335,12 @@ fn sniff_import_file(root: &Path, path: &Path) -> Option<DiscoveredImportFile> {
     let content = std::fs::read_to_string(path).ok()?;
     let rel = path.strip_prefix(root).unwrap_or(path).to_path_buf();
     let path_loc = infer_locale_from_path(path);
-    let is_default_values = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n == "values" || n.eq_ignore_ascii_case("Base.lproj"));
+    let is_default_values = ext == "pot"
+        || path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "values" || n.eq_ignore_ascii_case("Base.lproj"));
 
     let (format, embedded_locs, embedded_src) = match ext.as_str() {
         "xcstrings" => sniff_xcstrings(&content)?,
@@ -348,6 +350,7 @@ fn sniff_import_file(root: &Path, path: &Path) -> Option<DiscoveredImportFile> {
         "ftl" => (TargetFormat::Fluent, Vec::new(), None),
         "mf2" => (TargetFormat::IcuV2, Vec::new(), None),
         "po" => sniff_po(&content),
+        "pot" => (TargetFormat::GettextPot, Vec::new(), None),
         "xlf" | "xliff" => sniff_xliff(&content)?,
         "ts" => sniff_qt_ts(&content)?,
         "resjson" => (TargetFormat::WindowsResjson, Vec::new(), None),
@@ -356,8 +359,9 @@ fn sniff_import_file(root: &Path, path: &Path) -> Option<DiscoveredImportFile> {
         "xaml" => sniff_xaml(&content)?,
         "dtd" => sniff_dtd(&content)?,
         "properties" => (TargetFormat::JavaProperties, Vec::new(), None),
+        "php" => sniff_php(&content)?,
         "toml" => sniff_go_i18n_toml(&content)?,
-        "yaml" | "yml" => (TargetFormat::VueI18nYaml, Vec::new(), None),
+        "yaml" | "yml" => sniff_yaml(&content)?,
         "csv" => sniff_tabular(&content, b',', TargetFormat::Csv)?,
         "tsv" => sniff_tabular(&content, b'\t', TargetFormat::Tsv)?,
         "xml" => sniff_xml(&content, path)?,
@@ -511,6 +515,55 @@ fn sniff_dtd(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String>
     }
 }
 
+fn sniff_php(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String>)> {
+    if content.contains("<?php")
+        && content.contains("return")
+        && (content.contains('[') || content.contains("array("))
+    {
+        Some((TargetFormat::PhpArray, Vec::new(), None))
+    } else {
+        None
+    }
+}
+
+fn sniff_yaml(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String>)> {
+    let entries = php_yaml::parse_yaml_flat_entries(content);
+    if entries.is_empty() {
+        return None;
+    }
+
+    let mut top_keys: IndexSet<String> = IndexSet::new();
+    let mut has_ruby_interp = false;
+    let mut has_pipe_plural = false;
+
+    for (key, val, _) in &entries {
+        if let Some((first, _)) = key.split_once('.') {
+            top_keys.insert(first.to_string());
+        } else {
+            top_keys.insert(key.clone());
+        }
+        if val.contains("%{") {
+            has_ruby_interp = true;
+        }
+        if val.contains(" | ") {
+            has_pipe_plural = true;
+        }
+    }
+
+    // If every top-level key is a valid BCP 47 locale tag (e.g. `en:` wrapping all keys), it's Ruby i18n.
+    let top_locales: Vec<String> = top_keys
+        .iter()
+        .filter_map(|k| try_parse_locale_token(k))
+        .collect();
+    if (!top_locales.is_empty() && top_locales.len() == top_keys.len()) || has_ruby_interp {
+        return Some((TargetFormat::RubyI18n, top_locales, None));
+    }
+    if has_pipe_plural {
+        return Some((TargetFormat::VueI18nYaml, Vec::new(), None));
+    }
+    Some((TargetFormat::Yaml, Vec::new(), None))
+}
+
 fn sniff_go_i18n_toml(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String>)> {
     let val: toml::Value = toml::from_str(content).ok()?;
     let table = val.as_table()?;
@@ -607,12 +660,13 @@ fn sniff_json(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String
             return Some((TargetFormat::GoI18nJson, Vec::new(), None));
         }
 
-        // Inspect string values to distinguish MF2, ICU v1, i18next, next-intl, Vue I18n
+        // Inspect string values to distinguish MF2, ICU v1, i18next, next-intl, Vue I18n, Laravel JSON
         let mut has_mf2 = false;
         let mut has_mustache = false;
         let mut has_icu_v1 = false;
         let mut has_nested = false;
         let mut has_pipe_plural = false;
+        let mut has_laravel = false;
         let mut has_strings = false;
 
         inspect_json_clues(
@@ -623,6 +677,7 @@ fn sniff_json(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String
             &mut has_icu_v1,
             &mut has_nested,
             &mut has_pipe_plural,
+            &mut has_laravel,
             &mut has_strings,
         );
         if !has_strings {
@@ -636,6 +691,8 @@ fn sniff_json(content: &str) -> Option<(TargetFormat, Vec<String>, Option<String
             TargetFormat::IcuV1
         } else if has_mustache {
             TargetFormat::I18next
+        } else if has_laravel && !has_nested {
+            TargetFormat::LaravelJson
         } else if has_pipe_plural {
             TargetFormat::VueI18nJson
         } else if has_nested {
@@ -689,6 +746,7 @@ fn inspect_json_clues(
     has_icu_v1: &mut bool,
     has_nested: &mut bool,
     has_pipe_plural: &mut bool,
+    has_laravel: &mut bool,
     has_strings: &mut bool,
 ) {
     for (k, v) in obj {
@@ -716,6 +774,9 @@ fn inspect_json_clues(
                 if s.contains(" | ") {
                     *has_pipe_plural = true;
                 }
+                if php_yaml::has_laravel_syntax(s) {
+                    *has_laravel = true;
+                }
             }
             JsonValue::Object(child) => {
                 if depth == 0 {
@@ -729,6 +790,7 @@ fn inspect_json_clues(
                     has_icu_v1,
                     has_nested,
                     has_pipe_plural,
+                    has_laravel,
                     has_strings,
                 );
             }
@@ -1417,6 +1479,41 @@ fn import_single_selection(
                 output_format,
                 locales,
             )?;
+        }
+        TargetFormat::Yaml => {
+            php_yaml::import_yaml_or_ruby(
+                path,
+                &content,
+                &fallback_locale,
+                false,
+                output_format,
+                locales,
+            )?;
+        }
+        TargetFormat::RubyI18n => {
+            php_yaml::import_yaml_or_ruby(
+                path,
+                &content,
+                &fallback_locale,
+                true,
+                output_format,
+                locales,
+            )?;
+        }
+        TargetFormat::PhpArray => {
+            php_yaml::import_php_array(path, &content, &fallback_locale, output_format, locales)?;
+        }
+        TargetFormat::LaravelJson => {
+            php_yaml::import_laravel_json(
+                path,
+                &content,
+                &fallback_locale,
+                output_format,
+                locales,
+            )?;
+        }
+        TargetFormat::GettextPot => {
+            php_yaml::import_gettext_pot(path, &content, source_locale, output_format, locales)?;
         }
         TargetFormat::AppleXcloc | TargetFormat::GettextPo | TargetFormat::RustKeys => {}
     }

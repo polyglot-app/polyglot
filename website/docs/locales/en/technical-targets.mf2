@@ -116,3 +116,18 @@ docs.targets.format.tsv.desc = Tab-separated tabular export with one row per key
 
 docs.targets.format.java_properties.name = Java Properties (.properties)
 docs.targets.format.java_properties.desc = UTF-8 Java `.properties` resource bundles (`messages_<locale>.properties`) using ICU MessageFormat v1 strings and `#` translator comments for Java `ResourceBundle` and Spring `MessageSource`.
+
+docs.targets.format.yaml.name = YAML (.yaml/.yml)
+docs.targets.format.yaml.desc = Nested YAML 1.2 message catalogs (`<locale>.yaml`) with `\{variable\}` placeholders, CLDR plural maps, and `#` translator comments for Symfony, Rails, and generic localization.
+
+docs.targets.format.ruby_i18n.name = Ruby i18n (.yml)
+docs.targets.format.ruby_i18n.desc = Ruby on Rails YAML catalogs (`<locale>.yml`) wrapped under a top-level locale key, using `%\{variable\}` interpolation, CLDR plural maps, and `#` comments.
+
+docs.targets.format.php_array.name = PHP Arrays (.php)
+docs.targets.format.php_array.desc = Nested PHP `return [ ... ];` translation arrays (`<locale>/messages.php`) with `:variable` placeholders, pipe pluralization, and `//` translator comments for Laravel, Symfony, and generic PHP.
+
+docs.targets.format.laravel_json.name = Laravel JSON (.json)
+docs.targets.format.laravel_json.desc = Flat Laravel JSON translation files (`<locale>.json`) using `:variable` placeholders and pipe pluralization.
+
+docs.targets.format.gettext_pot.name = GNU gettext Template (.pot)
+docs.targets.format.gettext_pot.desc = Portable Object Template source catalog (`messages.pot`) generated from the source language with `msgctxt`, `msgid`, `msgid_plural`, empty `msgstr` entries, and `#.` translator comments.

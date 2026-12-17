@@ -83,6 +83,132 @@ pub fn emit_gettext_po(
     })
 }
 
+/// Emits a GNU gettext Portable Object Template (`.pot`) source catalog (`messages.pot`) from
+/// `catalog.source_locale` with empty `msgstr` entries using `polib`.
+pub fn emit_gettext_pot(
+    catalog: &ProjectCatalog,
+    target: &TargetConfig,
+) -> Result<TargetCompileResult, PolyglotError> {
+    let mut diagnostics = Vec::new();
+    warn_standalone_terms(catalog, target, &mut diagnostics);
+
+    let source_locale_str = catalog.source_locale.to_string();
+    let entries = if let Some(src_res) = catalog.locales.get(&catalog.source_locale) {
+        resolve_locale_entries(src_res, target, ".", &mut diagnostics)
+    } else {
+        Vec::new()
+    };
+
+    let meta = CatalogMetadata::parse(
+        "Project-Id-Version: polyglot 1.0\n\
+         MIME-Version: 1.0\n\
+         Content-Type: text/plain; charset=UTF-8\n\
+         Content-Transfer-Encoding: 8bit\n",
+    )
+    .unwrap_or_default();
+
+    let mut pot_cat = Catalog::new(meta);
+    for entry in &entries {
+        let msg = build_pot_message(entry, &source_locale_str, target, &mut diagnostics);
+        pot_cat.append_or_update(msg);
+    }
+
+    let file_name = target
+        .output
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| n.ends_with(".pot"))
+        .unwrap_or("messages.pot");
+
+    let mut buf = BufWriter::new(Vec::new());
+    po_file::write(&pot_cat, &mut buf).map_err(|e| PolyglotError::Io {
+        path: PathBuf::from(file_name),
+        source: e,
+    })?;
+    let bytes = buf.into_inner().map_err(|e| PolyglotError::Io {
+        path: PathBuf::from(file_name),
+        source: e.into_error(),
+    })?;
+    let body = String::from_utf8_lossy(&bytes);
+    let content = format!("# {}\n{body}", generated_preamble());
+
+    Ok(TargetCompileResult {
+        target_id: target.id.clone(),
+        format: TargetFormat::GettextPot,
+        files: vec![CompiledFile::text(PathBuf::from(file_name), content)],
+        diagnostics,
+    })
+}
+
+fn build_pot_message(
+    entry: &FlattenedEntry,
+    locale: &str,
+    target: &TargetConfig,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) -> Message {
+    let comments = if target.include_comments {
+        entry.comment.clone().unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    if let Some((prefix, _selector, variants, suffix)) = find_primary_select(&entry.pattern) {
+        let kind = classify_select(variants);
+        if matches!(kind, SelectKind::CldrPlural | SelectKind::PluralWithNumeric) {
+            let (msgid, msgid_plural) = extract_source_plural(Some(entry), &entry.key);
+            let mut builder = Message::build_plural();
+            builder
+                .with_extracted_comments(comments)
+                .with_msgctxt(entry.key.clone())
+                .with_msgid(msgid)
+                .with_msgid_plural(msgid_plural)
+                .with_msgstr_plural(vec![String::new(), String::new()]);
+            return builder.done();
+        }
+        diagnostics.push(
+            CompilerDiagnostic::warning(
+                WarningCode::UnsupportedSelector,
+                format!(
+                    "non-plural selector in '{}' is unsupported in gettext .pot; using default variant",
+                    entry.key
+                ),
+            )
+            .with_target(&target.id, target.format)
+            .with_locale(locale)
+            .with_message_id(&entry.key)
+            .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
+        );
+        let mut combined = prefix.to_vec();
+        if let Some(def) = default_variant(variants) {
+            combined.extend(def.pattern.elements.clone());
+        }
+        combined.extend_from_slice(suffix);
+        let msgid = format_po_pattern(
+            &Pattern { elements: combined },
+            entry,
+            locale,
+            target,
+            diagnostics,
+        );
+        let mut builder = Message::build_singular();
+        builder
+            .with_extracted_comments(comments)
+            .with_msgctxt(entry.key.clone())
+            .with_msgid(msgid)
+            .with_msgstr(String::new());
+        return builder.done();
+    }
+
+    let msgid = format_po_pattern(&entry.pattern, entry, locale, target, diagnostics);
+    let mut builder = Message::build_singular();
+    builder
+        .with_extracted_comments(comments)
+        .with_msgctxt(entry.key.clone())
+        .with_msgid(msgid)
+        .with_msgstr(String::new());
+    builder.done()
+}
+
 fn build_po_message(
     entry: &FlattenedEntry,
     source_entry: Option<&FlattenedEntry>,

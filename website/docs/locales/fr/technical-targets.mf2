@@ -116,3 +116,18 @@ docs.targets.format.tsv.desc = Export tabulaire séparé par des tabulations ave
 
 docs.targets.format.java_properties.name = Java Properties (.properties)
 docs.targets.format.java_properties.desc = Fichiers de ressources Java `.properties` en UTF-8 (`messages_<locale>.properties`) utilisant des chaînes ICU MessageFormat v1 et des commentaires `#` pour Java `ResourceBundle` et Spring `MessageSource`.
+
+docs.targets.format.yaml.name = YAML (.yaml/.yml)
+docs.targets.format.yaml.desc = Catalogues de messages YAML 1.2 imbriqués (`<locale>.yaml`) avec variables `\{variable\}`, tables de pluriels CLDR et commentaires `#` pour Symfony, Rails et la localisation générique.
+
+docs.targets.format.ruby_i18n.name = Ruby i18n (.yml)
+docs.targets.format.ruby_i18n.desc = Catalogues YAML Ruby on Rails (`<locale>.yml`) encapsulés sous une clé racine de locale, avec interpolation `%\{variable\}`, tables de pluriels CLDR et commentaires `#`.
+
+docs.targets.format.php_array.name = Tableaux PHP (.php)
+docs.targets.format.php_array.desc = Tableaux de traduction PHP imbriqués `return [ ... ];` (`<locale>/messages.php`) avec variables `:variable`, pluralisation par barres verticales et commentaires `//` pour Laravel, Symfony et PHP.
+
+docs.targets.format.laravel_json.name = Laravel JSON (.json)
+docs.targets.format.laravel_json.desc = Fichiers de traduction JSON plats pour Laravel (`<locale>.json`) utilisant des variables `:variable` et la pluralisation par barres verticales.
+
+docs.targets.format.gettext_pot.name = Modèle GNU gettext (.pot)
+docs.targets.format.gettext_pot.desc = Catalogue modèle Portable Object Template (`messages.pot`) généré à partir de la langue source avec `msgctxt`, `msgid`, `msgid_plural`, des entrées `msgstr` vides et des commentaires `#.`.

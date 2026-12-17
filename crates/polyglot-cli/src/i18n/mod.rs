@@ -56,6 +56,7 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::I18next => keys::TARGET_FORMAT_I18NEXT,
         TargetFormat::NextIntl => keys::TARGET_FORMAT_NEXT_INTL,
         TargetFormat::GettextPo => keys::TARGET_FORMAT_GETTEXT_PO,
+        TargetFormat::GettextPot => keys::TARGET_FORMAT_GETTEXT_POT,
         TargetFormat::XliffV1 => keys::TARGET_FORMAT_XLIFF_V1,
         TargetFormat::XliffV2 => keys::TARGET_FORMAT_XLIFF_V2,
         TargetFormat::QtTsId => keys::TARGET_FORMAT_QT_TS_ID,
@@ -71,6 +72,10 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::VueI18nJson => keys::TARGET_FORMAT_VUE_I18N_JSON,
         TargetFormat::VueI18nYaml => keys::TARGET_FORMAT_VUE_I18N_YAML,
         TargetFormat::JavaProperties => keys::TARGET_FORMAT_JAVA_PROPERTIES,
+        TargetFormat::Yaml => keys::TARGET_FORMAT_YAML,
+        TargetFormat::RubyI18n => keys::TARGET_FORMAT_RUBY_I18N,
+        TargetFormat::PhpArray => keys::TARGET_FORMAT_PHP_ARRAY,
+        TargetFormat::LaravelJson => keys::TARGET_FORMAT_LARAVEL_JSON,
     };
     t(key)
 }

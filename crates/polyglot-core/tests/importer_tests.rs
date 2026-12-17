@@ -32,6 +32,7 @@ const STATIC_FORMAT_FIXTURES: &[(TargetFormat, &str, bool)] = &[
     (TargetFormat::I18next, "i18next", false),
     (TargetFormat::NextIntl, "next_intl", false),
     (TargetFormat::GettextPo, "gettext_po", true),
+    (TargetFormat::GettextPot, "gettext_pot", true),
     (TargetFormat::XliffV1, "xliff_v1", true),
     (TargetFormat::XliffV2, "xliff_v2", true),
     (TargetFormat::QtTsId, "qt_ts_id", true),
@@ -46,6 +47,10 @@ const STATIC_FORMAT_FIXTURES: &[(TargetFormat, &str, bool)] = &[
     (TargetFormat::VueI18nJson, "vue_i18n_json", false),
     (TargetFormat::VueI18nYaml, "vue_i18n_yaml", true),
     (TargetFormat::JavaProperties, "java_properties", true),
+    (TargetFormat::Yaml, "yaml", true),
+    (TargetFormat::RubyI18n, "ruby_i18n", true),
+    (TargetFormat::PhpArray, "php_array", true),
+    (TargetFormat::LaravelJson, "laravel_json", false),
     (TargetFormat::Csv, "csv", true),
     (TargetFormat::Tsv, "tsv", true),
 ];

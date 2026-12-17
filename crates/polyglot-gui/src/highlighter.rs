@@ -23,6 +23,8 @@ pub enum PolyglotLanguage {
     Tsv,
     Rust,
     Properties,
+    Yaml,
+    Php,
     PlainText,
 }
 
@@ -36,11 +38,13 @@ impl PolyglotLanguage {
             "xml" | "stringsdict" | "xlf" | "xliff" | "ts" | "qt_ts_id" | "qt_ts_context"
             | "wxl" | "xaml" | "plist" | "dtd" => Self::Xml,
             "apple_strings" | "strings" => Self::AppleStrings,
-            "gettext_po" | "po" => Self::GettextPo,
+            "gettext_po" | "po" | "pot" => Self::GettextPo,
             "csv" => Self::Csv,
             "tsv" => Self::Tsv,
             "rust" | "rs" => Self::Rust,
             "properties" | "java_properties" => Self::Properties,
+            "yaml" | "yml" | "ruby_i18n" | "vue_i18n_yaml" => Self::Yaml,
+            "php" | "php_array" => Self::Php,
             _ => Self::PlainText,
         }
     }
@@ -58,6 +62,8 @@ impl PolyglotLanguage {
             Self::Tsv => "tsv",
             Self::Rust => "rust",
             Self::Properties => "properties",
+            Self::Yaml => "yaml",
+            Self::Php => "php",
             Self::PlainText => "plaintext",
         }
     }
@@ -75,6 +81,8 @@ impl PolyglotLanguage {
             Self::Tsv => keys::LANG_TSV,
             Self::Rust => keys::LANG_RUST,
             Self::Properties => keys::LANG_JAVA_PROPERTIES,
+            Self::Yaml => keys::LANG_YAML,
+            Self::Php => keys::LANG_PHP,
             Self::PlainText => keys::LANG_PLAIN_TEXT,
         };
         t(key)
@@ -90,11 +98,13 @@ impl PolyglotLanguage {
                 Self::Xml
             }
             Some("strings") => Self::AppleStrings,
-            Some("po") => Self::GettextPo,
+            Some("po") | Some("pot") => Self::GettextPo,
             Some("csv") => Self::Csv,
             Some("tsv") => Self::Tsv,
             Some("rs") => Self::Rust,
             Some("properties") => Self::Properties,
+            Some("yaml") | Some("yml") => Self::Yaml,
+            Some("php") => Self::Php,
             _ => Self::PlainText,
         }
     }
@@ -111,7 +121,8 @@ impl PolyglotLanguage {
             | TargetFormat::NextIntl
             | TargetFormat::WindowsResjson
             | TargetFormat::GoI18nJson
-            | TargetFormat::VueI18nJson => Self::Json,
+            | TargetFormat::VueI18nJson
+            | TargetFormat::LaravelJson => Self::Json,
             TargetFormat::GoI18nToml => Self::Toml,
             TargetFormat::AppleStrings => {
                 if relative_path
@@ -142,9 +153,11 @@ impl PolyglotLanguage {
             | TargetFormat::ComposeResources => Self::Xml,
             TargetFormat::Csv => Self::Csv,
             TargetFormat::Tsv => Self::Tsv,
-            TargetFormat::GettextPo => Self::GettextPo,
+            TargetFormat::GettextPo | TargetFormat::GettextPot => Self::GettextPo,
             TargetFormat::JavaProperties => Self::Properties,
-            TargetFormat::WindowsRc | TargetFormat::VueI18nYaml => Self::PlainText,
+            TargetFormat::Yaml | TargetFormat::RubyI18n | TargetFormat::VueI18nYaml => Self::Yaml,
+            TargetFormat::PhpArray => Self::Php,
+            TargetFormat::WindowsRc => Self::PlainText,
         }
     }
 }
@@ -250,6 +263,8 @@ fn tokenize(lang: PolyglotLanguage, text: &str) -> Vec<(Range<usize>, &'static s
         PolyglotLanguage::Tsv => tokenize_delimited(text, '\t'),
         PolyglotLanguage::Rust => tokenize_rust(text),
         PolyglotLanguage::Properties => tokenize_properties(text),
+        PolyglotLanguage::Yaml => tokenize_yaml(text),
+        PolyglotLanguage::Php => tokenize_php(text),
         PolyglotLanguage::PlainText => Vec::new(),
     };
     normalize_spans(raw, text)
@@ -1251,6 +1266,102 @@ fn tokenize_properties_entry(
     }
 }
 
+fn tokenize_yaml(text: &str) -> Vec<(Range<usize>, &'static str)> {
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+
+    for raw_line in text.split_inclusive('\n') {
+        let line_len = raw_line.len();
+        let content_end = raw_line.trim_end_matches(['\r', '\n']).len();
+        let line = &raw_line[..content_end];
+        let trimmed_start = line.len() - line.trim_start_matches(' ').len();
+        let trimmed = &line[trimmed_start..];
+
+        if trimmed.starts_with('#') {
+            out.push((offset + trimmed_start..offset + content_end, "comment"));
+        } else if let Some(colon_rel) = trimmed.find(':') {
+            let key_end = trimmed_start + colon_rel;
+            if key_end > trimmed_start {
+                out.push((offset + trimmed_start..offset + key_end, "property"));
+            }
+            out.push((offset + key_end..offset + key_end + 1, "operator"));
+            let val_part = &line[key_end + 1..];
+            let val_ws = val_part.len() - val_part.trim_start().len();
+            let val_start = key_end + 1 + val_ws;
+            if val_start < content_end {
+                out.push((offset + val_start..offset + content_end, "string"));
+            }
+        }
+        offset += line_len;
+    }
+    out
+}
+
+fn tokenize_php(text: &str) -> Vec<(Range<usize>, &'static str)> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"<?php") {
+            out.push((i..i + 5, "keyword"));
+            i += 5;
+            continue;
+        }
+        if bytes[i..].starts_with(b"//") || bytes[i] == b'#' {
+            let start = i;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push((start..i, "comment"));
+            continue;
+        }
+        if bytes[i..].starts_with(b"/*") {
+            let start = i;
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            out.push((start..i, "comment"));
+            continue;
+        }
+        if bytes[i] == b'\'' || bytes[i] == b'"' {
+            let quote = bytes[i];
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push((start..i, "string"));
+            continue;
+        }
+        if bytes[i..].starts_with(b"=>") {
+            out.push((i..i + 2, "operator"));
+            i += 2;
+            continue;
+        }
+        if bytes[i..].starts_with(b"return")
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+            && bytes.get(i + 6).is_none_or(|b| !b.is_ascii_alphanumeric())
+        {
+            out.push((i..i + 6, "keyword"));
+            i += 6;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1332,5 +1443,11 @@ mod tests {
 
         let props = "# Comment 日本語\n! Alt comment\ngreeting = ¡Bienvenido, {user}! 🎉\npath\\:key: value\\nline2\n";
         assert_contiguous_styles(PolyglotLanguage::Properties, props);
+
+        let yaml = "# Comment 日本語\nen:\n  welcome: \"¡Hola %{user}! 🎉\"\n";
+        assert_contiguous_styles(PolyglotLanguage::Yaml, yaml);
+
+        let php = "<?php\n// Note 日本語\nreturn [\n    'welcome' => '¡Hola :user! 🎉',\n];\n";
+        assert_contiguous_styles(PolyglotLanguage::Php, php);
     }
 }
