@@ -82,7 +82,8 @@ fetch-download *args:
     rm -rf public/downloads
     mkdir -p public/downloads
     echo "Downloading Polyglot ${tag} release assets into public/downloads..."
-    gh release download "${tag}" --repo polyglot-app/polyglot --dir public/downloads --clobber
+    gh release download "${tag}" --repo "${GH_REPO:-polyglot-app/polyglot}" --dir public/downloads --clobber
+    rm -f public/downloads/polyglot-website-*.zip
     mkdir -p "$(dirname "$stamp_file")"
     printf '%s\n' "${tag}" > "$stamp_file"
     ls -lh public/downloads
