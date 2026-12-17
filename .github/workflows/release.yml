@@ -30,6 +30,11 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
       - name: Import Apple Signing Certificate (if configured)
         env:
           APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
@@ -98,6 +103,14 @@ jobs:
             dist/macos/*.dmg
             dist/macos/*.app.zip
             dist/macos/polyglot-cli-*.tar.gz
+
+      - name: Capture headless website screenshots
+        run: just capture-website-screenshots
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: website-screenshots
+          path: website/public/screenshots/*.png
 
   windows:
     name: Windows (GUI & CLI .exe + .zip)
@@ -171,6 +184,7 @@ jobs:
       - name: Download build artifacts from all platforms
         uses: actions/download-artifact@v4
         with:
+          pattern: polyglot-*
           path: release-assets
           merge-multiple: true
 
@@ -229,6 +243,12 @@ jobs:
           VERSION="${RELEASE_TAG#v}"
           printf 'version = "%s"\n' "$VERSION" > website/release-version.toml
           cat website/release-version.toml
+
+      - name: Download captured website screenshots
+        uses: actions/download-artifact@v4
+        with:
+          name: website-screenshots
+          path: website/public/screenshots
 
       - name: Install website workspace dependencies
         working-directory: website

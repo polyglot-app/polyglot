@@ -40,21 +40,25 @@ tar -C "$OUT_DIR/bin" -czf "$OUT_DIR/polyglot-$VERSION-linux-$ARCH.tar.gz" polyg
 
 # RPM package via cargo-generate-rpm (if installed) or rpmbuild
 if command -v cargo-generate-rpm >/dev/null 2>&1 || cargo generate-rpm --version >/dev/null 2>&1; then
-    echo "==> Building .rpm package via cargo-generate-rpm"
-    cargo generate-rpm -p crates/polyglot-gui -o "$OUT_DIR/"
-    cargo generate-rpm -p crates/polyglot-cli -o "$OUT_DIR/"
+    echo "==> Building .rpm package via cargo-generate-rpm (version $VERSION)"
+    cargo generate-rpm -p crates/polyglot-gui -s "version = \"$VERSION\"" -o "$OUT_DIR/"
+    cargo generate-rpm -p crates/polyglot-cli -s "version = \"$VERSION\"" -o "$OUT_DIR/"
 else
     echo "note: cargo-generate-rpm not installed; install with: cargo install cargo-generate-rpm"
 fi
 
 # Linux .deb / .AppImage / pacman bundles via cargo-packager (Linux hosts only)
 if [[ "$HOST_OS" == "Linux" ]] && command -v cargo-packager >/dev/null 2>&1; then
-    echo "==> Building Linux packages via cargo-packager"
-    PACKAGER_ARGS=(--config "$ROOT_DIR/Packager.toml" --formats deb,appimage,pacman --binaries-dir "$OUT_DIR/bin" --out-dir "$OUT_DIR")
+    echo "==> Building Linux packages via cargo-packager (version $VERSION)"
+    PACKAGER_CFG="$OUT_DIR/Packager.release.toml"
+    sed -E "s/^version[[:space:]]*=[[:space:]]*\"[^\"]*\"/version = \"${VERSION}\"/" \
+        "$ROOT_DIR/Packager.toml" > "$PACKAGER_CFG"
+    PACKAGER_ARGS=(--config "$PACKAGER_CFG" --formats deb,appimage,pacman --binaries-dir "$OUT_DIR/bin" --out-dir "$OUT_DIR")
     if [[ -n "$TARGET_ARCH" ]]; then
         PACKAGER_ARGS+=(--target "$TARGET_ARCH")
     fi
     cargo packager "${PACKAGER_ARGS[@]}" || true
+    rm -f "$PACKAGER_CFG"
 elif command -v cargo-packager >/dev/null 2>&1; then
     echo "note: skipping cargo-packager Linux formats (deb/appimage/pacman require a Linux host)"
 fi

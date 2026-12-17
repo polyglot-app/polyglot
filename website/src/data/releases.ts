@@ -30,7 +30,7 @@ export const RELEASE_URLS = {
   windowsGuiExe: localDownload(`polyglot-gui-${VERSION_NUM}-x86_64-pc-windows-msvc.exe`),
   windowsCliExe: localDownload(`polyglot-cli-${VERSION_NUM}-x86_64-pc-windows-msvc.exe`),
   linuxTarGz: localDownload(`polyglot-${VERSION_NUM}-linux-x86_64.tar.gz`),
-  linuxDeb: localDownload(`polyglot-gui_${VERSION_NUM}_amd64.deb`),
+  linuxDeb: localDownload(`polyglot_${VERSION_NUM}_amd64.deb`),
   linuxRpmGui: localDownload(`polyglot-gui-${VERSION_NUM}-1.x86_64.rpm`),
   linuxRpmCli: localDownload(`polyglot-cli-${VERSION_NUM}-1.x86_64.rpm`),
   linuxArch: localDownload(`polyglot-${VERSION_NUM}-1-x86_64.pkg.tar.zst`),
@@ -98,7 +98,7 @@ export const PLATFORM_DOWNLOADS: PlatformGroup[] = [
       {
         labelKey: 'downloads.item_linux_deb',
         format: '.deb',
-        filename: `polyglot-gui_${VERSION_NUM}_amd64.deb`,
+        filename: `polyglot_${VERSION_NUM}_amd64.deb`,
         href: RELEASE_URLS.linuxDeb,
       },
       {
