@@ -1,0 +1,654 @@
+### Chaînes d'interface de Polyglot Desktop Studio (ICU MessageFormat v2)
+
+# Menu de l'application (natif)
+menu-app-name = Polyglot
+menu-settings = Réglages…
+menu-services = Services
+menu-hide-app = Masquer Polyglot
+menu-hide-others = Masquer les autres
+menu-show-all = Tout afficher
+menu-quit = Quitter Polyglot
+menu-file = Fichier
+menu-new-window = Nouvelle fenêtre
+menu-new-project = Nouveau projet…
+menu-open-project = Ouvrir un projet…
+menu-import-project = Importer…
+menu-open-recent = Ouvrir un élément récent
+menu-no-recent-projects = Aucun projet récent
+menu-clear-recents = Effacer les projets récents
+menu-close-project-tab = Fermer l'onglet du projet
+menu-edit = Édition
+menu-undo = Annuler
+menu-redo = Rétablir
+menu-cut = Couper
+menu-copy = Copier
+menu-paste = Coller
+menu-select-all = Tout sélectionner
+menu-project = Projet
+menu-build-all-targets = Compiler toutes les cibles
+menu-next-project-tab = Onglet de projet suivant
+menu-prev-project-tab = Onglet de projet précédent
+menu-view = Présentation
+menu-view-command-palette = Palette de commandes…
+menu-view-diagnostics = Diagnostics et avertissements
+menu-view-ai-assistant = Assistant IA
+menu-window = Fenêtre
+menu-minimize = Réduire
+menu-zoom = Zoom
+menu-switch-window = Changer de fenêtre
+
+# Indicateurs d'état de compilation
+status-no-project = Aucun projet
+status-needs-setup = Configuration requise
+status-up-to-date = À jour
+status-building = Création en cours...
+status-compiling = Compilation en cours...
+
+status-warnings =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} avertissement}}
+    *   {{{$count :number} avertissements}}
+
+status-errors =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} erreur}}
+    *   {{{$count :number} erreurs}}
+
+# Arborescence du projet et des sorties (barre latérale)
+tree-no-project = Aucun projet chargé
+tree-locale-source = {$locale} (source)
+tree-output-heading = Cibles
+output-group-apple = Apple
+output-group-android = Android
+output-group-flutter = Flutter
+output-group-fluent = Fluent
+output-group-rust = Rust
+output-group-icu = ICU
+output-group-i18next = i18next
+output-group-next-intl = next-intl
+output-group-csv = CSV
+output-group-tsv = TSV
+output-group-gettext = Gettext
+output-group-xliff = XLIFF
+output-group-qt = Qt
+output-group-windows = Windows
+output-group-dotnet = {{.NET / WPF}}
+output-group-mozilla = Mozilla
+output-group-go = Go
+output-group-kotlin = Kotlin / Compose
+output-group-vue = Vue
+output-group-java = Java
+output-group-yaml = YAML
+output-group-ruby = Ruby
+output-group-php = PHP
+output-group-laravel = Laravel
+output-group-toml = TOML
+output-group-chrome = Chrome
+output-group-react = React
+output-group-angular = Angular
+output-group-nette = Nette
+
+# Onglets, éditeur, état vide et barre d'état
+tab-project-label = {$name} ({$locale})
+editor-placeholder-open = // Ouvrez un dossier de projet contenant polyglot.toml pour commencer.
+editor-placeholder-output = // La sortie compilée s'affichera ici.
+editor-read-error = // Impossible de lire {$path} : {$error}
+editor-no-file = Aucun fichier sélectionné
+editor-empty-heading = Ouvrez un projet Polyglot ou créez-en un nouveau
+editor-empty-open-btn = Ouvrir un projet…
+editor-empty-new-btn = Nouveau projet…
+editor-empty-import-btn = Importer…
+editor-empty-recent-heading = Projets récents
+status-read-only = Lecture seule
+status-output-summary = {$targets} cibles · {$files} sorties
+config-mode-gui = GUI
+config-mode-toml = TOML
+
+# Libellés de langage de la coloration syntaxique
+lang-fluent = Fluent
+lang-icu-mf2 = ICU MF2
+lang-toml = TOML
+lang-json = JSON
+lang-xml = XML
+lang-apple-strings = Chaînes Apple
+lang-gettext-po = Gettext PO
+lang-csv = CSV
+lang-tsv = TSV
+lang-rust = Rust
+lang-java-properties = Java Properties
+lang-yaml = YAML
+lang-php = PHP
+lang-plain-text = Texte brut
+
+# Noms d'affichage des formats cibles
+target-format-fluent = Fluent (.ftl)
+target-format-rust-keys = Clés Rust (.rs)
+target-format-apple-xcstrings = Catalogue de chaînes Apple (.xcstrings)
+target-format-apple-strings = Chaînes Apple (.strings/.stringsdict)
+target-format-apple-xcloc = Catalogue Xcode Apple (.xcloc)
+target-format-apple-plist = Liste de propriétés Apple (.plist)
+target-format-android-xml = Android XML (strings.xml)
+target-format-flutter-arb = Flutter ARB (.arb)
+target-format-csv = CSV (.csv)
+target-format-tsv = TSV (.tsv)
+target-format-icu-v1 = ICU MessageFormat v1
+target-format-icu-v2 = ICU MessageFormat v2
+target-format-i18next = i18next (.json)
+target-format-next-intl = next-intl (.json)
+target-format-gettext-po = GNU gettext (.po)
+target-format-gettext-pot = Modèle GNU gettext (.pot)
+target-format-xliff-v1 = XLIFF 1.2 (.xlf)
+target-format-xliff-v2 = XLIFF 2.0 (.xlf)
+target-format-xliff-v21 = XLIFF 2.1 (.xlf)
+target-format-xliff-v22 = XLIFF 2.2 (.xlf)
+target-format-qt-ts-id = Qt Linguist basé sur les ID (.ts)
+target-format-qt-ts-context = Qt Linguist basé sur le contexte (.ts)
+target-format-windows-resjson = Windows RESJSON (.resjson)
+target-format-windows-rc = Windows RC (.rc)
+target-format-wix-wxl = Localisation WiX (.wxl)
+target-format-wpf-xaml = WPF XAML (.xaml)
+target-format-dotnet-resx = {{.NET RESX (.resx)}}
+target-format-windows-resw = Windows RESW (.resw)
+target-format-mozilla-dtd = Mozilla DTD (.dtd)
+target-format-go-i18n-json = Go go-i18n (.json)
+target-format-go-i18n-toml = Go go-i18n (.toml)
+target-format-compose-resources = Ressources Compose (.xml)
+target-format-vue-i18n-json = Vue I18n (.json)
+target-format-vue-i18n-yaml = Vue I18n (.yaml)
+target-format-java-properties = Java Properties (.properties)
+target-format-yaml = YAML (.yaml/.yml)
+target-format-ruby-i18n = Ruby i18n (.yml)
+target-format-php-array = Tableaux PHP (.php)
+target-format-laravel-json = Laravel JSON (.json)
+target-format-toml = TOML (.toml)
+target-format-chrome-json = JSON d'extension Chrome (messages.json)
+target-format-react-intl-json = React Intl JSON (.json)
+target-format-angular-translate-json = Angular Translate JSON (.json)
+target-format-nette-neon = Nette NEON (.neon)
+
+# Noms d'affichage des formats source
+source-format-icu-v2 = ICU MessageFormat v2 (.mf2)
+source-format-fluent = Project Fluent (.ftl)
+
+# Boîtes de dialogue d'ouverture et de création de projet
+dialog-open-error-title = Impossible d'ouvrir le projet
+dialog-open-error-missing-config = Aucun polyglot.toml trouvé dans '{$dir}'. Sélectionnez un dossier de projet Polyglot existant ou créez un nouveau projet.
+dialog-new-project-error-title = Impossible de créer le projet
+
+# Éditeur visuel de configuration du projet polyglot.toml
+config-editor-title = Configuration du projet
+config-editor-subtitle = Configurez les métadonnées de votre projet, les langues et les cibles de compilation. Les modifications sont enregistrées automatiquement dans polyglot.toml.
+config-editor-setup-banner = Terminez la configuration de votre projet en sélectionnant un format source et une langue source ci-dessous.
+config-editor-parse-error = Impossible d'analyser polyglot.toml ({$error}). Corrigez la syntaxe en mode source TOML pour réactiver l'éditeur visuel.
+config-editor-switch-to-toml-btn = Modifier la source TOML
+config-editor-section-project = Métadonnées du projet
+config-editor-field-name = Nom du projet
+config-editor-field-name-placeholder = Saisissez le nom du projet…
+config-editor-field-format = Format source
+config-editor-field-format-mf2-desc = Unicode ICU MessageFormat 2 (.mf2)
+config-editor-field-format-ftl-desc = Mozilla Project Fluent (.ftl)
+config-editor-field-format-unselected = Sélectionnez un format source pour ce projet
+config-editor-field-source-locale = Langue source (BCP 47)
+config-editor-field-source-locale-placeholder = Choisissez la langue source…
+config-editor-field-source-locale-search = Rechercher des langues BCP 47…
+config-editor-field-locales = Langues cibles
+config-editor-field-locales-empty = Aucune langue cible supplémentaire configurée pour l'instant.
+config-editor-field-add-locale-placeholder = Ajouter une langue cible…
+config-editor-field-source-dir = Répertoire source
+config-editor-field-source-dir-placeholder = locales
+config-editor-field-include = Modèles glob à inclure (facultatif)
+config-editor-field-include-placeholder = Par défaut : {$default}
+config-editor-field-strict = Mode strict
+config-editor-field-strict-desc = Traiter les avertissements du compilateur comme des erreurs de compilation
+config-editor-section-targets = Cibles de compilation
+config-editor-add-target-btn = Ajouter une cible
+config-editor-targets-empty = Aucune cible de sortie configurée pour l'instant. Cliquez sur Ajouter une cible pour ajouter des sorties Apple, Android, Flutter, Fluent, ICU, CSV ou Gettext.
+config-editor-target-id = ID de la cible
+config-editor-target-format = Format
+config-editor-target-format-search = Rechercher des formats cibles…
+config-editor-target-output = Chemin de sortie
+config-editor-target-comments = Inclure les commentaires
+config-editor-target-plural-style = Style de pluriel Android
+config-editor-target-plural-icu = ICU MessageFormat
+config-editor-target-plural-xml = XML Android <plurals>
+
+# Boîte de dialogue Réglages et thèmes
+dialog-settings-title = Réglages
+settings-tab-appearance = Apparence
+settings-tab-ai-providers = Fournisseurs d'IA
+settings-tab-translate = Traduction
+settings-appearance-heading = Mode d'apparence
+settings-palette-heading = Palette de couleurs
+settings-translate-heading = Traduction automatique
+settings-translate-auto-new-lang = Traduire automatiquement lors de l'ajout d'une nouvelle langue
+settings-translate-auto-new-lang-desc = Après avoir créé une nouvelle langue et copié les fichiers source, demander automatiquement à l'assistant IA de la traduire.
+settings-ai-keys-desc = Les clés d'API enregistrées ici sont stockées de manière sécurisée dans le gestionnaire d'identifiants de votre système d'exploitation et ont priorité sur les variables d'environnement.
+settings-ai-keyring-unavailable = Gestionnaire d'identifiants du système indisponible ({$error}). Configurez plutôt les clés d'API via des variables d'environnement.
+settings-ai-key-placeholder = Collez la clé d'API…
+settings-ai-key-placeholder-saved = Enregistrée dans le trousseau du système — collez pour remplacer
+settings-ai-key-placeholder-env = Héritée de l'environnement — collez pour remplacer
+settings-ai-key-save = Enregistrer
+settings-ai-key-remove = Supprimer
+settings-ai-source-keyring = Trousseau
+settings-ai-source-env = Env
+settings-ai-source-none = Non définie
+settings-ai-save-error = Échec de la mise à jour du trousseau du système : {$error}
+settings-ai-search-placeholder = Filtrer les fournisseurs d'IA…
+settings-ai-search-empty = Aucun fournisseur d'IA correspondant.
+theme-system-label = Système
+theme-light-label = Clair
+theme-dark-label = Sombre
+theme-system-desc = Suivre automatiquement l'apparence de macOS / du système.
+theme-light-desc = Toujours utiliser le thème clair.
+theme-dark-desc = Toujours utiliser le thème sombre.
+palette-polyglot = Polyglot
+palette-tokyo-night = Tokyo Night
+palette-catppuccin = Catppuccin
+palette-one = One
+palette-github = GitHub
+palette-solarized = Solarized
+palette-gruvbox = Gruvbox
+palette-rose-pine = Rosé Pine
+palette-nord = Nord
+palette-ayu = Ayu
+palette-everforest = Everforest
+
+# Panneau Diagnostics et avertissements
+diagnostics-heading = DIAGNOSTICS ET AVERTISSEMENTS
+diagnostics-empty = Aucun avertissement ni erreur.
+
+diagnostics-error-count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} erreur}}
+    *   {{{$count :number} erreurs}}
+
+diagnostics-warning-count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} avertissement}}
+    *   {{{$count :number} avertissements}}
+
+# Barre latérale de l'assistant de traduction IA
+ai-chat-heading = TRADUCTION IA
+ai-chat-clear-btn = Effacer
+ai-chat-welcome = Choisissez un modèle ci-dessous et demandez de traduire les clés manquantes, d'ajouter une langue ou de corriger la syntaxe ICU MF2 / Fluent et les pluriels.
+ai-chat-author-you = Vous
+ai-chat-quick-prompts-label = Invites rapides
+ai-chat-quick-prompt-1 = Liste les langues prises en charge et ajoute le français (fr) avec les traductions
+ai-chat-quick-prompt-2 = Vérifie toutes les langues pour les clés manquantes ou les erreurs de pluriel, puis compile
+ai-chat-quick-prompt-3 = Ajoute les traductions en espagnol (es-MX) et vérifie la compilation
+ai-chat-input-placeholder = Demandez de traduire des clés, d'ajouter une langue ou de corriger des erreurs de compilation…
+ai-chat-model-placeholder = Sélectionnez un fournisseur et un modèle…
+ai-chat-model-search = Rechercher des fournisseurs ou des modèles…
+ai-chat-models-loading = Chargement des modèles…
+ai-chat-models-error = Impossible de lister les modèles ({$error})
+ai-chat-models-empty = Aucun modèle renvoyé
+ai-chat-send-btn = Envoyer
+ai-chat-stop-btn = Arrêter
+ai-chat-streaming-status = Diffusion en cours…
+ai-chat-stopped-note = Arrêté par l'utilisateur.
+ai-chat-error = Erreur : {$error}
+ai-chat-round-limit = Nombre maximal de séries d'appels d'outils atteint pour ce tour. Envoyez un message de suivi pour continuer.
+ai-chat-no-project-title = Aucun projet ouvert
+ai-chat-no-project-hint = Ouvrez ou créez un projet pour activer l'assistant de traduction IA.
+ai-chat-configure-keys-btn = Configurer les clés d'API
+ai-chat-refresh-models-btn = Actualiser
+ai-chat-no-keys-title = Aucun fournisseur d'IA configuré
+ai-chat-no-keys-intro = Configurez une clé d'API dans Réglages → Fournisseurs d'IA (stockée dans le gestionnaire d'identifiants de votre système) ou exportez-la dans votre shell et redémarrez Polyglot :
+ai-chat-no-keys-macos = Lancé depuis le Finder macOS ou le Dock ? Utilisez launchctl setenv OPENAI_API_KEY "…" (les applications à interface graphique n'héritent pas des exports du shell), ou exécutez un serveur Ollama local.
+ai-chat-tool-preparing = Préparation de {$tool}…
+ai-chat-tool-listed-locales = Langues du projet listées
+ai-chat-tool-listed-supported = Langues prises en charge listées
+ai-chat-tool-added-locale = Langue {$locale} ajoutée
+ai-chat-tool-listed-files = Fichiers source listés
+ai-chat-tool-read = Lecture de {$path}
+ai-chat-tool-wrote = Écriture de {$path}
+ai-chat-tool-compiling = Compilation du projet…
+ai-chat-tool-compiled-clean = Compilation réussie (0 erreur, 0 avertissement)
+ai-chat-tool-compiled = Compilation effectuée ({$errors}, {$warnings})
+ai-chat-tool-compile-failed = Échec de la compilation ({$errors}, {$warnings})
+
+# Indices visuels de contrôle et de verrouillage de l'IA
+status-ai-editing = Modification par l'IA
+status-ai-readonly = Contrôle IA · Lecture seule
+status-watcher-paused = Surveillance en pause
+banner-ai-control-message = L'assistant IA modifie ce projet — les fichiers source sont en lecture seule et la surveillance des fichiers est en pause jusqu'à la fin du tour.
+
+# Actions de fichiers de l'arborescence et menu contextuel
+tree-ctx-open-overview = Ouvrir la vue d'ensemble
+tree-ctx-open-config = Ouvrir la configuration
+tree-ctx-build-project = Compiler le projet
+tree-ctx-new-file = Nouveau fichier…
+tree-ctx-add-language = Ajouter une langue
+tree-ctx-add-target = Ajouter une cible
+tree-ctx-rename = Renommer…
+tree-ctx-delete = Supprimer…
+tree-ctx-delete-locale = Supprimer la langue…
+tree-ctx-close-project = Fermer le projet
+tree-ctx-open-workspace-overview = Ouvrir la vue d'ensemble de l'espace de travail
+tree-ctx-close-workspace = Fermer l'espace de travail
+tree-ctx-remove-target = Supprimer la cible…
+tree-add-locale-search-placeholder = Filtrer les langues…
+tree-add-locale-search-empty = Aucune langue correspondante.
+tree-add-target-search-placeholder = Filtrer les cibles…
+tree-add-target-search-empty = Aucune cible correspondante.
+dialog-new-file-title = Nouveau fichier dans {$locale}
+dialog-new-file-label = Nom du fichier
+dialog-new-file-placeholder = messages.{$ext}
+dialog-new-file-hint = Utilise l'extension .{$ext} pour le format source de ce projet.
+dialog-new-file-btn = Créer
+dialog-rename-file-title = Renommer le fichier
+dialog-rename-file-label = Nouveau nom de fichier
+dialog-rename-file-hint = L'extension .{$ext} sera appliquée automatiquement.
+dialog-rename-file-btn = Renommer
+dialog-delete-file-title = Supprimer le fichier
+dialog-delete-file-message = Supprimer définitivement "{$name}" de la langue {$locale} ? Cette action est irréversible.
+dialog-delete-file-btn = Supprimer
+dialog-delete-locale-title = Supprimer la langue
+dialog-delete-locale-message = Supprimer la langue cible "{$locale}" de {$project} et effacer ses fichiers de localisation du disque ? Cette action est irréversible.
+dialog-delete-locale-btn = Supprimer la langue
+dialog-remove-target-title = Supprimer la cible de sortie
+dialog-remove-target-message = Supprimer "{$name}" de polyglot.toml et effacer ses fichiers de sortie générés ? Cette action est irréversible.
+dialog-remove-target-btn = Supprimer
+dialog-cancel-btn = Annuler
+
+# Vue d'ensemble de l'état du projet
+summary-view-label = Vue d'ensemble du projet
+summary-workspace-view-label = Vue d'ensemble de l'espace de travail
+summary-workspace-projects-count =
+    .input {$count :number}
+    .match $count
+    1 {{1 projet}}
+    * {{{$count} projets}}
+summary-workspace-no-messages = Aucun message source trouvé dans cet espace de travail.
+summary-loading = Calcul de l'état du projet…
+summary-source-locale-badge = {$locale} (source)
+summary-stat-messages = Messages
+summary-stat-coverage = Couverture
+summary-stat-missing = Clés manquantes
+summary-stat-untranslated = Non traduits
+summary-stat-duplicates = Doublons
+summary-stat-extra = Superflus
+summary-locales-heading = Langues
+summary-no-target-locales = Aucune langue cible configurée pour l'instant.
+summary-add-locales-btn = Configurer les langues
+summary-locale-translated = {$count} traduits
+summary-locale-untranslated = {$count} non traduits
+summary-locale-missing = {$count} manquants
+summary-locale-duplicates = {$count} doublons
+summary-locale-extra = {$count} superflus
+summary-search-placeholder = Filtrer les clés ou le texte source…
+summary-filter-all = Tous
+summary-filter-issues = Problèmes
+summary-filter-missing = Manquants
+summary-filter-untranslated = Non traduits
+summary-filter-duplicates = Doublons
+summary-filter-extra = Superflus
+summary-filter-translated = Traduits
+summary-items-heading = Messages source
+summary-items-count = {$shown} sur {$total}
+summary-items-empty = Aucun message source trouvé dans {$locale}.
+summary-items-no-match = Aucun message ne correspond au filtre actuel.
+summary-badge-translated = {$locale} ✓
+summary-badge-untranslated = {$locale} · Non traduit
+summary-badge-missing = {$locale} · Manquant
+summary-badge-duplicate = Doublon
+summary-extra-heading = Clés superflues (absentes de la source)
+summary-duplicates-heading = Clés en double
+summary-duplicate-first = Premier : {$location}
+summary-duplicate-again = Doublon : {$location}
+summary-locale-filter-clear = Langue : {$locale}
+
+# Info-bulles et libellés d'accessibilité
+tooltip-toolbar-overflow-projects = Afficher les projets qui ne tiennent pas dans la barre d'onglets visible
+tooltip-toolbar-project-tab = Passer au projet {$name} ({$path})
+tooltip-toolbar-close-project = Fermer le projet {$name}
+tooltip-toolbar-build-status = État de la compilation : {$status}
+tooltip-toolbar-ai-editing = L'assistant IA modifie actuellement ce projet
+
+tooltip-tree-workspace = Espace de travail : {$name}
+tooltip-tree-project = Ouvrir la vue d'ensemble du projet {$name}
+tooltip-tree-config = Ouvrir la configuration du projet (polyglot.toml)
+tooltip-tree-locale = Dossier de langue : {$locale}
+tooltip-tree-source-file = Ouvrir le fichier source {$name}
+tooltip-tree-output-root = Cibles de sortie générées
+tooltip-tree-output-group = Groupe de sorties : {$name}
+tooltip-tree-output-file = Afficher le fichier de sortie généré {$name}
+tooltip-tree-add-locale-search = Filtrer les langues cibles disponibles
+tooltip-tree-add-target-search = Filtrer les cibles de sortie disponibles
+
+tooltip-editor-source = Éditeur de messages source
+tooltip-editor-output = Visionneuse en lecture seule de la sortie compilée
+tooltip-editor-ai-stop = Arrêter le tour actif de l'assistant IA et déverrouiller l'édition
+tooltip-editor-empty-open = Ouvrir un projet Polyglot existant ou un dossier d'espace de travail
+tooltip-editor-empty-new = Créer un nouveau projet Polyglot dans un dossier vide
+tooltip-editor-empty-recent = Ouvrir le projet récent {$path}
+tooltip-config-mode-gui = Modifier polyglot.toml à l'aide du formulaire visuel
+tooltip-config-mode-toml = Modifier polyglot.toml directement en texte TOML brut
+
+tooltip-diagnostics-close = Masquer le panneau Diagnostics et avertissements
+tooltip-diagnostics-row = Aller à {$location} dans l'éditeur
+tooltip-diagnostics-row-no-location = Diagnostic du compilateur : {$code}
+
+tooltip-ai-model-select = Choisir le fournisseur et le modèle d'IA pour la traduction
+tooltip-ai-open-keys = Configurer les clés d'API des fournisseurs d'IA dans Réglages
+tooltip-ai-refresh-models = Recharger les modèles d'IA disponibles depuis les fournisseurs configurés
+tooltip-ai-clear-chat = Effacer la conversation IA en cours
+tooltip-ai-close = Masquer le panneau de l'assistant IA
+tooltip-ai-configure-keys = Ouvrir Réglages pour configurer les clés d'API des fournisseurs d'IA
+tooltip-ai-quick-prompt = Envoyer cette invite à l'assistant IA
+tooltip-ai-chat-input = Message pour l'assistant de traduction IA (Entrée pour envoyer, Maj+Entrée pour un saut de ligne, Échap pour quitter le champ)
+tooltip-ai-chat-send = Envoyer le message à l'assistant IA
+tooltip-ai-chat-stop = Arrêter la réponse IA en cours
+
+tooltip-dialog-cancel = Fermer la boîte de dialogue sans appliquer de modifications
+tooltip-dialog-new-file-input = Saisir le nom du nouveau fichier de messages
+tooltip-dialog-new-file-create = Créer le nouveau fichier de messages
+tooltip-dialog-rename-file-input = Saisir le nom de remplacement du fichier
+tooltip-dialog-rename-file-confirm = Renommer le fichier sélectionné
+tooltip-dialog-delete-file-confirm = Supprimer définitivement ce fichier de messages
+tooltip-dialog-delete-locale-confirm = Supprimer définitivement cette langue cible et ses fichiers du disque
+tooltip-dialog-remove-target-confirm = Supprimer cette cible de polyglot.toml et effacer les sorties générées
+
+tooltip-settings-tab-appearance = Configurer le mode d'apparence clair/sombre et la palette de couleurs
+tooltip-settings-tab-ai = Gérer les clés d'API des fournisseurs d'IA dans le trousseau de votre système
+tooltip-settings-tab-translate = Configurer le comportement de la traduction automatique
+tooltip-settings-translate-auto-new-lang = Envoyer automatiquement une invite de traduction à l'assistant IA lors de l'ajout d'une nouvelle langue
+tooltip-settings-theme-mode = Utiliser le mode d'apparence {$mode}
+tooltip-settings-palette = Appliquer la palette de couleurs {$palette}
+tooltip-settings-ai-search = Filtrer les fournisseurs d'IA par nom ou variable d'environnement
+tooltip-settings-ai-key-input = Clé d'API pour {$provider} ({$env})
+tooltip-settings-ai-key-save = Enregistrer la clé d'API de {$provider} dans le trousseau de votre système
+tooltip-settings-ai-key-remove = Supprimer la clé d'API de {$provider} du trousseau de votre système
+
+tooltip-config-switch-toml = Passer en mode TOML brut pour corriger les erreurs de syntaxe
+tooltip-config-project-name = Nom d'affichage de ce projet de localisation
+tooltip-config-format-mf2 = Utiliser des fichiers source Unicode ICU MessageFormat 2 (.mf2)
+tooltip-config-format-fluent = Utiliser des fichiers source Mozilla Project Fluent (.ftl)
+tooltip-config-source-locale = Sélectionner la langue source principale (BCP 47)
+tooltip-config-remove-locale = Retirer {$locale} des langues cibles configurées
+tooltip-config-add-locale = Ajouter une langue cible à polyglot.toml
+tooltip-config-source-dir = Répertoire contenant les dossiers source par langue
+tooltip-config-include = Modèles glob séparés par des virgules correspondant aux fichiers de messages source
+tooltip-config-strict = Traiter les avertissements du compilateur comme des erreurs de compilation
+tooltip-config-add-target = Ajouter une nouvelle cible de sortie compilée
+tooltip-config-target-format = Sélectionner le format de sortie de cette cible de compilation
+tooltip-config-target-id = Identifiant unique de cette cible de compilation
+tooltip-config-target-remove = Retirer la cible {$id} de polyglot.toml
+tooltip-config-target-output = Chemin de fichier ou de répertoire de sortie pour les fichiers générés
+tooltip-config-target-comments = Émettre les commentaires source dans les fichiers de sortie générés
+tooltip-config-target-plural-icu = Émettre les chaînes Android avec la syntaxe ICU MessageFormat
+tooltip-config-target-plural-xml = Émettre les pluriels Android avec les ressources XML <plurals>
+
+tooltip-summary-stat-messages = Afficher tous les messages source
+tooltip-summary-stat-coverage = Filtrer les messages traduits dans les langues cibles
+tooltip-summary-stat-missing = Filtrer les messages manquants dans une ou plusieurs langues cibles
+tooltip-summary-stat-untranslated = Filtrer les messages encore identiques au texte source
+tooltip-summary-stat-duplicates = Filtrer les clés de message en double
+tooltip-summary-stat-extra = Filtrer les clés superflues absentes de la langue source
+tooltip-summary-configure-locales = Ouvrir polyglot.toml pour ajouter ou gérer des langues cibles
+tooltip-summary-locale-row = Filtrer la liste des messages sur la langue {$locale}
+tooltip-summary-search = Filtrer les messages par clé ou par texte source
+tooltip-summary-search-clear = Effacer le filtre de recherche de messages
+tooltip-summary-locale-filter-clear = Effacer le filtre de langue actif ({$locale})
+tooltip-summary-filter-all = Afficher tous les messages source
+tooltip-summary-filter-issues = Afficher les messages présentant des problèmes : manquants, non traduits, en double ou superflus
+tooltip-summary-filter-missing = Afficher les messages manquants dans au moins une langue cible
+tooltip-summary-filter-untranslated = Afficher les messages identiques au texte source
+tooltip-summary-filter-duplicates = Afficher les définitions de clés en double
+tooltip-summary-filter-extra = Afficher les clés présentes uniquement dans les langues cibles
+tooltip-summary-filter-translated = Afficher les messages traduits dans toutes les langues cibles
+tooltip-summary-jump-source = Aller à la définition source de {$key}
+tooltip-summary-jump-source-duplicate = Aller à la définition en double de {$key} dans la langue source
+tooltip-summary-jump-locale-translated = Aller à la traduction {$locale} de {$key}
+tooltip-summary-jump-locale-untranslated = Aller à l'entrée {$locale} non traduite de {$key}
+tooltip-summary-jump-locale-missing = Manquant dans {$locale} — aller à la définition source de {$key}
+tooltip-summary-jump-locale-duplicate = Aller à la définition en double de {$key} dans {$locale}
+tooltip-summary-jump-extra = Aller à la clé superflue {$key} dans {$locale}
+tooltip-summary-jump-dup-first = Aller à la première définition de {$key} dans {$location}
+tooltip-summary-jump-dup-again = Aller à la définition en double de {$key} dans {$location}
+tooltip-summary-preview-message = Prévisualiser {$key} dans toutes les langues
+
+# Fenêtre modale d'aperçu des messages
+preview-modal-title = Aperçu du message
+preview-modal-schema-toggle = Variables
+preview-modal-schema-empty = Ce message ne contient aucune variable.
+preview-modal-schema-reset = Réinitialiser les valeurs par défaut
+preview-modal-schema-kind-number = nombre
+preview-modal-schema-hints = Options : {$hints}
+preview-modal-var-placeholder = Saisissez une valeur pour {$name}…
+preview-modal-var-aria = Valeur de la variable {$name}
+preview-modal-status-source = Source
+preview-modal-status-translated = Traduit
+preview-modal-status-untranslated = Non traduit
+preview-modal-status-missing = Manquant
+preview-modal-missing-text = Aucune traduction dans cette langue
+preview-modal-empty-text = (vide)
+preview-modal-locales-empty = Aucune langue disponible.
+tooltip-preview-schema-toggle = Afficher ou masquer les valeurs des variables pour tester ce message
+tooltip-preview-schema-reset = Rétablir toutes les valeurs de variables par défaut
+tooltip-preview-var-input = Tester différentes valeurs pour {$name}
+summary-ctx-preview-message = Aperçu
+summary-ctx-delete-message = Supprimer le message
+dialog-delete-message-title = Supprimer le message
+dialog-delete-message-body = Supprimer "{$key}" de tous les fichiers de langue dans "{$project}" ? Cette action est irréversible.
+dialog-delete-message-btn = Supprimer le message
+tooltip-dialog-delete-message = Supprimer définitivement ce message de tous les fichiers de langue du projet
+
+# Palette de commandes et barre d'état de la barre latérale
+command-palette-title = Palette de commandes
+command-palette-placeholder = Saisissez une commande pour filtrer…
+command-palette-empty = Aucune commande correspondante
+command-palette-footer-navigate = Naviguer
+command-palette-footer-select = Sélectionner
+command-palette-footer-close = Fermer
+command-group-translate = Traduction
+command-group-projects = Projets
+command-group-view = Présentation
+command-group-windows = Fenêtres
+command-add-language = Ajouter une langue
+command-add-target = Ajouter une cible
+command-show-project = Afficher le projet
+command-add-translation = Ajouter une traduction
+command-new-source-file = Nouveau fichier source
+command-open-project = Ouvrir un projet
+command-new-project = Nouveau projet
+command-import-localizations = Importer des localisations…
+command-build-project = Compiler toutes les cibles
+command-toggle-diagnostics = Afficher ou masquer le panneau Diagnostics
+command-toggle-ai-assistant = Afficher ou masquer l'assistant IA
+command-next-project = Onglet de projet suivant
+command-prev-project = Onglet de projet précédent
+command-new-window = Nouvelle fenêtre
+command-switch-window = Changer de fenêtre
+command-open-settings = Ouvrir les réglages
+sidebar-status-command-palette = Palette de commandes
+tooltip-command-palette-close = Fermer la palette de commandes (Échap)
+tooltip-command-palette-filter = Filtrer les commandes disponibles
+tooltip-sidebar-command-palette = Ouvrir la palette de commandes
+modal-select-project-new-file = Nouveau fichier source — Sélectionner un projet
+modal-select-project-add-language = Ajouter une langue — Sélectionner un projet
+modal-select-project-add-target = Ajouter une cible — Sélectionner un projet
+modal-add-language-title = Ajouter une langue — {$project}
+modal-add-target-title = Ajouter une cible — {$project}
+modal-no-open-projects = Aucun projet n'est actuellement ouvert.
+modal-no-open-projects-hint = Ouvrez ou créez d'abord un projet pour continuer.
+modal-project-not-configured = Configuration requise
+modal-target-already-added = Ajoutée
+tooltip-modal-back = Retour à la sélection du projet
+tooltip-modal-close = Fermer (Échap)
+
+# Notifications de compilation
+notification-build-title = Compiler toutes les cibles
+notification-build-success-title = Compilation réussie
+notification-build-warnings-title = Compilation terminée avec des avertissements
+notification-build-failed-title = Échec de la compilation
+notification-build-no-projects = Aucun projet configuré n'est ouvert pour la compilation.
+notification-build-projects =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} projet}}
+    *   {{{$count :number} projets}}
+notification-build-summary = {$projects} · {$errors} · {$warnings} · {$duration}
+notification-target-added-title = Cible ajoutée
+notification-target-added-body = {$target} ajoutée à {$project}.
+notification-language-added-title = Langue ajoutée
+notification-language-added-body = {$language} ajoutée à {$project}.
+notification-import-complete-title = Import terminé
+notification-import-complete-body = {$count} fichiers source importés dans {$project}.
+
+# Fenêtre modale de l'assistant d'import
+import-wizard-title = Importer des localisations
+import-wizard-step-folder = Sélectionnez un dossier contenant des fichiers de localisation (formats unique ou mixtes). Polyglot analysera et détectera automatiquement tous les fichiers pris en charge.
+import-wizard-pick-folder-btn = Choisir un dossier…
+import-wizard-no-files = Aucun fichier de localisation pris en charge n'a été trouvé dans "{$path}".
+import-wizard-scan-error = Impossible d'analyser le dossier : {$error}
+import-wizard-found-summary = {$selected} fichiers sélectionnés sur {$total}
+import-wizard-select-all = Tout sélectionner
+import-wizard-deselect-all = Tout désélectionner
+import-wizard-source-language-label = Langue source
+import-wizard-source-language-hint = Choisissez la langue détectée qui fait référence pour le nouveau projet.
+import-wizard-project-name-label = Nom du projet
+import-wizard-project-name-placeholder = Saisissez le nom du projet…
+import-wizard-dest-folder-label = Dossier de destination
+import-wizard-dest-folder-placeholder = Aucun dossier de destination choisi
+import-wizard-resolved-path = Le projet sera créé dans "{$path}"
+import-wizard-output-format-label = Format source
+import-wizard-preserve-comments = Conserver les commentaires de traduction
+import-wizard-preserve-comments-desc = Reprendre les commentaires et les descriptions des fichiers importés dans les fichiers source générés.
+import-wizard-add-targets = Ajouter les formats importés comme cibles de compilation
+import-wizard-add-targets-desc = Configurer automatiquement les cibles de sortie correspondantes dans polyglot.toml pour chaque format importé.
+import-wizard-back-btn = Retour
+import-wizard-next-btn = Suivant
+import-wizard-import-btn = Importer le projet
+import-wizard-dest-exists = Un polyglot.toml existe déjà dans "{$path}". Choisissez un dossier de destination vide.
+import-wizard-import-error = Échec de l'import : {$error}
+import-wizard-duplicates-summary = {$total} clés en double trouvées dans les fichiers importés ({$conflicting} en conflit, {$identical} identiques)
+import-wizard-duplicates-hint = Choisissez une règle par défaut ci-dessous ou indiquez quel fichier source l'emporte pour chaque clé.
+import-wizard-dup-strategy-label = Gestion par défaut des doublons
+import-wizard-dup-strategy-deduplicate = Dédupliquer (conserver le premier)
+import-wizard-dup-strategy-prefix = Préfixer avec le nom du fichier
+import-wizard-dup-strategy-keep = Tout conserver (manuel)
+import-wizard-dup-badge-conflict = Conflit
+import-wizard-dup-badge-identical = Identique
+import-wizard-dup-prefix-key-btn = Tout préfixer
+tooltip-import-dup-deduplicate = Conserver la définition du premier fichier pour chaque clé en double et ignorer les autres
+tooltip-import-dup-prefix = Renommer les clés en conflit pour y inclure le nom de leur fichier afin que chaque valeur soit conservée
+tooltip-import-dup-keep = Conserver toutes les clés en double telles quelles pour les résoudre manuellement dans l'éditeur
+tooltip-import-dup-prefix-key = Ajouter à "{$key}" un espace de noms basé sur le nom de chaque fichier afin que toutes les valeurs soient préservées
+tooltip-import-dup-keep-stem = Conserver la définition de "{$key}" provenant de "{$stem}"
+tooltip-import-pick-source = Choisir un dossier contenant des fichiers de localisation à analyser
+tooltip-import-pick-dest = Choisir le dossier de destination du nouveau projet Polyglot
+tooltip-import-select-all = Sélectionner tous les fichiers de localisation détectés
+tooltip-import-deselect-all = Désélectionner tous les fichiers de localisation détectés
+tooltip-import-source-language = Définir {$locale} comme langue source
+tooltip-import-format-option = Émettre les messages importés au format {$format}
+tooltip-import-preserve-comments = Conserver les commentaires de traduction lors de la génération des fichiers source
+tooltip-import-add-targets = Ajouter automatiquement des cibles de compilation pour les formats importés
+tooltip-import-back = Revenir à l'étape précédente
+tooltip-import-next = Passer aux paramètres de sortie
+tooltip-import-submit = Créer le nouveau projet Polyglot et importer les fichiers sélectionnés
+tooltip-empty-import = Importer des localisations existantes depuis Apple, Android, Flutter, Gettext, XLIFF, JSON, YAML et bien d'autres

@@ -4,7 +4,10 @@ version = 1
 name = "Polyglot GUI"
 source_format = "icu_v2"
 source_locale = "en"
-locales = ["en"]
+locales = [
+    "en",
+    "fr",
+]
 source_dir = "locales"
 strict = false
 

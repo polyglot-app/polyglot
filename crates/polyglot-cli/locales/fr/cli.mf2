@@ -1,0 +1,154 @@
+### Chaînes de la CLI Polyglot (ICU MessageFormat v2)
+
+# Aide de la commande racine et des sous-commandes
+cli-about = Compilateur de localisation pour ICU MessageFormat v2 et Fluent, ciblant Rust, Apple, Android, Flutter, ICU, CSV/TSV et gettext
+cli-init-about = Crée un nouveau polyglot.toml et des fichiers de localisation de départ
+cli-init-path-help = Répertoire à initialiser (par défaut, le répertoire courant)
+cli-init-name-help = Nom du projet
+cli-init-source-format-help = Format du catalogue source (icu-v2 par défaut, ou fluent)
+cli-init-force-help = Écraser le polyglot.toml existant s'il est présent
+cli-build-about = Compile les fichiers source dans les formats cibles configurés
+cli-build-config-help = Chemin vers polyglot.toml ou vers le répertoire du projet
+cli-build-target-help = Compile uniquement la cible portant cet ID
+cli-build-strict-help = Fait échouer la compilation si un avertissement du compilateur est émis
+cli-build-dry-run-help = Exécute la compilation et signale les diagnostics sans écrire de fichiers de sortie
+cli-check-about = Valide les fichiers source et la compatibilité des cibles sans écrire de sorties
+cli-check-config-help = Chemin vers polyglot.toml ou vers le répertoire du projet
+cli-check-target-help = Vérifie uniquement la cible portant cet ID
+cli-check-strict-help = Fait échouer la vérification si un avertissement du compilateur est émis
+cli-inspect-about = Affiche les locales, les fichiers source et les cibles configurés
+cli-inspect-config-help = Chemin vers polyglot.toml ou vers le répertoire du projet
+cli-watch-about = Surveille les fichiers source et polyglot.toml et recompile automatiquement en cas de modification
+cli-watch-config-help = Chemin vers polyglot.toml ou vers le répertoire du projet
+cli-watch-target-help = Surveille et compile uniquement la cible portant cet ID
+cli-watch-strict-help = Fait échouer la recompilation si un avertissement du compilateur est émis
+
+# Libellés des formats source et cibles
+source-format-icu-v2 = ICU MessageFormat v2 (.mf2)
+source-format-fluent = Project Fluent (.ftl)
+target-format-fluent = Fluent (.ftl)
+target-format-rust-keys = Clés Rust (.rs)
+target-format-apple-xcstrings = Catalogue de chaînes Apple (.xcstrings)
+target-format-apple-strings = Chaînes Apple (.strings/.stringsdict)
+target-format-apple-xcloc = Catalogue Xcode Apple (.xcloc)
+target-format-apple-plist = Liste de propriétés Apple (.plist)
+target-format-android-xml = Android XML (strings.xml)
+target-format-flutter-arb = Flutter ARB (.arb)
+target-format-csv = CSV (.csv)
+target-format-tsv = TSV (.tsv)
+target-format-icu-v1 = ICU MessageFormat v1
+target-format-icu-v2 = ICU MessageFormat v2
+target-format-i18next = i18next (.json)
+target-format-next-intl = next-intl (.json)
+target-format-gettext-po = GNU gettext (.po)
+target-format-gettext-pot = Modèle GNU gettext (.pot)
+target-format-xliff-v1 = XLIFF 1.2 (.xlf)
+target-format-xliff-v2 = XLIFF 2.0 (.xlf)
+target-format-xliff-v21 = XLIFF 2.1 (.xlf)
+target-format-xliff-v22 = XLIFF 2.2 (.xlf)
+target-format-qt-ts-id = Qt Linguist basé sur les ID (.ts)
+target-format-qt-ts-context = Qt Linguist basé sur le contexte (.ts)
+target-format-windows-resjson = Windows RESJSON (.resjson)
+target-format-windows-rc = Windows RC (.rc)
+target-format-wix-wxl = Localisation WiX (.wxl)
+target-format-wpf-xaml = WPF XAML (.xaml)
+target-format-dotnet-resx = {{.NET RESX (.resx)}}
+target-format-windows-resw = Windows RESW (.resw)
+target-format-mozilla-dtd = Mozilla DTD (.dtd)
+target-format-go-i18n-json = Go go-i18n (.json)
+target-format-go-i18n-toml = Go go-i18n (.toml)
+target-format-compose-resources = Ressources Compose (.xml)
+target-format-vue-i18n-json = Vue I18n (.json)
+target-format-vue-i18n-yaml = Vue I18n (.yaml)
+target-format-java-properties = Java Properties (.properties)
+target-format-yaml = YAML (.yaml/.yml)
+target-format-ruby-i18n = Ruby i18n (.yml)
+target-format-php-array = Tableaux PHP (.php)
+target-format-laravel-json = Laravel JSON (.json)
+target-format-toml = TOML (.toml)
+target-format-chrome-json = JSON d'extension Chrome (messages.json)
+target-format-react-intl-json = React Intl JSON (.json)
+target-format-angular-translate-json = Angular Translate JSON (.json)
+target-format-nette-neon = Nette NEON (.neon)
+
+# Sortie de la commande init
+init-already-exists = {$path} existe déjà (utilisez --force pour l'écraser)
+init-success = Projet Polyglot initialisé ({$format}) dans {$dir}
+
+# Fragments de comptage (pluriels)
+count-targets =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} cible}}
+    *   {{{$count :number} cibles}}
+
+count-files =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} fichier}}
+    *   {{{$count :number} fichiers}}
+
+count-generated-files =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} fichier généré}}
+    *   {{{$count :number} fichiers générés}}
+
+count-errors =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} erreur}}
+    *   {{{$count :number} erreurs}}
+
+count-warnings =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} avertissement}}
+    *   {{{$count :number} avertissements}}
+
+count-messages =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} message}}
+    *   {{{$count :number} messages}}
+
+count-terms =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} terme}}
+    *   {{{$count :number} termes}}
+
+# Sortie des commandes build et check
+build-failed = la compilation a échoué avec {$errors} et {$warnings}
+build-failed-strict = la compilation a échoué avec {$errors} et {$warnings} (mode strict)
+build-dry-run-complete = Simulation terminée : {$targets}, {$files}, {$warnings}.
+build-complete = {$targets} compilées -> {$files} ({$warnings}) :
+
+# Sortie de la commande inspect
+inspect-project = Projet : {$name} (format : {$format}, source : {$source})
+inspect-config = Config :  {$path}
+inspect-locales-heading = Locales :
+inspect-locale-summary =   - {$locale} : {$messages}, {$terms}, {$files}
+inspect-targets-heading = Cibles :
+inspect-target-summary =   - {$id} [{$format}] -> {$output}
+
+# Sortie de la commande watch
+watch-starting = Surveillance de {$config} et {$dir} (Ctrl+C pour arrêter)...
+watch-initial-build-failed = Échec de la compilation initiale : {$error}
+watch-change-detected = Modification détectée, recompilation...
+watch-rebuild-failed = Échec de la recompilation : {$error}
+
+# Commande import
+cli-import-about = Importer des fichiers de localisation de formats pris en charge dans un nouveau projet Polyglot
+cli-import-source-help = Répertoire source contenant les fichiers de localisation à analyser et à importer
+cli-import-output-help = Répertoire de destination du nouveau projet Polyglot
+cli-import-source-locale-help = Étiquette BCP 47 de la langue source (détectée automatiquement si elle est omise)
+cli-import-source-format-help = Format source de sortie (icu-v2 ou fluent)
+cli-import-name-help = Nom du projet (par défaut, le nom du répertoire de destination)
+cli-import-no-comments-help = Omettre les commentaires de traduction dans les fichiers source générés
+cli-import-no-targets-help = Ne pas configurer automatiquement de cibles de compilation pour les formats importés
+cli-import-on-duplicate-help = Gestion des clés en double entre les fichiers importés (deduplicate, prefix ou keep)
+cli-import-force-help = Écraser un polyglot.toml existant dans le répertoire de destination
+import-no-files = Aucun fichier de localisation pris en charge trouvé dans {$path}
+import-no-source-locale = Impossible de déterminer la langue source ; passez --source-locale <TAG>
+import-complete = {$files} importés dans {$path} (format : {$format}, source : {$source})

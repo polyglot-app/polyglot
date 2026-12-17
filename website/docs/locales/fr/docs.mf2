@@ -1,8 +1,8 @@
-### Chaînes de l'interface de la documentation Polyglot (ICU MessageFormat v2)
+### Chaînes d'interface de Polyglot Docs (ICU MessageFormat v2)
 
-# Métadonnées de la page
-meta.title = Documentation Polyglot
-meta.title_suffix = {$title} | Documentation Polyglot
+# Métadonnées de page
+meta.title = Polyglot Docs
+meta.title_suffix = {$title} | Polyglot Docs
 meta.description = Documentation de Polyglot.
 meta.not_found = Page introuvable
 
@@ -15,12 +15,12 @@ nav.sources = Sources
 nav.compiler_ir = IR du compilateur
 nav.targets = Cibles
 
-# Page d'accueil
+# Page d'index
 docs.index.title = Documentation
 docs.index.description = Documentation technique de Polyglot.
 docs.index.body = Sélectionnez une section dans la barre latérale pour lire la documentation de Polyglot.
 
-# Interface Fumadocs
+# Habillage de l'interface Fumadocs
 ui.display_name = Français
 
 # Recherche
@@ -41,7 +41,7 @@ ui.sidebar.collapse = Réduire la barre latérale
 ui.sidebar.hide = Masquer la barre latérale
 ui.sidebar.show = Afficher la barre latérale
 ui.nav.skip_to_content = Aller au contenu
-ui.nav.toggle_menu = Basculer le menu
+ui.nav.toggle_menu = Afficher ou masquer le menu
 ui.nav.layout_tab = Onglet de mise en page
 ui.nav.options = Options
 
@@ -72,42 +72,42 @@ ui.actions.ask_ai = Demander à l'IA
 ui.actions.open = Ouvrir
 ui.actions.copy_markdown = Copier le Markdown
 ui.actions.copied_markdown = Markdown copié
-ui.actions.view_markdown = Voir en Markdown
-ui.actions.open_github = Ouvrir sur GitHub
+ui.actions.view_markdown = Afficher en Markdown
+ui.actions.open_github = Ouvrir dans GitHub
 ui.actions.open_chatgpt = Ouvrir dans ChatGPT
 ui.actions.open_claude = Ouvrir dans Claude
 ui.actions.open_cursor = Ouvrir dans Cursor
 ui.actions.open_scira = Ouvrir dans Scira AI
-ui.actions.ask_prompt = Lis {$url}, je veux poser des questions à ce sujet.
+ui.actions.ask_prompt = Lis {$url}, je veux te poser des questions à ce sujet.
 
 # Blocs de code, titres, accordéons et bannières
 ui.code.copy = Copier le texte
 ui.code.copied = Texte copié
-ui.heading.copy = Copier le lien de la section
-ui.heading.copied = Lien de la section copié
+ui.heading.copy = Copier le lien d'ancrage
+ui.heading.copied = Lien d'ancrage copié
 ui.accordion.copy = Copier le lien
 ui.accordion.copied = Lien copié
 ui.banner.close = Fermer la bannière
 
-# Tableau des types
+# Tableau de types
 ui.type_table.prop = Propriété
 ui.type_table.type = Type
-ui.type_table.default = Par défaut
+ui.type_table.default = Valeur par défaut
 ui.type_table.parameters = Paramètres
 ui.type_table.returns = Retour
 
-# Zoom d'image
+# Zoom des images
 ui.image.close = Fermer
 ui.image.zoom_in = Zoom avant
 ui.image.zoom_out = Zoom arrière
 ui.image.viewer = Visionneuse d'images
 ui.image.images = Images
-ui.image.thumbnails = Miniatures d'images
+ui.image.thumbnails = Vignettes
 ui.image.carousel = carrousel
 ui.image.slide = diapositive
 ui.image.counter = {$index} sur {$total}
 
 # Page 404
 ui.not_found.title = Page introuvable
-ui.not_found.description = La page que vous recherchez a peut-être été supprimée, renommée ou est temporairement indisponible.
+ui.not_found.description = La page que vous recherchez a peut-être été supprimée, renommée ou elle est temporairement indisponible.
 ui.not_found.back_home = Retour à l'accueil

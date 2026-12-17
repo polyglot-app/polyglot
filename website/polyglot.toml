@@ -4,7 +4,10 @@ version = 1
 name = "Polyglot Website"
 source_format = "icu_v2"
 source_locale = "en"
-locales = ["en", "fr"]
+locales = [
+    "en",
+    "fr",
+]
 source_dir = "locales"
 include = ["**/*.mf2"]
 strict = false
@@ -13,4 +16,5 @@ strict = false
 id = "web"
 format = "next_intl"
 output = "src/i18n"
+plural_style = "icu"
 include_comments = false

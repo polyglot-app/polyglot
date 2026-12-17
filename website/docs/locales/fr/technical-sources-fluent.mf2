@@ -1,19 +1,19 @@
-### Technique > Sources > Project Fluent
+### Technique > Sources > Project Fluent (STE)
 
-# Métadonnées de la page
+# Métadonnées de page
 docs.sources.fluent.title = Project Fluent
-docs.sources.fluent.description = Référence de syntaxe pour les fichiers source `.ftl` dans Polyglot.
+docs.sources.fluent.description = Référence de syntaxe des fichiers source `.ftl` dans Polyglot.
 
 # Introduction et configuration
-docs.sources.fluent.intro = Polyglot lit les messages et termes Project Fluent depuis des fichiers `.ftl`. L'analyseur utilise `fluent-syntax` et valide chaque locale avec `fluent-bundle`.
+docs.sources.fluent.intro = Polyglot lit les messages et les termes Project Fluent des fichiers `.ftl`. L'analyseur utilise `fluent-syntax` et valide chaque locale avec `fluent-bundle`.
 docs.sources.fluent.config.heading = Configuration
 docs.sources.fluent.config.body = Définissez `source_format = "fluent"` dans `polyglot.toml` pour analyser les fichiers `.ftl`.
 
-# Messages et identifiants
-docs.sources.fluent.messages.heading = Messages et identifiants
-docs.sources.fluent.messages.body = Définissez un message sous la forme `identifier = pattern`. Les identifiants commencent par une lettre ASCII (`A-Z`, `a-z`) et continuent avec des lettres ASCII, des chiffres (`0-9`), `_` ou `-`.
-docs.sources.fluent.messages.multiline = Indentez les lignes de continuation pour écrire des motifs multilignes. Fluent supprime l'indentation initiale commune des lignes de continuation.
-docs.sources.fluent.messages.duplicate = Gardez les identifiants de message uniques dans chaque locale. Les identifiants en double dans le même fichier ou entre fichiers provoquent une erreur de compilation.
+# Messages et identificateurs
+docs.sources.fluent.messages.heading = Messages et identificateurs
+docs.sources.fluent.messages.body = Définissez un message sous la forme `identifier = pattern`. Un identificateur commence par une lettre ASCII (`A-Z`, `a-z`) et se poursuit par des lettres ASCII, des chiffres (`0-9`), `_` ou `-`.
+docs.sources.fluent.messages.multiline = Indentez les lignes de continuation pour écrire des patterns multilignes. Fluent supprime l'indentation commune des lignes de continuation.
+docs.sources.fluent.messages.duplicate = Gardez les identificateurs de message uniques dans chaque locale. Des identificateurs de message en double dans un même fichier ou entre fichiers provoquent une erreur de compilation.
 
 # Commentaires
 docs.sources.fluent.comments.heading = Commentaires
@@ -24,46 +24,46 @@ docs.sources.fluent.comments.col.behavior = Comportement
 docs.sources.fluent.comments.resource.scope = Commentaire de ressource
 docs.sources.fluent.comments.resource.behavior = S'attache au fichier.
 docs.sources.fluent.comments.group.scope = Commentaire de groupe
-docs.sources.fluent.comments.group.behavior = Organise les entrées associées dans le fichier.
+docs.sources.fluent.comments.group.behavior = Organise les entrées liées du fichier.
 docs.sources.fluent.comments.entry.scope = Commentaire de message ou de terme
-docs.sources.fluent.comments.entry.behavior = S'attache au message ou au terme immédiatement suivant.
+docs.sources.fluent.comments.entry.behavior = S'attache au message ou au terme qui suit immédiatement.
 
-# Expressions et littéraux
-docs.sources.fluent.placeables.heading = Expressions et littéraux
-docs.sources.fluent.placeables.body = Entourez les expressions dynamiques d'accolades `\{ ... \}`.
+# Placeables et littéraux
+docs.sources.fluent.placeables.heading = Placeables et littéraux
+docs.sources.fluent.placeables.body = Placez les expressions dynamiques entre accolades `\{ ... \}`.
 docs.sources.fluent.placeables.variable = Référence de variable : `\{ $name \}` insère un argument externe fourni à l'exécution.
-docs.sources.fluent.placeables.string = Littéral chaîne : `\{ "text" \}` insère un texte littéral. Utilisez les littéraux chaîne pour échapper des caractères spéciaux comme `\{ "\{" \}` ou des espaces en début de ligne.
-docs.sources.fluent.placeables.number = Littéral numérique : `\{ 42 \}` insère un nombre littéral.
+docs.sources.fluent.placeables.string = Chaîne littérale : `\{ "text" \}` insère du texte littéral. Utilisez des chaînes littérales pour échapper des caractères spéciaux, par exemple `\{ "\{" \}`, ou des espaces initiaux.
+docs.sources.fluent.placeables.number = Nombre littéral : `\{ 42 \}` insère un nombre littéral.
 
 # Attributs
 docs.sources.fluent.attributes.heading = Attributs
-docs.sources.fluent.attributes.body = Attachez des chaînes associées à un message ou un terme avec des lignes indentées `.attribute-name = pattern`. Un message peut définir une valeur, des attributs ou les deux.
+docs.sources.fluent.attributes.body = Attachez des chaînes associées à un message ou à un terme avec des lignes indentées `.attribute-name = pattern`. Un message peut définir une valeur, des attributs ou les deux.
 docs.sources.fluent.attributes.reference = Référencez un attribut de message avec `\{ message-id.attribute-name \}`.
 
 # Termes
 docs.sources.fluent.terms.heading = Termes
-docs.sources.fluent.terms.body = Préfixez les entrées privées réutilisables par `-`, par exemple `-brand-name = Polyglot`. Les termes sont internes à la locale et ne sont pas exposés comme messages de premier niveau.
-docs.sources.fluent.terms.params = Les termes peuvent définir des attributs et accepter des paramètres nommés lors de leur référence, par exemple `\{ -brand-name(case: "genitive") \}`.
+docs.sources.fluent.terms.body = Préfixez d'un `-` les entrées privées réutilisables, par exemple `-brand-name = Polyglot`. Les termes sont internes à la locale et ne sont pas exposés comme messages de premier niveau.
+docs.sources.fluent.terms.params = Les termes peuvent définir des attributs et accepter des paramètres nommés lorsqu'ils sont référencés, par exemple `\{ -brand-name(case: "genitive") \}`.
 
 # Références
 docs.sources.fluent.references.heading = Références de messages et de termes
-docs.sources.fluent.references.body = Réutilisez des entrées existantes dans un autre motif à l'aide de références de messages ou de termes.
+docs.sources.fluent.references.body = Réutilisez des entrées existantes dans un autre pattern avec des références de message ou de terme.
 docs.sources.fluent.references.message = Référence de message : `\{ other-message \}` ou `\{ other-message.attr \}`.
 docs.sources.fluent.references.term = Référence de terme : `\{ -term-id \}` ou `\{ -term-id.attr \}`.
 
 # Fonctions intégrées
 docs.sources.fluent.functions.heading = Fonctions intégrées
-docs.sources.fluent.functions.body = Appelez des fonctions dans les expressions avec des noms en majuscules, des arguments positionnels et des options nommées `key: value`.
-docs.sources.fluent.functions.number = `NUMBER($value, ...)` formate les nombres avec des options comme `minimumFractionDigits` ou `style`.
-docs.sources.fluent.functions.datetime = `DATETIME($value, ...)` formate les dates et heures avec des options comme `month`, `day` ou `dateStyle`.
+docs.sources.fluent.functions.body = Appelez des fonctions dans les placeables avec des noms en majuscules, des arguments positionnels et des options nommées `key: value`.
+docs.sources.fluent.functions.number = `NUMBER($value, ...)` met en forme les nombres avec des options telles que `minimumFractionDigits` ou `style`.
+docs.sources.fluent.functions.datetime = `DATETIME($value, ...)` met en forme les dates et les heures avec des options telles que `month`, `day` ou `dateStyle`.
 
-# Expressions select
-docs.sources.fluent.select.heading = Expressions select
+# Expressions de sélection
+docs.sources.fluent.select.heading = Expressions de sélection
 docs.sources.fluent.select.body = Utilisez `\{ $selector -> ... \}` pour sélectionner une variante à partir d'une variable, d'un appel de fonction ou d'un attribut de terme.
-docs.sources.fluent.select.keys = Écrivez chaque clé de variante entre crochets (`[key]`). Les clés acceptent les catégories de pluriel CLDR (`zero`, `one`, `two`, `few`, `many`, `other`), les nombres exacts (`[0]`, `[1]`) et les identifiants texte.
-docs.sources.fluent.select.default = Marquez une variante comme repli par défaut avec un astérisque (`*[other]`). Chaque expression select requiert une variante par défaut.
+docs.sources.fluent.select.keys = Écrivez chaque clé de variante entre crochets (`[key]`). Les clés acceptent les catégories de pluriel CLDR (`zero`, `one`, `two`, `few`, `many`, `other`), les nombres exacts (`[0]`, `[1]`) et les identificateurs de chaîne.
+docs.sources.fluent.select.default = Marquez une variante comme repli par défaut avec un astérisque (`*[other]`). Chaque expression de sélection exige une variante par défaut.
 
 # Validation et compatibilité des cibles
 docs.sources.fluent.validation.heading = Validation et compatibilité des cibles
-docs.sources.fluent.validation.body = Polyglot analyse chaque fichier `.ftl` avec `fluent-syntax` et valide chaque locale agrégée avec `fluent-bundle`. Les erreurs de syntaxe et les définitions en double de messages ou de termes font échouer la validation.
-docs.sources.fluent.validation.warnings = Lorsqu'un format cible ne prend pas en charge une fonctionnalité Fluent telle que les termes, les attributs ou les sélecteurs complexes, Polyglot émet un avertissement de compilation explicite.
+docs.sources.fluent.validation.body = Polyglot analyse chaque fichier `.ftl` avec `fluent-syntax` et valide chaque locale agrégée avec `fluent-bundle`. Les erreurs de syntaxe et les définitions de message ou de terme en double font échouer la validation.
+docs.sources.fluent.validation.warnings = Lorsqu'un format cible ne prend pas en charge une fonctionnalité Fluent comme les termes, les attributs ou les sélecteurs complexes, Polyglot émet un avertissement de compilateur explicite.

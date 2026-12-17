@@ -1,14 +1,14 @@
-### Technique > Configuration
+### Technique > Configuration (STE)
 
-# Métadonnées de la page
+# Métadonnées de page
 docs.config.title = Configuration
-docs.config.description = Référence du schéma TOML pour les fichiers `polyglot.toml` d'espace de travail et de projet Polyglot.
-docs.config.intro = Polyglot lit sa configuration depuis un fichier `polyglot.toml`. Chaque fichier définit soit un manifeste `[workspace]`, soit un manifeste `[project]`. Ne définissez pas `[workspace]` et `[project]` dans le même fichier.
+docs.config.description = Référence du schéma TOML des fichiers `polyglot.toml` d'espace de travail et de projet de Polyglot.
+docs.config.intro = Polyglot lit sa configuration dans un fichier `polyglot.toml`. Chaque fichier définit soit un manifeste `[workspace]`, soit un manifeste `[project]`. Ne définissez pas à la fois `[workspace]` et `[project]` dans le même fichier.
 
-# En-têtes de tableau communs
+# En-têtes de tableaux partagés
 docs.config.col.field = Champ
 docs.config.col.type = Type
-docs.config.col.required = Requis
+docs.config.col.required = Obligatoire
 docs.config.col.default = Valeur par défaut
 docs.config.col.description = Description
 docs.config.required.yes = Oui
@@ -17,65 +17,65 @@ docs.config.default.none = Aucune
 
 # Section Espaces de travail
 docs.config.workspace.heading = Espaces de travail
-docs.config.workspace.body = Un manifeste d'espace de travail regroupe plusieurs projets Polyglot sous un seul fichier racine `polyglot.toml`. Utilisez les espaces de travail pour ouvrir ou compiler ensemble des projets de localisation associés.
+docs.config.workspace.body = Un manifeste d'espace de travail regroupe plusieurs projets Polyglot sous un unique fichier `polyglot.toml` racine. Utilisez les espaces de travail pour ouvrir ou compiler ensemble des projets de localisation liés.
 
 docs.config.workspace.fields.heading = Champs d'espace de travail
 docs.config.workspace.field.version.type = Entier
 docs.config.workspace.field.version.desc = Version du schéma de configuration. Doit être `1`.
 docs.config.workspace.field.name.type = Chaîne
-docs.config.workspace.field.name.default = Nom du dossier racine ou `"Workspace"`
-docs.config.workspace.field.name.desc = Nom affiché pour l'espace de travail.
+docs.config.workspace.field.name.default = Nom du répertoire racine ou `"Workspace"`
+docs.config.workspace.field.name.desc = Nom d'affichage de l'espace de travail.
 docs.config.workspace.field.members.type = Tableau de chaînes
-docs.config.workspace.field.members.desc = Chemins relatifs ou absolus vers les dossiers de projets membres ou leurs fichiers `polyglot.toml`.
+docs.config.workspace.field.members.desc = Chemins relatifs ou absolus vers les répertoires de projets membres ou vers les fichiers `polyglot.toml`.
 
-docs.config.workspace.rules.heading = Règles de validation d'espace de travail
-docs.config.workspace.rules.exclusive = Ne définissez pas `[workspace]` et `[project]` dans le même fichier `polyglot.toml`.
+docs.config.workspace.rules.heading = Règles de validation d'un espace de travail
+docs.config.workspace.rules.exclusive = Ne définissez pas à la fois `[workspace]` et `[project]` dans le même fichier `polyglot.toml`.
 docs.config.workspace.rules.non_empty = Incluez au moins un chemin non vide dans `workspace.members`.
-docs.config.workspace.rules.exists = Chaque chemin membre doit pointer vers un fichier `polyglot.toml` existant.
-docs.config.workspace.rules.unique = Ne listez pas le même chemin membre plus d'une fois et ne référencez pas l'espace de travail lui-même.
+docs.config.workspace.rules.exists = Chaque chemin de membre doit correspondre à un fichier `polyglot.toml` existant.
+docs.config.workspace.rules.unique = Ne listez pas deux fois le même chemin de membre et ne référencez pas l'espace de travail lui-même.
 docs.config.workspace.rules.no_nesting = Les espaces de travail imbriqués ne sont pas autorisés. Aucun `polyglot.toml` membre ne peut définir `[workspace]`.
 
 # Section Projets
 docs.config.project.heading = Projets
-docs.config.project.body = Un manifeste de projet configure un projet de localisation unique, y compris son format source, ses locales, ses règles de découverte et ses cibles de sortie.
+docs.config.project.body = Un manifeste de projet configure un projet de localisation : format source, locales, règles de découverte et cibles de sortie.
 
 docs.config.project.fields.heading = Champs de projet
 docs.config.project.field.version.type = Entier
 docs.config.project.field.version.desc = Version du schéma de configuration. Doit être `1`.
 docs.config.project.field.name.type = Chaîne
-docs.config.project.field.name.desc = Nom affiché non vide pour le projet.
+docs.config.project.field.name.desc = Nom d'affichage non vide du projet.
 docs.config.project.field.source_format.type = Chaîne
 docs.config.project.field.source_format.desc = Format des fichiers source. Accepte `"icu_v2"` ou `"fluent"`.
 docs.config.project.field.source_locale.type = Chaîne
-docs.config.project.field.source_locale.desc = Identifiant de langue BCP-47 pour la locale source, par exemple `"en"` ou `"en-US"`.
+docs.config.project.field.source_locale.desc = Identificateur de langue BCP 47 de la locale source, par exemple `"en"` ou `"en-US"`.
 docs.config.project.field.locales.type = Tableau de chaînes
 docs.config.project.field.locales.default = `[source_locale]`
-docs.config.project.field.locales.desc = Liste ordonnée d'identifiants de locale BCP-47. Si `source_locale` est absent de cette liste, Polyglot l'insère en premier.
+docs.config.project.field.locales.desc = Liste ordonnée d'identificateurs de locale BCP 47. Si `source_locale` est absent de cette liste, Polyglot l'y insère en premier.
 docs.config.project.field.source_dir.type = Chaîne
-docs.config.project.field.source_dir.desc = Dossier contenant les sous-dossiers source par locale, relatif à la racine du projet.
+docs.config.project.field.source_dir.desc = Répertoire contenant les sous-répertoires source par locale, relatif à la racine du projet.
 docs.config.project.field.include.type = Tableau de chaînes
 docs.config.project.field.include.default = `["**/*.mf2"]` ou `["**/*.ftl"]`
-docs.config.project.field.include.desc = Motifs glob appliqués dans chaque dossier de locale. Les valeurs par défaut dérivent de `project.source_format`.
+docs.config.project.field.include.desc = Modèles glob appliqués dans chaque répertoire de locale. Les valeurs par défaut dérivent de `project.source_format`.
 docs.config.project.field.strict.type = Booléen
-docs.config.project.field.strict.desc = Fait échouer la compilation lorsqu'un avertissement du compilateur se produit.
+docs.config.project.field.strict.desc = Fait échouer la compilation en cas d'avertissement du compilateur.
 
-# Table des cibles dans le projet
+# Table des cibles dans un projet
 docs.config.targets.heading = Champs de cible
-docs.config.targets.body = Ajoutez une table `[[targets]]` par artefact de sortie. Un projet peut définir zéro ou plusieurs cibles.
+docs.config.targets.body = Ajoutez une table `[[targets]]` par artefact de sortie. Un projet peut définir zéro cible ou plus.
 docs.config.targets.field.id.type = Chaîne
-docs.config.targets.field.id.desc = Identifiant unique non vide de la cible dans le projet.
+docs.config.targets.field.id.desc = Identificateur non vide et unique de la cible dans le projet.
 docs.config.targets.field.format.type = Chaîne
-docs.config.targets.field.format.desc = Clé de format de sortie, par exemple `"apple_xcstrings"`, `"android_xml"` ou `"next_intl"`.
+docs.config.targets.field.format.desc = Clé du format de sortie, par exemple `"apple_xcstrings"`, `"android_xml"` ou `"next_intl"`.
 docs.config.targets.field.output.type = Chaîne
-docs.config.targets.field.output.desc = Chemin du fichier ou dossier de sortie relatif à la racine du projet.
+docs.config.targets.field.output.desc = Chemin de fichier ou de répertoire de sortie, relatif à la racine du projet.
 docs.config.targets.field.plural_style.type = Chaîne
-docs.config.targets.field.plural_style.desc = Format des pluriels pour les cibles `android_xml`. Accepte `"icu"` (`MessageFormat` ICU Android API 24+) ou `"plurals_xml"` (`<plurals>` XML).
+docs.config.targets.field.plural_style.desc = Format des pluriels pour les cibles `android_xml`. Accepte `"icu"` (ICU `MessageFormat` d'Android API 24+) ou `"plurals_xml"` (XML `<plurals>`).
 docs.config.targets.field.include_comments.type = Booléen
 docs.config.targets.field.include_comments.desc = Émet les commentaires de traduction lorsque le format cible les prend en charge.
 
-# Règles de validation de projet
-docs.config.project.rules.heading = Règles de validation de projet
+# Règles de validation d'un projet
+docs.config.project.rules.heading = Règles de validation d'un projet
 docs.config.project.rules.version = `version` doit être `1`.
 docs.config.project.rules.name = `project.name` ne peut pas être vide.
-docs.config.project.rules.locales = `project.source_locale` et chaque entrée de `project.locales` doivent être des identifiants de langue BCP-47 valides.
+docs.config.project.rules.locales = `project.source_locale` et chaque entrée de `project.locales` doivent être des identificateurs de langue BCP 47 valides.
 docs.config.project.rules.targets = Chaque entrée `[[targets]]` doit avoir un `id` non vide et unique dans le projet.

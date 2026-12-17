@@ -1,69 +1,69 @@
-### Technique > IR du compilateur
+### Technique > IR du compilateur (STE)
 
-# Métadonnées de la page
+# Métadonnées de page
 docs.ir.title = IR du compilateur
 docs.ir.description = Modèle de données de la représentation intermédiaire, normalisation et pipeline de résolution dans Polyglot.
-docs.ir.intro = Polyglot abaisse chaque format source pris en charge (`.mf2` et `.ftl`) dans une représentation intermédiaire (IR) commune définie dans `crates/polyglot-core/src/ir.rs`. Les émetteurs cibles lisent l'IR plutôt que la syntaxe source brute.
+docs.ir.intro = Polyglot abaisse chaque format source pris en charge (`.mf2` et `.ftl`) vers une représentation intermédiaire (IR) commune, définie dans `crates/polyglot-core/src/ir.rs`. Les émetteurs de cibles lisent l'IR au lieu de la syntaxe source brute.
 
-# Pipeline de compilation
+# Vue d'ensemble du pipeline
 docs.ir.pipeline.heading = Pipeline de compilation
-docs.ir.pipeline.body = La compilation s'exécute en quatre étapes. Chaque étape opère sur des structures IR validées et collecte des diagnostics avec leurs emplacements source.
-docs.ir.pipeline.step1 = Les analyseurs frontaux (`IcuMf2SourceParser` ou `FluentSourceParser`) analysent les fichiers source en messages, termes, commentaires et diagnostics de syntaxe.
-docs.ir.pipeline.step2 = Le compilateur agrège les fichiers analysés par locale dans un `ProjectCatalog` et enregistre les clés en double dans un même fichier ou entre fichiers.
-docs.ir.pipeline.step3 = Le résolveur (`resolve_pattern_for_target`) intègre les références de messages et de termes et vérifie la compatibilité cible avant l'émission.
-docs.ir.pipeline.step4 = Chaque émetteur cible compile l'IR résolue en fichiers propres à la plateforme et émet des avertissements pour les constructions avec perte ou non prises en charge.
+docs.ir.pipeline.body = La compilation se déroule en quatre étapes. Chaque étape travaille sur des structures IR immuables ou validées et collecte des diagnostics accompagnés de plages source.
+docs.ir.pipeline.step1 = Les analyseurs frontaux (`IcuMf2SourceParser` ou `FluentSourceParser`) analysent les fichiers source et produisent des messages, des termes, des commentaires et des diagnostics de syntaxe.
+docs.ir.pipeline.step2 = Le compilateur agrège les fichiers analysés par locale dans un `ProjectCatalog` et enregistre les clés en double dans un même fichier et entre fichiers.
+docs.ir.pipeline.step3 = Le résolveur (`resolve_pattern_for_target`) intègre les références de messages et de termes, puis vérifie la compatibilité avec la cible avant l'émission.
+docs.ir.pipeline.step4 = Chaque émetteur de cible compile l'IR résolue en fichiers propres à la plateforme et émet des avertissements pour les constructions avec perte ou non prises en charge.
 
-# Hiérarchie supérieure
+# Hiérarchie de premier niveau
 docs.ir.hierarchy.heading = Structure du catalogue et des locales
-docs.ir.hierarchy.body = Trois structures forment le sommet de l'arbre IR et conservent l'ordre d'insertion avec `IndexMap`.
+docs.ir.hierarchy.body = Trois structures forment le sommet de l'arbre IR et conservent l'ordre d'insertion grâce à `IndexMap`.
 docs.ir.hierarchy.col.type = Type
 docs.ir.hierarchy.col.fields = Champs clés
 docs.ir.hierarchy.col.role = Rôle
 docs.ir.hierarchy.catalog.fields = `source_format`, `source_locale`, `locales`, `diagnostics`
-docs.ir.hierarchy.catalog.role = Conteneur racine pour toutes les locales découvertes et les diagnostics au niveau du catalogue.
+docs.ir.hierarchy.catalog.role = Conteneur racine de toutes les locales découvertes et des diagnostics de niveau catalogue.
 docs.ir.hierarchy.locale.fields = `locale`, `files`, `raw_sources`, `messages`, `terms`, `resource_comments`, `duplicate_keys`
 docs.ir.hierarchy.locale.role = Entrées agrégées, fichiers source et enregistrements de clés en double pour un `LanguageIdentifier`.
 docs.ir.hierarchy.span.fields = `file`, `line`, `column`
-docs.ir.hierarchy.span.role = Emplacement source facultatif (indexé à partir de 1) attaché à chaque message, terme et doublon.
+docs.ir.hierarchy.span.role = Emplacement source facultatif, indexé à partir de 1, attaché à chaque message, terme et enregistrement de doublon.
 
 # Entrées
 docs.ir.entries.heading = Messages et termes
 docs.ir.entries.body = Chaque `LocaleResource` stocke les messages publics et les termes privés dans des tables ordonnées distinctes.
-docs.ir.entries.message = `MessageEntry` contient `id`, `comment` facultatif, `value` (`Pattern`) facultatif, `attributes` (`IndexMap<String, Pattern>`) et `span`.
-docs.ir.entries.term = `TermEntry` contient `id` (sans le `-` initial), `comment` facultatif, `value` (`Pattern`) requis, `attributes` et `span`. Seules les sources Fluent remplissent `terms`.
+docs.ir.entries.message = `MessageEntry` contient `id`, un `comment` facultatif, une `value` (`Pattern`) facultative, des `attributes` (`IndexMap<String, Pattern>`) et un `span`.
+docs.ir.entries.term = `TermEntry` contient `id` (sans le `-` initial), un `comment` facultatif, une `value` (`Pattern`) obligatoire, des `attributes` et un `span`. Seules les sources Fluent alimentent `terms`.
 
-# Motifs et PatternElement
-docs.ir.patterns.heading = Motifs et éléments
+# Patterns et PatternElement
+docs.ir.patterns.heading = Patterns et éléments
 docs.ir.patterns.body = Un `Pattern` est une séquence ordonnée de nœuds `PatternElement`. Les analyseurs frontaux associent la syntaxe propre à chaque format à ces variantes.
 docs.ir.patterns.col.variant = Variante
-docs.ir.patterns.col.sources = Produit par
+docs.ir.patterns.col.sources = Produite par
 docs.ir.patterns.col.desc = Description
 docs.ir.patterns.src.both = MF2, Fluent
 docs.ir.patterns.src.fluent = Fluent
 docs.ir.patterns.src.mf2 = MF2
 docs.ir.patterns.text.desc = Segment de texte littéral.
-docs.ir.patterns.variable.desc = Référence de variable à l'exécution (`$name`).
-docs.ir.patterns.string_literal.desc = Littéral chaîne explicite dans une expression.
-docs.ir.patterns.number_literal.desc = Littéral numérique explicite dans une expression.
-docs.ir.patterns.function_call.desc = Appel de fonction canonisé avec arguments positionnels et nommés `InlineExpr`.
+docs.ir.patterns.variable.desc = Référence à une variable d'exécution (`$name`).
+docs.ir.patterns.string_literal.desc = Chaîne littérale explicite à l'intérieur d'un espace réservé.
+docs.ir.patterns.number_literal.desc = Nombre littéral explicite à l'intérieur d'un espace réservé.
+docs.ir.patterns.function_call.desc = Appel de fonction normalisé avec des arguments `InlineExpr` positionnels et nommés.
 docs.ir.patterns.message_ref.desc = Référence à un autre message ou à un attribut de message.
-docs.ir.patterns.term_ref.desc = Référence à un terme Fluent privé, attribut facultatif et arguments nommés.
-docs.ir.patterns.select.desc = Table de branchement à un sélecteur (`selector` + `Vec<SelectVariant>`).
-docs.ir.patterns.multi_select.desc = Table de branchement multi-sélecteurs (`Vec<InlineExpr>` + `Vec<MatchVariant>`) issue des blocs MF2 `.match` à deux sélecteurs ou plus.
-docs.ir.patterns.markup.desc = Balise MF2 en ligne avec `name`, `MarkupKind` (`Open`, `Standalone`, `Close`) et `options`.
+docs.ir.patterns.term_ref.desc = Référence à un terme Fluent privé, avec attribut facultatif et arguments nommés.
+docs.ir.patterns.select.desc = Table de branches à sélecteur unique (`selector` + `Vec<SelectVariant>`).
+docs.ir.patterns.multi_select.desc = Table de branches multi-sélecteurs (`Vec<InlineExpr>` + `Vec<MatchVariant>`) issue des blocs `.match` MF2 comportant deux sélecteurs ou plus.
+docs.ir.patterns.markup.desc = Espace réservé de balisage MF2 en ligne avec `name`, `MarkupKind` (`Open`, `Standalone`, `Close`) et `options`.
 
-# Expressions en ligne et variantes
+# InlineExpr et variantes de sélection
 docs.ir.expressions.heading = Expressions en ligne et variantes
-docs.ir.expressions.body = Les expressions dans les sélecteurs, arguments de fonction, options de balisage et paramètres de terme utilisent `InlineExpr`.
+docs.ir.expressions.body = Les expressions situées dans les sélecteurs, les arguments de fonction, les options de balisage et les paramètres de termes utilisent `InlineExpr`.
 docs.ir.expressions.inline = `InlineExpr` prend en charge `Variable`, `StringLiteral`, `NumberLiteral`, `FunctionCall`, `MessageRef` et `TermRef`.
-docs.ir.expressions.select_variant = `SelectVariant` associe une `VariantKey`, un indicateur `is_default` et un `Pattern` de branche.
+docs.ir.expressions.select_variant = `SelectVariant` associe un `VariantKey`, un indicateur `is_default` et un `Pattern` de branche.
 docs.ir.expressions.match_variant = `MatchVariant` associe un `Vec<VariantKey>` (une clé par sélecteur), un indicateur `is_default` et un `Pattern` de branche.
-docs.ir.expressions.variant_key = `VariantKey` est soit `Identifier(String)` (mots-clés de pluriel CLDR `zero`, `one`, `two`, `few`, `many`, `other`, ou clés texte), soit `Number(String)` (clés numériques exactes comme `0` ou `1`).
+docs.ir.expressions.variant_key = `VariantKey` est soit `Identifier(String)` (mots-clés de pluriel CLDR `zero`, `one`, `two`, `few`, `many`, `other`, ou clés de chaîne), soit `Number(String)` (clés numériques exactes telles que `0` ou `1`).
 
-# Normalisation et résolution cible
-docs.ir.resolution.heading = Normalisation et résolution cible
-docs.ir.resolution.body = Avant que les émetteurs ne formatent les chaînes de sortie, Polyglot normalise les constructions communes et résout les contraintes propres à chaque cible.
-docs.ir.resolution.functions = Noms de fonctions canoniques : `canonical_function_name()` associe `:number`, `:integer` et `NUMBER` à `NUMBER`, et associe `:datetime`, `:date`, `:time` et `DATETIME` à `DATETIME`. Les noms de fonctions personnalisées sont conservés tels quels.
-docs.ir.resolution.refs = Intégration des références : pour les cibles non-Fluent, `resolve_pattern_for_target()` intègre récursivement les nœuds `MessageRef` et `TermRef` et émet des avertissements pour les références cycliques ou non résolues.
-docs.ir.resolution.bidi = Isolation BiDi : pour les cibles non-Fluent, les caractères de contrôle d'isolation BiDi Unicode explicites (`U+2066`–`U+2069`) sont supprimés avec un avertissement `UnsupportedBidiIsolation`.
-docs.ir.resolution.fallbacks = Constructions non prises en charge : lorsqu'une cible ne peut pas représenter le balisage en ligne, les multi-sélecteurs ou les sélecteurs imbriqués, Polyglot émet un avertissement explicite et se replie sur la variante par défaut ou le texte brut.
+# Normalisation et résolution des cibles
+docs.ir.resolution.heading = Normalisation et résolution des cibles
+docs.ir.resolution.body = Avant que les émetteurs ne mettent en forme les chaînes de sortie, Polyglot normalise les constructions partagées et résout les contraintes propres à chaque cible.
+docs.ir.resolution.functions = Noms de fonctions canoniques : `canonical_function_name()` associe `:number`, `:integer` et `NUMBER` à `NUMBER`, et associe `:datetime`, `:date`, `:time` et `DATETIME` à `DATETIME`. Les noms de fonctions personnalisés sont transmis sans modification.
+docs.ir.resolution.refs = Intégration des références : pour les cibles non Fluent, `resolve_pattern_for_target()` intègre récursivement les nœuds `MessageRef` et `TermRef` et émet des avertissements pour les références cycliques ou non résolues.
+docs.ir.resolution.bidi = Isolation BiDi : pour les cibles non Fluent, les caractères de contrôle d'isolation BiDi Unicode explicites (`U+2066`–`U+2069`) sont supprimés avec un avertissement `UnsupportedBidiIsolation`.
+docs.ir.resolution.fallbacks = Constructions non prises en charge : lorsqu'une cible ne peut pas représenter de balisage en ligne, des sélecteurs multiples ou des sélecteurs imbriqués, Polyglot émet un avertissement de compilateur explicite et revient à la variante par défaut ou au texte brut.
