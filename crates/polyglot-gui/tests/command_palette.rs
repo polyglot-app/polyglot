@@ -800,9 +800,27 @@ fn import_wizard_scans_mixed_fixture_and_creates_open_project(cx: &mut TestAppCo
         assert_eq!(wizard.read(cx).discovered_file_count(), 8);
         assert_eq!(wizard.read(cx).selected_file_count(), 8);
         assert_eq!(wizard.read(cx).selected_source_locale(), Some("en"));
+        assert!(
+            wizard.read(cx).project_name(cx).is_empty(),
+            "project name must NOT be prefilled from source folder"
+        );
 
         wizard.update(cx, |w, cx| {
             w.set_dest_folder(dest_root.clone(), cx);
+            // Importing with an empty project name must be a no-op.
+            w.execute_import(cx);
+        });
+        assert!(
+            !dest_root.join("polyglot.toml").exists(),
+            "import must not write directly into parent destination folder"
+        );
+
+        wizard.update(cx, |w, cx| {
+            w.set_project_name("imported-project", window, cx);
+            assert_eq!(
+                w.resolved_project_dir(cx),
+                Some(dest_root.join("imported-project"))
+            );
             w.execute_import(cx);
         });
     })
@@ -823,13 +841,18 @@ fn import_wizard_scans_mixed_fixture_and_creates_open_project(cx: &mut TestAppCo
     })
     .expect("post-import frame should succeed");
 
-    assert!(dest_root.join("polyglot.toml").exists());
-    assert!(dest_root.join("locales/en/strings.mf2").exists());
-    assert!(dest_root.join("locales/fr/strings.mf2").exists());
-    assert!(dest_root.join("locales/en/localizable.mf2").exists());
-    assert!(dest_root.join("locales/en/app.mf2").exists());
-    assert!(dest_root.join("locales/en/messages.mf2").exists());
-    let strings_en = std::fs::read_to_string(dest_root.join("locales/en/strings.mf2"))
+    let project_dir = dest_root.join("imported-project");
+    assert!(
+        !dest_root.join("polyglot.toml").exists(),
+        "parent destination folder must not receive polyglot.toml directly"
+    );
+    assert!(project_dir.join("polyglot.toml").exists());
+    assert!(project_dir.join("locales/en/strings.mf2").exists());
+    assert!(project_dir.join("locales/fr/strings.mf2").exists());
+    assert!(project_dir.join("locales/en/localizable.mf2").exists());
+    assert!(project_dir.join("locales/en/app.mf2").exists());
+    assert!(project_dir.join("locales/en/messages.mf2").exists());
+    let strings_en = std::fs::read_to_string(project_dir.join("locales/en/strings.mf2"))
         .expect("read strings.mf2");
     assert!(strings_en.contains("# Greeting shown on the Android home screen"));
 }

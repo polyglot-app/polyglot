@@ -576,6 +576,7 @@ import-wizard-project-name-label = Project Name
 import-wizard-project-name-placeholder = Enter project name…
 import-wizard-dest-folder-label = Destination Folder
 import-wizard-dest-folder-placeholder = No destination folder chosen yet
+import-wizard-resolved-path = Will create project in "{$path}"
 import-wizard-output-format-label = Source Format
 import-wizard-preserve-comments = Preserve translator comments
 import-wizard-preserve-comments-desc = Carry over comments and descriptions from imported files into the generated source files.

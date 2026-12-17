@@ -7,7 +7,7 @@ use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
@@ -17,7 +17,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, px,
 };
 use polyglot_core::{
     DiscoveredImportFile, ImportOptions, ImportSelection, ScanResult, SourceFormat, import_sources,
@@ -69,6 +70,7 @@ pub struct ImportWizardModal {
     project_name_input: Entity<InputState>,
     error_message: Option<String>,
     list_scroll: ScrollHandle,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<ImportWizardEvent> for ImportWizardModal {}
@@ -84,6 +86,16 @@ impl ImportWizardModal {
         let project_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t(keys::IMPORT_WIZARD_PROJECT_NAME_PLACEHOLDER))
         });
+        let name_sub = cx.subscribe_in(
+            &project_name_input,
+            window,
+            |this, _state, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.error_message = None;
+                    cx.notify();
+                }
+            },
+        );
         Self {
             focus_handle: cx.focus_handle(),
             step: WizardStep::SelectFolder,
@@ -97,6 +109,7 @@ impl ImportWizardModal {
             project_name_input,
             error_message: None,
             list_scroll: ScrollHandle::new(),
+            _subscriptions: vec![name_sub],
         }
     }
 
@@ -135,14 +148,6 @@ impl ImportWizardModal {
                     cx.notify();
                     return;
                 }
-                let default_name = source_dir
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("Imported Project")
-                    .to_string();
-                self.project_name_input.update(cx, |inp, cx| {
-                    inp.set_value(default_name, window, cx);
-                });
                 self.files = scan
                     .files
                     .iter()
@@ -170,11 +175,37 @@ impl ImportWizardModal {
         }
     }
 
-    /// Sets the destination folder for the newly imported Polyglot project.
+    /// Sets the parent destination folder where the new project subfolder will be created.
     pub fn set_dest_folder(&mut self, dest_dir: PathBuf, cx: &mut Context<Self>) {
         self.dest_dir = Some(dest_dir);
         self.error_message = None;
         cx.notify();
+    }
+
+    pub fn project_name(&self, cx: &App) -> String {
+        self.project_name_input.read(cx).value().to_string()
+    }
+
+    pub fn set_project_name(
+        &mut self,
+        name: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = name.into();
+        self.project_name_input.update(cx, |inp, cx| {
+            inp.set_value(name, window, cx);
+        });
+        self.error_message = None;
+        cx.notify();
+    }
+
+    /// Computes `<dest_dir>/<sanitized_project_name>` when both a destination folder and a valid
+    /// project name have been entered.
+    pub fn resolved_project_dir(&self, cx: &App) -> Option<PathBuf> {
+        let dest_dir = self.dest_dir.as_ref()?;
+        let folder_name = sanitize_project_dir_name(&self.project_name_input.read(cx).value())?;
+        Some(dest_dir.join(folder_name))
     }
 
     pub fn discovered_file_count(&self) -> usize {
@@ -201,13 +232,17 @@ impl ImportWizardModal {
     }
 
     pub fn execute_import(&mut self, cx: &mut Context<Self>) {
-        let Some(dest_dir) = self.dest_dir.clone() else {
+        let project_name = self.project_name_input.read(cx).value().trim().to_string();
+        if project_name.is_empty() {
+            return;
+        }
+        let Some(project_dir) = self.resolved_project_dir(cx) else {
             return;
         };
-        if dest_dir.join("polyglot.toml").exists() {
+        if project_dir.join("polyglot.toml").exists() {
             self.error_message = Some(tf(
                 keys::IMPORT_WIZARD_DEST_EXISTS,
-                &[("path", dest_dir.display().to_string().into())],
+                &[("path", project_dir.display().to_string().into())],
             ));
             cx.notify();
             return;
@@ -230,13 +265,8 @@ impl ImportWizardModal {
             return;
         }
 
-        let project_name = self.project_name_input.read(cx).value().trim().to_string();
         let options = ImportOptions {
-            project_name: if project_name.is_empty() {
-                "Imported Project".to_string()
-            } else {
-                project_name
-            },
+            project_name,
             source_locale,
             output_format: self.output_format,
             include_comments: self.include_comments,
@@ -245,7 +275,7 @@ impl ImportWizardModal {
         };
 
         match import_sources(&options).and_then(|res| {
-            let cfg_path = write_imported_project(&dest_dir, &res)?;
+            let cfg_path = write_imported_project(&project_dir, &res)?;
             Ok((cfg_path, res.files.len(), res.config.project.name))
         }) {
             Ok((config_path, file_count, project_name)) => {
@@ -654,7 +684,8 @@ impl ImportWizardModal {
             .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| t(keys::IMPORT_WIZARD_DEST_FOLDER_PLACEHOLDER));
-        let can_import = self.dest_dir.is_some();
+        let resolved_dir = self.resolved_project_dir(cx);
+        let can_import = resolved_dir.is_some();
 
         v_flex()
             .id("import-wizard-step-output")
@@ -727,7 +758,19 @@ impl ImportWizardModal {
                                         cx.emit(ImportWizardEvent::PickDestFolder);
                                     })),
                             )),
-                    ),
+                    )
+                    .when_some(resolved_dir, |col, path| {
+                        col.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .truncate()
+                                .child(SharedString::from(tf(
+                                    keys::IMPORT_WIZARD_RESOLVED_PATH,
+                                    &[("path", path.display().to_string().into())],
+                                ))),
+                        )
+                    }),
             )
             .child(self.render_format_selector(cx))
             .child(self.render_option_switches(cx))
@@ -1008,4 +1051,27 @@ impl Render for ImportWizardModal {
                     .child(body),
             )
     }
+}
+
+/// Converts a user-entered project name into a safe single directory component.
+fn sanitize_project_dir_name(raw_name: &str) -> Option<String> {
+    let trimmed = raw_name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let sanitized: String = trimmed
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = sanitized.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return None;
+    }
+    Some(cleaned.to_string())
 }
