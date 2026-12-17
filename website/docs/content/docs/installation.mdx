@@ -1,0 +1,127 @@
+---
+title: docs.install.title
+description: docs.install.description
+---
+
+import { t } from '@/i18n';
+
+<P id="docs.install.intro" />
+
+<p>
+  <a href="https://github.com/polyglot-app/polyglot/releases" target="_blank" rel="noopener noreferrer">
+    {t('docs.install.releases_link')}
+  </a>
+</p>
+
+## {t('docs.install.macos.heading')} [#macos]
+
+<P id="docs.install.macos.body" />
+
+### {t('docs.install.macos.dmg.heading')} [#macos-dmg]
+
+1. <T id="docs.install.macos.dmg.step1" />
+2. <T id="docs.install.macos.dmg.step2" />
+3. <T id="docs.install.macos.dmg.step3" />
+
+<P id="docs.install.macos.zip.body" />
+
+### {t('docs.install.macos.cli.heading')} [#macos-cli]
+
+<P id="docs.install.macos.cli.body" />
+
+```bash
+tar -xzf polyglot-cli-<version>-aarch64-apple-darwin.tar.gz
+sudo mv polyglot /usr/local/bin/
+```
+
+## {t('docs.install.linux.heading')} [#linux]
+
+<P id="docs.install.linux.body" />
+
+### {t('docs.install.linux.deb.heading')} [#linux-deb]
+
+<P id="docs.install.linux.deb.body" />
+
+```bash
+sudo apt install ./polyglot-gui_<version>_amd64.deb
+```
+
+<P id="docs.install.linux.deb.dpkg" />
+
+```bash
+sudo dpkg -i polyglot-gui_<version>_amd64.deb
+sudo apt-get install -f
+```
+
+### {t('docs.install.linux.rpm.heading')} [#linux-rpm]
+
+<P id="docs.install.linux.rpm.body" />
+
+```bash
+sudo dnf install ./polyglot-gui-<version>-1.x86_64.rpm ./polyglot-cli-<version>-1.x86_64.rpm
+```
+
+<P id="docs.install.linux.rpm.rpm" />
+
+```bash
+# rpm
+sudo rpm -Uvh polyglot-gui-<version>-1.x86_64.rpm polyglot-cli-<version>-1.x86_64.rpm
+
+# openSUSE (zypper)
+sudo zypper install ./polyglot-gui-<version>-1.x86_64.rpm ./polyglot-cli-<version>-1.x86_64.rpm
+```
+
+### {t('docs.install.linux.arch.heading')} [#linux-arch]
+
+<P id="docs.install.linux.arch.body" />
+
+```bash
+sudo pacman -U ./polyglot-<version>-1-x86_64.pkg.tar.zst
+```
+
+### {t('docs.install.linux.tarball.heading')} [#linux-tarball]
+
+<P id="docs.install.linux.tarball.body" />
+
+```bash
+tar -xzf polyglot-<version>-linux-x86_64.tar.gz
+sudo install -m 755 polyglot /usr/local/bin/polyglot
+sudo install -m 755 polyglot-gui /usr/local/bin/polyglot-gui
+```
+
+## {t('docs.install.windows.heading')} [#windows]
+
+<P id="docs.install.windows.body" />
+
+1. <T id="docs.install.windows.zip.step1" />
+2. <T id="docs.install.windows.zip.step2" />
+3. <T id="docs.install.windows.zip.step3" />
+
+```powershell
+Expand-Archive -Path .\polyglot-<version>-x86_64-pc-windows-msvc.zip -DestinationPath "$env:LOCALAPPDATA\Polyglot"
+```
+
+<P id="docs.install.windows.exe.body" />
+
+## {t('docs.install.verify.heading')} [#verify]
+
+<P id="docs.install.verify.checksums" />
+
+```bash
+# macOS
+shasum -a 256 -c --ignore-missing SHA256SUMS.txt
+
+# Linux
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
+
+```powershell
+# Windows (PowerShell)
+Get-FileHash .\polyglot-<version>-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+```
+
+<P id="docs.install.verify.cli" />
+
+```bash
+polyglot --version
+```
