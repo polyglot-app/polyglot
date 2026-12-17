@@ -524,3 +524,7 @@ notification-build-projects =
     one {{{$count :number} project}}
     *   {{{$count :number} projects}}
 notification-build-summary = {$projects} · {$errors} · {$warnings} · {$duration}
+notification-target-added-title = Target Added
+notification-target-added-body = Added {$target} to {$project}.
+notification-language-added-title = Language Added
+notification-language-added-body = Added {$language} to {$project}.

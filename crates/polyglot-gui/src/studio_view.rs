@@ -67,7 +67,7 @@ use gpui_kit::{
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    AndroidPluralStyle, Severity, SpanInfo, TargetConfig, TargetFormat,
+    AndroidPluralStyle, SUPPORTED_LOCALES, Severity, SpanInfo, TargetConfig, TargetFormat,
     seed_target_locale_from_source,
 };
 use std::collections::{HashMap, HashSet};
@@ -2420,17 +2420,28 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.add_target_locale_inner(project_ix, locale, true, window, cx);
+    }
+
+    fn add_target_locale_inner(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        notify_user: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some((project_root, config_path, mut draft)) = self
             .model
             .projects
             .get(project_ix)
             .map(|p| (p.root_dir.clone(), p.config_path.clone(), p.draft.clone()))
         else {
-            return;
+            return false;
         };
 
         if self.is_project_ai_running(&config_path) {
-            return;
+            return false;
         }
         let already_exists = draft
             .project
@@ -2443,7 +2454,7 @@ impl PolyglotStudio {
                 .as_deref()
                 .is_some_and(|src| src.eq_ignore_ascii_case(&locale));
         if already_exists {
-            return;
+            return false;
         }
 
         draft.project.locales.push(locale.clone());
@@ -2457,7 +2468,7 @@ impl PolyglotStudio {
                     proj.status = CompileStatus::Errors(1);
                 }
                 cx.notify();
-                return;
+                return false;
             }
         };
 
@@ -2469,7 +2480,7 @@ impl PolyglotStudio {
                 proj.status = CompileStatus::Errors(1);
             }
             cx.notify();
-            return;
+            return false;
         }
 
         if let Ok(validated_cfg) = draft.try_into_config()
@@ -2498,6 +2509,25 @@ impl PolyglotStudio {
         self.refresh_tree(cx);
         self.rebuild_watchers(window, cx);
 
+        if notify_user {
+            let project_name = self
+                .build_project_option(project_ix)
+                .map(|p| p.display_name)
+                .unwrap_or_default();
+            let language_label = format_language_notification_label(&locale);
+            window.push_notification(
+                Notification::success(tf(
+                    keys::NOTIFICATION_LANGUAGE_ADDED_BODY,
+                    &[
+                        ("language", language_label.as_str().into()),
+                        ("project", project_name.as_str().into()),
+                    ],
+                ))
+                .title(t(keys::NOTIFICATION_LANGUAGE_ADDED_TITLE)),
+                cx,
+            );
+        }
+
         if self
             .model
             .projects
@@ -2515,6 +2545,7 @@ impl PolyglotStudio {
         } else {
             cx.notify();
         }
+        true
     }
 
     fn add_target_locale_to_workspace(
@@ -2525,15 +2556,38 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         let member_indices = self.model.workspace_member_project_indices(workspace_ix);
+        let mut added_any = false;
         for proj_ix in member_indices {
             let is_configured = self
                 .model
                 .projects
                 .get(proj_ix)
                 .is_some_and(|p| p.is_configured);
-            if is_configured {
-                self.add_target_locale(proj_ix, locale.clone(), window, cx);
+            if is_configured
+                && self.add_target_locale_inner(proj_ix, locale.clone(), false, window, cx)
+            {
+                added_any = true;
             }
+        }
+        if added_any {
+            let ws_name = self
+                .model
+                .workspaces
+                .get(workspace_ix)
+                .map(|w| w.name.clone())
+                .unwrap_or_default();
+            let language_label = format_language_notification_label(&locale);
+            window.push_notification(
+                Notification::success(tf(
+                    keys::NOTIFICATION_LANGUAGE_ADDED_BODY,
+                    &[
+                        ("language", language_label.as_str().into()),
+                        ("project", ws_name.as_str().into()),
+                    ],
+                ))
+                .title(t(keys::NOTIFICATION_LANGUAGE_ADDED_TITLE)),
+                cx,
+            );
         }
         if self.model.active_workspace_summary_ix == Some(workspace_ix) {
             self.sync_workspace_summary_view(workspace_ix, false, window, cx);
@@ -2612,6 +2666,23 @@ impl PolyglotStudio {
         let _ = self.model.reload_project(project_ix);
         self.refresh_tree(cx);
         self.rebuild_watchers(window, cx);
+
+        let project_name = self
+            .build_project_option(project_ix)
+            .map(|p| p.display_name)
+            .unwrap_or_default();
+        let target_label = target_format_label(format);
+        window.push_notification(
+            Notification::success(tf(
+                keys::NOTIFICATION_TARGET_ADDED_BODY,
+                &[
+                    ("target", target_label.as_str().into()),
+                    ("project", project_name.as_str().into()),
+                ],
+            ))
+            .title(t(keys::NOTIFICATION_TARGET_ADDED_TITLE)),
+            cx,
+        );
 
         if self
             .model
@@ -8030,6 +8101,14 @@ fn compile_projects_batch(
         });
         futures::future::join_all(futs).await
     })
+}
+
+fn format_language_notification_label(tag: &str) -> String {
+    SUPPORTED_LOCALES
+        .iter()
+        .find(|loc| loc.tag.eq_ignore_ascii_case(tag))
+        .map(|loc| format!("{} ({})", loc.english_name, loc.tag))
+        .unwrap_or_else(|| tag.to_string())
 }
 
 fn format_compile_duration(elapsed: Duration) -> String {
