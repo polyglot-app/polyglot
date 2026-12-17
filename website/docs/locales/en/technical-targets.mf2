@@ -3,7 +3,7 @@
 # Page metadata
 docs.targets.title = Targets
 docs.targets.description = Output target formats and feature compatibility matrix in Polyglot.
-docs.targets.intro = Polyglot compiles source catalogs into platform-specific localization files. Set `format` on each `[[targets]]` entry in `polyglot.toml` to select an output format.
+docs.targets.intro = Polyglot compiles source catalogs into platform-specific localization files. Set `format` on each `[[targets]]` entry in `polyglot.toml` to select an output format. You can also import files in any output format listed on this page and convert them to ICU MessageFormat v2 (`.mf2`) or Project Fluent (`.ftl`).
 
 # Compatibility matrix
 docs.targets.matrix.heading = Compatibility matrix

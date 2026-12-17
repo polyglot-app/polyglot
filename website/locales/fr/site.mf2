@@ -59,9 +59,9 @@ downloads.checksums_label = Vérifier votre téléchargement :
 downloads.checksums = SHA256SUMS.txt
 
 # Bandeau des cibles de sortie prises en charge
-targets.eyebrow = Une source, vingt-neuf sorties
-targets.heading = Compile vers les formats que vos applications utilisent déjà
-targets.subtitle = Choisissez vos cibles dans polyglot.toml. Polyglot génère des fichiers prêts à livrer pour chaque plateforme et vous avertit lorsqu'une conversion entraîne une perte.
+targets.eyebrow = Importez et compilez vingt-neuf formats
+targets.heading = Importez vos traductions existantes et compilez pour chaque plateforme
+targets.subtitle = Partez de n'importe quel format pris en charge en important vos fichiers existants vers ICU MessageFormat v2 ou Fluent, ou choisissez vos cibles dans polyglot.toml pour compiler des fichiers prêts à livrer avec des avertissements clairs en cas de perte.
 targets.apple_xcstrings = Apple String Catalogs (.xcstrings)
 targets.apple_strings = Apple .strings & .stringsdict
 targets.apple_xcloc = Apple Xcode Catalog (.xcloc)
@@ -111,6 +111,11 @@ features.config.label = Espaces de travail & configuration visuelle
 features.config.title = Gérez espaces de travail, langues et cibles de sortie
 features.config.body = Regroupez plusieurs applications sous un même polyglot.toml d'espace de travail pour les ouvrir et les compiler ensemble. Configurez les langues source, ajoutez des locales depuis le catalogue BCP 47 et gérez vos cibles de sortie depuis l'éditeur visuel ou l'arborescence latérale.
 features.config.image_alt = Éditeur visuel de polyglot.toml dans Polyglot affichant le sélecteur de format source, les badges de locales BCP 47 et les cibles de sortie configurées.
+
+features.import.label = Assistant d'importation multiformat
+features.import.title = Migrez vos projets existants depuis n'importe quel format
+features.import.body = Pointez l'assistant d'importation vers un projet existant pour détecter automatiquement les fichiers de localisation Apple, Android, web, Java, Go, Qt, gettext, XLIFF et plus encore. Passez en revue les fichiers trouvés, résolvez les clés en double et convertissez le tout en sources ICU MessageFormat v2 ou Project Fluent propres avec les cibles correspondantes configurées automatiquement.
+features.import.image_alt = Assistant d'importation Polyglot affichant les fichiers de localisation détectés dans plusieurs formats, les locales identifiées, les badges de format et les cases de sélection.
 
 features.ai.label = Assistant IA intégré
 features.ai.title = Rédigez des traductions avec vos propres clés ou des modèles locaux

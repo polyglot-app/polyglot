@@ -8,7 +8,7 @@
 //!   --theme <both|dark|light>  Appearance mode(s) to capture (default: both)
 //!   --palette <slug>           Color palette slug (default: polyglot)
 //!   --out-dir <path>           Output directory (default: website/public/screenshots)
-//!   --scene <name>             Capture only one scene: overview|summary|editor|config|ai|themes
+//!   --scene <name>             Capture only one scene: overview|summary|editor|config|import|ai|themes
 //!   --scale <1|2>              Backing scale factor (default: 2)
 //!   -h, --help                 Show this help message
 
@@ -55,16 +55,18 @@ mod headless {
         Summary,
         Editor,
         Config,
+        Import,
         Ai,
         Themes,
     }
 
     impl Scene {
-        const ALL: [Self; 6] = [
+        const ALL: [Self; 7] = [
             Self::Overview,
             Self::Summary,
             Self::Editor,
             Self::Config,
+            Self::Import,
             Self::Ai,
             Self::Themes,
         ];
@@ -75,6 +77,7 @@ mod headless {
                 "summary" | "feature-summary" => Some(Self::Summary),
                 "editor" | "feature-editor" => Some(Self::Editor),
                 "config" | "feature-config" => Some(Self::Config),
+                "import" | "feature-import" => Some(Self::Import),
                 "ai" | "feature-ai" => Some(Self::Ai),
                 "themes" | "settings" | "feature-themes" => Some(Self::Themes),
                 _ => None,
@@ -87,6 +90,7 @@ mod headless {
                 Self::Summary => "summary",
                 Self::Editor => "editor",
                 Self::Config => "config",
+                Self::Import => "import",
                 Self::Ai => "ai",
                 Self::Themes => "themes",
             }
@@ -98,6 +102,7 @@ mod headless {
                 Self::Summary => "feature-summary",
                 Self::Editor => "feature-editor",
                 Self::Config => "feature-config",
+                Self::Import => "feature-import",
                 Self::Ai => "feature-ai",
                 Self::Themes => "feature-themes",
             }
@@ -106,9 +111,12 @@ mod headless {
         fn window_size(self) -> Size<gpui_kit::Pixels> {
             match self {
                 Self::Overview => size(px(1280.), px(780.)),
-                Self::Summary | Self::Editor | Self::Config | Self::Ai | Self::Themes => {
-                    size(px(1160.), px(740.))
-                }
+                Self::Summary
+                | Self::Editor
+                | Self::Config
+                | Self::Import
+                | Self::Ai
+                | Self::Themes => size(px(1160.), px(740.)),
             }
         }
 
@@ -138,7 +146,7 @@ mod headless {
                     settings.layout.left_sidebar_width = Some(228.0);
                     settings.layout.diagnostics_height = Some(250.0);
                 }
-                Self::Config => {
+                Self::Config | Self::Import => {
                     settings.layout.show_diagnostics = false;
                     settings.layout.show_ai_chat = false;
                     settings.layout.left_sidebar_width = Some(232.0);
@@ -234,7 +242,7 @@ mod headless {
                          --theme <both|dark|light>  Appearance mode(s) to capture (default: both)\n  \
                          --palette <slug>           Color palette slug (default: polyglot)\n  \
                          --out-dir <path>           Output directory (default: website/public/screenshots)\n  \
-                         --scene <name>             Capture one scene: overview|summary|editor|config|ai|themes\n  \
+                         --scene <name>             Capture one scene: overview|summary|editor|config|import|ai|themes\n  \
                          --scale <1|2>              Backing scale factor (default: 2)"
                     );
                     return Ok(None);
@@ -362,12 +370,19 @@ mod headless {
                     Scene::Config => {
                         studio.open_editor_file(&shop_config, window, cx);
                     }
-                    Scene::Overview | Scene::Editor | Scene::Ai | Scene::Themes => {
+                    Scene::Overview | Scene::Editor | Scene::Import | Scene::Ai | Scene::Themes => {
                         studio.open_editor_file(&checkout_mf2, window, cx);
                     }
                 }
                 if let Some(state) = ai_state {
                     studio.load_ai_chat_state(state, window, cx);
+                }
+                if scene == Scene::Import {
+                    let import_dir = shop_root.join("build");
+                    studio.open_import_wizard(window, cx);
+                    studio.import_wizard().update(cx, |wizard, cx| {
+                        wizard.load_source_folder(&import_dir, window, cx);
+                    });
                 }
                 if scene == Scene::Themes {
                     studio.open_settings(0, window, cx);
