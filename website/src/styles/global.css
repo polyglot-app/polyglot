@@ -1318,6 +1318,9 @@ abbr[title] {
   text-underline-offset: 2px;
 }
 
-:is(h1, h2, h3, h4, h5, h6) abbr[title] {
+:is(h1, h2, h3, h4, h5, h6) abbr[title],
+.target-pill abbr[title],
+.dl-btn abbr[title],
+.download-row abbr[title] {
   text-decoration: none;
 }
