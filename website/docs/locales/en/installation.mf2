@@ -3,8 +3,8 @@
 # Page metadata
 docs.install.title = Installation
 docs.install.description = Install the Polyglot desktop application and CLI on macOS, Linux, and Windows.
-docs.install.intro = Download prebuilt desktop and CLI releases for macOS, Linux, and Windows from the GitHub Releases page. Replace `<version>` in the commands below with the release version number (for example, `0.1.0`).
-docs.install.releases_link = Download from GitHub Releases
+docs.install.intro = Download prebuilt desktop and CLI releases for macOS, Linux, and Windows from the Polyglot downloads section. Replace `<version>` in the commands below with the release version number (for example, `0.1.0`).
+docs.install.downloads_link = Go to Downloads
 
 # macOS
 docs.install.macos.heading = macOS

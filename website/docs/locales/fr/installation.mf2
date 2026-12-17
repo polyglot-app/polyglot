@@ -3,8 +3,8 @@
 # Métadonnées de la page
 docs.install.title = Installation
 docs.install.description = Installer l'application de bureau et la CLI Polyglot sur macOS, Linux et Windows.
-docs.install.intro = Téléchargez les versions précompilées de l'application de bureau et de la CLI pour macOS, Linux et Windows depuis la page GitHub Releases. Remplacez `<version>` dans les commandes ci-dessous par le numéro de version (par exemple `0.1.0`).
-docs.install.releases_link = Télécharger depuis GitHub Releases
+docs.install.intro = Téléchargez les versions précompilées de l'application de bureau et de la CLI pour macOS, Linux et Windows depuis la section de téléchargement de Polyglot. Remplacez `<version>` dans les commandes ci-dessous par le numéro de version (par exemple `0.1.0`).
+docs.install.downloads_link = Aller aux téléchargements
 
 # macOS
 docs.install.macos.heading = macOS
