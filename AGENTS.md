@@ -36,6 +36,12 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 - **Polyglot Message Strings**: All documentation copy (page titles, descriptions, navigation labels, headings, prose, lists, and table text) MUST be stored in the Polyglot `.mf2` source files under `website/docs/locales/` so it can be localized. Never hardcode user-facing strings directly in `.mdx` files or `meta.json`.
 - **Simplified Technical English (STE)**: Write all technical documentation source copy in Simplified Technical English (STE) — short, direct, unambiguous sentences in active voice and present tense, imperative mood for instructions, and consistent terminology.
 
+## Documentation
+
+- **Canonical Location**: `website/docs` (served at `/docs` on the website) is the canonical location for all project documentation.
+- **Polyglot Message Strings**: All documentation copy (page titles, descriptions, navigation labels, headings, prose, lists, and table text) MUST be stored in the Polyglot `.mf2` source files under `website/docs/locales/` so it can be localized. Never hardcode user-facing strings directly in `.mdx` files or `meta.json`.
+- **Simplified Technical English (STE)**: Write all technical documentation source copy in Simplified Technical English (STE) — short, direct, unambiguous sentences in active voice and present tense, imperative mood for instructions, and consistent terminology.
+
 ## Task Execution & Verification
 
 - **MANDATORY**: All Cargo tasks (checking, building, testing, linting, formatting, and running CLI/GUI binaries) **MUST** be executed via `justfile` recipes (`just <recipe>`). Do not run raw `cargo` commands directly.
