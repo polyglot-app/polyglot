@@ -30,6 +30,12 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 - **GUI Accessibility Identifiers & Localized Tooltips**: Every interactive GUI component (buttons, inputs, textareas, editors, selects, switches, tabs, list items, and clickable cards/rows) MUST have a globally unique `accessibility_id` (using hierarchical dot-separated naming such as `toolbar.open-project`, `sidebar.project.<ix>.add-locale`, or `config.project.strict`) and an accessible label (`accessibility_label` / `aria_label`), plus a sensible tooltip sourced from `crates/polyglot-gui/locales/en/ui.mf2` (never hardcoded English strings) on controls/actions where helpful (omitting distracting tooltips on tree view rows), so screen readers and UI automation tools work reliably.
 - **Dialog & Button Keyboard Accessibility**: All interactive buttons and dialog actions MUST be keyboard-focusable and activatable via Return (`enter`) and Space (`space`). Always initialize `gpui-kit` via `polyglot_gui::init_gui_kit(cx)` (which unbinds `gpui-base`'s `Dialog` `"enter" -> Confirm` keybinding so Return triggers the currently focused button's `on_click` handler instead of being swallowed by the dialog), and never capture/consume `enter` or `space` in a dialog or modal overlay in a way that blocks a keyboard-focused button from firing its action.
 
+## Documentation
+
+- **Canonical Location**: `website/docs` (served at `/docs` on the website) is the canonical location for all project documentation.
+- **Polyglot Message Strings**: All documentation copy (page titles, descriptions, navigation labels, headings, prose, lists, and table text) MUST be stored in the Polyglot `.mf2` source files under `website/docs/locales/` so it can be localized. Never hardcode user-facing strings directly in `.mdx` files or `meta.json`.
+- **Simplified Technical English (STE)**: Write all technical documentation source copy in Simplified Technical English (STE) — short, direct, unambiguous sentences in active voice and present tense, imperative mood for instructions, and consistent terminology.
+
 ## Task Execution & Verification
 
 - **MANDATORY**: All Cargo tasks (checking, building, testing, linting, formatting, and running CLI/GUI binaries) **MUST** be executed via `justfile` recipes (`just <recipe>`). Do not run raw `cargo` commands directly.
