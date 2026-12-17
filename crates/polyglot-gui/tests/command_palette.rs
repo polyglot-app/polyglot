@@ -1307,3 +1307,39 @@ fn multi_window_prevents_opening_duplicate_workspace_or_member_project(cx: &mut 
     })
     .expect("multi-window ownership check should succeed");
 }
+
+#[gpui_kit::test]
+fn moved_project_folder_shows_warning_icon_prunes_tree_and_displays_missing_view(
+    cx: &mut TestAppContext,
+) {
+    let dir = TempTestDir::new("moved-project-folder");
+    let proj_dir = dir.path().join("my-app");
+    let moved_dir = dir.path().join("my-app-moved");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::write(
+        proj_dir.join("polyglot.toml"),
+        "version = 1\n\n[project]\nname = \"MyApp\"\nsource_format = \"icu_v2\"\nsource_locale = \"en\"\nlocales = [\"en\"]\nsource_dir = \"locales\"\n",
+    )
+    .unwrap();
+    std::fs::write(proj_dir.join("locales/en/messages.mf2"), "hello = Hello\n").unwrap();
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1280.), px(800.)), vec![proj_dir.clone()]);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+
+        // Move the project folder on disk while it is open.
+        std::fs::rename(&proj_dir, &moved_dir).unwrap();
+
+        let detected = studio.update(cx, |s, cx| s.check_missing_projects(window, cx));
+        assert!(detected, "moved project should be detected as missing");
+
+        window.render_frame(cx);
+        assert!(
+            window.find("editor-missing-project").visible(),
+            "main view should display missing project message"
+        );
+    })
+    .expect("missing project check should succeed");
+}

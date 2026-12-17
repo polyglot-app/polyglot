@@ -3405,6 +3405,10 @@ impl PolyglotStudio {
         let Some(proj) = self.model.projects.get(project_ix) else {
             return;
         };
+        if proj.is_missing || !proj.root_dir.exists() || !proj.config_path.is_file() {
+            self.reconcile_missing_projects(window, cx);
+            return;
+        }
         if !proj.is_configured || self.is_project_ai_running(&proj.config_path) {
             return;
         }
@@ -3472,6 +3476,9 @@ impl PolyglotStudio {
                 }
             }
             Err(err) => {
+                if self.reconcile_missing_projects(window, cx) {
+                    return;
+                }
                 if let Some(proj) = self.model.projects.get_mut(ix) {
                     proj.last_compile_error = Some(err.to_string());
                     proj.status = CompileStatus::Errors(1);
@@ -3530,12 +3537,24 @@ impl PolyglotStudio {
 
         match watcher_res {
             Ok(mut watcher) => {
+                let mut watched_parents = HashSet::new();
                 for proj in &self.model.projects {
+                    if proj.is_missing {
+                        continue;
+                    }
                     let source_dir = proj.root_dir.join(&proj.config.project.source_dir);
                     if source_dir.exists() {
                         let _ = watcher.watch(&source_dir, RecursiveMode::Recursive);
                     }
-                    let _ = watcher.watch(&proj.config_path, RecursiveMode::NonRecursive);
+                    if proj.config_path.exists() {
+                        let _ = watcher.watch(&proj.config_path, RecursiveMode::NonRecursive);
+                    }
+                    if let Some(parent) = proj.root_dir.parent()
+                        && parent.exists()
+                        && watched_parents.insert(parent.to_path_buf())
+                    {
+                        let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+                    }
                 }
                 self._watcher = Some(watcher);
             }
@@ -3560,12 +3579,49 @@ impl PolyglotStudio {
         }));
     }
 
+    /// Checks all open projects on disk and marks any whose folder or `polyglot.toml` has
+    /// disappeared as missing (pruning tree children, stopping AI/compiles, and updating views).
+    pub fn check_missing_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.reconcile_missing_projects(window, cx)
+    }
+
+    fn reconcile_missing_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut newly_missing = Vec::new();
+        for (ix, proj) in self.model.projects.iter().enumerate() {
+            if !proj.is_missing && (!proj.root_dir.exists() || !proj.config_path.is_file()) {
+                newly_missing.push((ix, canonical_config_key(&proj.config_path)));
+            }
+        }
+        if newly_missing.is_empty() {
+            return false;
+        }
+        let mut stop_ai = false;
+        for (ix, key) in &newly_missing {
+            self.model.mark_project_missing(*ix);
+            self.compile_tasks.remove(key);
+            if self.ai_session.streaming && self.ai_session.active_target_keys.contains(key) {
+                stop_ai = true;
+            }
+        }
+        if stop_ai {
+            self.finish_ai_session(true, window, cx);
+        }
+        self.refresh_tree(cx);
+        self.rebuild_watchers(window, cx);
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+            self.sync_workspace_summary_view(ws_ix, false, window, cx);
+        }
+        cx.notify();
+        true
+    }
+
     fn handle_watched_paths_batch(
         &mut self,
         batch: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reconcile_missing_projects(window, cx);
         let mut projects_to_compile = Vec::new();
         for changed_path in batch {
             let Some(proj_ix) = self.handle_watched_path_change(&changed_path, window, cx) else {
@@ -6762,12 +6818,28 @@ impl PolyglotStudio {
                         tree(&self.tree_state, move |ix, entry, selected, _, cx| {
                             let item_id = entry.item().id.to_string();
                             let item_label = entry.item().label.to_string();
-                            let (kind, active_project_ix, active_workspace_summary_ix) = {
+                            let (
+                                kind,
+                                active_project_ix,
+                                active_workspace_summary_ix,
+                                is_missing_project,
+                            ) = {
                                 let studio = view.read(cx);
+                                let node_kind = studio.node_meta.get(&item_id).cloned();
+                                let missing = matches!(
+                                    node_kind,
+                                    Some(TreeNodeKind::ProjectRoot { project_ix })
+                                        if studio
+                                            .model
+                                            .projects
+                                            .get(project_ix)
+                                            .is_some_and(|p| p.is_missing)
+                                );
                                 (
-                                    studio.node_meta.get(&item_id).cloned(),
+                                    node_kind,
                                     studio.model.active_project_ix,
                                     studio.model.active_workspace_summary_ix,
+                                    missing,
                                 )
                             };
                             let kind = kind.as_ref();
@@ -6856,12 +6928,34 @@ impl PolyglotStudio {
                                         ))
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w_0()
                                                 .text_sm()
                                                 .text_color(label_color)
                                                 .when(is_workspace_root, |d| d.font_semibold())
                                                 .truncate()
                                                 .child(entry.item().label.clone()),
-                                        ),
+                                        )
+                                        .when(is_missing_project, |row| {
+                                            row.child(
+                                                div()
+                                                    .id(("tree-missing-warn", ix))
+                                                    .test_support()
+                                                    .accessibility_id(format!(
+                                                        "sidebar.tree.item.{item_id}.missing"
+                                                    ))
+                                                    .tooltip(text_tooltip(t(
+                                                        keys::TOOLTIP_TREE_PROJECT_MISSING,
+                                                    )))
+                                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                                    .flex_shrink_0()
+                                                    .child(
+                                                        Icon::new(IconName::TriangleAlert)
+                                                            .size_3p5()
+                                                            .text_color(cx.theme().warning),
+                                                    ),
+                                            )
+                                        }),
                                 )
                         })
                         .context_menu(
@@ -7071,143 +7165,164 @@ impl PolyglotStudio {
                         )),
                 )
             })
-            .child(if is_summary {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.project_summary.clone())
-                    .into_any_element()
-            } else if is_output {
-                div()
-                    .id("editor-output-wrap")
-                    .accessibility_id("editor.output")
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        Editor::new(&self.output_editor)
-                            .aria_label(t(keys::TOOLTIP_EDITOR_OUTPUT))
-                            .readonly(true)
-                            .bordered(false)
-                            .size_full(),
-                    )
-                    .into_any_element()
-            } else if is_config_file && config_mode == ConfigEditorMode::Gui {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.config_editor.clone())
-                    .into_any_element()
-            } else if self.model.active_file().is_some() {
-                div()
-                    .id("editor-source-wrap")
-                    .accessibility_id("editor.source")
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        Editor::new(&self.source_editor)
-                            .aria_label(t(keys::TOOLTIP_EDITOR_SOURCE))
-                            .readonly(is_ai_locked)
-                            .bordered(false)
-                            .size_full(),
-                    )
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .child(t(keys::EDITOR_EMPTY_HEADING)),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(with_tooltip(
-                                "empty-open-tip",
-                                t(keys::TOOLTIP_EDITOR_EMPTY_OPEN),
-                                Button::new("empty-open-btn")
-                                    .accessibility_id("editor.empty.open-project")
-                                    .small()
-                                    .text_xs()
-                                    .primary()
-                                    .icon(IconName::FolderOpen)
-                                    .label(t(keys::EDITOR_EMPTY_OPEN_BTN))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.on_open_project_click(window, cx);
-                                    })),
-                            ))
-                            .child(with_tooltip(
-                                "empty-new-tip",
-                                t(keys::TOOLTIP_EDITOR_EMPTY_NEW),
-                                Button::new("empty-new-btn")
-                                    .accessibility_id("editor.empty.new-project")
-                                    .small()
-                                    .text_xs()
-                                    .secondary()
-                                    .icon(IconName::FilePlus)
-                                    .label(t(keys::EDITOR_EMPTY_NEW_BTN))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.on_new_project_click(window, cx);
-                                    })),
-                            ))
-                            .child(with_tooltip(
-                                "empty-import-tip",
-                                t(keys::TOOLTIP_EMPTY_IMPORT),
-                                Button::new("empty-import-btn")
-                                    .accessibility_id("editor.empty.import-localizations")
-                                    .small()
-                                    .text_xs()
-                                    .secondary()
-                                    .icon(IconName::FolderOpen)
-                                    .label(t(keys::EDITOR_EMPTY_IMPORT_BTN))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_import_wizard(window, cx);
-                                    })),
-                            )),
-                    )
-                    .when(!self.settings.recent_projects.is_empty(), |col| {
-                        let recents: Vec<PathBuf> = self
-                            .settings
-                            .recent_projects
-                            .iter()
-                            .take(5)
-                            .cloned()
-                            .collect();
-                        col.child(
-                            v_flex()
-                                .w(px(380.))
-                                .max_w_full()
-                                .mt_4()
-                                .overflow_hidden()
-                                .rounded(cx.theme().radius_lg)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .bg(cx.theme().secondary.opacity(0.25))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .px_3()
-                                        .py_2()
-                                        .border_b_1()
-                                        .border_color(cx.theme().border)
+            .child(
+                if let Some((proj_ix, name, path_str)) = (!is_workspace_summary)
+                    .then(|| {
+                        self.model.active_project_ix.and_then(|ix| {
+                            self.model
+                                .projects
+                                .get(ix)
+                                .filter(|p| p.is_missing)
+                                .map(|p| {
+                                    (
+                                        ix,
+                                        p.config.project.name.clone(),
+                                        p.root_dir.display().to_string(),
+                                    )
+                                })
+                        })
+                    })
+                    .flatten()
+                {
+                    self.render_missing_project_state(proj_ix, name, path_str, cx)
+                } else if is_summary {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.project_summary.clone())
+                        .into_any_element()
+                } else if is_output {
+                    div()
+                        .id("editor-output-wrap")
+                        .accessibility_id("editor.output")
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            Editor::new(&self.output_editor)
+                                .aria_label(t(keys::TOOLTIP_EDITOR_OUTPUT))
+                                .readonly(true)
+                                .bordered(false)
+                                .size_full(),
+                        )
+                        .into_any_element()
+                } else if is_config_file && config_mode == ConfigEditorMode::Gui {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.config_editor.clone())
+                        .into_any_element()
+                } else if self.model.active_file().is_some() {
+                    div()
+                        .id("editor-source-wrap")
+                        .accessibility_id("editor.source")
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            Editor::new(&self.source_editor)
+                                .aria_label(t(keys::TOOLTIP_EDITOR_SOURCE))
+                                .readonly(is_ai_locked)
+                                .bordered(false)
+                                .size_full(),
+                        )
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .child(t(keys::EDITOR_EMPTY_HEADING)),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(with_tooltip(
+                                    "empty-open-tip",
+                                    t(keys::TOOLTIP_EDITOR_EMPTY_OPEN),
+                                    Button::new("empty-open-btn")
+                                        .accessibility_id("editor.empty.open-project")
+                                        .small()
                                         .text_xs()
-                                        .font_semibold()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(t(keys::EDITOR_EMPTY_RECENT_HEADING)),
-                                )
-                                .child(v_flex().p_1p5().gap_0p5().children(
-                                    recents.into_iter().enumerate().map(|(ix, path)| {
-                                        self.render_empty_recent_project_row(ix, path, cx)
-                                    }),
+                                        .primary()
+                                        .icon(IconName::FolderOpen)
+                                        .label(t(keys::EDITOR_EMPTY_OPEN_BTN))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.on_open_project_click(window, cx);
+                                        })),
+                                ))
+                                .child(with_tooltip(
+                                    "empty-new-tip",
+                                    t(keys::TOOLTIP_EDITOR_EMPTY_NEW),
+                                    Button::new("empty-new-btn")
+                                        .accessibility_id("editor.empty.new-project")
+                                        .small()
+                                        .text_xs()
+                                        .secondary()
+                                        .icon(IconName::FilePlus)
+                                        .label(t(keys::EDITOR_EMPTY_NEW_BTN))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.on_new_project_click(window, cx);
+                                        })),
+                                ))
+                                .child(with_tooltip(
+                                    "empty-import-tip",
+                                    t(keys::TOOLTIP_EMPTY_IMPORT),
+                                    Button::new("empty-import-btn")
+                                        .accessibility_id("editor.empty.import-localizations")
+                                        .small()
+                                        .text_xs()
+                                        .secondary()
+                                        .icon(IconName::FolderOpen)
+                                        .label(t(keys::EDITOR_EMPTY_IMPORT_BTN))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_import_wizard(window, cx);
+                                        })),
                                 )),
                         )
-                    })
-                    .into_any_element()
-            })
+                        .when(!self.settings.recent_projects.is_empty(), |col| {
+                            let recents: Vec<PathBuf> = self
+                                .settings
+                                .recent_projects
+                                .iter()
+                                .take(5)
+                                .cloned()
+                                .collect();
+                            col.child(
+                                v_flex()
+                                    .w(px(380.))
+                                    .max_w_full()
+                                    .mt_4()
+                                    .overflow_hidden()
+                                    .rounded(cx.theme().radius_lg)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().secondary.opacity(0.25))
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .px_3()
+                                            .py_2()
+                                            .border_b_1()
+                                            .border_color(cx.theme().border)
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(t(keys::EDITOR_EMPTY_RECENT_HEADING)),
+                                    )
+                                    .child(v_flex().p_1p5().gap_0p5().children(
+                                        recents.into_iter().enumerate().map(|(ix, path)| {
+                                            self.render_empty_recent_project_row(ix, path, cx)
+                                        }),
+                                    )),
+                            )
+                        })
+                        .into_any_element()
+                },
+            )
             .child(
                 h_flex()
                     .px_3()
@@ -7628,6 +7743,61 @@ impl PolyglotStudio {
                         .child(loc),
                 )
             })
+            .into_any_element()
+    }
+
+    fn render_missing_project_state(
+        &self,
+        proj_ix: usize,
+        project_name: String,
+        path_str: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        v_flex()
+            .id("editor-missing-project")
+            .test_support()
+            .accessibility_id("editor.missing-project")
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .p_6()
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .size_8()
+                    .text_color(cx.theme().warning),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::EDITOR_MISSING_PROJECT_HEADING)),
+            )
+            .child(
+                div()
+                    .max_w(px(440.))
+                    .text_xs()
+                    .text_center()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tf(
+                        keys::EDITOR_MISSING_PROJECT_BODY,
+                        &[("name", project_name.into()), ("path", path_str.into())],
+                    )),
+            )
+            .child(with_tooltip(
+                "missing-project-close-tip",
+                t(keys::TOOLTIP_EDITOR_MISSING_PROJECT_CLOSE),
+                Button::new("missing-project-close-btn")
+                    .accessibility_id("editor.missing-project.close")
+                    .small()
+                    .outline()
+                    .icon(IconName::X)
+                    .label(t(keys::EDITOR_MISSING_PROJECT_CLOSE_BTN))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_project_tab(proj_ix, window, cx);
+                    })),
+            ))
             .into_any_element()
     }
 
@@ -8731,8 +8901,8 @@ fn append_standard_project_menu_items(
         let studio = view.read(cx);
         match studio.model.projects.get(project_ix) {
             Some(proj) => (
-                proj.is_configured,
-                studio.is_project_ai_running(&proj.config_path),
+                proj.is_configured && !proj.is_missing,
+                proj.is_missing || studio.is_project_ai_running(&proj.config_path),
                 (!proj.config.project.source_locale.is_empty())
                     .then(|| proj.config.project.source_locale.clone()),
             ),

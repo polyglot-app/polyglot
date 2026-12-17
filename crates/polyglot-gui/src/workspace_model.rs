@@ -156,6 +156,8 @@ pub struct LoadedProject {
     pub draft: PolyglotConfigDraft,
     /// `true` once both `source_format` and `source_locale` are validly configured.
     pub is_configured: bool,
+    /// `true` when the project directory or `polyglot.toml` can no longer be found on disk.
+    pub is_missing: bool,
     pub files_by_locale: Vec<(String, Vec<PathBuf>)>,
     pub report: Option<BuildReport>,
     pub status_summary: Option<ProjectStatusSummary>,
@@ -222,6 +224,7 @@ impl LoadedProject {
             config,
             draft,
             is_configured,
+            is_missing: false,
             files_by_locale,
             report: None,
             status_summary: None,
@@ -965,12 +968,48 @@ impl WorkspaceModel {
         Ok(replacement)
     }
 
-    /// Reloads a project's configuration and file list from disk.
+    /// Marks a project as missing on disk, clearing its discovered files, compiled outputs,
+    /// status summary, and active document. Returns `true` if its state changed.
+    pub fn mark_project_missing(&mut self, project_ix: usize) -> bool {
+        let Some(proj) = self.projects.get_mut(project_ix) else {
+            return false;
+        };
+        if proj.is_missing {
+            return false;
+        }
+        proj.is_missing = true;
+        proj.files_by_locale.clear();
+        proj.report = None;
+        proj.status_summary = None;
+        proj.active_doc = None;
+        proj.active_file = None;
+        proj.active_file_locale = None;
+        proj.last_compile_error = None;
+        proj.status = CompileStatus::Errors(1);
+        let canon = proj
+            .config_path
+            .canonicalize()
+            .unwrap_or_else(|_| proj.config_path.clone());
+        self.status_cache.remove(&canon);
+        true
+    }
+
+    /// Reloads a project's configuration and file list from disk, or marks it missing if its
+    /// folder or `polyglot.toml` no longer exists.
     pub fn reload_project(&mut self, project_ix: usize) -> Result<()> {
+        let Some(proj) = self.projects.get(project_ix) else {
+            return Ok(());
+        };
+        if !proj.root_dir.exists() || !proj.config_path.is_file() {
+            self.mark_project_missing(project_ix);
+            return Ok(());
+        }
+        let config_path = proj.config_path.clone();
+        let reloaded = LoadedProject::load(&config_path)?;
         let Some(proj) = self.projects.get_mut(project_ix) else {
             return Ok(());
         };
-        let reloaded = LoadedProject::load(&proj.config_path)?;
+        proj.is_missing = false;
         proj.config = reloaded.config;
         proj.draft = reloaded.draft;
         proj.is_configured = reloaded.is_configured;
@@ -1110,6 +1149,15 @@ impl WorkspaceModel {
         let proj_id = format!("proj:{project_ix}");
         let proj_kind = TreeNodeKind::ProjectRoot { project_ix };
         self.node_lookup.insert(proj_id.clone(), proj_kind);
+
+        if proj.is_missing {
+            return TreeDescriptor {
+                id: proj_id,
+                label: proj.config.project.name.clone(),
+                expanded: false,
+                children: Vec::new(),
+            };
+        }
 
         let cfg_id = format!("cfg:{project_ix}");
         let cfg_kind = TreeNodeKind::ConfigFile {
