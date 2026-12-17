@@ -8,6 +8,13 @@ meta.not_found = Not Found
 
 # Navigation
 nav.brand = Polyglot
+nav.technical = Technical
+nav.sources = Sources
+
+# Index page
+docs.index.title = Documentation
+docs.index.description = Technical documentation for Polyglot.
+docs.index.body = Select a section in the sidebar to read the Polyglot documentation.
 
 # Fumadocs UI chrome
 ui.display_name = English

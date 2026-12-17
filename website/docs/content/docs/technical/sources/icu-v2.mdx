@@ -1,0 +1,157 @@
+---
+title: docs.sources.icu_v2.title
+description: docs.sources.icu_v2.description
+---
+
+import { t } from '@/i18n';
+
+<P id="docs.sources.icu_v2.intro" />
+
+## {t('docs.sources.icu_v2.config.heading')} [#configuration]
+
+<P id="docs.sources.icu_v2.config.body" />
+
+```toml
+version = 1
+
+[project]
+name = "My App"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+include = ["**/*.mf2"]
+```
+
+## {t('docs.sources.icu_v2.structure.heading')} [#file-structure]
+
+<P id="docs.sources.icu_v2.structure.body" />
+
+- <T id="docs.sources.icu_v2.structure.rules.start" />
+- <T id="docs.sources.icu_v2.structure.rules.chars" />
+- <T id="docs.sources.icu_v2.structure.rules.dot" />
+- <T id="docs.sources.icu_v2.structure.rules.duplicate" />
+
+<P id="docs.sources.icu_v2.structure.multiline" />
+
+```mf2
+app.title = Polyglot
+app.greeting = Hello, {$name}!
+
+app.notice =
+    Line one of the entry.
+    Line two of the entry.
+```
+
+## {t('docs.sources.icu_v2.comments.heading')} [#comments]
+
+<P id="docs.sources.icu_v2.comments.body" />
+
+| {t('docs.sources.icu_v2.comments.col.prefix')} | {t('docs.sources.icu_v2.comments.col.scope')} | {t('docs.sources.icu_v2.comments.col.behavior')} |
+| --- | --- | --- |
+| `###` | <T id="docs.sources.icu_v2.comments.resource.scope" /> | <T id="docs.sources.icu_v2.comments.resource.behavior" /> |
+| `##` | <T id="docs.sources.icu_v2.comments.group.scope" /> | <T id="docs.sources.icu_v2.comments.group.behavior" /> |
+| `#` | <T id="docs.sources.icu_v2.comments.message.scope" /> | <T id="docs.sources.icu_v2.comments.message.behavior" /> |
+
+```mf2
+### Application UI catalog
+
+## Toolbar
+
+# Shown on the save button
+toolbar.save = Save
+```
+
+## {t('docs.sources.icu_v2.patterns.heading')} [#simple-patterns]
+
+<P id="docs.sources.icu_v2.patterns.body" />
+
+<P id="docs.sources.icu_v2.patterns.escape" />
+
+```mf2
+syntax.example = Use \{$name\} for variables and \\ for a backslash.
+```
+
+## {t('docs.sources.icu_v2.expressions.heading')} [#expressions]
+
+<P id="docs.sources.icu_v2.expressions.body" />
+
+- <T id="docs.sources.icu_v2.expressions.variables" />
+- <T id="docs.sources.icu_v2.expressions.literals" />
+- <T id="docs.sources.icu_v2.expressions.functions" />
+- <T id="docs.sources.icu_v2.expressions.canonical" />
+
+```mf2
+greeting = Welcome, {$user}!
+brand = {|Polyglot|}
+price = {$amount :number minimumFractionDigits=2}
+updated = {$date :datetime dateStyle=medium}
+```
+
+## {t('docs.sources.icu_v2.declarations.heading')} [#declarations]
+
+<P id="docs.sources.icu_v2.declarations.body" />
+
+- <T id="docs.sources.icu_v2.declarations.input" />
+- <T id="docs.sources.icu_v2.declarations.local" />
+- <T id="docs.sources.icu_v2.declarations.quoted" />
+
+```mf2
+invoice.total =
+    .input {$amount :number minimumFractionDigits=2}
+    .local $formatted = {$amount :number}
+    {{Total: {$formatted}}}
+```
+
+## {t('docs.sources.icu_v2.match.heading')} [#selection]
+
+<P id="docs.sources.icu_v2.match.body" />
+
+- <T id="docs.sources.icu_v2.match.selectors" />
+- <T id="docs.sources.icu_v2.match.keys" />
+- <T id="docs.sources.icu_v2.match.fallback" />
+- <T id="docs.sources.icu_v2.match.multi" />
+
+```mf2
+files.count =
+    .input {$count :number}
+    .match $count
+    0 {{No files}}
+    one {{1 file}}
+    * {{{$count} files}}
+
+share.summary =
+    .input {$count :number}
+    .input {$role :string}
+    .match $role $count
+    admin one {{1 administrator}}
+    admin * {{{$count} administrators}}
+    * one {{1 member}}
+    * * {{{$count} members}}
+```
+
+## {t('docs.sources.icu_v2.markup.heading')} [#markup]
+
+<P id="docs.sources.icu_v2.markup.body" />
+
+- <T id="docs.sources.icu_v2.markup.open" />
+- <T id="docs.sources.icu_v2.markup.close" />
+- <T id="docs.sources.icu_v2.markup.standalone" />
+- <T id="docs.sources.icu_v2.markup.restriction" />
+
+```mf2
+docs.link = Read the {#link href=$url}documentation{/link} {#icon name=arrow/}
+```
+
+## {t('docs.sources.icu_v2.validation.heading')} [#validation]
+
+<P id="docs.sources.icu_v2.validation.body" />
+
+| {t('docs.sources.icu_v2.validation.col.rule')} | {t('docs.sources.icu_v2.validation.col.requirement')} |
+| --- | --- |
+| <T id="docs.sources.icu_v2.validation.rule.escape" /> | <T id="docs.sources.icu_v2.validation.req.escape" /> |
+| <T id="docs.sources.icu_v2.validation.rule.fallback" /> | <T id="docs.sources.icu_v2.validation.req.fallback" /> |
+| <T id="docs.sources.icu_v2.validation.rule.key_count" /> | <T id="docs.sources.icu_v2.validation.req.key_count" /> |
+| <T id="docs.sources.icu_v2.validation.rule.annotation" /> | <T id="docs.sources.icu_v2.validation.req.annotation" /> |
+| <T id="docs.sources.icu_v2.validation.rule.duplicates" /> | <T id="docs.sources.icu_v2.validation.req.duplicates" /> |
+| <T id="docs.sources.icu_v2.validation.rule.self_ref" /> | <T id="docs.sources.icu_v2.validation.req.self_ref" /> |

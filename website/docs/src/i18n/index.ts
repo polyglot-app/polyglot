@@ -34,6 +34,44 @@ export function resolveLocale(locale?: string): Locale {
   return defaultLocale;
 }
 
+function formatIcuTemplate(
+  template: string,
+  params?: Record<string, string | number>,
+): string {
+  let out = '';
+  for (let i = 0; i < template.length; i += 1) {
+    const ch = template[i];
+    if (ch === "'") {
+      if (template[i + 1] === "'") {
+        out += "'";
+        i += 1;
+        continue;
+      }
+      if (
+        (template[i + 1] === '{' || template[i + 1] === '}') &&
+        template[i + 2] === "'"
+      ) {
+        out += template[i + 1];
+        i += 2;
+        continue;
+      }
+    }
+    if (ch === '{' && params) {
+      const close = template.indexOf('}', i + 1);
+      if (close !== -1) {
+        const name = template.slice(i + 1, close);
+        if (/^[A-Za-z0-9_]+$/.test(name) && Object.prototype.hasOwnProperty.call(params, name)) {
+          out += String(params[name]);
+          i = close;
+          continue;
+        }
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 /**
  * Resolves a compiled message from the Polyglot-generated catalog for `locale`
  * (defaulting to `"en"`), interpolating `{var}` placeholders when provided.
@@ -46,12 +84,7 @@ export function t(
   const loc = resolveLocale(locale);
   const catalog = catalogs[loc] ?? catalogs[defaultLocale];
   const template = lookup(catalog, key) ?? lookup(catalogs[defaultLocale], key) ?? key;
-  if (!params) {
-    return template;
-  }
-  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (match, name: string) =>
-    Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match,
-  );
+  return formatIcuTemplate(template, params);
 }
 
 /**

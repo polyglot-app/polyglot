@@ -8,6 +8,13 @@ meta.not_found = Page introuvable
 
 # Navigation
 nav.brand = Polyglot
+nav.technical = Technique
+nav.sources = Sources
+
+# Page d'accueil
+docs.index.title = Documentation
+docs.index.description = Documentation technique de Polyglot.
+docs.index.body = Sélectionnez une section dans la barre latérale pour lire la documentation de Polyglot.
 
 # Interface Fumadocs
 ui.display_name = Français

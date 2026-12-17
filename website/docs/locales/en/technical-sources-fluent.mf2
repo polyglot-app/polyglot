@@ -1,0 +1,69 @@
+### Technical > Sources > Project Fluent (STE)
+
+# Page metadata
+docs.sources.fluent.title = Project Fluent
+docs.sources.fluent.description = Syntax reference for `.ftl` source files in Polyglot.
+
+# Introduction & configuration
+docs.sources.fluent.intro = Polyglot reads Project Fluent messages and terms from `.ftl` files. The parser uses `fluent-syntax` and validates each locale with `fluent-bundle`.
+docs.sources.fluent.config.heading = Configuration
+docs.sources.fluent.config.body = Set `source_format = "fluent"` in `polyglot.toml` to parse `.ftl` files.
+
+# Messages & identifiers
+docs.sources.fluent.messages.heading = Messages and identifiers
+docs.sources.fluent.messages.body = Define a message as `identifier = pattern`. Identifiers start with an ASCII letter (`A-Z`, `a-z`) and continue with ASCII letters, digits (`0-9`), `_`, or `-`.
+docs.sources.fluent.messages.multiline = Indent continuation lines to write multiline patterns. Fluent removes the common leading indentation from continuation lines.
+docs.sources.fluent.messages.duplicate = Keep message identifiers unique within each locale. Duplicate message identifiers in the same file or across files cause a compiler error.
+
+# Comments
+docs.sources.fluent.comments.heading = Comments
+docs.sources.fluent.comments.body = Start comment lines with `#`, `##`, or `###`.
+docs.sources.fluent.comments.col.prefix = Prefix
+docs.sources.fluent.comments.col.scope = Scope
+docs.sources.fluent.comments.col.behavior = Behavior
+docs.sources.fluent.comments.resource.scope = Resource comment
+docs.sources.fluent.comments.resource.behavior = Attaches to the file.
+docs.sources.fluent.comments.group.scope = Group comment
+docs.sources.fluent.comments.group.behavior = Organizes related entries in the file.
+docs.sources.fluent.comments.entry.scope = Message or term comment
+docs.sources.fluent.comments.entry.behavior = Attaches to the immediately following message or term.
+
+# Placeables & literals
+docs.sources.fluent.placeables.heading = Placeables and literals
+docs.sources.fluent.placeables.body = Enclose dynamic expressions in curly braces `\{ ... \}`.
+docs.sources.fluent.placeables.variable = Variable reference: `\{ $name \}` inserts an external argument supplied at runtime.
+docs.sources.fluent.placeables.string = String literal: `\{ "text" \}` inserts literal text. Use string literals to escape special characters such as `\{ "\{" \}` or leading spaces.
+docs.sources.fluent.placeables.number = Number literal: `\{ 42 \}` inserts a numeric literal.
+
+# Attributes
+docs.sources.fluent.attributes.heading = Attributes
+docs.sources.fluent.attributes.body = Attach related strings to a message or term with indented `.attribute-name = pattern` lines. A message can define a value, attributes, or both.
+docs.sources.fluent.attributes.reference = Reference a message attribute with `\{ message-id.attribute-name \}`.
+
+# Terms
+docs.sources.fluent.terms.heading = Terms
+docs.sources.fluent.terms.body = Prefix reusable private entries with `-`, such as `-brand-name = Polyglot`. Terms are internal to the locale and are not exposed as top-level messages.
+docs.sources.fluent.terms.params = Terms can define attributes and accept named parameters when referenced, such as `\{ -brand-name(case: "genitive") \}`.
+
+# References
+docs.sources.fluent.references.heading = Message and term references
+docs.sources.fluent.references.body = Reuse existing entries inside another pattern with message or term references.
+docs.sources.fluent.references.message = Message reference: `\{ other-message \}` or `\{ other-message.attr \}`.
+docs.sources.fluent.references.term = Term reference: `\{ -term-id \}` or `\{ -term-id.attr \}`.
+
+# Built-in functions
+docs.sources.fluent.functions.heading = Built-in functions
+docs.sources.fluent.functions.body = Call functions inside placeables using uppercase names, positional arguments, and `key: value` named options.
+docs.sources.fluent.functions.number = `NUMBER($value, ...)` formats numbers with options such as `minimumFractionDigits` or `style`.
+docs.sources.fluent.functions.datetime = `DATETIME($value, ...)` formats dates and times with options such as `month`, `day`, or `dateStyle`.
+
+# Select expressions
+docs.sources.fluent.select.heading = Select expressions
+docs.sources.fluent.select.body = Use `\{ $selector -> ... \}` to select a variant from a variable, a function call, or a term attribute.
+docs.sources.fluent.select.keys = Write each variant key in square brackets (`[key]`). Keys accept CLDR plural categories (`zero`, `one`, `two`, `few`, `many`, `other`), exact numbers (`[0]`, `[1]`), and string identifiers.
+docs.sources.fluent.select.default = Mark one variant as the default fallback with an asterisk (`*[other]`). Every select expression requires a default variant.
+
+# Validation & target compatibility
+docs.sources.fluent.validation.heading = Validation and target compatibility
+docs.sources.fluent.validation.body = Polyglot parses every `.ftl` file with `fluent-syntax` and validates each aggregated locale with `fluent-bundle`. Syntax errors and duplicate message or term definitions fail validation.
+docs.sources.fluent.validation.warnings = When a target format does not support a Fluent feature such as terms, attributes, or complex selectors, Polyglot emits an explicit compiler warning.

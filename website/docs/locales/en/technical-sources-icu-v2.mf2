@@ -1,0 +1,86 @@
+### Technical > Sources > ICU MessageFormat v2 (STE)
+
+# Page metadata
+docs.sources.icu_v2.title = ICU MessageFormat v2
+docs.sources.icu_v2.description = Syntax reference for `.mf2` source files in Polyglot.
+
+# Introduction & configuration
+docs.sources.icu_v2.intro = Polyglot reads ICU MessageFormat v2 (MF2) messages from `.mf2` files. Each file uses a key-value container where every entry body follows the Unicode MessageFormat 2 specification.
+docs.sources.icu_v2.config.heading = Configuration
+docs.sources.icu_v2.config.body = Set `source_format = "icu_v2"` in `polyglot.toml` to parse `.mf2` files.
+
+# File structure & keys
+docs.sources.icu_v2.structure.heading = File structure and keys
+docs.sources.icu_v2.structure.body = Write one entry per key in the form `key = body`. Start each key at column 1 with no leading spaces or tabs.
+docs.sources.icu_v2.structure.rules.start = Start a key with an ASCII letter (`A-Z`, `a-z`) or `_`.
+docs.sources.icu_v2.structure.rules.chars = Use only ASCII letters, digits (`0-9`), `_`, `-`, or `.` in the rest of the key.
+docs.sources.icu_v2.structure.rules.dot = Do not end a key with `.`.
+docs.sources.icu_v2.structure.rules.duplicate = Keep keys unique within each locale. Duplicate keys in the same file or across files cause a compiler error.
+docs.sources.icu_v2.structure.multiline = To continue an entry across lines, indent each continuation line with spaces or tabs. Polyglot removes the common leading indentation from continuation lines. Blank lines inside an indented block remain part of the entry when another indented line follows.
+
+# Comments
+docs.sources.icu_v2.comments.heading = Comments
+docs.sources.icu_v2.comments.body = Start comment lines at column 1 with `#`, `##`, or `###`.
+docs.sources.icu_v2.comments.col.prefix = Prefix
+docs.sources.icu_v2.comments.col.scope = Scope
+docs.sources.icu_v2.comments.col.behavior = Behavior
+docs.sources.icu_v2.comments.resource.scope = Resource comment
+docs.sources.icu_v2.comments.resource.behavior = Attaches to the file.
+docs.sources.icu_v2.comments.group.scope = Section comment
+docs.sources.icu_v2.comments.group.behavior = Organizes the file. The parser ignores it.
+docs.sources.icu_v2.comments.message.scope = Message comment
+docs.sources.icu_v2.comments.message.behavior = Attaches to the next entry. A blank line clears the pending comment.
+
+# Simple patterns & escaping
+docs.sources.icu_v2.patterns.heading = Simple patterns and escaping
+docs.sources.icu_v2.patterns.body = A simple pattern contains literal text and expressions enclosed in `\{` and `\}`.
+docs.sources.icu_v2.patterns.escape = Escape special characters in text with a backslash: `\\\{`, `\\\}`, `\\\\`, and `\\|`. You must escape a literal `\}` as `\\\}`. Do not use `U+0000` in `.mf2` files.
+
+# Expressions, literals, and functions
+docs.sources.icu_v2.expressions.heading = Expressions, literals, and functions
+docs.sources.icu_v2.expressions.body = Placeholders inside `\{...\}` evaluate variables, literals, or function calls.
+docs.sources.icu_v2.expressions.variables = Reference an input variable with `$name`, such as `\{$user\}`.
+docs.sources.icu_v2.expressions.literals = Write numeric or unquoted literals directly, or wrap literal text in pipes (`|...|`), such as `\{|Polyglot|\}`.
+docs.sources.icu_v2.expressions.functions = Call a function with `:name` and optional `key=value` options. Option values must be a literal or a `$variable`.
+docs.sources.icu_v2.expressions.canonical = Polyglot maps `:number` and `:integer` to its canonical `NUMBER` function. Polyglot maps `:datetime`, `:date`, and `:time` to its canonical `DATETIME` function. Custom function names pass through unchanged.
+
+# Declarations
+docs.sources.icu_v2.declarations.heading = Declarations
+docs.sources.icu_v2.declarations.body = Complex messages start with `.input` or `.local` declarations before the pattern or `.match` block.
+docs.sources.icu_v2.declarations.input = Use `.input \{$var :function ...\}` to annotate an input variable with a function and options.
+docs.sources.icu_v2.declarations.local = Use `.local $alias = \{...\}` to bind a derived expression to a local variable.
+docs.sources.icu_v2.declarations.quoted = When a complex message has declarations and no `.match` block, enclose the pattern in double braces `\{\{...\}\}`.
+
+# Selection (.match)
+docs.sources.icu_v2.match.heading = Selection with .match
+docs.sources.icu_v2.match.body = Use `.match` to select a variant from one or more selector variables. Enclose each variant pattern in double braces `\{\{...\}\}`.
+docs.sources.icu_v2.match.selectors = Annotate every selector variable with a function in `.input` or `.local` before `.match`.
+docs.sources.icu_v2.match.keys = Variant keys accept CLDR plural keywords (`zero`, `one`, `two`, `few`, `many`, `other`), numeric literals (`0`, `1`), string identifiers, and the catch-all `*`.
+docs.sources.icu_v2.match.fallback = Every `.match` block must include a catch-all `*` fallback variant. For multiple selectors, include a catch-all key for each selector (for example, `* *`).
+docs.sources.icu_v2.match.multi = Polyglot supports single-selector and multi-selector `.match` blocks.
+
+# Markup
+docs.sources.icu_v2.markup.heading = Markup
+docs.sources.icu_v2.markup.body = Use MF2 markup placeholders to represent inline formatting or UI elements inside a pattern.
+docs.sources.icu_v2.markup.open = Opening tag: `\{#tag option=value\}`
+docs.sources.icu_v2.markup.close = Closing tag: `\{/tag\}`
+docs.sources.icu_v2.markup.standalone = Standalone tag: `\{#tag option=value/\}`
+docs.sources.icu_v2.markup.restriction = Markup is valid only inside patterns. Do not use markup in `.input` or `.local` declarations.
+
+# Validation rules
+docs.sources.icu_v2.validation.heading = Validation rules
+docs.sources.icu_v2.validation.body = Polyglot validates both the `.mf2` container and every MF2 message body. The compiler reports an error for each condition below.
+docs.sources.icu_v2.validation.col.rule = Condition
+docs.sources.icu_v2.validation.col.requirement = Requirement
+docs.sources.icu_v2.validation.rule.escape = Unescaped `\}` or invalid `\\` escape
+docs.sources.icu_v2.validation.req.escape = Escape only `\\`, `\{`, `|`, or `\}`.
+docs.sources.icu_v2.validation.rule.fallback = Missing fallback variant
+docs.sources.icu_v2.validation.req.fallback = Include a catch-all `*` variant in every `.match` block.
+docs.sources.icu_v2.validation.rule.key_count = Variant key count mismatch
+docs.sources.icu_v2.validation.req.key_count = Match the number of keys on every variant to the number of selectors.
+docs.sources.icu_v2.validation.rule.annotation = Unannotated selector variable
+docs.sources.icu_v2.validation.req.annotation = Declare every selector with `.input` or `.local` and a function annotation.
+docs.sources.icu_v2.validation.rule.duplicates = Duplicate declarations, options, or variants
+docs.sources.icu_v2.validation.req.duplicates = Declare each variable, option name, and variant key combination once.
+docs.sources.icu_v2.validation.rule.self_ref = Self-referencing declaration
+docs.sources.icu_v2.validation.req.self_ref = Do not reference a variable in its own declaration before initialization.
