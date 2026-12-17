@@ -6,11 +6,11 @@
   "type": "module",
   "scripts": {
     "i18n": "just --justfile ../../justfile --working-directory ../.. build-docs-i18n",
-    "build": "npm run i18n && astro build",
-    "dev": "npm run i18n && astro dev",
-    "preview": "npm run i18n && astro preview",
-    "start": "npm run i18n && astro dev",
-    "types:check": "npm run i18n && astro sync && tsc --noEmit",
+    "build": "pnpm run i18n && astro build",
+    "dev": "pnpm run i18n && astro dev",
+    "preview": "pnpm run i18n && astro preview",
+    "start": "pnpm run i18n && astro dev",
+    "types:check": "pnpm run i18n && astro sync && tsc --noEmit",
     "astro": "astro"
   },
   "dependencies": {
