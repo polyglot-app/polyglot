@@ -1,4 +1,7 @@
-use crate::ai::agent::{AgentEvent, run_turn_for_target};
+use crate::ai::agent::{
+    AgentEvent, TokenUsage, format_compact_tokens, format_exact_tokens, format_turn_duration,
+    run_turn_for_target,
+};
 use crate::ai::keystore::{KeySource, KeyStore, build_genai_client};
 use crate::ai::prompt::{
     AiPromptContext, ProjectContext, WorkspacePromptContext, build_auto_translate_project_prompt,
@@ -335,6 +338,8 @@ enum ChatEntry {
         content: String,
         streaming: bool,
         stopped: bool,
+        usage: Option<TokenUsage>,
+        duration: Option<Duration>,
     },
     ToolCall {
         call_id: String,
@@ -363,6 +368,14 @@ struct WindowAiSession {
     lock_guard: Option<crate::ProjectLockGuard>,
     task: Option<Task<()>>,
     watch_mute_until: Option<Instant>,
+    /// Cumulative token usage across all turns in the current window conversation.
+    session_usage: TokenUsage,
+    /// Cumulative wall-clock duration across all completed turns in the current conversation.
+    session_duration: Duration,
+    /// Token usage accumulated across all rounds of the currently running turn.
+    current_turn_usage: TokenUsage,
+    /// Start timestamp of the currently running turn.
+    current_turn_started_at: Option<Instant>,
 }
 
 impl WindowAiSession {
@@ -377,6 +390,10 @@ impl WindowAiSession {
             lock_guard: None,
             task: None,
             watch_mute_until: None,
+            session_usage: TokenUsage::default(),
+            session_duration: Duration::ZERO,
+            current_turn_usage: TokenUsage::default(),
+            current_turn_started_at: None,
         }
     }
 
@@ -1780,6 +1797,8 @@ impl PolyglotStudio {
                     content,
                     streaming: false,
                     stopped: false,
+                    usage: None,
+                    duration: None,
                 },
                 AiChatEntryFixture::Notice { is_error, content } => {
                     ChatEntry::Notice { is_error, content }
@@ -5959,6 +5978,8 @@ impl PolyglotStudio {
             session.dirty_uncompiled = false;
             session.active_target_keys = compile_keys;
             session.lock_guard = Some(lock_guard);
+            session.current_turn_usage = TokenUsage::default();
+            session.current_turn_started_at = Some(Instant::now());
             session.history.clone()
         };
 
@@ -6030,6 +6051,8 @@ impl PolyglotStudio {
                             content: String::new(),
                             streaming: true,
                             stopped: false,
+                            usage: None,
+                            duration: None,
                         });
                     }
                 }
@@ -6047,6 +6070,8 @@ impl PolyglotStudio {
                             content: delta,
                             streaming: true,
                             stopped: false,
+                            usage: None,
+                            duration: None,
                         });
                     }
                 }
@@ -6102,6 +6127,10 @@ impl PolyglotStudio {
                 }) => {
                     record_tool_finished(session, call_id, name, summary, ok, detail, &ui_effect);
                     pending_effect = ui_effect;
+                }
+                TurnChannelMsg::Event(AgentEvent::UsageReported(delta)) => {
+                    session.session_usage.add_assign(delta);
+                    session.current_turn_usage.add_assign(delta);
                 }
                 TurnChannelMsg::Event(AgentEvent::RoundLimitReached) => {
                     session.finish_open_assistant_stream(false);
@@ -6194,6 +6223,28 @@ impl PolyglotStudio {
                 return;
             }
             session.finish_open_assistant_stream(stopped_by_user);
+            let turn_elapsed = session
+                .current_turn_started_at
+                .take()
+                .map(|started| started.elapsed());
+            if let Some(elapsed) = turn_elapsed {
+                session.session_duration = session.session_duration.saturating_add(elapsed);
+            }
+            let turn_usage =
+                (!session.current_turn_usage.is_empty()).then_some(session.current_turn_usage);
+            if (turn_usage.is_some() || turn_elapsed.is_some())
+                && let Some(ChatEntry::Assistant {
+                    usage, duration, ..
+                }) = session
+                    .entries
+                    .iter_mut()
+                    .rev()
+                    .find(|e| matches!(e, ChatEntry::Assistant { .. }))
+            {
+                *usage = turn_usage;
+                *duration = turn_elapsed;
+            }
+            session.current_turn_usage = TokenUsage::default();
             if stopped_by_user {
                 mark_running_tools_aborted(session);
             }
@@ -6236,6 +6287,10 @@ impl PolyglotStudio {
         }
         self.ai_session.entries = vec![ChatEntry::Welcome];
         self.ai_session.history.clear();
+        self.ai_session.session_usage = TokenUsage::default();
+        self.ai_session.session_duration = Duration::ZERO;
+        self.ai_session.current_turn_usage = TokenUsage::default();
+        self.ai_session.current_turn_started_at = None;
         cx.notify();
     }
 
@@ -7719,6 +7774,17 @@ impl PolyglotStudio {
                             .into_any_element()
                     }),
             )
+            .when(
+                has_project
+                    && (!session.session_usage.is_empty() || !session.session_duration.is_zero()),
+                |panel| {
+                    panel.child(Self::render_ai_usage_bar(
+                        session.session_usage,
+                        session.session_duration,
+                        cx,
+                    ))
+                },
+            )
             .child({
                 let line_h = self.chat_input.read(cx).line_height().unwrap_or(px(20.));
                 // Medium Textarea height = rows * line_height + 2 * 8px (input_py) + 2px border.
@@ -7988,8 +8054,18 @@ impl PolyglotStudio {
                 provider_label,
                 content,
                 streaming,
+                usage,
+                duration,
                 ..
-            } => Self::render_assistant_chat_entry(ix, provider_label, content, *streaming, cx),
+            } => Self::render_assistant_chat_entry(
+                ix,
+                provider_label,
+                content,
+                *streaming,
+                *usage,
+                *duration,
+                cx,
+            ),
             ChatEntry::ToolCall {
                 name,
                 summary,
@@ -8026,13 +8102,64 @@ impl PolyglotStudio {
         }
     }
 
+    fn render_ai_usage_bar(usage: TokenUsage, session_duration: Duration, cx: &App) -> AnyElement {
+        let duration_str = format_turn_duration(session_duration);
+        let summary_text = if !usage.is_empty() {
+            tf(
+                keys::AI_CHAT_USAGE_SUMMARY,
+                &[
+                    ("input", format_compact_tokens(usage.input_tokens).into()),
+                    ("output", format_compact_tokens(usage.output_tokens).into()),
+                    ("total", format_compact_tokens(usage.total_tokens()).into()),
+                ],
+            )
+        } else {
+            String::new()
+        };
+        let tooltip_text = format_usage_tooltip(usage, Some(session_duration), true);
+        let a11y_label = if !summary_text.is_empty() {
+            summary_text.clone()
+        } else {
+            duration_str.clone()
+        };
+
+        h_flex()
+            .id("ai-token-usage-bar")
+            .test_support()
+            .accessibility_id("ai.token-usage")
+            .aria_label(a11y_label)
+            .tooltip(text_tooltip(tooltip_text))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+            .px_2p5()
+            .py_1()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(div().truncate().child(summary_text))
+            .when(!session_duration.is_zero(), |row| {
+                row.child(div().flex_shrink_0().child(duration_str))
+            })
+            .into_any_element()
+    }
+
     fn render_assistant_chat_entry(
         ix: usize,
         provider_label: &str,
         content: &str,
         streaming: bool,
+        usage: Option<TokenUsage>,
+        duration: Option<Duration>,
         cx: &App,
     ) -> AnyElement {
+        let turn_badge = (!streaming)
+            .then(|| format_turn_usage_badge(usage, duration))
+            .flatten();
+
         v_flex()
             .id(("chat-asst", ix))
             .gap_1()
@@ -8075,6 +8202,20 @@ impl PolyglotStudio {
                                         .text_color(cx.theme().muted_foreground)
                                         .child(t(keys::AI_CHAT_STREAMING_STATUS)),
                                 ),
+                        )
+                    })
+                    .when_some(turn_badge, |hdr, (badge_text, tooltip_text)| {
+                        hdr.child(
+                            div()
+                                .id(("chat-asst-usage", ix))
+                                .test_support()
+                                .accessibility_id(format!("ai.message.{ix}.usage"))
+                                .aria_label(badge_text.clone())
+                                .tooltip(text_tooltip(tooltip_text))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(badge_text),
                         )
                     }),
             )
@@ -8887,6 +9028,94 @@ fn record_tool_finished(
         }
         None => {}
     }
+}
+
+fn format_usage_details(usage: TokenUsage) -> Option<String> {
+    let mut parts = Vec::new();
+    if usage.cached_tokens > 0 {
+        parts.push(tf(
+            keys::AI_CHAT_USAGE_CACHED,
+            &[("count", format_exact_tokens(usage.cached_tokens).into())],
+        ));
+    }
+    if usage.reasoning_tokens > 0 {
+        parts.push(tf(
+            keys::AI_CHAT_USAGE_REASONING,
+            &[("count", format_exact_tokens(usage.reasoning_tokens).into())],
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+fn format_usage_tooltip(usage: TokenUsage, duration: Option<Duration>, is_session: bool) -> String {
+    let dur_str = duration.map(format_turn_duration).unwrap_or_default();
+    if usage.is_empty() {
+        let key = if is_session {
+            keys::TOOLTIP_AI_USAGE_DURATION_ONLY
+        } else {
+            keys::TOOLTIP_AI_USAGE_TURN_DURATION_ONLY
+        };
+        return tf(key, &[("duration", dur_str.into())]);
+    }
+    let input = format_exact_tokens(usage.input_tokens);
+    let output = format_exact_tokens(usage.output_tokens);
+    let total = format_exact_tokens(usage.total_tokens());
+    if let Some(details) = format_usage_details(usage) {
+        let key = if is_session {
+            keys::TOOLTIP_AI_USAGE_SUMMARY_DETAILS
+        } else {
+            keys::TOOLTIP_AI_USAGE_TURN_DETAILS
+        };
+        tf(
+            key,
+            &[
+                ("input", input.into()),
+                ("output", output.into()),
+                ("total", total.into()),
+                ("details", details.into()),
+                ("duration", dur_str.into()),
+            ],
+        )
+    } else {
+        let key = if is_session {
+            keys::TOOLTIP_AI_USAGE_SUMMARY
+        } else {
+            keys::TOOLTIP_AI_USAGE_TURN
+        };
+        tf(
+            key,
+            &[
+                ("input", input.into()),
+                ("output", output.into()),
+                ("total", total.into()),
+                ("duration", dur_str.into()),
+            ],
+        )
+    }
+}
+
+fn format_turn_usage_badge(
+    usage: Option<TokenUsage>,
+    duration: Option<Duration>,
+) -> Option<(String, String)> {
+    let usage_non_empty = usage.filter(|u| !u.is_empty());
+    let badge = match (usage_non_empty, duration) {
+        (Some(u), Some(d)) => tf(
+            keys::AI_CHAT_USAGE_TURN_TOKENS_DURATION,
+            &[
+                ("total", format_compact_tokens(u.total_tokens()).into()),
+                ("duration", format_turn_duration(d).into()),
+            ],
+        ),
+        (Some(u), None) => tf(
+            keys::AI_CHAT_USAGE_TURN_TOKENS_ONLY,
+            &[("total", format_compact_tokens(u.total_tokens()).into())],
+        ),
+        (None, Some(d)) => format_turn_duration(d),
+        (None, None) => return None,
+    };
+    let tooltip = format_usage_tooltip(usage_non_empty.unwrap_or_default(), duration, false);
+    Some((badge, tooltip))
 }
 
 fn mark_running_tools_aborted(session: &mut WindowAiSession) {

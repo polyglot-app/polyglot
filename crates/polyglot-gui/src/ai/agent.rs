@@ -9,10 +9,129 @@ use anyhow::Result;
 use futures::{Stream, StreamExt};
 use genai::Client;
 use genai::adapter::AdapterKind;
-use genai::chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ToolCall, ToolResponse};
+use genai::chat::{
+    ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ToolCall, ToolResponse, Usage,
+};
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
+
+/// Normalized token usage counts reported by the LLM provider for a round, turn, or session.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokenUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    pub reasoning_tokens: u64,
+}
+
+impl TokenUsage {
+    /// Extracts normalized token counts from a `genai::chat::Usage` payload.
+    /// Returns `None` when no positive input or output token count was reported.
+    pub fn from_genai(usage: &Usage) -> Option<Self> {
+        let input_tokens = usage
+            .prompt_tokens
+            .and_then(|n| u64::try_from(n).ok())
+            .unwrap_or(0);
+        let output_tokens = usage
+            .completion_tokens
+            .and_then(|n| u64::try_from(n).ok())
+            .unwrap_or(0);
+        let cached_tokens = usage
+            .prompt_tokens_details
+            .as_ref()
+            .and_then(|d| d.cached_tokens)
+            .and_then(|n| u64::try_from(n).ok())
+            .unwrap_or(0);
+        let reasoning_tokens = usage
+            .completion_tokens_details
+            .as_ref()
+            .and_then(|d| d.reasoning_tokens)
+            .and_then(|n| u64::try_from(n).ok())
+            .unwrap_or(0);
+
+        if input_tokens == 0 && output_tokens == 0 {
+            return None;
+        }
+        Some(Self {
+            input_tokens,
+            output_tokens,
+            cached_tokens,
+            reasoning_tokens,
+        })
+    }
+
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens.saturating_add(self.output_tokens)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.input_tokens == 0 && self.output_tokens == 0
+    }
+
+    pub fn add_assign(&mut self, other: Self) {
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.cached_tokens = self.cached_tokens.saturating_add(other.cached_tokens);
+        self.reasoning_tokens = self.reasoning_tokens.saturating_add(other.reasoning_tokens);
+    }
+}
+
+/// Formats a token count compactly for inline UI display (`842`, `12.4k`, `1.25M`).
+pub fn format_compact_tokens(count: u64) -> String {
+    if count < 1_000 {
+        count.to_string()
+    } else if count < 1_000_000 {
+        let tenths = (count + 50) / 100;
+        if tenths.is_multiple_of(10) {
+            format!("{}k", tenths / 10)
+        } else {
+            format!("{}.{}k", tenths / 10, tenths % 10)
+        }
+    } else {
+        let hundredths = (count + 5_000) / 10_000;
+        if hundredths.is_multiple_of(100) {
+            format!("{}M", hundredths / 100)
+        } else {
+            format!("{}.{:02}M", hundredths / 100, hundredths % 100)
+        }
+    }
+}
+
+/// Formats an exact token count with ASCII comma thousands separators for tooltips (`12,430`).
+pub fn format_exact_tokens(count: u64) -> String {
+    let digits = count.to_string();
+    let len = digits.len();
+    let mut out = String::with_capacity(len + len / 3);
+    for (idx, ch) in digits.chars().enumerate() {
+        if idx > 0 && (len - idx).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Formats an AI turn or session duration concisely (`420ms`, `3.2s`, `1m 14s`).
+pub fn format_turn_duration(duration: Duration) -> String {
+    let millis = duration.as_millis();
+    if millis < 1_000 {
+        format!("{millis}ms")
+    } else if millis < 60_000 {
+        let tenths = (millis + 50) / 100;
+        format!("{}.{}s", tenths / 10, tenths % 10)
+    } else {
+        let total_secs = (millis + 500) / 1_000;
+        let mins = total_secs / 60;
+        let secs = total_secs % 60;
+        if secs == 0 {
+            format!("{mins}m")
+        } else {
+            format!("{mins}m {secs}s")
+        }
+    }
+}
 
 /// Live events emitted by [`run_turn_with_streamer`] back to the GUI thread.
 #[derive(Debug, Clone)]
@@ -38,6 +157,8 @@ pub enum AgentEvent {
         detail: Option<String>,
         ui_effect: Option<ToolUiEffect>,
     },
+    /// Token usage reported by the provider at the end of a streaming round.
+    UsageReported(TokenUsage),
     /// The agent hit [`MAX_TOOL_ROUNDS`] before reaching a text-only reply.
     RoundLimitReached,
     /// Turn completed cleanly.
@@ -118,7 +239,8 @@ fn build_chat_options(model_spec: &str) -> ChatOptions {
     let mut chat_options = ChatOptions::default()
         .with_capture_content(true)
         .with_capture_tool_calls(true)
-        .with_capture_reasoning_content(true);
+        .with_capture_reasoning_content(true)
+        .with_capture_usage(true);
 
     let is_open_router = model_spec
         .split_once("::")
@@ -243,6 +365,10 @@ pub async fn run_turn_with_streamer_for_target(
             on_event(AgentEvent::TurnFinished);
             return;
         };
+
+        if let Some(usage) = end.captured_usage.as_ref().and_then(TokenUsage::from_genai) {
+            on_event(AgentEvent::UsageReported(usage));
+        }
 
         let tool_calls: Vec<ToolCall> = end
             .captured_tool_calls()
@@ -519,5 +645,130 @@ mod tests {
 
         let anthropic_opts = build_chat_options("anthropic::claude-sonnet-4-5");
         assert!(anthropic_opts.extra_headers.is_none());
+        assert_eq!(anthropic_opts.capture_usage, Some(true));
+    }
+
+    #[test]
+    fn token_usage_normalization_and_formatting() {
+        assert!(TokenUsage::from_genai(&Usage::default()).is_none());
+
+        let raw = Usage {
+            prompt_tokens: Some(1_250),
+            completion_tokens: Some(320),
+            total_tokens: Some(1_570),
+            prompt_tokens_details: Some(genai::chat::PromptTokensDetails {
+                cached_tokens: Some(800),
+                ..Default::default()
+            }),
+            completion_tokens_details: Some(genai::chat::CompletionTokensDetails {
+                reasoning_tokens: Some(120),
+                ..Default::default()
+            }),
+        };
+        let parsed = TokenUsage::from_genai(&raw).expect("non-empty usage");
+        assert_eq!(parsed.input_tokens, 1_250);
+        assert_eq!(parsed.output_tokens, 320);
+        assert_eq!(parsed.cached_tokens, 800);
+        assert_eq!(parsed.reasoning_tokens, 120);
+        assert_eq!(parsed.total_tokens(), 1_570);
+
+        assert_eq!(format_compact_tokens(0), "0");
+        assert_eq!(format_compact_tokens(842), "842");
+        assert_eq!(format_compact_tokens(1_000), "1k");
+        assert_eq!(format_compact_tokens(12_450), "12.5k");
+        assert_eq!(format_compact_tokens(1_250_000), "1.25M");
+
+        assert_eq!(format_exact_tokens(0), "0");
+        assert_eq!(format_exact_tokens(999), "999");
+        assert_eq!(format_exact_tokens(12_430), "12,430");
+        assert_eq!(format_exact_tokens(1_234_567), "1,234,567");
+
+        assert_eq!(format_turn_duration(Duration::from_millis(420)), "420ms");
+        assert_eq!(format_turn_duration(Duration::from_millis(3_240)), "3.2s");
+        assert_eq!(format_turn_duration(Duration::from_secs(74)), "1m 14s");
+        assert_eq!(format_turn_duration(Duration::from_secs(120)), "2m");
+    }
+
+    #[tokio::test]
+    async fn emits_usage_reported_for_each_streaming_round() {
+        let dir = std::env::temp_dir().join(format!(
+            "polyglot-agent-usage-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = create_sample_project_with_format(&dir, SourceFormat::IcuV2).unwrap();
+        let handle = ProjectHandle::new(dir.clone(), cfg, SourceFormat::IcuV2);
+
+        let compile_call = ToolCall {
+            call_id: "tc_usage".to_string(),
+            fn_name: "compile_project".to_string(),
+            fn_arguments: json!({}),
+            thought_signatures: None,
+        };
+
+        let streamer = ScriptedStreamer::new(vec![
+            vec![
+                ChatStreamEvent::Start,
+                ChatStreamEvent::End(StreamEnd {
+                    captured_usage: Some(Usage {
+                        prompt_tokens: Some(500),
+                        completion_tokens: Some(80),
+                        ..Default::default()
+                    }),
+                    captured_stop_reason: None,
+                    captured_content: Some(MessageContent::from_parts(vec![
+                        genai::chat::ContentPart::ToolCall(compile_call),
+                    ])),
+                    captured_reasoning_content: None,
+                    captured_response_id: None,
+                }),
+            ],
+            vec![
+                ChatStreamEvent::Start,
+                ChatStreamEvent::Chunk(StreamChunk {
+                    content: "All good!".to_string(),
+                }),
+                ChatStreamEvent::End(StreamEnd {
+                    captured_usage: Some(Usage {
+                        prompt_tokens: Some(700),
+                        completion_tokens: Some(40),
+                        ..Default::default()
+                    }),
+                    captured_stop_reason: None,
+                    captured_content: Some(MessageContent::from_text("All good!")),
+                    captured_reasoning_content: None,
+                    captured_response_id: None,
+                }),
+            ],
+        ]);
+
+        let mut history = vec![ChatMessage::user("Check")];
+        let mut total = TokenUsage::default();
+        let mut usage_events = 0usize;
+
+        run_turn_with_streamer(
+            &streamer,
+            "openai::gpt-4.1-mini",
+            "system".to_string(),
+            &mut history,
+            Some(handle),
+            |ev| {
+                if let AgentEvent::UsageReported(u) = ev {
+                    usage_events += 1;
+                    total.add_assign(u);
+                }
+            },
+        )
+        .await;
+
+        assert_eq!(usage_events, 2);
+        assert_eq!(total.input_tokens, 1_200);
+        assert_eq!(total.output_tokens, 120);
+        assert_eq!(total.total_tokens(), 1_320);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
