@@ -767,12 +767,9 @@ glossary-wizard-clear-all = Effacer
 glossary-wizard-no-candidates = Aucun terme candidat detecte dans les messages source de ce projet.
 toolbar-search-type-glossary = Glossaire
 
-# Database Deleted Dialog
+# Database Deleted Screen
 dialog-db-deleted-title = Base de données supprimée
-dialog-db-deleted-body = La base de données SQLite locale de Polyglot a été supprimée pendant l'exécution de l'application, tous les projets ouverts ont donc été fermés. Souhaitez-vous réinitialiser la base de données maintenant ? Elle sera de toute façon réinitialisée automatiquement lors de la prochaine ouverture de l'application.
+dialog-db-deleted-body = La base de données SQLite locale de Polyglot a été supprimée pendant l'exécution de l'application, tous les projets ouverts ont donc été fermés. Réinitialisez la base de données pour continuer à utiliser Polyglot. Elle sera également réinitialisée automatiquement lors de la prochaine ouverture de l'application.
 dialog-db-deleted-reinit-btn = Réinitialiser la base de données
-dialog-db-deleted-not-now-btn = Pas maintenant
 tooltip-dialog-db-deleted-reinit = Créer une nouvelle base de données SQLite locale maintenant
-tooltip-dialog-db-deleted-not-now = Fermer cette boîte de dialogue sans réinitialiser la base de données pour l'instant
-dialog-db-reinit-error-title = Échec de l'initialisation de la base de données
 notification-db-reinitialized = Base de données SQLite locale réinitialisée.

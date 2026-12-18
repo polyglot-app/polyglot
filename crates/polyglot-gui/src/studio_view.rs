@@ -560,6 +560,8 @@ pub struct PolyglotStudio {
     _watcher: Option<RecommendedWatcher>,
     db_path: Option<PathBuf>,
     db_known_present: bool,
+    database_missing: bool,
+    db_reinit_error: Option<String>,
     db_watch_task: Option<Task<()>>,
     _db_watcher: Option<RecommendedWatcher>,
     last_self_save: Option<(PathBuf, Instant)>,
@@ -2331,6 +2333,8 @@ impl PolyglotStudio {
             _watcher: None,
             db_path: None,
             db_known_present: false,
+            database_missing: false,
+            db_reinit_error: None,
             db_watch_task: None,
             _db_watcher: None,
             last_self_save: None,
@@ -4635,8 +4639,9 @@ impl PolyglotStudio {
 
     /// Checks whether the watched SQLite database has been deleted since it was last seen.
     ///
-    /// When deletion is detected, closes all open projects from the UI views and opens a dialog
-    /// offering to re-initialize the database.
+    /// When deletion is detected, closes all open projects from the UI views and overtakes the
+    /// entire application window with the database-missing screen until the database is
+    /// re-initialized.
     pub fn check_database_deleted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.reconcile_database_presence(window, cx)
     }
@@ -4646,9 +4651,12 @@ impl PolyglotStudio {
             return false;
         };
         if db_path.is_file() {
-            if !self.db_known_present {
+            if !self.db_known_present || self.database_missing {
                 self.db_known_present = true;
+                self.database_missing = false;
+                self.db_reinit_error = None;
                 self.rebuild_db_watcher(window, cx);
+                cx.notify();
             }
             return false;
         }
@@ -4656,73 +4664,17 @@ impl PolyglotStudio {
             return false;
         }
         self.db_known_present = false;
+        self.database_missing = true;
+        self.db_reinit_error = None;
         warn!(
             path = %db_path.display(),
             "local SQLite database was deleted while the app was running"
         );
+        window.close_dialog(cx);
         self.close_all_projects(window, cx);
         self.rebuild_db_watcher(window, cx);
-        self.open_database_deleted_dialog(db_path, window, cx);
+        cx.notify();
         true
-    }
-
-    fn open_database_deleted_dialog(
-        &mut self,
-        db_path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let studio_entity = cx.entity().downgrade();
-        window.close_dialog(cx);
-        window.open_dialog(cx, move |dialog, _window, cx| {
-            let studio_reinit = studio_entity.clone();
-            let db_path_reinit = db_path.clone();
-            dialog
-                .title(t(keys::DIALOG_DB_DELETED_TITLE))
-                .w(px(460.))
-                .child(
-                    div()
-                        .id("dialog-db-deleted-body")
-                        .text_sm()
-                        .text_color(cx.theme().foreground)
-                        .child(t(keys::DIALOG_DB_DELETED_BODY)),
-                )
-                .footer(
-                    h_flex()
-                        .w_full()
-                        .justify_end()
-                        .gap_2()
-                        .child(with_tooltip(
-                            "db-deleted-not-now-tip",
-                            t(keys::TOOLTIP_DIALOG_DB_DELETED_NOT_NOW),
-                            Button::new("db-deleted-not-now-btn")
-                                .accessibility_id("dialog.db-deleted.cancel")
-                                .accessibility_label(t(keys::DIALOG_DB_DELETED_NOT_NOW_BTN))
-                                .small()
-                                .outline()
-                                .label(t(keys::DIALOG_DB_DELETED_NOT_NOW_BTN))
-                                .on_click(|_, window, cx| {
-                                    window.close_dialog(cx);
-                                }),
-                        ))
-                        .child(with_tooltip(
-                            "db-deleted-reinit-tip",
-                            t(keys::TOOLTIP_DIALOG_DB_DELETED_REINIT),
-                            Button::new("db-deleted-reinit-btn")
-                                .accessibility_id("dialog.db-deleted.reinit")
-                                .accessibility_label(t(keys::DIALOG_DB_DELETED_REINIT_BTN))
-                                .small()
-                                .primary()
-                                .label(t(keys::DIALOG_DB_DELETED_REINIT_BTN))
-                                .on_click(move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let _ = studio_reinit.update(cx, |s, cx| {
-                                        s.reinitialize_database(&db_path_reinit, window, cx);
-                                    });
-                                }),
-                        )),
-                )
-        });
     }
 
     fn reinitialize_database(
@@ -4734,6 +4686,8 @@ impl PolyglotStudio {
         match TranslationStore::open_at(db_path) {
             Ok(_store) => {
                 self.db_known_present = true;
+                self.database_missing = false;
+                self.db_reinit_error = None;
                 self.rebuild_db_watcher(window, cx);
                 window.push_notification(t(keys::NOTIFICATION_DB_REINITIALIZED), cx);
                 cx.notify();
@@ -4744,14 +4698,99 @@ impl PolyglotStudio {
                     path = %db_path.display(),
                     "failed to re-initialize local SQLite database"
                 );
-                Self::open_error_dialog(
-                    t(keys::DIALOG_DB_REINIT_ERROR_TITLE),
-                    err.to_string(),
-                    window,
-                    cx,
-                );
+                self.db_reinit_error = Some(err.to_string());
+                cx.notify();
             }
         }
+    }
+
+    fn render_database_missing_screen(&self, cx: &mut Context<Self>) -> AnyElement {
+        let db_path = self.db_path.clone();
+        let error_msg = self.db_reinit_error.clone();
+        v_flex()
+            .id("database-missing-screen")
+            .test_support()
+            .accessibility_id("database-missing.screen")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                this.close_current_window(window, cx);
+            }))
+            .on_action(|_: &MinimizeWindow, window, _| {
+                window.minimize_window();
+            })
+            .on_action(|_: &ZoomWindow, window, _| {
+                window.zoom_window();
+            })
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(TitleBar::new().w_full())
+            .child(
+                v_flex()
+                    .flex_1()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .p_6()
+                    .child(
+                        v_flex()
+                            .max_w(px(460.))
+                            .items_center()
+                            .gap_4()
+                            .child(
+                                Icon::new(IconName::TriangleAlert)
+                                    .size(px(40.))
+                                    .text_color(cx.theme().warning),
+                            )
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_semibold()
+                                    .text_center()
+                                    .text_color(cx.theme().foreground)
+                                    .child(t(keys::DIALOG_DB_DELETED_TITLE)),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_center()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t(keys::DIALOG_DB_DELETED_BODY)),
+                            )
+                            .when_some(error_msg, |col, err| {
+                                col.child(
+                                    div()
+                                        .w_full()
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(px(6.))
+                                        .bg(cx.theme().danger.opacity(0.12))
+                                        .border_1()
+                                        .border_color(cx.theme().danger.opacity(0.4))
+                                        .text_xs()
+                                        .text_color(cx.theme().danger)
+                                        .child(err),
+                                )
+                            })
+                            .child(
+                                h_flex().pt_2().gap_2().child(with_tooltip(
+                                    "db-deleted-reinit-tip",
+                                    t(keys::TOOLTIP_DIALOG_DB_DELETED_REINIT),
+                                    Button::new("db-deleted-reinit-btn")
+                                        .accessibility_id("database-missing.reinit")
+                                        .accessibility_label(t(keys::DIALOG_DB_DELETED_REINIT_BTN))
+                                        .primary()
+                                        .label(t(keys::DIALOG_DB_DELETED_REINIT_BTN))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            if let Some(path) = db_path.clone() {
+                                                this.reinitialize_database(&path, window, cx);
+                                            }
+                                        })),
+                                )),
+                            ),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn reconcile_missing_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -10684,6 +10723,10 @@ impl Focusable for PolyglotStudio {
 
 impl Render for PolyglotStudio {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.database_missing {
+            return self.render_database_missing_screen(cx);
+        }
+
         v_flex()
             .id("polyglot-studio-root")
             .accessibility_id("studio.root")
@@ -10820,6 +10863,7 @@ impl Render for PolyglotStudio {
                     deferred(self.glossary_wizard.clone().into_any_element()).with_priority(10),
                 )
             })
+            .into_any_element()
     }
 }
 

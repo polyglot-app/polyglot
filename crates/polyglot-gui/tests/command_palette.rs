@@ -1399,12 +1399,20 @@ fn deleting_sqlite_database_closes_projects_and_offers_reinitialize(cx: &mut Tes
 
         window.render_frame(cx);
         assert!(
-            window.find("empty-open-btn").visible(),
-            "closing all projects should return main view to the empty launch state"
+            window.find("database-missing-screen").visible(),
+            "database-missing screen should overtake the entire window"
         );
         assert!(
-            window.find("db-deleted-not-now-btn").visible(),
-            "Not Now button should be visible"
+            window.try_find("empty-open-btn").is_none(),
+            "launch screen chrome must not be rendered while database is missing"
+        );
+        assert!(
+            window.try_find("sidebar-command-palette-hint").is_none(),
+            "sidebar chrome must not be rendered while database is missing"
+        );
+        assert!(
+            window.try_find("toolbar-search-box").is_none(),
+            "toolbar chrome must not be rendered while database is missing"
         );
         let reinit_btn = window.find("db-deleted-reinit-btn");
         assert!(
@@ -1414,7 +1422,7 @@ fn deleting_sqlite_database_closes_projects_and_offers_reinitialize(cx: &mut Tes
         reinit_btn_center = reinit_btn.bounds().center();
     });
 
-    // Click Re-initialize Database and confirm the SQLite file is recreated.
+    // Click Re-initialize Database and confirm the SQLite file is recreated and normal UI returns.
     vcx.simulate_click(reinit_btn_center, Modifiers::default());
     vcx.update(|window, cx| {
         window.render_frame(cx);
@@ -1423,11 +1431,15 @@ fn deleting_sqlite_database_closes_projects_and_offers_reinitialize(cx: &mut Tes
             "clicking Re-initialize Database should recreate polyglot.db"
         );
         assert!(
-            window.try_find("db-deleted-reinit-btn").is_none(),
-            "database-deleted dialog should close after re-initialization"
+            window.try_find("database-missing-screen").is_none(),
+            "database-missing screen should clear after re-initialization"
+        );
+        assert!(
+            window.find("empty-open-btn").visible(),
+            "normal empty launch screen should return after re-initialization"
         );
 
-        // Now delete the entire database directory and verify detection + re-initialization again.
+        // Now delete the entire database directory and verify full-screen takeover + recovery again.
         std::fs::remove_dir_all(&db_dir).unwrap();
         let detected_dir_removal = studio.update(cx, |s, cx| s.check_database_deleted(window, cx));
         assert!(
@@ -1435,6 +1447,8 @@ fn deleting_sqlite_database_closes_projects_and_offers_reinitialize(cx: &mut Tes
             "deleting the database folder should be detected after re-initialization"
         );
         window.render_frame(cx);
+        assert!(window.find("database-missing-screen").visible());
+        assert!(window.try_find("empty-open-btn").is_none());
         let reinit_btn = window.find("db-deleted-reinit-btn");
         assert!(reinit_btn.visible());
         reinit_btn_center = reinit_btn.bounds().center();
@@ -1447,6 +1461,8 @@ fn deleting_sqlite_database_closes_projects_and_offers_reinitialize(cx: &mut Tes
             db_path.is_file(),
             "clicking Re-initialize Database should recreate missing database folder and file"
         );
+        assert!(window.try_find("database-missing-screen").is_none());
+        assert!(window.find("empty-open-btn").visible());
     });
 }
 
