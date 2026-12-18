@@ -140,8 +140,10 @@ impl WorkspaceConfigEditorView {
         cx.notify();
     }
 
-    /// Updates the inline validation error (for example after a live TOML save fails validation).
+    /// Updates the inline validation error (for example after a live TOML save).
+    /// Clears any stale initial `load_error` so the banner reflects the latest parse state.
     pub fn set_validation_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        self.load_error = None;
         self.validation_error = error;
         cx.notify();
     }
