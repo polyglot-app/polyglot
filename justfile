@@ -91,11 +91,23 @@ build-i18n: build-gui-i18n build-cli-i18n
 
 # Compile website .mf2 catalog into generated JSON strings for Astro
 build-website-i18n:
-    cargo run --locked -p polyglot-cli -- build --config website/polyglot.toml
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -n "${POLYGLOT_CLI:-}" ]]; then
+        "$POLYGLOT_CLI" build --config website/polyglot.toml
+    else
+        cargo run --locked -p polyglot-cli -- build --config website/polyglot.toml
+    fi
 
 # Compile website docs .mf2 catalog into generated JSON strings for Astro
 build-docs-i18n:
-    cargo run --locked -p polyglot-cli -- build --config website/docs/polyglot.toml
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -n "${POLYGLOT_CLI:-}" ]]; then
+        "$POLYGLOT_CLI" build --config website/docs/polyglot.toml
+    else
+        cargo run --locked -p polyglot-cli -- build --config website/docs/polyglot.toml
+    fi
 
 # Capture real app screenshots headlessly for the marketing website (no visible windows)
 capture-website-screenshots *args:
