@@ -365,3 +365,114 @@ fn protected_term_matcher_classifies_exact_matches_as_protected_not_untranslated
     assert!(missing_brand.locales["fr"].state.is_missing());
     Ok(())
 }
+
+#[test]
+fn enforce_protected_terms_reverts_translated_exact_matches_without_filling_missing() -> TestResult
+{
+    let dir = TempDir::new()?;
+    let project_dir = dir.path().join("enforce-protected");
+    std::fs::create_dir_all(project_dir.join("locales/en"))?;
+    std::fs::create_dir_all(project_dir.join("locales/fr"))?;
+    std::fs::create_dir_all(project_dir.join("locales/de"))?;
+
+    let config = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "EnforceProtected".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string(), "de".to_string()],
+            source_dir: PathBuf::from("locales"),
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    std::fs::write(project_dir.join("polyglot.toml"), config.to_toml_string()?)?;
+    std::fs::write(
+        project_dir.join("locales/en/ui.mf2"),
+        "# Brand name\nbrand = Polyglot\nformat = json\nsentence = Welcome to Polyglot\nmissing-brand = Polyglot\n",
+    )?;
+    // fr: `brand` was mistakenly translated (with a comment to preserve), `format` is already verbatim,
+    // `sentence` contains Polyglot as a substring (must NOT be reverted), `missing-brand` is missing (must NOT be filled).
+    std::fs::write(
+        project_dir.join("locales/fr/ui.mf2"),
+        "# Nom de marque\nbrand = Polyglotte\nformat = json\nsentence = Bienvenue dans Polyglot\n",
+    )?;
+    // de: `brand` and `format` both mistakenly translated; `missing-brand` is missing.
+    std::fs::write(
+        project_dir.join("locales/de/ui.mf2"),
+        "brand = Vielsprachig\nformat = JSON-Format\nsentence = Willkommen bei Polyglot\n",
+    )?;
+
+    let mut store = TranslationStore::open_in_memory()?;
+    let sync = store.init_project_from_disk(&project_dir, &config)?;
+    let g = store.create_glossary(
+        "Protected",
+        GlossaryKind::Protected,
+        "en",
+        None,
+        false,
+        Some(sync.project_id),
+    )?;
+    store.upsert_glossary_terms(
+        &g.id,
+        &[
+            GlossaryTermUpsert {
+                term: "Polyglot".to_string(),
+                case_sensitive: true,
+                ..GlossaryTermUpsert::default()
+            },
+            GlossaryTermUpsert {
+                term: "JSON".to_string(),
+                case_sensitive: false,
+                ..GlossaryTermUpsert::default()
+            },
+        ],
+        None,
+    )?;
+
+    let matcher = store.protected_term_matcher_for_project(&project_dir)?;
+    let before_catalog = polyglot_core::load_catalog(&project_dir, &config)?;
+    let before_status =
+        polyglot_core::compute_project_status_with_protected(&before_catalog, &matcher);
+    let stats = before_status.enforceable_protected_stats();
+    assert_eq!(stats.translations, 3); // fr.brand, de.brand, de.format
+    assert_eq!(stats.messages, 2); // brand, format
+    assert_eq!(stats.locales, 2); // fr, de
+
+    let report = store.enforce_protected_terms(&project_dir, &config)?;
+    assert_eq!(report.reverted_translations, 3);
+    assert_eq!(report.affected_messages, 2);
+    assert_eq!(
+        report.affected_locales,
+        vec!["de".to_string(), "fr".to_string()]
+    );
+
+    // Check materialized disk files: comment preserved, missing-brand NOT added, sentence untouched.
+    let fr_disk = std::fs::read_to_string(project_dir.join("locales/fr/ui.mf2"))?;
+    assert!(fr_disk.contains("# Nom de marque"));
+    assert!(fr_disk.contains("brand = Polyglot"));
+    assert!(fr_disk.contains("sentence = Bienvenue dans Polyglot"));
+    assert!(!fr_disk.contains("missing-brand"));
+
+    let de_disk = std::fs::read_to_string(project_dir.join("locales/de/ui.mf2"))?;
+    assert!(de_disk.contains("brand = Polyglot"));
+    assert!(de_disk.contains("format = json"));
+    assert!(de_disk.contains("sentence = Willkommen bei Polyglot"));
+    assert!(!de_disk.contains("missing-brand"));
+
+    // After enforcement, enforceable stats should drop to 0 and all existing protected slots are Protected.
+    let after_catalog = polyglot_core::load_catalog(&project_dir, &config)?;
+    let after_status =
+        polyglot_core::compute_project_status_with_protected(&after_catalog, &matcher);
+    assert!(after_status.enforceable_protected_stats().is_empty());
+    assert_eq!(after_status.total_protected, 4); // fr/de x brand/format
+    assert_eq!(after_status.total_missing_keys, 2); // fr/de x missing-brand
+
+    // Second run is a no-op.
+    let second = store.enforce_protected_terms(&project_dir, &config)?;
+    assert_eq!(second.reverted_translations, 0);
+    assert!(second.affected_locales.is_empty());
+    Ok(())
+}

@@ -728,8 +728,9 @@ impl PolyglotStudio {
             self.import_wizard_open = false;
             self.command_palette_open = true;
             let ai_available = self.is_ai_assistant_available();
+            let can_enforce_protected = self.has_enforceable_protected_terms();
             self.command_palette.update(cx, |palette, cx| {
-                palette.open(ai_available, window, cx);
+                palette.open(ai_available, can_enforce_protected, window, cx);
             });
             cx.notify();
         }
@@ -737,6 +738,18 @@ impl PolyglotStudio {
 
     fn is_ai_assistant_available(&self) -> bool {
         self.ai_has_models && self.selected_model.is_some()
+    }
+
+    fn has_enforceable_protected_terms(&self) -> bool {
+        self.model.projects.iter().any(|proj| {
+            proj.is_configured
+                && !proj.is_missing
+                && !self.is_project_ai_running(&proj.config_path)
+                && proj
+                    .status_summary
+                    .as_ref()
+                    .is_some_and(|s| !s.enforceable_protected_stats().is_empty())
+        })
     }
 
     fn submit_ai_quick_prompt(
@@ -1616,6 +1629,11 @@ impl PolyglotStudio {
                 .to_string(),
             used_targets: proj.draft.targets.iter().map(|t| t.format).collect(),
             used_locales: project_used_locales(proj),
+            enforceable_protected: proj
+                .status_summary
+                .as_ref()
+                .map(polyglot_core::ProjectStatusSummary::enforceable_protected_stats)
+                .unwrap_or_default(),
         })
     }
 
@@ -1623,6 +1641,7 @@ impl PolyglotStudio {
         let ws = self.model.workspaces.get(workspace_ix)?;
         let member_indices = self.model.workspace_member_project_indices(workspace_ix);
         let mut common_locales: Option<HashSet<String>> = None;
+        let mut member_summaries = Vec::new();
         let mut any_configured = false;
         let mut any_unlocked_configured = false;
 
@@ -1638,6 +1657,9 @@ impl PolyglotStudio {
                 continue;
             }
             any_unlocked_configured = true;
+            if let Some(summary) = proj.status_summary.as_ref() {
+                member_summaries.push(summary);
+            }
             let set = project_used_locales(proj);
             common_locales = Some(match common_locales {
                 Some(prev) => prev.intersection(&set).cloned().collect(),
@@ -1656,6 +1678,9 @@ impl PolyglotStudio {
             source_ext: String::new(),
             used_targets: HashSet::new(),
             used_locales: common_locales.unwrap_or_default(),
+            enforceable_protected: polyglot_core::enforceable_protected_stats_for_summaries(
+                member_summaries,
+            ),
         })
     }
 
@@ -1710,7 +1735,11 @@ impl PolyglotStudio {
     ) {
         self.command_palette_open = false;
         self.message_preview_modal_open = false;
-        let options: Vec<ProjectOption> = if kind == ProjectActionKind::AddLanguage {
+        let supports_workspace = matches!(
+            kind,
+            ProjectActionKind::AddLanguage | ProjectActionKind::EnforceProtectedTerms
+        );
+        let options: Vec<ProjectOption> = if supports_workspace {
             self.build_add_language_tree_options()
         } else {
             (0..self.model.projects.len())
@@ -1718,7 +1747,7 @@ impl PolyglotStudio {
                 .collect()
         };
         let active_ix = self.model.active_project_ix;
-        let active_ws_ix = if kind == ProjectActionKind::AddLanguage {
+        let active_ws_ix = if supports_workspace {
             self.model
                 .active_workspace_summary_ix
                 .or_else(|| active_ix.and_then(|proj_ix| self.workspace_for_project(proj_ix)))
@@ -2147,6 +2176,137 @@ impl PolyglotStudio {
                 self.close_project_action_modal(window, cx);
                 self.add_output_target(*project_ix, *format, window, cx);
             }
+            ProjectActionModalEvent::ConfirmEnforceProtectedTerms {
+                project_ix,
+                workspace_ix,
+            } => {
+                self.close_project_action_modal(window, cx);
+                self.enforce_protected_terms_for_scope(*project_ix, *workspace_ix, window, cx);
+            }
+        }
+    }
+
+    fn enforce_protected_terms_for_scope(
+        &mut self,
+        project_ix: usize,
+        workspace_ix: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project_indices: Vec<usize> = if let Some(ws_ix) = workspace_ix {
+            self.model.workspace_member_project_indices(ws_ix)
+        } else {
+            vec![project_ix]
+        };
+
+        let targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)> = project_indices
+            .into_iter()
+            .filter_map(|ix| {
+                let proj = self.model.projects.get(ix)?;
+                if !proj.is_configured
+                    || proj.is_missing
+                    || self.is_project_ai_running(&proj.config_path)
+                {
+                    return None;
+                }
+                Some((
+                    canonical_config_key(&proj.config_path),
+                    proj.root_dir.clone(),
+                    proj.config.clone(),
+                ))
+            })
+            .collect();
+
+        if targets.is_empty() {
+            return;
+        }
+
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move { enforce_protected_terms_batch(targets) })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_enforce_protected_terms(outcome, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_enforce_protected_terms(
+        &mut self,
+        outcome: Result<EnforceProtectedBatchOutcome, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(batch) => {
+                self.reload_active_editor_if_modified(&batch.written_files, window, cx);
+                self.apply_refreshed_statuses(batch.updated_statuses, window, cx);
+                for key in &batch.modified_project_keys {
+                    if let Some(proj_ix) = self.project_index_by_key(key) {
+                        self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
+                    }
+                }
+                if batch.reverted_translations > 0 {
+                    window.push_notification(
+                        Notification::success(tf(
+                            keys::NOTIFICATION_ENFORCE_PROTECTED_SUCCESS,
+                            &[
+                                ("translations", (batch.reverted_translations as i64).into()),
+                                ("messages", (batch.affected_messages as i64).into()),
+                                ("locales", (batch.affected_locales.len() as i64).into()),
+                            ],
+                        ))
+                        .title(t(keys::NOTIFICATION_ENFORCE_PROTECTED_TITLE)),
+                        cx,
+                    );
+                } else {
+                    window.push_notification(
+                        Notification::info(t(keys::NOTIFICATION_ENFORCE_PROTECTED_NOOP))
+                            .title(t(keys::NOTIFICATION_ENFORCE_PROTECTED_TITLE)),
+                        cx,
+                    );
+                }
+            }
+            Err(err) => {
+                window.push_notification(
+                    Notification::error(tf(
+                        keys::NOTIFICATION_ENFORCE_PROTECTED_FAILED,
+                        &[("error", err.into())],
+                    ))
+                    .title(t(keys::NOTIFICATION_ENFORCE_PROTECTED_TITLE)),
+                    cx,
+                );
+            }
+        }
+    }
+
+    fn reload_active_editor_if_modified(
+        &mut self,
+        written_files: &HashSet<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if written_files.is_empty() || self.model.active_workspace_summary_ix.is_some() {
+            return;
+        }
+        let open_path =
+            self.model
+                .active_project()
+                .and_then(|proj| match proj.active_doc.as_ref() {
+                    Some(ActiveDocument::Source { path, .. }) => Some(path.clone()),
+                    _ => None,
+                });
+        let Some(path) = open_path else {
+            return;
+        };
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let matches_written = written_files
+            .iter()
+            .any(|wf| wf == &path || wf.canonicalize().ok().as_ref() == Some(&canonical));
+        if matches_written {
+            self.load_file_into_editor(&path, window, cx);
         }
     }
 
@@ -2315,6 +2475,13 @@ impl PolyglotStudio {
             }
             "import-glossary" => {
                 self.prompt_import_glossary(cx);
+            }
+            "enforce-protected-terms" => {
+                self.open_project_action_modal(
+                    ProjectActionKind::EnforceProtectedTerms,
+                    window,
+                    cx,
+                );
             }
             "new-project" => {
                 self.on_new_project_click(window, cx);
@@ -12534,6 +12701,51 @@ fn render_project_info_section(
             true,
             cx,
         ))
+}
+
+struct EnforceProtectedBatchOutcome {
+    reverted_translations: usize,
+    affected_messages: usize,
+    affected_locales: HashSet<String>,
+    written_files: HashSet<PathBuf>,
+    modified_project_keys: Vec<PathBuf>,
+    updated_statuses: Vec<(PathBuf, polyglot_core::ProjectStatusSummary)>,
+}
+
+fn enforce_protected_terms_batch(
+    targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)>,
+) -> Result<EnforceProtectedBatchOutcome, String> {
+    let mut store = TranslationStore::open_default().map_err(|e| e.to_string())?;
+    let mut outcome = EnforceProtectedBatchOutcome {
+        reverted_translations: 0,
+        affected_messages: 0,
+        affected_locales: HashSet::new(),
+        written_files: HashSet::new(),
+        modified_project_keys: Vec::new(),
+        updated_statuses: Vec::with_capacity(targets.len()),
+    };
+
+    for (key, root_dir, config) in targets {
+        let report = store
+            .enforce_protected_terms(&root_dir, &config)
+            .map_err(|e| e.to_string())?;
+        if report.reverted_translations > 0 {
+            outcome.reverted_translations += report.reverted_translations;
+            outcome.affected_messages += report.affected_messages;
+            outcome.affected_locales.extend(report.affected_locales);
+            outcome.written_files.extend(report.written_files);
+            outcome.modified_project_keys.push(key.clone());
+        }
+        let protected = store
+            .protected_term_matcher_for_project(&root_dir)
+            .unwrap_or_default();
+        if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
+            let status = polyglot_core::compute_project_status_with_protected(&catalog, &protected);
+            outcome.updated_statuses.push((key, status));
+        }
+    }
+
+    Ok(outcome)
 }
 
 fn recompute_statuses_with_protected(

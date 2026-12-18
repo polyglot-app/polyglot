@@ -15,7 +15,7 @@ use gpui_kit::{
     ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, div, list, px,
 };
-use polyglot_core::{SUPPORTED_LOCALES, SupportedLocale, TargetFormat};
+use polyglot_core::{EnforceableProtectedStats, SUPPORTED_LOCALES, SupportedLocale, TargetFormat};
 use std::collections::HashSet;
 
 const MODAL_WIDTH_PX: f32 = 520.0;
@@ -152,6 +152,7 @@ pub enum ProjectActionKind {
     NewSourceFile,
     AddLanguage,
     AddTarget,
+    EnforceProtectedTerms,
 }
 
 /// Snapshot of an open project (or workspace scope) presented in [`ProjectActionModal`].
@@ -168,11 +169,18 @@ pub struct ProjectOption {
     pub source_ext: String,
     pub used_targets: HashSet<TargetFormat>,
     pub used_locales: HashSet<String>,
+    pub enforceable_protected: EnforceableProtectedStats,
 }
 
 impl ProjectOption {
     pub fn is_selectable(&self) -> bool {
         self.is_configured && !self.is_locked
+    }
+
+    pub fn is_selectable_for(&self, kind: ProjectActionKind) -> bool {
+        self.is_selectable()
+            && (kind != ProjectActionKind::EnforceProtectedTerms
+                || !self.enforceable_protected.is_empty())
     }
 }
 
@@ -195,6 +203,10 @@ pub enum ProjectActionModalEvent {
     SelectOutputTarget {
         project_ix: usize,
         format: TargetFormat,
+    },
+    ConfirmEnforceProtectedTerms {
+        project_ix: usize,
+        workspace_ix: Option<usize>,
     },
 }
 
@@ -300,15 +312,18 @@ impl ProjectActionModal {
             .and_then(|active_ws| {
                 projects
                     .iter()
-                    .position(|p| p.workspace_ix == Some(active_ws))
+                    .position(|p| p.workspace_ix == Some(active_ws) && p.is_selectable_for(kind))
             })
             .or_else(|| {
                 active_project_ix.and_then(|active| {
-                    projects
-                        .iter()
-                        .position(|p| p.workspace_ix.is_none() && p.project_ix == active)
+                    projects.iter().position(|p| {
+                        p.workspace_ix.is_none()
+                            && p.project_ix == active
+                            && p.is_selectable_for(kind)
+                    })
                 })
             })
+            .or_else(|| projects.iter().position(|p| p.is_selectable_for(kind)))
             .unwrap_or(0);
         self.projects = projects;
         self.file_error = None;
@@ -362,7 +377,7 @@ impl ProjectActionModal {
         let Some(proj) = self.projects.get(pos) else {
             return;
         };
-        if !proj.is_selectable() {
+        if !proj.is_selectable_for(self.kind) {
             return;
         }
         self.enter_action_step_unchecked(pos, window, cx);
@@ -409,6 +424,9 @@ impl ProjectActionModal {
                     input.set_value("", window, cx);
                     input.focus(window, cx);
                 });
+            }
+            ProjectActionKind::EnforceProtectedTerms => {
+                self.focus_handle.focus(window, cx);
             }
         }
         cx.notify();
@@ -551,7 +569,8 @@ impl ProjectActionModal {
             (ModalStep::Action(_), ProjectActionKind::AddTarget) => {
                 self.handle_target_list_key(event, cx);
             }
-            (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {}
+            (ModalStep::Action(_), ProjectActionKind::NewSourceFile)
+            | (ModalStep::Action(_), ProjectActionKind::EnforceProtectedTerms) => {}
         }
     }
 
@@ -653,6 +672,9 @@ impl ProjectActionModal {
             (ModalStep::SelectProject, ProjectActionKind::AddTarget) => {
                 t(keys::MODAL_SELECT_PROJECT_ADD_TARGET)
             }
+            (ModalStep::SelectProject, ProjectActionKind::EnforceProtectedTerms) => {
+                t(keys::MODAL_SELECT_PROJECT_ENFORCE_PROTECTED)
+            }
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {
                 let locale = self
                     .current_project()
@@ -676,6 +698,16 @@ impl ProjectActionModal {
                     .map(|p| p.display_name.as_str())
                     .unwrap_or_default();
                 tf(keys::MODAL_ADD_TARGET_TITLE, &[("project", project.into())])
+            }
+            (ModalStep::Action(_), ProjectActionKind::EnforceProtectedTerms) => {
+                let project = self
+                    .current_project()
+                    .map(|p| p.display_name.as_str())
+                    .unwrap_or_default();
+                tf(
+                    keys::MODAL_ENFORCE_PROTECTED_TITLE,
+                    &[("project", project.into())],
+                )
             }
         }
     }
@@ -804,8 +836,10 @@ impl ProjectActionModal {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_selected = pos == self.selected_project_pos;
-        let selectable = proj.is_selectable();
+        let selectable = proj.is_selectable_for(self.kind);
         let is_workspace = proj.workspace_ix.is_some();
+        let is_enforce = self.kind == ProjectActionKind::EnforceProtectedTerms;
+        let enforce_count = proj.enforceable_protected.translations;
         let row_id = SharedString::from(format!("project-action-project-{pos}"));
         let a11y_id = if let Some(ws_ix) = proj.workspace_ix {
             format!("project-action-modal.workspace.{ws_ix}")
@@ -890,9 +924,23 @@ impl ProjectActionModal {
                                 .child(t(keys::MODAL_PROJECT_NOT_CONFIGURED)),
                         )
                     })
-                    .when(!unconfigured && !locale_tag.is_empty(), |row| {
-                        row.child(Tag::secondary().small().child(locale_tag))
-                    }),
+                    .when(!unconfigured && is_enforce && enforce_count > 0, |row| {
+                        row.child(Tag::warning().small().outline().child(tf(
+                            keys::MODAL_ENFORCE_PROTECTED_COUNT,
+                            &[("count", (enforce_count as i64).into())],
+                        )))
+                    })
+                    .when(!unconfigured && is_enforce && enforce_count == 0, |row| {
+                        row.child(
+                            Tag::secondary()
+                                .small()
+                                .child(t(keys::MODAL_ENFORCE_PROTECTED_NONE)),
+                        )
+                    })
+                    .when(
+                        !unconfigured && !is_enforce && !locale_tag.is_empty(),
+                        |row| row.child(Tag::secondary().small().child(locale_tag)),
+                    ),
             )
             .into_any_element()
     }
@@ -1207,6 +1255,83 @@ impl ProjectActionModal {
             .child(list)
             .into_any_element()
     }
+
+    fn confirm_enforce_protected(&mut self, cx: &mut Context<Self>) {
+        let Some(proj) = self.current_project().cloned() else {
+            return;
+        };
+        cx.emit(ProjectActionModalEvent::ConfirmEnforceProtectedTerms {
+            project_ix: proj.project_ix,
+            workspace_ix: proj.workspace_ix,
+        });
+    }
+
+    fn render_enforce_protected_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(proj) = self.current_project() else {
+            return div().into_any_element();
+        };
+        let stats = proj.enforceable_protected;
+        let body = tf(
+            keys::MODAL_ENFORCE_PROTECTED_CONFIRM_BODY,
+            &[
+                ("translations", (stats.translations as i64).into()),
+                ("messages", (stats.messages as i64).into()),
+                ("locales", (stats.locales as i64).into()),
+                ("project", proj.display_name.as_str().into()),
+            ],
+        );
+
+        v_flex()
+            .id("project-action-enforce-protected-step")
+            .accessibility_id("project-action-modal.enforce-protected.step")
+            .p_4()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(body),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::MODAL_ENFORCE_PROTECTED_CONFIRM_NOTE)),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap_2()
+                    .pt_2()
+                    .child(with_tooltip(
+                        "enforce-protected-cancel-tip",
+                        t(keys::TOOLTIP_DIALOG_CANCEL),
+                        Button::new("enforce-protected-cancel-btn")
+                            .accessibility_id("project-action-modal.enforce-protected.cancel")
+                            .small()
+                            .outline()
+                            .label(t(keys::DIALOG_CANCEL_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cancel(cx);
+                            })),
+                    ))
+                    .child(with_tooltip(
+                        "enforce-protected-confirm-tip",
+                        t(keys::TOOLTIP_MODAL_ENFORCE_PROTECTED_CONFIRM),
+                        Button::new("enforce-protected-confirm-btn")
+                            .accessibility_id("project-action-modal.enforce-protected.confirm")
+                            .small()
+                            .primary()
+                            .icon(IconName::Lock)
+                            .label(t(keys::MODAL_ENFORCE_PROTECTED_CONFIRM_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_enforce_protected(cx);
+                            })),
+                    )),
+            )
+            .into_any_element()
+    }
 }
 
 impl Render for ProjectActionModal {
@@ -1223,6 +1348,9 @@ impl Render for ProjectActionModal {
                 self.render_add_language_step(cx)
             }
             (ModalStep::Action(_), ProjectActionKind::AddTarget) => self.render_add_target_step(cx),
+            (ModalStep::Action(_), ProjectActionKind::EnforceProtectedTerms) => {
+                self.render_enforce_protected_step(cx)
+            }
         };
 
         div()

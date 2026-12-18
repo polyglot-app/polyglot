@@ -38,8 +38,8 @@ pub use sync::{
     canonicalize_project_root,
 };
 pub use tm::{
-    EntryUpsert, SemanticDiffItem, SemanticDiffReport, TmSuggestion, TranslationOrigin,
-    TranslationStateKind,
+    EnforceProtectedReport, EntryUpsert, SemanticDiffItem, SemanticDiffReport, TmSuggestion,
+    TranslationOrigin, TranslationStateKind,
 };
 
 mod embedded {

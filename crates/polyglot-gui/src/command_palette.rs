@@ -127,6 +127,23 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             shortcut: primary_shortcut!("alt-shift-g"),
             icon: IconName::FolderOpen,
         },
+        CommandSpec {
+            id: "enforce-protected-terms",
+            group: CommandGroup::Translate,
+            label_key: keys::COMMAND_ENFORCE_PROTECTED_TERMS,
+            keywords: &[
+                "protected",
+                "terms",
+                "glossary",
+                "enforce",
+                "revert",
+                "dnt",
+                "do not translate",
+                "lock",
+            ],
+            shortcut: primary_shortcut!("alt-shift-p"),
+            icon: IconName::Lock,
+        },
         // AI Assistant
         CommandSpec {
             id: "add-translation",
@@ -375,6 +392,7 @@ pub struct CommandPaletteView {
     visual_rows: Vec<PaletteRow>,
     selected_ix: usize,
     ai_available: bool,
+    can_enforce_protected: bool,
     list_state: ListState,
     last_selected_command_id: Option<&'static str>,
     _subscriptions: Vec<Subscription>,
@@ -408,6 +426,7 @@ impl CommandPaletteView {
             visual_rows,
             selected_ix: 0,
             ai_available: false,
+            can_enforce_protected: false,
             list_state,
             last_selected_command_id: None,
             _subscriptions: vec![input_sub],
@@ -415,8 +434,15 @@ impl CommandPaletteView {
     }
 
     /// Resets the filter query and selection and focuses the filter input.
-    pub fn open(&mut self, ai_available: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open(
+        &mut self,
+        ai_available: bool,
+        can_enforce_protected: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.ai_available = ai_available;
+        self.can_enforce_protected = can_enforce_protected;
         self.filter_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -429,7 +455,8 @@ impl CommandPaletteView {
     }
 
     fn is_command_disabled(&self, cmd: &CommandSpec) -> bool {
-        cmd.group == CommandGroup::AiAssistant && !self.ai_available
+        (cmd.group == CommandGroup::AiAssistant && !self.ai_available)
+            || (cmd.id == "enforce-protected-terms" && !self.can_enforce_protected)
     }
 
     fn is_filtered_ix_disabled(&self, filtered_ix: usize) -> bool {

@@ -3,7 +3,11 @@
 
 use crate::config::{PolyglotConfig, SourceFormat};
 use crate::error::PolyglotError;
+use crate::ir::MessageEntry;
 use crate::parser::parser_for;
+use crate::status::{
+    ProtectedTermMatcher, exact_plain_text, hash_pattern, is_pattern_effectively_empty,
+};
 use crate::storage::annotations::AnnotationRecord;
 use crate::storage::automerge_doc::{EntryDocValue, source_format_tag};
 use crate::storage::search::{
@@ -17,7 +21,7 @@ use crate::storage::{TranslationStore, now_epoch_ms};
 use indexmap::IndexMap;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Translation lifecycle state stored in `translation_state.state`.
@@ -132,6 +136,33 @@ pub struct EntryUpsert {
     /// Optional target file relative path; defaults to the source key's file or primary locale file.
     #[serde(default)]
     pub file: Option<String>,
+}
+
+/// Summary of reverting translated exact-match protected terms back to their source text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnforceProtectedReport {
+    /// Total number of target locale entries (message values and attributes) reverted.
+    pub reverted_translations: usize,
+    /// Distinct message keys (including `message.attr` keys) that had at least one locale reverted.
+    pub affected_messages: usize,
+    /// Target locales that were updated on disk.
+    pub affected_locales: Vec<String>,
+    /// Files written to disk during materialization.
+    pub written_files: Vec<PathBuf>,
+}
+
+struct SourceProtectedEntry {
+    raw_body: String,
+    value_hash: Option<u64>,
+    protected_attrs: HashMap<String, (String, u64)>,
+}
+
+struct TargetEntryRow {
+    key: String,
+    raw_body: String,
+    attributes_json: String,
+    ir_postcard: Option<Vec<u8>>,
+    rel_path: Option<String>,
 }
 
 impl TranslationStore {
@@ -583,6 +614,68 @@ impl TranslationStore {
         let mat = self.materialize_project_to_disk(project_root, config, Some(locale))?;
         Ok(mat.files_written)
     }
+
+    /// Reverts existing target locale translations back to the verbatim source text for all
+    /// messages (and attributes) whose entire source value exactly matches an active Protected
+    /// Term.
+    ///
+    /// Missing keys and missing attributes are intentionally left untouched. Existing comments
+    /// and non-protected attributes on affected messages are preserved.
+    pub fn enforce_protected_terms(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+    ) -> Result<EnforceProtectedReport, PolyglotError> {
+        self.sync_project_from_disk(project_root, config)?;
+        let project = self.sync_project_config(project_root, config)?;
+        let protected = self.protected_term_matcher_for_project_id(project.id)?;
+        if protected.is_empty() {
+            return Ok(EnforceProtectedReport::default());
+        }
+
+        let source_protected = collect_source_protected_entries(
+            &self.conn,
+            project.id,
+            &project.source_locale,
+            &protected,
+        )?;
+        if source_protected.is_empty() {
+            return Ok(EnforceProtectedReport::default());
+        }
+
+        let target_locales =
+            list_project_target_locales(&self.conn, project.id, &project.source_locale)?;
+        let mut report = EnforceProtectedReport::default();
+        let mut affected_keys: HashSet<String> = HashSet::new();
+
+        for locale in target_locales {
+            let (updates, reverted_in_locale) = build_enforce_updates_for_locale(
+                &self.conn,
+                project.id,
+                &locale,
+                &source_protected,
+                &mut affected_keys,
+            )?;
+            if updates.is_empty() {
+                continue;
+            }
+            let written = self.upsert_entries(
+                project_root,
+                config,
+                &locale,
+                &updates,
+                TranslationOrigin::Human,
+                None,
+                Some("Enforce protected terms"),
+            )?;
+            report.reverted_translations += reverted_in_locale;
+            report.affected_locales.push(locale);
+            report.written_files.extend(written);
+        }
+
+        report.affected_messages = affected_keys.len();
+        Ok(report)
+    }
 }
 
 fn load_project_by_id(conn: &Connection, project_id: i64) -> Result<ProjectRecord, PolyglotError> {
@@ -745,4 +838,186 @@ fn format_single_entry_for_parse(format: SourceFormat, u: &EntryUpsert) -> Strin
         }
     }
     out
+}
+
+fn collect_source_protected_entries(
+    conn: &Connection,
+    project_id: i64,
+    source_locale: &str,
+    protected: &ProtectedTermMatcher,
+) -> Result<HashMap<String, SourceProtectedEntry>, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT entry_key, raw_body, attributes_json, ir_postcard
+         FROM entries
+         WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message'",
+    )?;
+    let rows = stmt.query_map(params![project_id, source_locale], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<Vec<u8>>>(3)?,
+        ))
+    })?;
+
+    let mut map = HashMap::new();
+    for row in rows {
+        let (key, raw_body, attrs_json, ir_bytes) = row?;
+        let Some(entry) =
+            extract_source_protected_entry(raw_body, &attrs_json, ir_bytes.as_deref(), protected)
+        else {
+            continue;
+        };
+        map.insert(key, entry);
+    }
+    Ok(map)
+}
+
+fn extract_source_protected_entry(
+    raw_body: String,
+    attrs_json: &str,
+    ir_bytes: Option<&[u8]>,
+    protected: &ProtectedTermMatcher,
+) -> Option<SourceProtectedEntry> {
+    let msg: MessageEntry = ir_bytes.and_then(|b| postcard::from_bytes(b).ok())?;
+    let value_hash = msg.value.as_ref().and_then(|val| {
+        let text = exact_plain_text(val)?;
+        protected.is_exact_match(&text).then(|| hash_pattern(val))
+    });
+
+    let raw_attrs: IndexMap<String, String> = serde_json::from_str(attrs_json).unwrap_or_default();
+    let mut protected_attrs = HashMap::new();
+    for (attr_name, attr_pat) in &msg.attributes {
+        let Some(text) = exact_plain_text(attr_pat) else {
+            continue;
+        };
+        if protected.is_exact_match(&text)
+            && let Some(raw_val) = raw_attrs.get(attr_name)
+        {
+            protected_attrs.insert(attr_name.clone(), (raw_val.clone(), hash_pattern(attr_pat)));
+        }
+    }
+
+    if value_hash.is_none() && protected_attrs.is_empty() {
+        return None;
+    }
+
+    Some(SourceProtectedEntry {
+        raw_body,
+        value_hash,
+        protected_attrs,
+    })
+}
+
+fn list_project_target_locales(
+    conn: &Connection,
+    project_id: i64,
+    source_locale: &str,
+) -> Result<Vec<String>, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT locale FROM entries
+         WHERE project_id = ?1 AND locale != ?2 AND entry_kind = 'message'
+         ORDER BY locale ASC",
+    )?;
+    let rows = stmt.query_map(params![project_id, source_locale], |row| row.get(0))?;
+    let mut locales = Vec::new();
+    for row in rows {
+        locales.push(row?);
+    }
+    Ok(locales)
+}
+
+fn build_enforce_updates_for_locale(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+    source_protected: &HashMap<String, SourceProtectedEntry>,
+    affected_keys: &mut HashSet<String>,
+) -> Result<(Vec<EntryUpsert>, usize), PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT e.entry_key, e.raw_body, e.attributes_json, e.ir_postcard, sf.rel_path
+         FROM entries e
+         LEFT JOIN source_files sf ON sf.id = e.file_id
+         WHERE e.project_id = ?1 AND e.locale = ?2 AND e.entry_kind = 'message'",
+    )?;
+    let rows = stmt.query_map(params![project_id, locale], |row| {
+        Ok(TargetEntryRow {
+            key: row.get(0)?,
+            raw_body: row.get(1)?,
+            attributes_json: row.get(2)?,
+            ir_postcard: row.get(3)?,
+            rel_path: row.get(4)?,
+        })
+    })?;
+
+    let mut updates = Vec::new();
+    let mut reverted = 0usize;
+    for row in rows {
+        let target = row?;
+        let Some(src) = source_protected.get(&target.key) else {
+            continue;
+        };
+        if let Some((upsert, count)) = build_enforce_entry_upsert(&target, src, affected_keys) {
+            updates.push(upsert);
+            reverted += count;
+        }
+    }
+    Ok((updates, reverted))
+}
+
+fn build_enforce_entry_upsert(
+    target: &TargetEntryRow,
+    src: &SourceProtectedEntry,
+    affected_keys: &mut HashSet<String>,
+) -> Option<(EntryUpsert, usize)> {
+    let trg_msg: Option<MessageEntry> = target
+        .ir_postcard
+        .as_deref()
+        .and_then(|b| postcard::from_bytes(b).ok());
+
+    let mut new_body = target.raw_body.clone();
+    let mut new_attrs: IndexMap<String, String> =
+        serde_json::from_str(&target.attributes_json).unwrap_or_default();
+    let mut reverted = 0usize;
+
+    if let Some(src_hash) = src.value_hash
+        && let Some(trg_val) = trg_msg.as_ref().and_then(|m| m.value.as_ref())
+        && (is_pattern_effectively_empty(trg_val) || hash_pattern(trg_val) != src_hash)
+    {
+        new_body = src.raw_body.clone();
+        reverted += 1;
+        affected_keys.insert(target.key.clone());
+    }
+
+    for (attr_name, (src_attr_raw, src_attr_hash)) in &src.protected_attrs {
+        if !new_attrs.contains_key(attr_name) {
+            continue;
+        }
+        let needs_revert = trg_msg
+            .as_ref()
+            .and_then(|m| m.attributes.get(attr_name))
+            .is_none_or(|pat| {
+                is_pattern_effectively_empty(pat) || hash_pattern(pat) != *src_attr_hash
+            });
+        if needs_revert {
+            new_attrs.insert(attr_name.clone(), src_attr_raw.clone());
+            reverted += 1;
+            affected_keys.insert(format!("{}.{attr_name}", target.key));
+        }
+    }
+
+    if reverted == 0 {
+        return None;
+    }
+
+    Some((
+        EntryUpsert {
+            key: target.key.clone(),
+            body: new_body,
+            attributes: new_attrs,
+            comment: None,
+            file: target.rel_path.clone(),
+        },
+        reverted,
+    ))
 }

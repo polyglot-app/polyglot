@@ -222,6 +222,56 @@ pub struct ProjectStatusSummary {
     pub duplicates: Vec<DuplicateKeyOccurrence>,
 }
 
+/// Counts existing target locale entries for exact-match protected messages that currently differ
+/// from the source text (excluding `Missing` and already-`Protected` entries).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EnforceableProtectedStats {
+    pub translations: usize,
+    pub messages: usize,
+    pub locales: usize,
+}
+
+impl EnforceableProtectedStats {
+    pub fn is_empty(self) -> bool {
+        self.translations == 0
+    }
+}
+
+/// Aggregates [`EnforceableProtectedStats`] across one or more [`ProjectStatusSummary`] values,
+/// deduplicating locale tags across projects.
+pub fn enforceable_protected_stats_for_summaries<'a>(
+    summaries: impl IntoIterator<Item = &'a ProjectStatusSummary>,
+) -> EnforceableProtectedStats {
+    let mut translations = 0usize;
+    let mut messages = 0usize;
+    let mut locales: HashSet<&'a str> = HashSet::new();
+
+    for summary in summaries {
+        for item in &summary.items {
+            if !item.is_protected {
+                continue;
+            }
+            let mut msg_has_enforceable = false;
+            for (loc, status) in &item.locales {
+                if !status.state.is_missing() && !status.state.is_protected() {
+                    translations += 1;
+                    msg_has_enforceable = true;
+                    locales.insert(loc.as_str());
+                }
+            }
+            if msg_has_enforceable {
+                messages += 1;
+            }
+        }
+    }
+
+    EnforceableProtectedStats {
+        translations,
+        messages,
+        locales: locales.len(),
+    }
+}
+
 impl ProjectStatusSummary {
     /// Overall translation completion percentage across all target locales (`None` if no target locales or no source keys).
     pub fn overall_completion_percent(&self) -> Option<u8> {
@@ -230,6 +280,12 @@ impl ProjectStatusSummary {
             return None;
         }
         Some((((self.total_translated + self.total_protected) * 100) / total_slots).min(100) as u8)
+    }
+
+    /// Counts existing target locale entries for exact-match protected messages that currently
+    /// differ from the source text (excluding `Missing` and already-`Protected` entries).
+    pub fn enforceable_protected_stats(&self) -> EnforceableProtectedStats {
+        enforceable_protected_stats_for_summaries(std::iter::once(self))
     }
 }
 
@@ -242,7 +298,7 @@ struct FlattenedSourceItem {
     span: SpanInfo,
 }
 
-fn exact_plain_text(pattern: &Pattern) -> Option<String> {
+pub(crate) fn exact_plain_text(pattern: &Pattern) -> Option<String> {
     if pattern.elements.is_empty() {
         return None;
     }
@@ -555,7 +611,7 @@ pub fn compute_project_status_with_protected(
     }
 }
 
-fn is_pattern_effectively_empty(pattern: &Pattern) -> bool {
+pub(crate) fn is_pattern_effectively_empty(pattern: &Pattern) -> bool {
     pattern.elements.iter().all(|el| match el {
         PatternElement::Text(t) => t.trim().is_empty(),
         _ => false,
