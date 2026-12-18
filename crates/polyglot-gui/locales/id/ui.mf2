@@ -836,3 +836,16 @@ notification-sync-keys-deleted = Deleted {$deleted :number} extraneous keys acro
 notification-sync-keys-added-and-deleted = Added {$added :number} missing keys and deleted {$deleted :number} extraneous keys across {$locales :number} locales.
 notification-sync-keys-noop = Target locale keys are already in sync with the source locale.
 notification-sync-keys-failed = Failed to sync keys: {$error}
+command-format-files = Format files
+notification-format-files-title = Format Files
+
+notification-format-files-success =
+    .input {$count :number}
+    .match $count
+    one {{Formatted {$count :number} file.}}
+    *   {{Formatted {$count :number} files.}}
+
+notification-format-files-success-skipped = Formatted {$formatted :number} files ({$skipped :number} skipped due to syntax errors).
+notification-format-files-noop = All files are already formatted.
+notification-format-files-noop-skipped = No files formatted ({$skipped :number} skipped due to syntax errors).
+notification-format-files-failed = Failed to format files: {$error}

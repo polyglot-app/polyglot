@@ -122,9 +122,9 @@ build-waiting-lock = Menunggu kunci build pada {$project}…
 inspect-project = Proyek: {$name} (format: {$format}, sumber: {$source})
 inspect-config = Konfigurasi: {$path}
 inspect-locales-heading = Locale:
-inspect-locale-summary =   - {$locale}: {$messages}, {$terms}, {$files}
+inspect-locale-summary = - {$locale}: {$messages}, {$terms}, {$files}
 inspect-targets-heading = Target:
-inspect-target-summary =   - {$id} [{$format}] -> {$output}
+inspect-target-summary = - {$id} [{$format}] -> {$output}
 
 # Keluaran Perintah Watch
 watch-starting = Memantau {$config} dan {$dir} (Ctrl+C untuk berhenti)...

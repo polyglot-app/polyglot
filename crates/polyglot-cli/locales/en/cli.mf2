@@ -129,9 +129,9 @@ build-waiting-lock = Waiting for build lock on {$project}…
 inspect-project = Project: {$name} (format: {$format}, source: {$source})
 inspect-config = Config:  {$path}
 inspect-locales-heading = Locales:
-inspect-locale-summary =   - {$locale}: {$messages}, {$terms}, {$files}
+inspect-locale-summary = - {$locale}: {$messages}, {$terms}, {$files}
 inspect-targets-heading = Targets:
-inspect-target-summary =   - {$id} [{$format}] -> {$output}
+inspect-target-summary = - {$id} [{$format}] -> {$output}
 
 # Watch Command Output
 watch-starting = Watching {$config} and {$dir} (Ctrl+C to stop)...

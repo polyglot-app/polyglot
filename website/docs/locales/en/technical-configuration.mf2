@@ -18,7 +18,6 @@ docs.config.default.none = None
 # Workspaces section
 docs.config.workspace.heading = Workspaces
 docs.config.workspace.body = A workspace manifest groups multiple Polyglot projects under one root `polyglot.toml` file. Use workspaces to open or build related localization projects together.
-
 docs.config.workspace.fields.heading = Workspace fields
 docs.config.workspace.field.version.type = Integer
 docs.config.workspace.field.version.desc = Configuration schema version. Must be `1`.
@@ -27,7 +26,6 @@ docs.config.workspace.field.name.default = Root directory name or `"Workspace"`
 docs.config.workspace.field.name.desc = Display name for the workspace.
 docs.config.workspace.field.members.type = Array of strings
 docs.config.workspace.field.members.desc = Relative or absolute paths to member project directories or `polyglot.toml` files.
-
 docs.config.workspace.rules.heading = Workspace validation rules
 docs.config.workspace.rules.exclusive = Do not define both `[workspace]` and `[project]` in the same `polyglot.toml` file.
 docs.config.workspace.rules.non_empty = Include at least one non-empty path in `workspace.members`.
@@ -38,7 +36,6 @@ docs.config.workspace.rules.no_nesting = Nested workspaces are not allowed. No m
 # Projects section
 docs.config.project.heading = Projects
 docs.config.project.body = A project manifest configures one localization project, including its source format, locales, discovery rules, and output targets.
-
 docs.config.project.fields.heading = Project fields
 docs.config.project.field.version.type = Integer
 docs.config.project.field.version.desc = Configuration schema version. Must be `1`.

@@ -129,9 +129,9 @@ build-waiting-lock = En attente du verrou de compilation pour {$project}…
 inspect-project = Projet : {$name} (format : {$format}, source : {$source})
 inspect-config = Config :  {$path}
 inspect-locales-heading = Locales :
-inspect-locale-summary =   - {$locale} : {$messages}, {$terms}, {$files}
+inspect-locale-summary = - {$locale} : {$messages}, {$terms}, {$files}
 inspect-targets-heading = Cibles :
-inspect-target-summary =   - {$id} [{$format}] -> {$output}
+inspect-target-summary = - {$id} [{$format}] -> {$output}
 
 # Sortie de la commande watch
 watch-starting = Surveillance de {$config} et {$dir} (Ctrl+C pour arrêter)...

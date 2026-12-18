@@ -124,42 +124,34 @@ targets.tsv = TSV (.tsv)
 features.eyebrow = Inside the studio
 features.heading = A quiet workspace built for localization
 features.subtitle = Native desktop speed on macOS, Windows and Linux without the browser overhead using state of the art translation formats: ICU MessageFormat v2 or Fluent.
-
 features.summary.label = Project status overview
 features.summary.title = Track translation progress and coverage at a glance
 features.summary.body = Open any project to see message counts, overall translation coverage and per-language progress bars. Polyglot hashes each message value so untranslated copies stand out next to missing, duplicate and extraneous keys—click any item to jump straight to its definition.
 features.summary.image_alt = Polyglot project status overview showing translation coverage statistics, per-language progress bars, filterable source messages and status badges.
-
 features.editor.label = Live editor & diagnostics
 features.editor.title = Edit source files and see warnings right away
 features.editor.body = Work on .mf2 or .ftl files with syntax highlighting, multi-project tabs and automatic recompilation as you type. If a plural rule, term or formatting option cannot map cleanly to one of your targets, the diagnostics panel points straight to the line.
 features.editor.image_alt = Polyglot studio editor showing syntax-highlighted ICU MessageFormat v2 source code and live compiler warnings in the diagnostics panel.
-
 features.search.label = Instant search
 features.search.title = Jump to any message, comment or translation in milliseconds
 features.search.body = Press ⌘K or Ctrl+K to run fuzzy full-text search across every open project and locale. Results group matching keys across languages, comments and glossary terms so you can step through hits with the keyboard and jump straight to any definition.
 features.search.image_alt = Polyglot studio toolbar search dropdown showing grouped instant search results for a query across multiple locales, message keys and comments.
-
 features.glossary.label = Glossaries & terminology
 features.glossary.title = Keep brand names and terminology consistent across every language
 features.glossary.body = Define protected terms that must never be translated, approved multilingual terminology and forbidden words with preferred replacements. Share glossaries across a project, a workspace or globally, import and export TBX or CSV files and let the AI assistant follow your terminology automatically.
 features.glossary.image_alt = Polyglot glossary editor showing a workspace-scoped Commerce Terminology glossary with approved German, Spanish and French translations, scope switcher and quick term entry.
-
 features.config.label = Workspaces & visual config
 features.config.title = Manage workspaces, locales and output targets
 features.config.body = Group multiple apps into a single workspace to open and compile them together. Configure source languages, add locales from the BCP 47 catalog and manage output targets from the visual editor or sidebar tree.
 features.config.image_alt = Polyglot visual project configuration editor showing source format picker, BCP 47 locale badges and configured output targets.
-
 features.import.label = Multi-format import wizard
 features.import.title = Migrate existing projects from any supported format
 features.import.body = Point the Import Wizard at an existing codebase to scan and detect localization files across Apple, Android, web, Java, Go, Qt, gettext, XLIFF and more. Review discovered files, resolve duplicate keys and convert everything into clean ICU MessageFormat v2 or Project Fluent sources with matching targets configured automatically.
 features.import.image_alt = Polyglot Import Wizard showing discovered localization files across multiple formats, detected locales, format badges and selection controls.
-
 features.ai.label = Built-in AI assistant
 features.ai.title = Draft translations with your own keys or local models
 features.ai.body = Connect Anthropic, OpenAI, Gemini, OpenRouter or a local Ollama server. API keys stay in your operating system keyring and are never written to disk. Ask the assistant to translate missing keys or review wording while Polyglot keeps your files in sync.
 features.ai.image_alt = Polyglot AI translation sidebar with model picker, streaming translation summary and tool call status pills.
-
 features.themes.label = Native desktop & themes
 features.themes.title = Fast, native and comfortable to look at
 features.themes.body = Native desktop performance with instant startup, native menus and keyboard shortcuts. Switch between light, dark or system appearance across eleven color palettes including Polyglot, Tokyo Night, Catppuccin, Nord and Everforest.

@@ -399,11 +399,13 @@ summary-workspace-view-label = Workspace Overview
 summary-workspace-config-btn = Configuration
 tooltip-summary-workspace-config = Edit workspace configuration and members
 tooltip-summary-project-config = Edit project configuration and targets
+
 summary-workspace-projects-count =
     .input {$count :number}
     .match $count
     1 {{1 project}}
     * {{{$count} projects}}
+
 summary-workspace-no-messages = No source messages found in this workspace.
 summary-loading = Computing project status…
 summary-source-locale-badge = {$locale} (source)
@@ -452,7 +454,6 @@ tooltip-toolbar-project-tab = Switch to project {$name} ({$path})
 tooltip-toolbar-close-project = Close project {$name}
 tooltip-toolbar-build-status = Build status: {$status}
 tooltip-toolbar-ai-editing = AI Assistant is currently editing this project
-
 tooltip-tree-workspace = Workspace: {$name}
 tooltip-tree-project = Open project overview for {$name}
 tooltip-tree-config = Open project configuration (polyglot.toml)
@@ -463,7 +464,6 @@ tooltip-tree-output-group = Output group: {$name}
 tooltip-tree-output-file = View generated output file {$name}
 tooltip-tree-add-locale-search = Filter available target languages
 tooltip-tree-add-target-search = Filter available output targets
-
 tooltip-editor-source = Source message editor
 tooltip-editor-output = Read-only compiled output viewer
 tooltip-editor-ai-stop = Stop the active AI Assistant turn and unlock editing
@@ -472,11 +472,9 @@ tooltip-editor-empty-new = Create a new Polyglot project in an empty folder
 tooltip-editor-empty-recent = Open recent project {$path}
 tooltip-config-mode-gui = Edit polyglot.toml using the visual form
 tooltip-config-mode-toml = Edit polyglot.toml directly as raw TOML text
-
 tooltip-diagnostics-close = Hide Diagnostics & Warnings panel
 tooltip-diagnostics-row = Jump to {$location} in editor
 tooltip-diagnostics-row-no-location = Compiler diagnostic: {$code}
-
 tooltip-ai-model-select = Choose the AI provider and model for translation
 tooltip-ai-open-keys = Configure AI provider API keys in Settings
 tooltip-ai-refresh-models = Reload available AI models from configured providers
@@ -487,7 +485,6 @@ tooltip-ai-quick-prompt = Send this prompt to the AI Assistant
 tooltip-ai-chat-input = Message for the AI Translation Assistant (Enter to send, Shift+Enter for newline, Esc to unfocus)
 tooltip-ai-chat-send = Send message to AI Assistant
 tooltip-ai-chat-stop = Stop the current AI response
-
 tooltip-dialog-cancel = Close dialog without making changes
 tooltip-dialog-close = Close dialog
 tooltip-dialog-new-file-input = Enter the new message file name
@@ -497,7 +494,6 @@ tooltip-dialog-rename-file-confirm = Rename the selected file
 tooltip-dialog-delete-file-confirm = Permanently delete this message file
 tooltip-dialog-delete-locale-confirm = Permanently delete this target language and its files from disk
 tooltip-dialog-remove-target-confirm = Remove this target from polyglot.toml and delete generated outputs
-
 tooltip-settings-tab-general = Configure general application and AI assistant behavior
 tooltip-settings-tab-appearance = Configure light/dark appearance mode and color palette
 tooltip-settings-tab-ai = Manage AI provider API keys in your OS keyring
@@ -509,7 +505,6 @@ tooltip-settings-ai-search = Filter AI providers by name or environment variable
 tooltip-settings-ai-key-input = API key for {$provider} ({$env})
 tooltip-settings-ai-key-save = Save {$provider} API key to your OS keyring
 tooltip-settings-ai-key-remove = Remove {$provider} API key from your OS keyring
-
 tooltip-config-switch-toml = Switch to raw TOML mode to fix syntax errors
 tooltip-config-project-name = Display name for this localization project
 tooltip-config-format-mf2 = Use Unicode ICU MessageFormat 2 (.mf2) source files
@@ -528,7 +523,6 @@ tooltip-config-target-output = Output file or directory path for generated files
 tooltip-config-target-comments = Emit source comments in generated output files
 tooltip-config-target-plural-icu = Emit Android strings using ICU MessageFormat syntax
 tooltip-config-target-plural-xml = Emit Android plurals using <plurals> XML resources
-
 tooltip-summary-stat-messages = Show all source messages
 tooltip-summary-stat-coverage = Filter to messages translated across target languages
 tooltip-summary-stat-missing = Filter to messages missing in one or more target languages
@@ -634,11 +628,13 @@ modal-add-language-title = Add Language — {$project}
 modal-add-target-title = Add Target — {$project}
 modal-enforce-protected-title = Enforce Protected Terms — {$project}
 modal-enforce-protected-none = Up to date
+
 modal-enforce-protected-count =
     .input {$count :number}
     .match $count
     one {{{$count :number} to revert}}
     *   {{{$count :number} to revert}}
+
 modal-enforce-protected-confirm-body = Revert {$translations :number} translated entries across {$messages :number} messages and {$locales :number} locales in "{$project}" back to their protected source text?
 modal-enforce-protected-confirm-note = Only existing exact-match protected entries are updated. Missing keys and existing comments are left untouched.
 modal-enforce-protected-confirm-btn = Enforce Protected Terms
@@ -668,11 +664,13 @@ notification-sync-keys-added-and-deleted = Added {$added :number} missing keys a
 notification-sync-keys-noop = Target locale keys are already in sync with the source locale.
 notification-sync-keys-failed = Failed to sync keys: {$error}
 notification-format-files-title = Format Files
+
 notification-format-files-success =
     .input {$count :number}
     .match $count
     one {{Formatted {$count :number} file.}}
     *   {{Formatted {$count :number} files.}}
+
 notification-format-files-success-skipped = Formatted {$formatted :number} files ({$skipped :number} skipped due to syntax errors).
 notification-format-files-noop = All files are already formatted.
 notification-format-files-noop-skipped = No files formatted ({$skipped :number} skipped due to syntax errors).
@@ -690,11 +688,13 @@ notification-build-success-title = Build Succeeded
 notification-build-warnings-title = Build Completed with Warnings
 notification-build-failed-title = Build Failed
 notification-build-no-projects = No configured projects are open to build.
+
 notification-build-projects =
     .input {$count :number}
     .match $count
     one {{{$count :number} project}}
     *   {{{$count :number} projects}}
+
 notification-build-summary = {$projects} · {$errors} · {$warnings} · {$duration}
 notification-target-added-title = Target Added
 notification-target-added-body = Added {$target} to {$project}.
