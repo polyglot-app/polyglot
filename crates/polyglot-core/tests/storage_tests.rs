@@ -181,7 +181,7 @@ fn unified_fts5_fuzzy_search_across_messages_comments_and_annotations() -> TestR
             .any(|h| h.doc_type == SearchDocType::Message && h.entry_key == "save")
     );
 
-    // Filter by Comment doc_type
+    // Filter by Comment doc_type (resolves to exact `# Save button label` line 3, not message line 4)
     let comment_hits = store.search_project(
         sync.project_id,
         "button",
@@ -191,6 +191,7 @@ fn unified_fts5_fuzzy_search_across_messages_comments_and_annotations() -> TestR
     )?;
     assert_eq!(comment_hits.len(), 1);
     assert_eq!(comment_hits[0].entry_key, "save");
+    assert_eq!(comment_hits[0].line, Some(3));
 
     // Filter by Annotation doc_type
     let ann_hits = store.search_project(

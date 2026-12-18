@@ -270,7 +270,16 @@ fn resolve_hit_location(
     hit: &SearchHit,
 ) -> Result<Option<(PathBuf, Option<usize>)>, PolyglotError> {
     if let Some(entry_id) = parse_entry_id_from_ref(&hit.source_ref) {
-        return lookup_entry_location_by_id(conn, source_root, entry_id);
+        let Some((path, entry_line)) = lookup_entry_location_by_id(conn, source_root, entry_id)?
+        else {
+            return Ok(None);
+        };
+        let resolved_line = if hit.doc_type == SearchDocType::Comment {
+            find_comment_line(&path, entry_line, &hit.content).or(entry_line)
+        } else {
+            entry_line
+        };
+        return Ok(Some((path, resolved_line)));
     }
     if let Some(file_id_str) = hit.source_ref.strip_prefix("file_rc:")
         && let Ok(file_id) = file_id_str.parse::<i64>()
@@ -283,10 +292,9 @@ fn resolve_hit_location(
             )
             .optional()?;
         return Ok(row.map(|(loc, rel, flat)| {
-            (
-                build_source_file_path(source_root, &loc, &rel, flat != 0),
-                Some(1),
-            )
+            let path = build_source_file_path(source_root, &loc, &rel, flat != 0);
+            let line = find_resource_comment_line(&path, &hit.content).or(Some(1));
+            (path, line)
         }));
     }
     if hit.source_ref.starts_with("annotation:") {
@@ -309,6 +317,69 @@ fn resolve_hit_location(
         }
     }
     Ok(None)
+}
+
+/// Finds the 1-based line number of the `# ...` comment immediately preceding `entry_line`
+/// (or matching the first non-empty line of `comment_text`).
+fn find_comment_line(
+    file_path: &Path,
+    entry_line: Option<usize>,
+    comment_text: &str,
+) -> Option<usize> {
+    let raw = std::fs::read_to_string(file_path).ok()?;
+    let lines: Vec<&str> = raw.lines().collect();
+    let needle = comment_text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+
+    if let Some(msg_line) = entry_line {
+        let mut cursor = msg_line.saturating_sub(1);
+        let mut first_comment_line: Option<usize> = None;
+        while cursor > 0 {
+            let trimmed = lines.get(cursor - 1).map(|s| s.trim()).unwrap_or("");
+            if trimmed.starts_with('#') {
+                first_comment_line = Some(cursor);
+                if !needle.is_empty() && trimmed.contains(needle) {
+                    return Some(cursor);
+                }
+                cursor -= 1;
+            } else {
+                break;
+            }
+        }
+        if first_comment_line.is_some() {
+            return first_comment_line;
+        }
+    }
+
+    if !needle.is_empty() {
+        for (ix, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') && trimmed.contains(needle) {
+                return Some(ix + 1);
+            }
+        }
+    }
+    None
+}
+
+/// Finds the 1-based line number of a `### ...` resource comment in `file_path`.
+fn find_resource_comment_line(file_path: &Path, comment_text: &str) -> Option<usize> {
+    let raw = std::fs::read_to_string(file_path).ok()?;
+    let needle = comment_text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    for (ix, line) in raw.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("###") && (needle.is_empty() || trimmed.contains(needle)) {
+            return Some(ix + 1);
+        }
+    }
+    None
 }
 
 fn parse_entry_id_from_ref(source_ref: &str) -> Option<i64> {

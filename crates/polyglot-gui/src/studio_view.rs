@@ -7293,40 +7293,26 @@ impl PolyglotStudio {
             FlatSearchRow::GroupHeader {
                 project_name,
                 entry_key,
-                hit_count,
                 ..
             } => h_flex()
                 .w_full()
                 .items_center()
-                .justify_between()
-                .gap_2()
+                .gap_1p5()
                 .px_3()
                 .pt_2()
                 .pb_0p5()
                 .child(
-                    h_flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_semibold()
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .text_color(cx.theme().foreground)
-                                .truncate()
-                                .child(entry_key.clone()),
-                        )
-                        .when(multi_project, |el| {
-                            el.child(Tag::secondary().xsmall().child(project_name.clone()))
-                        }),
-                )
-                .child(
                     div()
                         .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(hit_count.to_string()),
+                        .font_semibold()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_color(cx.theme().foreground)
+                        .truncate()
+                        .child(entry_key.clone()),
                 )
+                .when(multi_project, |el| {
+                    el.child(Tag::secondary().xsmall().child(project_name.clone()))
+                })
                 .into_any_element(),
             FlatSearchRow::Hit { item, indented } => {
                 let is_selected = self.toolbar_search_selected_ix == Some(ix);
