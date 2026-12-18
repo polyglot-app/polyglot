@@ -6,7 +6,7 @@ use genai::chat::{Tool, ToolCall};
 use polyglot_core::{
     BuildReport, EntryUpsert, GlossaryKind, GlossaryTermUpsert, PolyglotConfig, SearchDocType,
     Severity, SourceFormat, TranslationOrigin, TranslationStateKind, TranslationStore,
-    discover_source_files, find_supported_locale, parse_and_canonicalize_bcp47,
+    compile_project, discover_source_files, find_supported_locale, parse_and_canonicalize_bcp47,
     search_supported_locales,
 };
 use serde_json::{Value, json};
@@ -203,6 +203,18 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
                 "Compile the Polyglot project from its source files, write build outputs when \
                  there are zero errors, and return structured compiler errors and warnings so you \
                  can fix any issues and re-verify.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            })),
+        Tool::new("get_project_status")
+            .with_description(
+                "Return translation and compile status statistics for the project (completion \
+                 percentage, total messages, translated, missing, untranslated, extra and \
+                 duplicate counts, per-locale breakdown and compiler error/warning counts). \
+                 Use this to check progress and iterate until target criteria are met.",
             )
             .with_schema(json!({
                 "type": "object",
@@ -562,6 +574,25 @@ fn workspace_tool_definitions(projects: &[NamedProjectHandle]) -> Vec<Tool> {
                 "required": ["project"],
                 "additionalProperties": false
             })),
+        Tool::new("get_project_status")
+            .with_description(
+                "Return translation and compile status statistics for the entire workspace \
+                 (aggregated totals plus every member project) or for a single member project \
+                 when `project` is specified. Includes completion percentage, total messages, \
+                 translated, missing, untranslated, extra and duplicate counts, per-locale \
+                 breakdown and compiler error/warning counts. Use this to iterate until target \
+                 criteria are met.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Optional workspace member project name. Omit to return aggregated status for the entire workspace and all member projects."
+                    }
+                },
+                "additionalProperties": false
+            })),
     ]
 }
 
@@ -589,6 +620,7 @@ pub fn describe_tool_call(name: &str, args: &Value) -> String {
             tf(keys::AI_CHAT_TOOL_WROTE, &[("path", path.into())])
         }
         "compile_project" => t(keys::AI_CHAT_TOOL_COMPILING),
+        "get_project_status" => "Checked project status".to_string(),
         "get_translation_diff" => {
             let loc = args.get("locale").and_then(Value::as_str).unwrap_or("…");
             format!("Computed translation diff ({loc})")
@@ -623,9 +655,19 @@ pub fn describe_tool_call(name: &str, args: &Value) -> String {
 pub async fn execute_tool_for_target(target: &ToolTarget, call: &ToolCall) -> ToolOutcome {
     match target {
         ToolTarget::Project(handle) => execute_tool(handle, call).await,
-        ToolTarget::Workspace { projects, .. } => {
+        ToolTarget::Workspace { projects } => {
             if call.fn_name == "list_supported_locales" {
                 return tool_list_supported_locales(&call.fn_arguments);
+            }
+            if call.fn_name == "get_project_status" {
+                let has_project = call
+                    .fn_arguments
+                    .get("project")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty());
+                if !has_project {
+                    return tool_get_workspace_status(projects);
+                }
             }
             let Some(resolved) = resolve_workspace_project(projects, &call.fn_arguments) else {
                 let valid: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
@@ -677,6 +719,7 @@ pub async fn execute_tool(handle: &ProjectHandle, call: &ToolCall) -> ToolOutcom
         "read_source_file" => tool_read_source_file(handle, &call.fn_arguments),
         "write_source_file" => tool_write_source_file(handle, &call.fn_arguments),
         "compile_project" => tool_compile_project(handle).await,
+        "get_project_status" => tool_get_project_status(handle),
         "get_translation_diff" => tool_get_translation_diff(handle, &call.fn_arguments),
         "upsert_translations" => tool_upsert_translations(handle, &call.fn_arguments),
         "search_translation_memory" => tool_search_tm(handle, &call.fn_arguments),
@@ -702,6 +745,153 @@ fn error_outcome(summary: impl Into<String>, err: impl Into<String>) -> ToolOutc
         ok: false,
         summary: summary.into(),
         detail: Some(err_str),
+        ui_effect: None,
+    }
+}
+
+struct ComputedProjectStatus {
+    project_name: String,
+    summary: polyglot_core::ProjectStatusSummary,
+    error_count: usize,
+    warning_count: usize,
+}
+
+fn compute_handle_status(handle: &ProjectHandle) -> Result<ComputedProjectStatus, String> {
+    let (_root, config, report) = compile_project(&handle.config_path, None)
+        .map_err(|err| format!("Failed to compile project for status: {err}"))?;
+    Ok(ComputedProjectStatus {
+        project_name: config.project.name,
+        error_count: report.error_count(),
+        warning_count: report.warning_count(),
+        summary: report.status,
+    })
+}
+
+fn project_status_to_json(st: &ComputedProjectStatus) -> Value {
+    let s = &st.summary;
+    let locales: Vec<Value> = s
+        .locales
+        .iter()
+        .map(|loc| {
+            json!({
+                "locale": loc.locale,
+                "is_source": loc.is_source,
+                "completion_percent": loc.completion_percent(),
+                "total_source_keys": loc.total_source_keys,
+                "translated_count": loc.translated_count,
+                "missing_count": loc.missing_count,
+                "untranslated_count": loc.untranslated_count,
+                "extra_count": loc.extra_count,
+                "duplicate_count": loc.duplicate_count,
+            })
+        })
+        .collect();
+    json!({
+        "project": st.project_name,
+        "source_locale": s.source_locale,
+        "target_locales": s.target_locales,
+        "overall_completion_percent": s.overall_completion_percent(),
+        "total_messages": s.total_messages,
+        "total_translated": s.total_translated,
+        "total_missing_keys": s.total_missing_keys,
+        "total_untranslated": s.total_untranslated,
+        "total_extra_keys": s.total_extra_keys,
+        "total_duplicate_keys": s.total_duplicate_keys,
+        "error_count": st.error_count,
+        "warning_count": st.warning_count,
+        "locales": locales,
+    })
+}
+
+fn tool_get_project_status(handle: &ProjectHandle) -> ToolOutcome {
+    let summary = "Checked project status".to_string();
+    match compute_handle_status(handle) {
+        Ok(st) => {
+            let pct = st
+                .summary
+                .overall_completion_percent()
+                .map(|p| format!("{p}%"))
+                .unwrap_or_else(|| "n/a".to_string());
+            let detail = format!(
+                "{pct} · {} missing · {} untranslated · {} errors",
+                st.summary.total_missing_keys, st.summary.total_untranslated, st.error_count
+            );
+            ToolOutcome {
+                content: project_status_to_json(&st).to_string(),
+                ok: true,
+                summary,
+                detail: Some(detail),
+                ui_effect: None,
+            }
+        }
+        Err(err) => error_outcome(summary, err),
+    }
+}
+
+fn tool_get_workspace_status(projects: &[NamedProjectHandle]) -> ToolOutcome {
+    let summary = "Checked workspace status".to_string();
+    let mut project_values = Vec::with_capacity(projects.len());
+    let mut total_messages = 0usize;
+    let mut total_translated = 0usize;
+    let mut total_slots = 0usize;
+    let mut total_missing_keys = 0usize;
+    let mut total_untranslated = 0usize;
+    let mut total_extra_keys = 0usize;
+    let mut total_duplicate_keys = 0usize;
+    let mut total_errors = 0usize;
+    let mut total_warnings = 0usize;
+
+    for member in projects {
+        match compute_handle_status(&member.handle) {
+            Ok(st) => {
+                total_messages += st.summary.total_messages;
+                total_translated += st.summary.total_translated;
+                total_slots += st.summary.total_messages * st.summary.target_locales.len();
+                total_missing_keys += st.summary.total_missing_keys;
+                total_untranslated += st.summary.total_untranslated;
+                total_extra_keys += st.summary.total_extra_keys;
+                total_duplicate_keys += st.summary.total_duplicate_keys;
+                total_errors += st.error_count;
+                total_warnings += st.warning_count;
+                project_values.push(project_status_to_json(&st));
+            }
+            Err(err) => {
+                project_values.push(json!({
+                    "project": member.name,
+                    "error": err,
+                }));
+            }
+        }
+    }
+
+    let overall_completion_percent = (total_translated * 100)
+        .checked_div(total_slots)
+        .map(|pct| pct.min(100) as u8);
+    let pct_str = overall_completion_percent
+        .map(|p| format!("{p}%"))
+        .unwrap_or_else(|| "n/a".to_string());
+    let detail = format!(
+        "{} projects · {pct_str} · {total_missing_keys} missing · {total_untranslated} untranslated · {total_errors} errors",
+        projects.len()
+    );
+    let payload = json!({
+        "project_count": projects.len(),
+        "overall_completion_percent": overall_completion_percent,
+        "total_messages": total_messages,
+        "total_translated": total_translated,
+        "total_missing_keys": total_missing_keys,
+        "total_untranslated": total_untranslated,
+        "total_extra_keys": total_extra_keys,
+        "total_duplicate_keys": total_duplicate_keys,
+        "total_errors": total_errors,
+        "total_warnings": total_warnings,
+        "projects": project_values,
+    });
+    ToolOutcome {
+        content: payload.to_string(),
+        ok: true,
+        summary,
+        detail: Some(detail),
         ui_effect: None,
     }
 }
@@ -1895,7 +2085,34 @@ mod tests {
         };
 
         let defs = tool_definitions_for_target(&target);
-        assert_eq!(defs.len(), 7);
+        assert_eq!(defs.len(), 8);
+
+        let ws_status =
+            execute_tool_for_target(&target, &make_call("get_project_status", json!({}))).await;
+        assert!(
+            ws_status.ok,
+            "workspace status failed: {}",
+            ws_status.content
+        );
+        let ws_json: Value = serde_json::from_str(&ws_status.content).unwrap();
+        assert_eq!(ws_json["project_count"], 2);
+        assert_eq!(ws_json["projects"].as_array().map(Vec::len), Some(2));
+        assert_eq!(ws_json["total_errors"], 0);
+
+        let alpha_status = execute_tool_for_target(
+            &target,
+            &make_call("get_project_status", json!({ "project": "Alpha" })),
+        )
+        .await;
+        assert!(
+            alpha_status.ok,
+            "Alpha status failed: {}",
+            alpha_status.content
+        );
+        assert!(alpha_status.summary.starts_with("[Alpha] "));
+        let alpha_json: Value = serde_json::from_str(&alpha_status.content).unwrap();
+        assert_eq!(alpha_json["error_count"], 0);
+        assert!(alpha_json["locales"].is_array());
 
         let missing =
             execute_tool_for_target(&target, &make_call("list_existing_locales", json!({}))).await;

@@ -90,17 +90,21 @@ projects.\n\n\
 ## Tools & Workspace Localization Workflow\n\
 1. Every project-scoped tool (`list_existing_locales`, `add_locale`, `list_source_files`, \
 `read_source_file`, `write_source_file`, `compile_project`) requires a `project` parameter matching \
-one of the workspace project names listed above.\n\
-2. Inspect before editing: for each project you need to translate, call `list_source_files` and \
+one of the workspace project names listed above. `get_project_status` accepts an optional `project` \
+parameter (omit it to get aggregated statistics for the entire workspace and all member projects).\n\
+2. Check status & iterate: call `get_project_status` to inspect completion percentages, missing, \
+untranslated, extra, duplicate and compiler error/warning counts across the workspace or a specific \
+project so you can iterate until target criteria are met.\n\
+3. Inspect before editing: for each project you need to translate, call `list_source_files` and \
 `read_source_file` to read the source-locale and target-locale files before writing translations.\n\
-3. Keep terminology, tone, and product naming consistent across all projects in the workspace.\n\
-4. Writing translations: call `write_source_file` with complete, valid source file contents matching \
-that project's format. Preserve all message IDs, variable/placeholder names, formatting functions, \
+4. Keep terminology, tone and product naming consistent across all projects in the workspace.\n\
+5. Writing translations: call `write_source_file` with complete, valid source file contents matching \
+that project's format. Preserve all message IDs, variable/placeholder names, formatting functions \
 and comments. Never modify a project's source locale unless explicitly asked.\n\
-5. Always compile & iterate: after editing files in a project, call `compile_project` for that \
+6. Always compile & iterate: after editing files in a project, call `compile_project` for that \
 project and fix any compiler errors (`severity: \"error\"`) until `errors == 0`.\n\
-6. Be concise in your final reply: summarize the projects and files updated, note any remaining \
-warnings, and do not paste entire files unless asked.",
+7. Be concise in your final reply: summarize the projects and files updated, note any remaining \
+warnings and do not paste entire files unless asked.",
         ws_name = ws.workspace_name,
     )
 }
@@ -231,9 +235,11 @@ whole files with `write_source_file`. Reserve `write_source_file` for `polyglot.
 restructuring. Preserve all message IDs, variable/placeholder names, formatting functions and \
 comments. Never modify the source locale (`{source_locale}`) unless the user explicitly asks you to.\n\
 4. Always compile & iterate: after writing or editing files, ALWAYS call `compile_project` to \
-verify the catalog compiles cleanly. If `compile_project` reports any errors (`severity: \"error\"`), \
-read the diagnostics carefully, fix the source files, and re-run `compile_project` until \
-`errors == 0`. Address compiler warnings where possible without degrading translation quality.\n\
+verify the catalog compiles cleanly and use `get_project_status` to verify completion percentages, \
+missing, untranslated, extra and duplicate counts until target criteria are met. If `compile_project` \
+reports any errors (`severity: \"error\"`), read the diagnostics carefully, fix the source files and \
+re-run `compile_project` until `errors == 0`. Address compiler warnings where possible without degrading \
+translation quality.\n\
 5. Be concise in your final reply: summarize the locales/files created or updated, note any \
 remaining target-compatibility warnings, and do not paste entire files unless asked.",
         project_name = ctx.project_name,
