@@ -46,56 +46,21 @@ screenshots *args:
 
 # Download GitHub Release assets for the version in release-version.toml into public/downloads (pass --force to re-download)
 fetch-download *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    force=0
-    for arg in {{args}}; do
-        if [[ "$arg" == "--force" || "$arg" == "-f" ]]; then
-            force=1
-        fi
-    done
+    ./scripts/fetch-downloads.sh {{args}}
 
-    version="$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' release-version.toml | head -n 1)"
-    if [[ -z "$version" ]]; then
-        echo "error: could not read version from release-version.toml" >&2
-        exit 1
-    fi
-    tag="v${version#v}"
-    stamp_key="${tag}-ce"
-    stamp_file=".astro/downloads-version"
+# Upload release assets from public/downloads into Cloudflare R2 under v<version>/ (pass --force to re-download first)
+upload-downloads bucket="polyglot-downloads" *args: (fetch-download args)
+    ./scripts/upload-downloads.sh "{{bucket}}"
 
-    if [[ "$force" -eq 0 && -f "$stamp_file" && "$(cat "$stamp_file")" == "$stamp_key" && -f "public/downloads/SHA256SUMS.txt" ]]; then
-        all_present=1
-        while read -r _hash filename; do
-            [[ -z "${filename:-}" ]] && continue
-            [[ "$filename" == *-ce || "$filename" == *-ce.* ]] || continue
-            # Skip mise-only CLI archives (Linux/Windows); macOS CLI .tar.gz is linked from the website.
-            [[ "$filename" == polyglot-cli-*-linux-*-ce.tar.gz || "$filename" == polyglot-cli-*-pc-windows-*-ce.zip ]] && continue
-            if [[ ! -f "public/downloads/${filename}" ]]; then
-                all_present=0
-                break
-            fi
-        done < "public/downloads/SHA256SUMS.txt"
+# Build docs and main website for a Cloudflare deployment target (without fetching release binaries locally)
+build-deploy site_url download_base:
+    SITE_URL="{{site_url}}" just docs-build
+    SITE_URL="{{site_url}}" PUBLIC_DOWNLOAD_BASE_URL="{{download_base}}" pnpm run build
 
-        if [[ "$all_present" -eq 1 ]]; then
-            echo "Downloads for ${tag} (CE) are already up to date in public/downloads."
-            exit 0
-        fi
-    fi
+# Build and deploy the website to Cloudflare staging (staging.polyglotstudio.app)
+deploy-staging:
+    ./scripts/deploy.sh staging
 
-    rm -rf public/downloads
-    mkdir -p public/downloads
-    echo "Downloading Polyglot ${tag} (CE) release assets into public/downloads..."
-    gh release download "${tag}" \
-        --repo "${GH_REPO:-polyglot-app/polyglot}" \
-        --dir public/downloads \
-        --pattern '*-ce' \
-        --pattern '*-ce.*' \
-        --pattern 'SHA256SUMS.txt' \
-        --clobber
-    rm -f public/downloads/polyglot-website-*.zip \
-          public/downloads/polyglot-cli-*-linux-*-ce.tar.gz \
-          public/downloads/polyglot-cli-*-pc-windows-*-ce.zip
-    mkdir -p "$(dirname "$stamp_file")"
-    printf '%s\n' "${stamp_key}" > "$stamp_file"
-    ls -lh public/downloads
+# Build and deploy the website to Cloudflare production (polyglotstudio.app)
+deploy-prod:
+    ./scripts/deploy.sh production
