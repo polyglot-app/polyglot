@@ -14,9 +14,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
-    px,
+    InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    list, px,
 };
 use polyglot_core::{
     GlossaryKind, GlossaryRecord, GlossaryScope, GlossaryTermRecord, GlossaryTermUpsert,
@@ -103,6 +103,9 @@ impl GlossaryView {
         glossary_id: &str,
         cx: &mut Context<Self>,
     ) {
+        let same_glossary = self.glossary.as_ref().is_some_and(|g| g.id == glossary_id);
+        let prev_scroll = self.list_state.logical_scroll_top();
+        let prev_len = self.list_state.item_count();
         self.project_root = project_root;
         self.workspace_root = workspace_root;
         self.status_message = None;
@@ -123,8 +126,40 @@ impl GlossaryView {
                 )
                 .unwrap_or_default();
         }
-        self.list_state.reset(self.terms.len());
+        if same_glossary {
+            self.sync_list_preserving_scroll(prev_len, prev_scroll, None);
+        } else {
+            self.list_state.reset(self.terms.len());
+        }
         cx.notify();
+    }
+
+    fn sync_list_preserving_scroll(
+        &mut self,
+        prev_len: usize,
+        prev_scroll: ListOffset,
+        removed_ix: Option<usize>,
+    ) {
+        let new_len = self.terms.len();
+        if let Some(ix) = removed_ix
+            && ix < prev_len
+            && new_len + 1 == prev_len
+        {
+            self.list_state.splice(ix..(ix + 1), 0);
+            return;
+        }
+        self.list_state.splice(0..prev_len, new_len);
+        if new_len > 0 {
+            let target = if prev_scroll.item_ix < new_len {
+                prev_scroll
+            } else {
+                ListOffset {
+                    item_ix: new_len - 1,
+                    offset_in_item: px(0.),
+                }
+            };
+            self.list_state.scroll_to(target);
+        }
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -148,6 +183,8 @@ impl GlossaryView {
         if matches!(event, InputEvent::Change) {
             self.filter_query = state.read(cx).value().to_string();
             self.reload(cx);
+            self.list_state.reset(self.terms.len());
+            cx.notify();
         }
     }
 
@@ -207,9 +244,19 @@ impl GlossaryView {
         let Some(glossary) = self.glossary.clone() else {
             return;
         };
+        let prev_scroll = self.list_state.logical_scroll_top();
+        let prev_len = self.list_state.item_count();
+        let removed_ix = self.terms.iter().position(|t| t.term == term_text);
         if let Ok(mut store) = TranslationStore::open_default() {
             let _ = store.delete_glossary_terms(&glossary.id, &[term_text], None);
-            self.reload(cx);
+            self.terms = store
+                .list_glossary_terms(
+                    &glossary.id,
+                    (!self.filter_query.trim().is_empty()).then_some(self.filter_query.as_str()),
+                )
+                .unwrap_or_default();
+            self.sync_list_preserving_scroll(prev_len, prev_scroll, removed_ix);
+            cx.notify();
             cx.emit(GlossaryViewEvent::GlossariesChanged);
         }
     }
