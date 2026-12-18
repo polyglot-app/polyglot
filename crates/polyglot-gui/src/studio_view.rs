@@ -103,6 +103,7 @@ const SESSION_SAVE_DEBOUNCE_MS: u64 = 300;
 const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
 const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
 const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
+const PANEL_HEADER_HEIGHT_PX: f32 = 36.0;
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../icons/logo.png");
 
 /// Serializable AI model item for loading deterministic AI panel state in tests.
@@ -8732,8 +8733,8 @@ impl PolyglotStudio {
             .when(watcher_paused, |col| {
                 col.child(
                     h_flex()
+                        .h(px(PANEL_HEADER_HEIGHT_PX))
                         .px_2p5()
-                        .py_1()
                         .border_b_1()
                         .border_color(cx.theme().warning.opacity(0.35))
                         .bg(cx.theme().warning.opacity(0.08))
@@ -9129,8 +9130,8 @@ impl PolyglotStudio {
             .when(is_ai_locked, |col| {
                 col.child(
                     h_flex()
+                        .h(px(PANEL_HEADER_HEIGHT_PX))
                         .px_3()
-                        .py_1p5()
                         .border_b_1()
                         .border_color(cx.theme().primary.opacity(0.35))
                         .bg(cx.theme().primary.opacity(0.10))
@@ -10057,8 +10058,8 @@ impl PolyglotStudio {
             .bg(cx.theme().sidebar)
             .child(
                 h_flex()
+                    .h(px(PANEL_HEADER_HEIGHT_PX))
                     .px_2p5()
-                    .py_1p5()
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .items_center()
