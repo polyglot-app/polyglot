@@ -14,10 +14,10 @@ use crate::ai::providers::{
 use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
 use crate::app_menu::{
     AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, CloseWindow,
-    FocusSearch, ImportProject, MinimizeWindow, NewProject, NewSourceFile, NextProjectTab,
-    OpenAbout, OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab, ShowProject,
-    ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home,
-    set_app_menus,
+    EnforceProtectedTerms, FocusSearch, ImportGlossary, ImportProject, MinimizeWindow, NewGlossary,
+    NewProject, NewSourceFile, NextProjectTab, OpenAbout, OpenProject, OpenRecentProject,
+    OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject, SyncMissingKeys, ToggleAiChatPanel,
+    ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, FOCUS_SEARCH_SHORTCUT,
@@ -2785,6 +2785,16 @@ impl PolyglotStudio {
         }
     }
 
+    fn open_new_glossary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+            if let Some(proj_ix) = self.first_project_ix_in_workspace(ws_ix) {
+                self.open_glossary_wizard_with_scope(proj_ix, GlossaryScope::Workspace, window, cx);
+            }
+        } else if let Some(proj_ix) = self.model.active_project_ix {
+            self.open_glossary_wizard(proj_ix, window, cx);
+        }
+    }
+
     fn execute_command_palette_item(
         &mut self,
         command_id: &str,
@@ -2799,18 +2809,7 @@ impl PolyglotStudio {
                 self.submit_ai_quick_prompt(t(keys::AI_CHAT_QUICK_PROMPT_5), window, cx);
             }
             "new-glossary" => {
-                if let Some(ws_ix) = self.model.active_workspace_summary_ix {
-                    if let Some(proj_ix) = self.first_project_ix_in_workspace(ws_ix) {
-                        self.open_glossary_wizard_with_scope(
-                            proj_ix,
-                            GlossaryScope::Workspace,
-                            window,
-                            cx,
-                        );
-                    }
-                } else if let Some(proj_ix) = self.model.active_project_ix {
-                    self.open_glossary_wizard(proj_ix, window, cx);
-                }
+                self.open_new_glossary(window, cx);
             }
             "import-glossary" => {
                 self.prompt_import_glossary(cx);
@@ -11860,6 +11859,25 @@ impl Render for PolyglotStudio {
             }))
             .on_action(cx.listener(|this, _: &AddLanguage, window, cx| {
                 this.open_project_action_modal(ProjectActionKind::AddLanguage, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewGlossary, window, cx| {
+                this.open_new_glossary(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ImportGlossary, _, cx| {
+                this.prompt_import_glossary(cx);
+            }))
+            .on_action(cx.listener(|this, _: &EnforceProtectedTerms, window, cx| {
+                this.open_project_action_modal(
+                    ProjectActionKind::EnforceProtectedTerms,
+                    window,
+                    cx,
+                );
+            }))
+            .on_action(cx.listener(|this, _: &SyncMissingKeys, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::SyncMissingKeys, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RemoveStaleKeys, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::RemoveStaleKeys, window, cx);
             }))
             .on_action(cx.listener(|this, _: &AddTarget, window, cx| {
                 this.open_project_action_modal(ProjectActionKind::AddTarget, window, cx);

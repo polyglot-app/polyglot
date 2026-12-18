@@ -80,6 +80,11 @@ pub const BUILD_PROJECT_SHORTCUT: &str = primary_shortcut!("b");
 pub const FOCUS_SEARCH_SHORTCUT: &str = primary_shortcut!("k");
 pub const COMMAND_PALETTE_SHORTCUT: &str = primary_shortcut!("shift-p");
 pub const ADD_LANGUAGE_SHORTCUT: &str = primary_shortcut!("alt-l");
+pub const NEW_GLOSSARY_SHORTCUT: &str = primary_shortcut!("alt-g");
+pub const IMPORT_GLOSSARY_SHORTCUT: &str = primary_shortcut!("alt-shift-g");
+pub const ENFORCE_PROTECTED_TERMS_SHORTCUT: &str = primary_shortcut!("alt-shift-p");
+pub const SYNC_MISSING_KEYS_SHORTCUT: &str = primary_shortcut!("alt-shift-s");
+pub const REMOVE_STALE_KEYS_SHORTCUT: &str = primary_shortcut!("alt-shift-r");
 pub const SHOW_PROJECT_SHORTCUT: &str = primary_shortcut!("alt-p");
 pub const NEW_SOURCE_FILE_SHORTCUT: &str = primary_shortcut!("alt-n");
 pub const ADD_TARGET_SHORTCUT: &str = primary_shortcut!("alt-b");
@@ -114,7 +119,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
                 "create",
                 "new",
             ],
-            shortcut: primary_shortcut!("alt-g"),
+            shortcut: NEW_GLOSSARY_SHORTCUT,
             icon: IconName::BookOpen,
         },
         CommandSpec {
@@ -124,7 +129,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             keywords: &[
                 "glossary", "termbase", "import", "tbx", "csv", "tsv", "json",
             ],
-            shortcut: primary_shortcut!("alt-shift-g"),
+            shortcut: IMPORT_GLOSSARY_SHORTCUT,
             icon: IconName::FolderOpen,
         },
         CommandSpec {
@@ -141,7 +146,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
                 "do not translate",
                 "lock",
             ],
-            shortcut: primary_shortcut!("alt-shift-p"),
+            shortcut: ENFORCE_PROTECTED_TERMS_SHORTCUT,
             icon: IconName::Lock,
         },
         CommandSpec {
@@ -151,7 +156,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             keywords: &[
                 "sync", "missing", "keys", "stale", "extra", "delete", "locale", "target", "source",
             ],
-            shortcut: primary_shortcut!("alt-shift-s"),
+            shortcut: SYNC_MISSING_KEYS_SHORTCUT,
             icon: IconName::RefreshCw,
         },
         CommandSpec {
@@ -169,7 +174,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
                 "keys",
                 "orphan",
             ],
-            shortcut: primary_shortcut!("alt-shift-r"),
+            shortcut: REMOVE_STALE_KEYS_SHORTCUT,
             icon: IconName::Trash,
         },
         // AI Assistant
