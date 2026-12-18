@@ -692,3 +692,11 @@ tooltip-import-next = Passer aux paramètres de sortie
 tooltip-import-submit = Créer le nouveau projet Polyglot et importer les fichiers sélectionnés
 tooltip-empty-import = Importer des localisations existantes depuis Apple, Android, Flutter, Gettext, XLIFF, JSON, YAML et bien d'autres
 tooltip-tree-config-error = Le fichier de configuration contient des erreurs de syntaxe ou de validation
+
+# Boite de dialogue A propos
+menu-about = À propos de Polyglot
+dialog-about-title = À propos de Polyglot
+dialog-about-version = Version {$version}
+dialog-about-build-debug = Version de débogage
+dialog-about-build-release = Version finale
+dialog-about-tagline = Studio de localisation pour ICU MessageFormat 2 et Project Fluent

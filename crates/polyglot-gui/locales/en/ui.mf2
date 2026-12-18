@@ -710,3 +710,11 @@ editor-missing-project-close-btn = Close Project
 tooltip-editor-missing-project-close = Remove this missing project from the window
 tooltip-tree-project-missing = Project folder could no longer be found on disk
 tooltip-tree-config-error = Configuration file has syntax or validation errors
+
+# About Dialog
+menu-about = About Polyglot
+dialog-about-title = About Polyglot
+dialog-about-version = Version {$version}
+dialog-about-build-debug = Debug build
+dialog-about-build-release = Release build
+dialog-about-tagline = Localization studio for ICU MessageFormat 2 and Project Fluent

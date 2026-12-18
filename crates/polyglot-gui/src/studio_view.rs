@@ -14,9 +14,9 @@ use crate::ai::providers::{
 use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
 use crate::app_menu::{
     AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, ImportProject,
-    MinimizeWindow, NewProject, NewSourceFile, NextProjectTab, OpenProject, OpenRecentProject,
-    OpenSettings, PrevProjectTab, ShowProject, ToggleAiChatPanel, ToggleCommandPalette,
-    ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
+    MinimizeWindow, NewProject, NewSourceFile, NextProjectTab, OpenAbout, OpenProject,
+    OpenRecentProject, OpenSettings, PrevProjectTab, ShowProject, ToggleAiChatPanel,
+    ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, kbd_for_shortcut,
@@ -70,10 +70,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    Window, deferred, div, px, rgb,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla, Image,
+    ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, deferred, div, img, px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
@@ -93,6 +93,7 @@ const SESSION_SAVE_DEBOUNCE_MS: u64 = 300;
 const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
 const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
 const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../icons/logo.png");
 
 /// Serializable AI model item for loading deterministic AI panel state in tests.
 #[cfg(debug_assertions)]
@@ -4844,6 +4845,81 @@ impl PolyglotStudio {
         });
     }
 
+    fn open_about_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app_icon = Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON_PNG.to_vec()));
+        let version_label = tf(
+            keys::DIALOG_ABOUT_VERSION,
+            &[("version", env!("CARGO_PKG_VERSION").into())],
+        );
+        let is_debug = cfg!(debug_assertions);
+        let build_label = if is_debug {
+            t(keys::DIALOG_ABOUT_BUILD_DEBUG)
+        } else {
+            t(keys::DIALOG_ABOUT_BUILD_RELEASE)
+        };
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let build_tag = if is_debug {
+                Tag::warning().child(build_label.clone())
+            } else {
+                Tag::success().child(build_label.clone())
+            };
+
+            let body = v_flex()
+                .w_full()
+                .items_center()
+                .gap_3()
+                .py_2()
+                .child(img(app_icon.clone()).w(px(72.)).h(px(72.)).rounded(px(16.)))
+                .child(
+                    div()
+                        .text_lg()
+                        .font_bold()
+                        .text_color(cx.theme().foreground)
+                        .child(t(keys::MENU_APP_NAME)),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(version_label.clone()),
+                        )
+                        .child(build_tag),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_center()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(keys::DIALOG_ABOUT_TAGLINE)),
+                );
+
+            dialog
+                .title(t(keys::DIALOG_ABOUT_TITLE))
+                .w(px(360.))
+                .child(body)
+                .footer(
+                    h_flex().w_full().justify_end().child(with_tooltip(
+                        "about-dialog-close-tip",
+                        t(keys::TOOLTIP_DIALOG_CLOSE),
+                        Button::new("about-dialog-close-btn")
+                            .accessibility_id("dialog.about.close")
+                            .accessibility_label(t(keys::DIALOG_CLOSE_BTN))
+                            .small()
+                            .primary()
+                            .label(t(keys::DIALOG_CLOSE_BTN))
+                            .on_click(|_, window, cx| {
+                                window.close_dialog(cx);
+                            }),
+                    )),
+                )
+        });
+    }
+
     fn open_workspace_info_dialog(
         &mut self,
         workspace_ix: usize,
@@ -9215,6 +9291,9 @@ impl Render for PolyglotStudio {
             }))
             .on_action(cx.listener(|this, _: &AddTarget, window, cx| {
                 this.open_project_action_modal(ProjectActionKind::AddTarget, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenAbout, window, cx| {
+                this.open_about_dialog(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.on_open_settings_click(window, cx);

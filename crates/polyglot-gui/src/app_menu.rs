@@ -27,6 +27,7 @@ gpui_kit::actions!(
         NewSourceFile,
         AddLanguage,
         AddTarget,
+        OpenAbout,
         OpenSettings,
         ToggleCommandPalette,
         ToggleDiagnosticsPanel,
@@ -128,6 +129,8 @@ pub fn set_app_menus(
 
     cx.set_menus(vec![
         Menu::new(t(keys::MENU_APP_NAME)).items([
+            MenuItem::action(t(keys::MENU_ABOUT), OpenAbout),
+            MenuItem::separator(),
             MenuItem::action(t(keys::MENU_SETTINGS), OpenSettings),
             MenuItem::separator(),
             MenuItem::os_submenu(t(keys::MENU_SERVICES), SystemMenuType::Services),
