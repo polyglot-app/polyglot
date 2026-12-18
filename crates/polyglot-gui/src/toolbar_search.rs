@@ -3,7 +3,7 @@
 
 use gpui_kit::assets::IconName;
 use polyglot_core::{SearchDocType, SearchHit};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A single FTS5 search hit scoped to an open project tab in the current window.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,9 +47,15 @@ impl FlatSearchRow {
 pub fn group_search_hits(hits: Vec<ScopedSearchHit>) -> Vec<FlatSearchRow> {
     let mut order: Vec<(usize, String)> = Vec::new();
     let mut grouped: HashMap<(usize, String), Vec<ScopedSearchHit>> = HashMap::new();
+    let mut seen_glossary_refs: HashSet<String> = HashSet::new();
     let mut standalone_counter = 0usize;
 
     for scoped in hits {
+        if scoped.hit.doc_type == SearchDocType::GlossaryTerm
+            && !seen_glossary_refs.insert(scoped.hit.source_ref.clone())
+        {
+            continue;
+        }
         let key = if scoped.hit.entry_key.trim().is_empty() {
             standalone_counter += 1;
             format!("\0standalone:{standalone_counter}")
@@ -262,5 +268,27 @@ mod tests {
             icon_for_doc_type(SearchDocType::Message),
             icon_for_doc_type(SearchDocType::Term)
         );
+    }
+
+    #[test]
+    fn deduplicates_workspace_and_global_glossary_terms_across_projects() {
+        let mut h1 = make_hit(0, "core", SearchDocType::GlossaryTerm, "Polyglot", "en");
+        h1.hit.source_ref = "glossary:g-1:term-1".to_string();
+        h1.hit.glossary_id = Some("g-1".to_string());
+
+        let mut h2 = make_hit(1, "cli", SearchDocType::GlossaryTerm, "Polyglot", "en");
+        h2.hit.source_ref = "glossary:g-1:term-1".to_string();
+        h2.hit.glossary_id = Some("g-1".to_string());
+
+        let mut h3 = make_hit(2, "gui", SearchDocType::GlossaryTerm, "Polyglot", "en");
+        h3.hit.source_ref = "glossary:g-1:term-1".to_string();
+        h3.hit.glossary_id = Some("g-1".to_string());
+
+        let rows = group_search_hits(vec![h1, h2, h3]);
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(
+            &rows[0],
+            FlatSearchRow::Hit { item, indented: false } if item.hit.entry_key == "Polyglot"
+        ));
     }
 }

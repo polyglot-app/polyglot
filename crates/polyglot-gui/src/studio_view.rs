@@ -12272,12 +12272,18 @@ fn run_toolbar_fts_search(query: &str, targets: &[(usize, String, PathBuf)]) -> 
         return Vec::new();
     };
     let mut all_hits = Vec::new();
+    let mut seen_glossary_refs: HashSet<String> = HashSet::new();
     for (project_ix, project_name, root_dir) in targets {
         let Ok(Some(proj)) = store.get_project_by_root(root_dir) else {
             continue;
         };
         if let Ok(hits) = store.search_project(proj.id, query, None, None, 40) {
             for hit in hits {
+                if hit.doc_type == SearchDocType::GlossaryTerm
+                    && !seen_glossary_refs.insert(hit.source_ref.clone())
+                {
+                    continue;
+                }
                 all_hits.push(ScopedSearchHit {
                     project_ix: *project_ix,
                     project_name: project_name.clone(),
