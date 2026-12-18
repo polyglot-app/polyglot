@@ -2043,6 +2043,23 @@ impl PolyglotStudio {
             "add-language" => {
                 self.open_project_action_modal(ProjectActionKind::AddLanguage, window, cx);
             }
+            "new-glossary" => {
+                if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+                    if let Some(proj_ix) = self.first_project_ix_in_workspace(ws_ix) {
+                        self.open_glossary_wizard_with_scope(
+                            proj_ix,
+                            GlossaryScope::Workspace,
+                            window,
+                            cx,
+                        );
+                    }
+                } else if let Some(proj_ix) = self.model.active_project_ix {
+                    self.open_glossary_wizard(proj_ix, window, cx);
+                }
+            }
+            "import-glossary" => {
+                self.prompt_import_glossary(cx);
+            }
             "new-project" => {
                 self.on_new_project_click(window, cx);
             }

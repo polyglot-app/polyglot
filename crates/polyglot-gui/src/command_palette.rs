@@ -107,6 +107,32 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             shortcut: primary_shortcut!("alt-t"),
             icon: IconName::FilePlus,
         },
+        CommandSpec {
+            id: "new-glossary",
+            group: CommandGroup::Translate,
+            label_key: keys::COMMAND_NEW_GLOSSARY,
+            keywords: &[
+                "glossary",
+                "termbase",
+                "protected",
+                "terminology",
+                "forbidden",
+                "create",
+                "new",
+            ],
+            shortcut: primary_shortcut!("alt-g"),
+            icon: IconName::BookOpen,
+        },
+        CommandSpec {
+            id: "import-glossary",
+            group: CommandGroup::Translate,
+            label_key: keys::COMMAND_IMPORT_GLOSSARY,
+            keywords: &[
+                "glossary", "termbase", "import", "tbx", "csv", "tsv", "json",
+            ],
+            shortcut: primary_shortcut!("alt-shift-g"),
+            icon: IconName::FolderOpen,
+        },
         // Windows
         CommandSpec {
             id: "new-window",
