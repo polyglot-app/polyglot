@@ -104,6 +104,18 @@ capture-readme-screenshots *args:
 # Run full verification suite (check, test, clippy)
 verify: check test clippy
 
+# Run cargo-deny checks (bans, licenses, advisories, sources) with Cargo.lock locked
+deny *args:
+    cargo deny --locked check {{args}}
+
+# Print a report of all dependency licenses with Cargo.lock locked
+licenses *args:
+    cargo deny --locked list {{args}}
+
+# Regenerate THIRD_PARTY_LICENSES from Cargo.lock (pass --check to verify it is in sync)
+third-party-licenses *args:
+    python3 scripts/generate-third-party-licenses.py {{args}}
+
 # Generate macOS icon assets in icons/macos from icons/logo.png (or icons/icon.png)
 icons-macos:
     ./scripts/macos/generate-icons.sh

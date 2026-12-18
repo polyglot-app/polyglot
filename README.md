@@ -53,8 +53,13 @@ just run-gui           # Launch the desktop app
 just run-cli -- --help # Run the CLI
 ```
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the compiler pipeline, on-disk layouts, `polyglot.toml` schema, and target compatibility matrix.
+## Contributing
+
+External contributions to Polyglot Community Edition are welcome. Before a pull request can be merged, contributors must sign our [Contributor License Agreement](CLA.md) via the automated CLA check on the pull request.
 
 ## License
 
-Polyglot is licensed under the [GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)](LICENSE).
+Polyglot is available under a dual-licensing model:
+
+- **Polyglot Community Edition** (this repository) is licensed under the [GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)](LICENSE).
+- **Polyglot Pro** is licensed under the [Polyglot Pro Commercial License](LICENSE-PRO).

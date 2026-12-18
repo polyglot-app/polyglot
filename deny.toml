@@ -1,0 +1,51 @@
+# cargo-deny configuration for the Polyglot workspace
+# Run via `just deny` (or `just licenses` for the full dependency license report).
+
+[graph]
+all-features = false
+no-default-features = false
+
+[bans]
+# Multiple versions are temporarily allowed due to transitive duplicates in the GUI/ecosystem graph.
+multiple-versions = "allow"
+wildcards = "allow"
+highlight = "all"
+
+[licenses]
+confidence-threshold = 0.8
+# Only permissive licenses and file-level weak copyleft (MPL-2.0) are allowed for third-party
+# dependencies so Polyglot can safely be dual-licensed for both AGPL and proprietary editions.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# Allow AGPL-3.0-or-later only for Polyglot's own workspace crates, never third-party dependencies.
+[[licenses.exceptions]]
+name = "polyglot-core"
+allow = ["AGPL-3.0-or-later"]
+
+[[licenses.exceptions]]
+name = "polyglot-cli"
+allow = ["AGPL-3.0-or-later"]
+
+[[licenses.exceptions]]
+name = "polyglot-gui"
+allow = ["AGPL-3.0-or-later"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

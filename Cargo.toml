@@ -50,7 +50,7 @@ notify = "9.0.0"
 jiff = "1.1.1"
 
 # Storage, CRDT & identity
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 refinery = { version = "0.10", features = ["rusqlite"] }
 directories = "6.0"
 automerge = "0.12"

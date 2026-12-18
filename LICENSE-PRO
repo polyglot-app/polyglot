@@ -1,0 +1,84 @@
+Polyglot Pro Commercial License
+
+Copyright (c) Polyglot. All rights reserved.
+
+This Commercial License ("License") governs your use of Polyglot Pro, including
+its desktop application, command-line tools, plugins, updates and accompanying
+documentation (collectively, the "Software").
+
+By downloading, installing, activating or using Polyglot Pro, you agree to the
+terms of this License. If you are accepting this License on behalf of a company
+or other legal entity, you represent that you have the authority to bind that
+entity to this License.
+
+1. License Grant
+
+Subject to your compliance with this License and payment of all applicable fees,
+Polyglot grants you a limited, non-exclusive, non-transferable, revocable
+license to install and use the Software for your internal personal or business
+localization workflows, up to the number of authorized users, seats or devices
+specified in your license key or subscription plan.
+
+2. Restrictions
+
+Except as expressly permitted by this License or by applicable law that cannot
+be waived by contract, you may not:
+
+  (a) Copy, distribute, sublicense, sell, resell, lease, rent or otherwise make
+      the Software or your license credentials available to any third party;
+  (b) Reverse engineer, decompile, disassemble or otherwise attempt to derive
+      the source code of the proprietary components of the Software;
+  (c) Remove, alter or obscure any copyright, trademark or proprietary notices
+      included in the Software;
+  (d) Circumvent or disable any licensing, activation or usage-enforcement
+      mechanisms in the Software; or
+  (e) Use the Software to build a competing localization product or service.
+
+3. Ownership
+
+The Software is licensed, not sold. Polyglot and its licensors retain all right,
+title and interest in and to the Software, including all intellectual property
+rights therein. Nothing in this License grants you any rights to Polyglot
+trademarks, service marks or logos.
+
+4. Third-Party Components
+
+The Software incorporates open-source third-party components governed by their
+respective licenses. Third-party license notices and attributions are bundled
+with the Software and remain subject to their own terms.
+
+5. Updates & Support
+
+Access to Software updates, upgrades and technical support is provided in
+accordance with your active Polyglot Pro license or subscription plan.
+
+6. Term & Termination
+
+This License remains in effect for the duration of your valid license or
+subscription term unless terminated earlier. Your rights under this License
+terminate automatically without notice if you fail to comply with any of its
+terms. Upon termination, you must cease all use of the Software and delete all
+copies in your possession.
+
+7. Disclaimer of Warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT.
+
+8. Limitation of Liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL POLYGLOT
+OR ITS LICENSORS BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY,
+PUNITIVE OR CONSEQUENTIAL DAMAGES, OR ANY LOSS OF PROFITS, REVENUE, DATA OR
+BUSINESS INTERRUPTION, ARISING OUT OF OR IN CONNECTION WITH THIS LICENSE OR THE
+USE OR INABILITY TO USE THE SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGES. POLYGLOT'S TOTAL AGGREGATE LIABILITY UNDER THIS LICENSE SHALL NOT
+EXCEED THE FEES PAID BY YOU FOR THE SOFTWARE IN THE TWELVE (12) MONTHS
+PRECEDING THE CLAIM.
+
+9. Community Edition
+
+Polyglot Community Edition is separately available under the GNU Affero General
+Public License v3.0 or later (AGPL-3.0-or-later). See the LICENSE file for
+details.

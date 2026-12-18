@@ -19,6 +19,7 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
   3. Wait for explicit user approval before editing any `Cargo.toml` or `Cargo.lock`.
 - All Cargo tasks MUST always be run via the repository `justfile` (`just <task>`), rather than invoking `cargo` directly. Run `just --list` to view available tasks and descriptions.
 - All `justfile` Cargo recipes enforce `--locked` so `Cargo.lock` is never modified silently.
+- **Third-Party License Inventory (`THIRD_PARTY_LICENSES`)**: Whenever any dependency is added, updated or removed (after explicit user approval), you MUST regenerate `THIRD_PARTY_LICENSES` via `just third-party-licenses` and verify `just deny` passes in the same change so the third-party license inventory stays in sync with `Cargo.lock`.
 
 ## Workspace Architecture & Rules
 
