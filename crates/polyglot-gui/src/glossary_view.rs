@@ -1,19 +1,21 @@
 //! Center-pane CAT Glossary Editor view for Protected Terms, Terminology and Forbidden Terms.
 
-use crate::i18n::{keys, t};
+use crate::i18n::{keys, t, tf};
 use crate::with_tooltip;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
-    px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list, px,
 };
 use polyglot_core::{
     GlossaryKind, GlossaryRecord, GlossaryTermRecord, GlossaryTermUpsert, TranslationStore,
@@ -228,6 +230,64 @@ impl GlossaryView {
         cx.notify();
     }
 
+    fn confirm_delete_current_glossary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(glossary) = self.glossary.as_ref() else {
+            return;
+        };
+        let body = tf(
+            keys::DIALOG_DELETE_GLOSSARY_BODY,
+            &[("name", glossary.name.as_str().into())],
+        );
+        let view_entity = cx.entity().clone();
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let view_delete = view_entity.clone();
+            dialog
+                .title(t(keys::DIALOG_DELETE_GLOSSARY_TITLE))
+                .w(px(440.))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(body.clone()),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "delete-glossary-cancel-tip",
+                            t(keys::TOOLTIP_DIALOG_CANCEL),
+                            Button::new("delete-glossary-cancel-btn")
+                                .accessibility_id("dialog.delete-glossary.cancel")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "delete-glossary-confirm-tip",
+                            t(keys::GLOSSARY_DELETE_BTN),
+                            Button::new("delete-glossary-confirm-btn")
+                                .accessibility_id("dialog.delete-glossary.confirm")
+                                .accessibility_label(t(keys::GLOSSARY_DELETE_BTN))
+                                .small()
+                                .danger()
+                                .label(t(keys::GLOSSARY_DELETE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    view_delete.update(cx, |this, cx| {
+                                        this.delete_current_glossary(cx);
+                                    });
+                                    window.close_dialog(cx);
+                                }),
+                        )),
+                )
+        });
+    }
+
     fn delete_current_glossary(&mut self, cx: &mut Context<Self>) {
         let Some(glossary) = self.glossary.take() else {
             return;
@@ -277,6 +337,7 @@ impl GlossaryView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let term_for_del = term.term.clone();
+        let view_entity = cx.entity().clone();
         let details = if kind == GlossaryKind::Terminology && !term.translations.is_empty() {
             term.translations
                 .iter()
@@ -292,6 +353,8 @@ impl GlossaryView {
 
         h_flex()
             .id(("glossary-term-row", ix))
+            .accessibility_id(format!("glossary.term.{ix}"))
+            .aria_label(term.term.clone())
             .w_full()
             .items_center()
             .gap_3()
@@ -331,19 +394,20 @@ impl GlossaryView {
                     .truncate()
                     .child(details),
             )
-            .child(with_tooltip(
-                SharedString::from(format!("glossary-del-term-tip-{ix}")),
-                t(keys::GLOSSARY_DELETE_BTN),
-                Button::new(("glossary-del-term", ix))
-                    .accessibility_id(format!("glossary.term.{ix}.delete"))
-                    .accessibility_label(format!("Delete {}", term.term))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Trash)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.delete_term(term_for_del.clone(), cx);
-                    })),
-            ))
+            .context_menu(move |menu, _window, _cx| {
+                let view = view_entity.clone();
+                let term_text = term_for_del.clone();
+                menu.item(
+                    PopupMenuItem::new(t(keys::GLOSSARY_CTX_DELETE_TERM))
+                        .icon(IconName::Trash)
+                        .danger()
+                        .on_click(move |_, _window, cx| {
+                            view.update(cx, |this, cx| {
+                                this.delete_term(term_text.clone(), cx);
+                            });
+                        }),
+                )
+            })
             .into_any_element()
     }
 }
@@ -475,8 +539,8 @@ impl Render for GlossaryView {
                                             .ghost()
                                             .xsmall()
                                             .icon(IconName::Trash)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.delete_current_glossary(cx);
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.confirm_delete_current_glossary(window, cx);
                                             })),
                                     )),
                             ),
