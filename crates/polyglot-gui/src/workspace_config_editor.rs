@@ -435,6 +435,7 @@ impl WorkspaceConfigEditorView {
                             .xsmall()
                             .ghost()
                             .icon(IconName::X)
+                            .disabled(self.load_error.is_some() || self.validation_error.is_some())
                             .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(WorkspaceConfigEditorEvent::Close);
                             })),

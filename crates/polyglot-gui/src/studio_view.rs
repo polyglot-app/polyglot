@@ -1950,6 +1950,14 @@ impl PolyglotStudio {
         }
 
         for saved_proj in saved_session.open_projects {
+            let proj_canon = canonical_config_key(&saved_proj.root_dir);
+            let inside_broken_ws = self.model.workspaces.iter().any(|w| {
+                w.config_error.is_some()
+                    && proj_canon.starts_with(canonical_config_key(&w.root_dir))
+            });
+            if inside_broken_ws {
+                continue;
+            }
             self.restore_saved_project(saved_proj, &mut projects_to_compile);
         }
 
@@ -2956,6 +2964,14 @@ impl PolyglotStudio {
     ) {
         match event {
             WorkspaceConfigEditorEvent::Close => {
+                if self
+                    .model
+                    .active_workspace_summary_ix
+                    .and_then(|ix| self.model.workspaces.get(ix))
+                    .is_some_and(|w| w.config_error.is_some())
+                {
+                    return;
+                }
                 self.editing_workspace_config = false;
                 if let Some(ws_ix) = self.model.active_workspace_summary_ix {
                     self.sync_workspace_summary_view(ws_ix, false, window, cx);
@@ -5791,9 +5807,25 @@ impl PolyglotStudio {
         let mut stop_propagation = false;
         match kind {
             TreeNodeKind::WorkspaceRoot { workspace_ix } => {
+                if self
+                    .model
+                    .workspaces
+                    .get(workspace_ix)
+                    .is_some_and(|w| w.config_error.is_some())
+                {
+                    self.open_workspace_config_editor(
+                        workspace_ix,
+                        Some(ConfigEditorMode::Toml),
+                        window,
+                        cx,
+                    );
+                    self.last_observed_tree_selection = Some(node_id.to_string());
+                    return false;
+                }
                 let already_expanded = self.is_tree_node_expanded(node_id, cx);
                 let already_ws_summary =
                     self.model.active_workspace_summary_ix == Some(workspace_ix);
+                self.editing_workspace_config = false;
                 self.model.set_active_workspace_summary(workspace_ix);
                 if !already_ws_summary {
                     self.sync_workspace_summary_view(workspace_ix, true, window, cx);
@@ -5808,6 +5840,22 @@ impl PolyglotStudio {
                 }
             }
             TreeNodeKind::ProjectRoot { project_ix } => {
+                if self
+                    .model
+                    .projects
+                    .get(project_ix)
+                    .is_some_and(|p| p.config_error.is_some())
+                {
+                    self.open_project_config_file(
+                        project_ix,
+                        Some(ConfigEditorMode::Toml),
+                        window,
+                        cx,
+                    );
+                    self.last_observed_tree_selection = Some(node_id.to_string());
+                    self.persist_session(cx);
+                    return false;
+                }
                 let already_expanded = self.is_tree_node_expanded(node_id, cx);
                 let is_configured = self
                     .model
@@ -9256,17 +9304,24 @@ fn build_workspace_context_menu(
     _window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let has_editable_project = {
+    let (ws_has_config_error, has_editable_project) = {
         let studio = view.read(cx);
-        studio
+        let ws_err = studio
             .model
-            .workspace_member_project_indices(workspace_ix)
-            .into_iter()
-            .any(|proj_ix| {
-                studio.model.projects.get(proj_ix).is_some_and(|p| {
-                    p.is_configured && !studio.is_project_ai_running(&p.config_path)
-                })
-            })
+            .workspaces
+            .get(workspace_ix)
+            .is_some_and(|w| w.config_error.is_some());
+        let editable = !ws_err
+            && studio
+                .model
+                .workspace_member_project_indices(workspace_ix)
+                .into_iter()
+                .any(|proj_ix| {
+                    studio.model.projects.get(proj_ix).is_some_and(|p| {
+                        p.is_configured && !studio.is_project_ai_running(&p.config_path)
+                    })
+                });
+        (ws_err, editable)
     };
 
     if has_editable_project {
@@ -9284,19 +9339,38 @@ fn build_workspace_context_menu(
             .separator();
     }
 
-    let view_overview = view.clone();
+    if ws_has_config_error {
+        let view_cfg = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG))
+                .icon(IconName::FileCog)
+                .on_click(move |_, window, cx| {
+                    view_cfg.update(cx, |studio, cx| {
+                        studio.open_workspace_config_editor(
+                            workspace_ix,
+                            Some(ConfigEditorMode::Toml),
+                            window,
+                            cx,
+                        );
+                    });
+                }),
+        );
+    } else {
+        let view_overview = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
+                .icon(IconName::Boxes)
+                .on_click(move |_, window, cx| {
+                    view_overview.update(cx, |studio, cx| {
+                        studio.open_workspace_overview(workspace_ix, window, cx);
+                    });
+                }),
+        );
+    }
+
     let view_info = view.clone();
     let view_close = view;
     menu.item(
-        PopupMenuItem::new(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
-            .icon(IconName::Boxes)
-            .on_click(move |_, window, cx| {
-                view_overview.update(cx, |studio, cx| {
-                    studio.open_workspace_overview(workspace_ix, window, cx);
-                });
-            }),
-    )
-    .item(
         PopupMenuItem::new(t(keys::TREE_CTX_WORKSPACE_INFO))
             .icon(IconName::Info)
             .on_click(move |_, window, cx| {
@@ -9329,8 +9403,10 @@ fn append_standard_project_menu_items(
         let studio = view.read(cx);
         match studio.model.projects.get(project_ix) {
             Some(proj) => (
-                proj.is_configured && !proj.is_missing,
-                proj.is_missing || studio.is_project_ai_running(&proj.config_path),
+                proj.is_configured && !proj.is_missing && proj.config_error.is_none(),
+                proj.is_missing
+                    || proj.config_error.is_some()
+                    || studio.is_project_ai_running(&proj.config_path),
                 (!proj.config.project.source_locale.is_empty())
                     .then(|| proj.config.project.source_locale.clone()),
             ),

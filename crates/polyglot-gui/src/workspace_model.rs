@@ -1189,6 +1189,12 @@ impl WorkspaceModel {
             proj.status = CompileStatus::Errors(1);
             proj.report = None;
             proj.last_compile_error = Some(err);
+            proj.active_doc = Some(ActiveDocument::Source {
+                path: config_path.clone(),
+                locale: None,
+            });
+            proj.active_file = Some(config_path);
+            proj.active_file_locale = None;
         } else if !proj.is_configured {
             proj.status = CompileStatus::NeedsSetup;
             proj.report = None;
@@ -1278,7 +1284,7 @@ impl WorkspaceModel {
         let mut roots = Vec::new();
         let mut claimed_projects = HashSet::new();
 
-        let ws_entries: Vec<(usize, String, Vec<usize>, bool)> = self
+        let ws_entries: Vec<(usize, String, PathBuf, Vec<usize>, bool)> = self
             .workspaces
             .iter()
             .enumerate()
@@ -1286,19 +1292,51 @@ impl WorkspaceModel {
                 (
                     ws_ix,
                     ws.name.clone(),
+                    ws.root_dir.clone(),
                     self.workspace_member_project_indices(ws_ix),
                     ws.config_error.is_some(),
                 )
             })
             .collect();
 
-        for (workspace_ix, ws_name, member_indices, has_config_error) in ws_entries {
+        for (workspace_ix, ws_name, ws_root_dir, member_indices, has_config_error) in ws_entries {
+            if has_config_error {
+                // Claim known members and any project inside this workspace root so nothing is
+                // hoisted out as a standalone top-level project while the workspace config is broken.
+                claimed_projects.extend(member_indices);
+                let canon_ws_root = ws_root_dir
+                    .canonicalize()
+                    .unwrap_or_else(|_| ws_root_dir.clone());
+                claimed_projects.extend(
+                    self.projects
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, proj)| {
+                            proj.root_dir
+                                .canonicalize()
+                                .unwrap_or_else(|_| proj.root_dir.clone())
+                                .starts_with(&canon_ws_root)
+                        })
+                        .map(|(proj_ix, _)| proj_ix),
+                );
+                let ws_id = format!("ws:{workspace_ix}");
+                self.node_lookup
+                    .insert(ws_id.clone(), TreeNodeKind::WorkspaceRoot { workspace_ix });
+                roots.push(TreeDescriptor {
+                    id: ws_id,
+                    label: ws_name,
+                    expanded: false,
+                    children: Vec::new(),
+                });
+                continue;
+            }
+
             let member_nodes: Vec<TreeDescriptor> = member_indices
                 .into_iter()
                 .filter(|&proj_ix| claimed_projects.insert(proj_ix))
                 .map(|proj_ix| self.build_project_tree_node(proj_ix))
                 .collect();
-            if member_nodes.is_empty() && !has_config_error {
+            if member_nodes.is_empty() {
                 continue;
             }
             let ws_id = format!("ws:{workspace_ix}");
@@ -1328,7 +1366,7 @@ impl WorkspaceModel {
         let proj_kind = TreeNodeKind::ProjectRoot { project_ix };
         self.node_lookup.insert(proj_id.clone(), proj_kind);
 
-        if proj.is_missing {
+        if proj.is_missing || proj.config_error.is_some() {
             return TreeDescriptor {
                 id: proj_id,
                 label: proj.config.project.name.clone(),
@@ -2126,6 +2164,10 @@ source_dir = "locales"
             model.projects[proj_ix].active_file.as_deref(),
             Some(app_toml.as_path())
         );
+        // Broken project hides all child nodes in the tree view.
+        let broken_proj_tree = model.build_tree_descriptors();
+        assert_eq!(broken_proj_tree.len(), 1);
+        assert!(broken_proj_tree[0].children.is_empty());
 
         // Fix project TOML and reload -> config_error clears.
         std::fs::write(
@@ -2156,7 +2198,10 @@ source_dir = "locales"
         assert_eq!(model.workspaces[workspace_ix].name, "Broken Suite");
         assert!(model.workspaces[workspace_ix].config_error.is_some());
         let tree = model.build_tree_descriptors();
-        assert!(tree.iter().any(|n| n.label == "Broken Suite"));
+        // Broken workspace shows no children and does not hoist member project `app` to top level.
+        assert_eq!(tree.len(), 1);
+        assert_eq!(tree[0].label, "Broken Suite");
+        assert!(tree[0].children.is_empty());
 
         // Fix workspace TOML and reload -> config_error clears and member is attached.
         std::fs::write(
@@ -2171,5 +2216,9 @@ source_dir = "locales"
             model.workspace_member_project_indices(workspace_ix).len(),
             1
         );
+        let recovered_tree = model.build_tree_descriptors();
+        assert_eq!(recovered_tree.len(), 1);
+        assert_eq!(recovered_tree[0].label, "Fixed Suite");
+        assert_eq!(recovered_tree[0].children.len(), 1);
     }
 }
