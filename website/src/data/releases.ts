@@ -11,7 +11,8 @@ function parseReleaseVersion(raw: string): string {
   throw new Error('Could not read version from website/release-version.toml');
 }
 
-export const VERSION_NUM = parseReleaseVersion(releaseVersionToml);
+const envReleaseVersion = (import.meta.env.PUBLIC_RELEASE_VERSION || '').trim().replace(/^v/, '');
+export const VERSION_NUM = envReleaseVersion || parseReleaseVersion(releaseVersionToml);
 export const RELEASE_VERSION = `v${VERSION_NUM}`;
 
 const DOWNLOAD_BASE = (import.meta.env.PUBLIC_DOWNLOAD_BASE_URL || '/downloads').replace(/\/+$/, '');

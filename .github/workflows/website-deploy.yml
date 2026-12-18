@@ -1,0 +1,89 @@
+name: Website Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target Cloudflare environment"
+        type: choice
+        required: true
+        default: staging
+        options:
+          - staging
+          - production
+      release_version:
+        description: "Release version for downloads (e.g. 0.3.0). Leave blank to use website/release-version.toml."
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  WRANGLER_HIDE_BANNER: "true"
+
+jobs:
+  deploy:
+    name: Build & Deploy (${{ inputs.environment }})
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+
+      - name: Capture headless website screenshots
+        run: just capture-website-screenshots
+
+      - name: Install website & docs dependencies
+        run: pnpm --dir website install --frozen-lockfile
+
+      - name: Ensure wrangler CLI is available
+        run: |
+          if ! pnpm --dir website exec wrangler --version >/dev/null 2>&1; then
+            npm install -g wrangler
+          fi
+
+      - name: Fetch release artifacts & sync to Cloudflare R2
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: just --justfile website/justfile --working-directory website upload-downloads
+
+      - name: Build docs & website and deploy to Cloudflare (${{ inputs.environment }})
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [[ "${{ inputs.environment }}" == "production" ]]; then
+            just --justfile website/justfile --working-directory website deploy-prod
+          else
+            just --justfile website/justfile --working-directory website deploy-staging
+          fi
