@@ -1,0 +1,706 @@
+### String UI Polyglot Desktop Studio (ICU MessageFormat v2)
+
+# Menu Aplikasi Native
+menu-app-name = Polyglot
+menu-settings = Pengaturan…
+menu-services = Layanan
+menu-hide-app = Sembunyikan Polyglot
+menu-hide-others = Sembunyikan Lainnya
+menu-show-all = Tampilkan Semua
+menu-quit = Keluar dari Polyglot
+menu-file = File
+menu-new-window = Jendela Baru
+menu-new-project = Proyek Baru…
+menu-open-project = Buka Proyek…
+menu-import-project = Impor…
+menu-open-recent = Buka Terbaru
+menu-no-recent-projects = Tidak Ada Proyek Terbaru
+menu-clear-recents = Bersihkan Daftar Terbaru
+menu-close-project-tab = Tutup Tab Proyek
+menu-edit = Edit
+menu-undo = Urungkan
+menu-redo = Ulangi
+menu-cut = Potong
+menu-copy = Salin
+menu-paste = Tempel
+menu-select-all = Pilih Semua
+menu-project = Proyek
+menu-build-all-targets = Build Semua Target
+menu-next-project-tab = Tab Proyek Berikutnya
+menu-prev-project-tab = Tab Proyek Sebelumnya
+menu-view = Tampilan
+menu-view-command-palette = Palet Perintah…
+menu-view-diagnostics = Diagnostik & Peringatan
+menu-view-ai-assistant = Asisten AI
+menu-window = Jendela
+menu-minimize = Perkecil
+menu-zoom = Perbesar
+menu-switch-window = Ganti Jendela
+
+# Indikator Status Kompilasi
+status-no-project = Tidak ada proyek
+status-needs-setup = Perlu penyiapan
+status-up-to-date = Terbaru
+status-building = Membangun...
+status-compiling = Mengompilasi...
+
+status-warnings =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} peringatan}}
+
+status-errors =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} kesalahan}}
+
+# Pohon Bilah Sisi Proyek & Keluaran
+tree-no-project = Tidak ada proyek yang dimuat
+tree-config = Konfigurasi
+tree-locale-source = {$locale} (sumber)
+tree-output-heading = Target
+output-group-apple = Apple
+output-group-android = Android
+output-group-flutter = Flutter
+output-group-fluent = Fluent
+output-group-rust = Rust
+output-group-icu = ICU
+output-group-i18next = i18next
+output-group-next-intl = next-intl
+output-group-csv = CSV
+output-group-tsv = TSV
+output-group-gettext = Gettext
+output-group-xliff = XLIFF
+output-group-qt = Qt
+output-group-windows = Windows
+output-group-dotnet = {{.NET / WPF}}
+output-group-mozilla = Mozilla
+output-group-go = Go
+output-group-kotlin = Kotlin / Compose
+output-group-vue = Vue
+output-group-java = Java
+output-group-yaml = YAML
+output-group-ruby = Ruby
+output-group-php = PHP
+output-group-laravel = Laravel
+output-group-toml = TOML
+output-group-chrome = Chrome
+output-group-react = React
+output-group-angular = Angular
+output-group-nette = Nette
+
+# Tab, Editor, Keadaan Kosong & Bilah Status
+tab-project-label = {$name} ({$locale})
+editor-placeholder-open = // Buka folder proyek yang berisi polyglot.toml untuk memulai.
+editor-placeholder-output = // Keluaran yang dikompilasi akan muncul di sini.
+editor-read-error = // Tidak dapat membaca {$path}: {$error}
+editor-no-file = Tidak ada file yang dipilih
+editor-empty-heading = Buka proyek Polyglot atau buat proyek baru
+editor-empty-open-btn = Buka Proyek…
+editor-empty-new-btn = Proyek Baru…
+editor-empty-import-btn = Impor…
+editor-empty-recent-heading = Proyek terbaru
+status-read-only = Hanya baca
+status-output-summary = {$targets} target · {$files} keluaran
+config-mode-gui = GUI
+config-mode-toml = TOML
+
+# Label Bahasa Penyorot Sintaks
+lang-fluent = Fluent
+lang-icu-mf2 = ICU MF2
+lang-toml = TOML
+lang-json = JSON
+lang-xml = XML
+lang-apple-strings = Apple Strings
+lang-gettext-po = Gettext PO
+lang-csv = CSV
+lang-tsv = TSV
+lang-rust = Rust
+lang-java-properties = Java Properties
+lang-yaml = YAML
+lang-php = PHP
+lang-plain-text = Teks Biasa
+
+# Nama Tampilan Format Target
+target-format-fluent = Fluent (.ftl)
+target-format-rust-keys = Kunci Rust (.rs)
+target-format-apple-xcstrings = Katalog String Apple (.xcstrings)
+target-format-apple-strings = Apple Strings (.strings/.stringsdict)
+target-format-apple-xcloc = Katalog Xcode Apple (.xcloc)
+target-format-apple-plist = Daftar Properti Apple (.plist)
+target-format-android-xml = Android XML (strings.xml)
+target-format-flutter-arb = Flutter ARB (.arb)
+target-format-csv = CSV (.csv)
+target-format-tsv = TSV (.tsv)
+target-format-icu-v1 = ICU MessageFormat v1
+target-format-icu-v2 = ICU MessageFormat v2
+target-format-i18next = i18next (.json)
+target-format-next-intl = next-intl (.json)
+target-format-gettext-po = GNU gettext (.po)
+target-format-gettext-pot = Templat GNU gettext (.pot)
+target-format-xliff-v1 = XLIFF 1.2 (.xlf)
+target-format-xliff-v2 = XLIFF 2.0 (.xlf)
+target-format-xliff-v21 = XLIFF 2.1 (.xlf)
+target-format-xliff-v22 = XLIFF 2.2 (.xlf)
+target-format-qt-ts-id = Qt Linguist berbasis ID (.ts)
+target-format-qt-ts-context = Qt Linguist berbasis Konteks (.ts)
+target-format-windows-resjson = Windows RESJSON (.resjson)
+target-format-windows-rc = Windows RC (.rc)
+target-format-wix-wxl = Lokalisasi WiX (.wxl)
+target-format-wpf-xaml = WPF XAML (.xaml)
+target-format-dotnet-resx = {{.NET RESX (.resx)}}
+target-format-windows-resw = Windows RESW (.resw)
+target-format-mozilla-dtd = Mozilla DTD (.dtd)
+target-format-go-i18n-json = Go go-i18n (.json)
+target-format-go-i18n-toml = Go go-i18n (.toml)
+target-format-compose-resources = Sumber Daya Compose (.xml)
+target-format-vue-i18n-json = Vue I18n (.json)
+target-format-vue-i18n-yaml = Vue I18n (.yaml)
+target-format-java-properties = Java Properties (.properties)
+target-format-yaml = YAML (.yaml/.yml)
+target-format-ruby-i18n = Ruby i18n (.yml)
+target-format-php-array = Array PHP (.php)
+target-format-laravel-json = Laravel JSON (.json)
+target-format-toml = TOML (.toml)
+target-format-chrome-json = JSON Ekstensi Chrome (messages.json)
+target-format-react-intl-json = React Intl JSON (.json)
+target-format-angular-translate-json = Angular Translate JSON (.json)
+target-format-nette-neon = Nette NEON (.neon)
+
+# Nama Tampilan Format Sumber
+source-format-icu-v2 = ICU MessageFormat v2 (.mf2)
+source-format-fluent = Project Fluent (.ftl)
+
+# Dialog Buka Proyek & Proyek Baru
+dialog-open-error-title = Tidak Dapat Membuka Proyek
+dialog-open-error-missing-config = Tidak ada polyglot.toml di '{$dir}'. Pilih folder proyek Polyglot yang ada atau buat proyek baru.
+dialog-new-project-error-title = Tidak Dapat Membuat Proyek
+
+# Editor Konfigurasi Proyek polyglot.toml Visual
+config-editor-title = Konfigurasi Proyek
+ws-config-editor-title = Konfigurasi Ruang Kerja
+ws-config-close-btn = Tutup
+tooltip-ws-config-close = Kembali ke Ringkasan Ruang Kerja
+tooltip-config-close = Kembali ke Ringkasan Proyek
+ws-config-field-name = Nama Ruang Kerja
+ws-config-field-name-placeholder = Nama tampilan ruang kerja (opsional)
+tooltip-ws-config-name = Nama tampilan untuk ruang kerja ini (opsional; default ke nama folder)
+ws-config-section-members = Anggota Ruang Kerja
+ws-config-remove-note = Menghapus anggota dari ruang kerja hanya memperbarui polyglot.toml dan tidak menghapus file apa pun dari disk.
+ws-config-add-member-placeholder = Jalur relatif ke folder proyek (mis. apps/web)
+ws-config-add-member-btn = Tambah Anggota
+ws-config-browse-member-btn = Telusuri…
+tooltip-ws-config-add-member-input = Masukkan jalur relatif atau absolut ke direktori proyek anggota
+tooltip-ws-config-add-member-browse = Pilih folder proyek anggota di disk
+tooltip-ws-config-add-member-submit = Tambahkan proyek ini ke anggota ruang kerja
+tooltip-ws-config-remove-member = Hapus anggota ini dari ruang kerja (file di disk tetap disimpan)
+tooltip-ws-config-remove-member-last = Ruang kerja harus berisi setidaknya satu anggota
+ws-config-err-empty-path = Masukkan jalur folder proyek untuk ditambahkan.
+ws-config-err-duplicate = Proyek ini sudah menjadi anggota ruang kerja.
+ws-config-err-parse-banner = Gagal mengurai polyglot.toml ruang kerja. Perbaiki sintaks di mode TOML.
+config-editor-subtitle = Konfigurasikan metadata proyek, bahasa, dan target build Anda. Perubahan disimpan otomatis ke polyglot.toml.
+config-editor-setup-banner = Selesaikan penyiapan proyek Anda dengan memilih format sumber dan bahasa sumber di bawah.
+config-editor-parse-error = Tidak dapat mengurai polyglot.toml ({$error}). Perbaiki sintaks di mode sumber TOML untuk mengaktifkan kembali editor visual.
+config-editor-switch-to-toml-btn = Edit Sumber TOML
+config-editor-section-project = Metadata Proyek
+config-editor-field-name = Nama Proyek
+config-editor-field-name-placeholder = Masukkan nama proyek…
+config-editor-field-format = Format Sumber
+config-editor-field-format-mf2-desc = Unicode ICU MessageFormat 2 (.mf2)
+config-editor-field-format-ftl-desc = Mozilla Project Fluent (.ftl)
+config-editor-field-format-unselected = Pilih format sumber untuk proyek ini
+config-editor-field-source-locale = Bahasa Sumber (BCP 47)
+config-editor-field-source-locale-placeholder = Pilih bahasa sumber…
+config-editor-field-source-locale-search = Cari bahasa BCP 47…
+config-editor-field-locales = Bahasa Target
+config-editor-field-locales-empty = Belum ada bahasa target tambahan yang dikonfigurasi.
+config-editor-field-add-locale-placeholder = Tambah bahasa target…
+config-editor-field-source-dir = Direktori Sumber
+config-editor-field-source-dir-placeholder = locales
+config-editor-field-include = Glob Include (opsional)
+config-editor-field-include-placeholder = Default: {$default}
+config-editor-field-strict = Mode Ketat
+config-editor-field-strict-desc = Perlakukan peringatan kompilator sebagai kesalahan build
+config-editor-section-targets = Target Build
+config-editor-add-target-btn = Tambah Target
+config-editor-targets-empty = Belum ada target keluaran yang dikonfigurasi. Klik Tambah Target untuk menambahkan keluaran Apple, Android, Flutter, Fluent, ICU, CSV, atau Gettext.
+config-editor-target-id = ID Target
+config-editor-target-format = Format
+config-editor-target-format-search = Cari format target…
+config-editor-target-output = Jalur Keluaran
+config-editor-target-comments = Sertakan Komentar
+config-editor-target-plural-style = Gaya Plural Android
+config-editor-target-plural-icu = ICU MessageFormat
+config-editor-target-plural-xml = XML <plurals> Android
+
+# Dialog Pengaturan & Tema
+dialog-settings-title = Pengaturan
+settings-tab-appearance = Tampilan
+settings-tab-ai-providers = Penyedia AI
+settings-tab-translate = Terjemahan
+settings-appearance-heading = Mode Tampilan
+settings-palette-heading = Palet Warna
+settings-translate-heading = Terjemahan Otomatis
+settings-translate-auto-new-lang = Terjemahkan secara otomatis saat bahasa baru ditambahkan
+settings-translate-auto-new-lang-desc = Setelah membuat bahasa baru dan menyalin file sumber, otomatis minta asisten AI untuk menerjemahkannya.
+settings-ai-keys-desc = Kunci API yang disimpan di sini disimpan dengan aman di penyimpanan kredensial sistem operasi Anda dan diprioritaskan di atas variabel lingkungan.
+settings-ai-keyring-unavailable = Penyimpanan kredensial OS tidak tersedia ({$error}). Konfigurasikan kunci API melalui variabel lingkungan.
+settings-ai-key-placeholder = Tempel kunci API…
+settings-ai-key-placeholder-saved = Tersimpan di keyring OS — tempel untuk mengganti
+settings-ai-key-placeholder-env = Diwarisi dari lingkungan — tempel untuk menimpa
+settings-ai-key-save = Simpan
+settings-ai-key-remove = Hapus
+settings-ai-source-keyring = Keyring
+settings-ai-source-env = Env
+settings-ai-source-none = Belum diatur
+settings-ai-save-error = Gagal memperbarui keyring OS: {$error}
+settings-ai-search-placeholder = Filter penyedia AI…
+settings-ai-search-empty = Tidak ada penyedia AI yang cocok.
+theme-system-label = Sistem
+theme-light-label = Terang
+theme-dark-label = Gelap
+theme-system-desc = Ikuti tampilan macOS / OS secara otomatis.
+theme-light-desc = Selalu gunakan tema warna terang.
+theme-dark-desc = Selalu gunakan tema warna gelap.
+palette-polyglot = Polyglot
+palette-tokyo-night = Tokyo Night
+palette-catppuccin = Catppuccin
+palette-one = One
+palette-github = GitHub
+palette-solarized = Solarized
+palette-gruvbox = Gruvbox
+palette-rose-pine = Rosé Pine
+palette-nord = Nord
+palette-ayu = Ayu
+palette-everforest = Everforest
+
+# Panel Diagnostik & Peringatan
+diagnostics-heading = DIAGNOSTIK & PERINGATAN
+diagnostics-empty = Tidak ada peringatan atau kesalahan.
+
+diagnostics-error-count =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} kesalahan}}
+
+diagnostics-warning-count =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} peringatan}}
+
+# Bilah Sisi Asisten Terjemahan AI
+ai-chat-heading = TERJEMAHAN AI
+ai-chat-clear-btn = Bersihkan
+ai-chat-welcome = Pilih model di bawah lalu minta untuk menerjemahkan kunci yang hilang, menambah bahasa, atau memperbaiki sintaks dan plural ICU MF2 / Fluent.
+ai-chat-author-you = Anda
+ai-chat-quick-prompts-label = Prompt cepat
+ai-chat-quick-prompt-1 = Daftar bahasa yang didukung dan tambahkan bahasa Prancis (fr) beserta terjemahannya
+ai-chat-quick-prompt-2 = Audit semua bahasa untuk kunci yang hilang atau kesalahan plural lalu kompilasi
+ai-chat-quick-prompt-3 = Tambahkan terjemahan bahasa Spanyol (es-MX) dan verifikasi build
+ai-chat-input-placeholder = Minta untuk menerjemahkan kunci, menambah bahasa, atau memperbaiki kesalahan kompilasi…
+ai-chat-model-placeholder = Pilih penyedia & model…
+ai-chat-model-search = Cari penyedia atau model…
+ai-chat-models-loading = Memuat model…
+ai-chat-models-error = Tidak dapat menampilkan daftar model ({$error})
+ai-chat-models-empty = Tidak ada model yang dikembalikan
+ai-chat-send-btn = Kirim
+ai-chat-stop-btn = Hentikan
+ai-chat-streaming-status = Streaming…
+ai-chat-stopped-note = Dihentikan oleh pengguna.
+ai-chat-error = Kesalahan: {$error}
+ai-chat-round-limit = Jumlah maksimum putaran pemanggilan tool untuk giliran ini telah tercapai. Kirim pesan lanjutan untuk meneruskan.
+ai-chat-no-project-title = Tidak ada proyek yang terbuka
+ai-chat-no-project-hint = Buka atau buat proyek untuk mengaktifkan Asisten Terjemahan AI.
+ai-chat-configure-keys-btn = Konfigurasikan Kunci API
+ai-chat-refresh-models-btn = Muat Ulang
+ai-chat-no-keys-title = Tidak ada penyedia AI yang dikonfigurasi
+ai-chat-no-keys-intro = Konfigurasikan kunci API di Pengaturan → Penyedia AI (disimpan di penyimpanan kredensial OS Anda) atau ekspor di shell Anda lalu mulai ulang Polyglot:
+ai-chat-no-keys-macos = Diluncurkan dari macOS Finder atau Dock? Gunakan launchctl setenv OPENAI_API_KEY "…" (aplikasi GUI tidak mewarisi ekspor shell), atau jalankan server Ollama lokal.
+ai-chat-tool-preparing = Menyiapkan {$tool}…
+ai-chat-tool-listed-locales = Menampilkan daftar bahasa proyek
+ai-chat-tool-listed-supported = Menampilkan daftar bahasa yang didukung
+ai-chat-tool-added-locale = Menambahkan bahasa {$locale}
+ai-chat-tool-listed-files = Menampilkan daftar file sumber
+ai-chat-tool-read = Membaca {$path}
+ai-chat-tool-wrote = Menulis {$path}
+ai-chat-tool-compiling = Mengompilasi proyek…
+ai-chat-tool-compiled-clean = Berhasil dikompilasi (0 kesalahan, 0 peringatan)
+ai-chat-tool-compiled = Dikompilasi ({$errors}, {$warnings})
+ai-chat-tool-compile-failed = Kompilasi gagal ({$errors}, {$warnings})
+
+# Isyarat Visual Kontrol & Penguncian AI
+status-ai-editing = AI mengedit
+status-ai-readonly = Kontrol AI · Hanya baca
+status-watcher-paused = Pemantau dijeda
+banner-ai-control-message = Asisten AI sedang mengedit proyek ini — file sumber bersifat hanya baca dan pemantauan file dijeda sampai giliran selesai.
+
+# Tindakan File Pohon & Menu Konteks
+tree-ctx-open-overview = Buka Ringkasan
+tree-ctx-open-config = Buka Konfigurasi
+tree-ctx-project-info = Info proyek
+tree-ctx-build-project = Build Proyek
+tree-ctx-new-file = File Baru…
+tree-ctx-add-language = Tambah Bahasa
+tree-ctx-add-target = Tambah Target
+tree-ctx-rename = Ganti Nama…
+tree-ctx-delete = Hapus…
+tree-ctx-delete-locale = Hapus Bahasa…
+tree-ctx-close-project = Tutup Proyek
+tree-ctx-open-workspace-overview = Buka Ringkasan Ruang Kerja
+tree-ctx-workspace-info = Info ruang kerja
+tree-ctx-close-workspace = Tutup Ruang Kerja
+tree-ctx-remove-target = Hapus Target…
+tree-add-locale-search-placeholder = Filter bahasa…
+tree-add-locale-search-empty = Tidak ada bahasa yang cocok.
+tree-add-target-search-placeholder = Filter target…
+tree-add-target-search-empty = Tidak ada target yang cocok.
+dialog-new-file-title = File Baru di {$locale}
+dialog-new-file-label = Nama File
+dialog-new-file-placeholder = messages.{$ext}
+dialog-new-file-hint = Menggunakan ekstensi .{$ext} untuk format sumber proyek ini.
+dialog-new-file-btn = Buat
+dialog-rename-file-title = Ganti Nama File
+dialog-rename-file-label = Nama File Baru
+dialog-rename-file-hint = Ekstensi .{$ext} akan diterapkan secara otomatis.
+dialog-rename-file-btn = Ganti Nama
+dialog-delete-file-title = Hapus File
+dialog-delete-file-message = Hapus permanen "{$name}" dari bahasa {$locale}? Tindakan ini tidak dapat diurungkan.
+dialog-delete-file-btn = Hapus
+dialog-delete-locale-title = Hapus Bahasa
+dialog-delete-locale-message = Hapus bahasa target "{$locale}" dari {$project} dan hapus file lokalisasinya dari disk? Ini tidak dapat diurungkan.
+dialog-delete-locale-btn = Hapus Bahasa
+dialog-remove-target-title = Hapus Target Keluaran
+dialog-remove-target-message = Hapus "{$name}" dari polyglot.toml dan hapus file keluaran yang dihasilkannya? Tindakan ini tidak dapat diurungkan.
+dialog-remove-target-btn = Hapus
+dialog-cancel-btn = Batal
+dialog-close-btn = Tutup
+dialog-project-info-title = Info proyek
+dialog-workspace-info-title = Info ruang kerja
+dialog-info-source-format = Format sumber
+dialog-info-source-language = Bahasa sumber
+dialog-info-target-languages = Bahasa target
+dialog-info-output-formats = Format keluaran
+dialog-info-path = Jalur
+dialog-info-workspace-path = Jalur ruang kerja
+dialog-info-not-configured = Belum dikonfigurasi
+dialog-info-none = Tidak ada
+dialog-info-no-projects = Tidak ada proyek di ruang kerja
+
+# Ringkasan Status Proyek
+summary-view-label = Ringkasan Proyek
+summary-workspace-view-label = Ringkasan Ruang Kerja
+summary-workspace-config-btn = Konfigurasi
+tooltip-summary-workspace-config = Edit konfigurasi dan anggota ruang kerja
+tooltip-summary-project-config = Edit konfigurasi dan target proyek
+summary-workspace-projects-count =
+    .input {$count :number}
+    .match $count
+    * {{{$count} proyek}}
+summary-workspace-no-messages = Tidak ada pesan sumber yang ditemukan di ruang kerja ini.
+summary-loading = Menghitung status proyek…
+summary-source-locale-badge = {$locale} (sumber)
+summary-stat-messages = Pesan
+summary-stat-coverage = Cakupan
+summary-stat-missing = Kunci Hilang
+summary-stat-untranslated = Belum Diterjemahkan
+summary-stat-duplicates = Duplikat
+summary-stat-extra = Ekstra
+summary-locales-heading = Bahasa
+summary-no-target-locales = Belum ada bahasa target yang dikonfigurasi.
+summary-add-locales-btn = Konfigurasikan Bahasa
+summary-locale-translated = {$count} diterjemahkan
+summary-locale-untranslated = {$count} belum diterjemahkan
+summary-locale-missing = {$count} hilang
+summary-locale-duplicates = {$count} duplikat
+summary-locale-extra = {$count} ekstra
+summary-search-placeholder = Filter kunci atau teks sumber…
+summary-filter-all = Semua
+summary-filter-issues = Masalah
+summary-filter-missing = Hilang
+summary-filter-untranslated = Belum Diterjemahkan
+summary-filter-duplicates = Duplikat
+summary-filter-extra = Ekstra
+summary-filter-translated = Diterjemahkan
+summary-items-heading = Pesan Sumber
+summary-items-count = {$shown} dari {$total}
+summary-items-empty = Tidak ada pesan sumber yang ditemukan di {$locale}.
+summary-items-no-match = Tidak ada pesan yang cocok dengan filter saat ini.
+summary-badge-translated = {$locale} ✓
+summary-badge-untranslated = {$locale} · Belum diterjemahkan
+summary-badge-missing = {$locale} · Hilang
+summary-badge-duplicate = Duplikat
+summary-extra-heading = Kunci Ekstra (Tidak Ada di Sumber)
+summary-duplicates-heading = Kunci Duplikat
+summary-duplicate-first = Pertama: {$location}
+summary-duplicate-again = Duplikat: {$location}
+summary-locale-filter-clear = Bahasa: {$locale}
+
+# Tooltip & Label Aksesibilitas
+tooltip-toolbar-overflow-projects = Tampilkan proyek di luar bilah tab yang terlihat
+tooltip-toolbar-project-tab = Beralih ke proyek {$name} ({$path})
+tooltip-toolbar-close-project = Tutup proyek {$name}
+tooltip-toolbar-build-status = Status build: {$status}
+tooltip-toolbar-ai-editing = Asisten AI sedang mengedit proyek ini
+
+tooltip-tree-workspace = Ruang kerja: {$name}
+tooltip-tree-project = Buka ringkasan proyek untuk {$name}
+tooltip-tree-config = Buka konfigurasi proyek (polyglot.toml)
+tooltip-tree-locale = Folder bahasa: {$locale}
+tooltip-tree-source-file = Buka file sumber {$name}
+tooltip-tree-output-root = Target keluaran yang dihasilkan
+tooltip-tree-output-group = Grup keluaran: {$name}
+tooltip-tree-output-file = Lihat file keluaran yang dihasilkan {$name}
+tooltip-tree-add-locale-search = Filter bahasa target yang tersedia
+tooltip-tree-add-target-search = Filter target keluaran yang tersedia
+
+tooltip-editor-source = Editor pesan sumber
+tooltip-editor-output = Penampil keluaran hasil kompilasi (hanya baca)
+tooltip-editor-ai-stop = Hentikan giliran Asisten AI yang aktif dan buka kunci pengeditan
+tooltip-editor-empty-open = Buka proyek atau folder ruang kerja Polyglot yang ada
+tooltip-editor-empty-new = Buat proyek Polyglot baru di folder kosong
+tooltip-editor-empty-recent = Buka proyek terbaru {$path}
+tooltip-config-mode-gui = Edit polyglot.toml menggunakan formulir visual
+tooltip-config-mode-toml = Edit polyglot.toml langsung sebagai teks TOML mentah
+
+tooltip-diagnostics-close = Sembunyikan panel Diagnostik & Peringatan
+tooltip-diagnostics-row = Lompat ke {$location} di editor
+tooltip-diagnostics-row-no-location = Diagnostik kompilator: {$code}
+
+tooltip-ai-model-select = Pilih penyedia AI dan model untuk terjemahan
+tooltip-ai-open-keys = Konfigurasikan kunci API penyedia AI di Pengaturan
+tooltip-ai-refresh-models = Muat ulang model AI yang tersedia dari penyedia yang dikonfigurasi
+tooltip-ai-clear-chat = Bersihkan percakapan AI saat ini
+tooltip-ai-close = Sembunyikan panel Asisten AI
+tooltip-ai-configure-keys = Buka Pengaturan untuk mengonfigurasi kunci API penyedia AI
+tooltip-ai-quick-prompt = Kirim prompt ini ke Asisten AI
+tooltip-ai-chat-input = Pesan untuk Asisten Terjemahan AI (Enter untuk mengirim, Shift+Enter untuk baris baru, Esc untuk melepas fokus)
+tooltip-ai-chat-send = Kirim pesan ke Asisten AI
+tooltip-ai-chat-stop = Hentikan respons AI saat ini
+
+tooltip-dialog-cancel = Tutup dialog tanpa membuat perubahan
+tooltip-dialog-close = Tutup dialog
+tooltip-dialog-new-file-input = Masukkan nama file pesan baru
+tooltip-dialog-new-file-create = Buat file pesan baru
+tooltip-dialog-rename-file-input = Masukkan nama file pengganti
+tooltip-dialog-rename-file-confirm = Ganti nama file yang dipilih
+tooltip-dialog-delete-file-confirm = Hapus permanen file pesan ini
+tooltip-dialog-delete-locale-confirm = Hapus permanen bahasa target ini beserta filenya dari disk
+tooltip-dialog-remove-target-confirm = Hapus target ini dari polyglot.toml dan hapus keluaran yang dihasilkan
+
+tooltip-settings-tab-appearance = Konfigurasikan mode tampilan terang/gelap dan palet warna
+tooltip-settings-tab-ai = Kelola kunci API penyedia AI di keyring OS Anda
+tooltip-settings-tab-translate = Konfigurasikan perilaku terjemahan otomatis
+tooltip-settings-translate-auto-new-lang = Otomatis kirim prompt terjemahan ke asisten AI saat bahasa baru ditambahkan
+tooltip-settings-theme-mode = Gunakan mode tampilan {$mode}
+tooltip-settings-palette = Terapkan palet warna {$palette}
+tooltip-settings-ai-search = Filter penyedia AI berdasarkan nama atau variabel lingkungan
+tooltip-settings-ai-key-input = Kunci API untuk {$provider} ({$env})
+tooltip-settings-ai-key-save = Simpan kunci API {$provider} ke keyring OS Anda
+tooltip-settings-ai-key-remove = Hapus kunci API {$provider} dari keyring OS Anda
+
+tooltip-config-switch-toml = Beralih ke mode TOML mentah untuk memperbaiki kesalahan sintaks
+tooltip-config-project-name = Nama tampilan untuk proyek lokalisasi ini
+tooltip-config-format-mf2 = Gunakan file sumber Unicode ICU MessageFormat 2 (.mf2)
+tooltip-config-format-fluent = Gunakan file sumber Mozilla Project Fluent (.ftl)
+tooltip-config-source-locale = Pilih bahasa sumber utama (BCP 47)
+tooltip-config-remove-locale = Hapus {$locale} dari bahasa target yang dikonfigurasi
+tooltip-config-add-locale = Tambahkan bahasa target ke polyglot.toml
+tooltip-config-source-dir = Direktori yang berisi folder sumber per bahasa
+tooltip-config-include = Pola glob dipisahkan koma yang cocok dengan file pesan sumber
+tooltip-config-strict = Perlakukan peringatan kompilator sebagai kesalahan build
+tooltip-config-add-target = Tambahkan target keluaran hasil kompilasi baru
+tooltip-config-target-format = Pilih format keluaran untuk target build ini
+tooltip-config-target-id = Pengenal unik untuk target build ini
+tooltip-config-target-remove = Hapus target {$id} dari polyglot.toml
+tooltip-config-target-output = Jalur file atau direktori keluaran untuk file yang dihasilkan
+tooltip-config-target-comments = Sertakan komentar sumber di file keluaran yang dihasilkan
+tooltip-config-target-plural-icu = Hasilkan string Android menggunakan sintaks ICU MessageFormat
+tooltip-config-target-plural-xml = Hasilkan plural Android menggunakan resource XML <plurals>
+
+tooltip-summary-stat-messages = Tampilkan semua pesan sumber
+tooltip-summary-stat-coverage = Filter ke pesan yang diterjemahkan di semua bahasa target
+tooltip-summary-stat-missing = Filter ke pesan yang hilang di satu atau lebih bahasa target
+tooltip-summary-stat-untranslated = Filter ke pesan yang masih sama dengan teks sumber
+tooltip-summary-stat-duplicates = Filter ke kunci pesan duplikat
+tooltip-summary-stat-extra = Filter ke kunci ekstra yang tidak ada di bahasa sumber
+tooltip-summary-configure-locales = Buka polyglot.toml untuk menambah atau mengelola bahasa target
+tooltip-summary-locale-row = Filter daftar pesan ke bahasa {$locale}
+tooltip-summary-search = Filter pesan berdasarkan kunci atau teks sumber
+tooltip-summary-search-clear = Bersihkan filter pencarian pesan
+tooltip-summary-locale-filter-clear = Bersihkan filter bahasa aktif ({$locale})
+tooltip-summary-filter-all = Tampilkan setiap pesan sumber
+tooltip-summary-filter-issues = Tampilkan pesan dengan masalah hilang, belum diterjemahkan, duplikat, atau ekstra
+tooltip-summary-filter-missing = Tampilkan pesan yang hilang dari setidaknya satu bahasa target
+tooltip-summary-filter-untranslated = Tampilkan pesan yang identik dengan teks sumber
+tooltip-summary-filter-duplicates = Tampilkan definisi kunci duplikat
+tooltip-summary-filter-extra = Tampilkan kunci yang hanya ada di bahasa target
+tooltip-summary-filter-translated = Tampilkan pesan yang diterjemahkan di semua bahasa target
+tooltip-summary-jump-source = Lompat ke definisi sumber {$key}
+tooltip-summary-jump-source-duplicate = Lompat ke definisi duplikat {$key} di bahasa sumber
+tooltip-summary-jump-locale-translated = Lompat ke terjemahan {$locale} untuk {$key}
+tooltip-summary-jump-locale-untranslated = Lompat ke entri {$locale} yang belum diterjemahkan untuk {$key}
+tooltip-summary-jump-locale-missing = Hilang di {$locale} — lompat ke definisi sumber {$key}
+tooltip-summary-jump-locale-duplicate = Lompat ke definisi duplikat {$key} di {$locale}
+tooltip-summary-jump-extra = Lompat ke kunci ekstra {$key} di {$locale}
+tooltip-summary-jump-dup-first = Lompat ke definisi pertama {$key} di {$location}
+tooltip-summary-jump-dup-again = Lompat ke definisi duplikat {$key} di {$location}
+tooltip-summary-preview-message = Pratinjau {$key} di semua bahasa
+
+# Modal Pratinjau Pesan
+preview-modal-title = Pratinjau Pesan
+preview-modal-schema-toggle = Variabel
+preview-modal-schema-empty = Pesan ini tidak memiliki variabel.
+preview-modal-schema-reset = Atur ulang default
+preview-modal-schema-kind-number = angka
+preview-modal-schema-hints = Opsi: {$hints}
+preview-modal-var-placeholder = Masukkan nilai untuk {$name}…
+preview-modal-var-aria = Nilai untuk variabel {$name}
+preview-modal-status-source = Sumber
+preview-modal-status-translated = Diterjemahkan
+preview-modal-status-untranslated = Belum Diterjemahkan
+preview-modal-status-missing = Hilang
+preview-modal-missing-text = Tidak ada terjemahan dalam bahasa ini
+preview-modal-empty-text = (kosong)
+preview-modal-locales-empty = Tidak ada bahasa yang tersedia.
+tooltip-preview-schema-toggle = Tampilkan atau sembunyikan nilai variabel untuk menguji pesan ini
+tooltip-preview-schema-reset = Atur ulang semua nilai variabel ke default
+tooltip-preview-var-input = Coba nilai berbeda untuk {$name}
+summary-ctx-preview-message = Pratinjau
+summary-ctx-delete-message = Hapus pesan
+dialog-delete-message-title = Hapus Pesan
+dialog-delete-message-body = Hapus "{$key}" dari semua file bahasa di "{$project}"? Ini tidak dapat diurungkan.
+dialog-delete-message-btn = Hapus Pesan
+tooltip-dialog-delete-message = Hapus permanen pesan ini dari semua file bahasa di proyek
+
+# Palet Perintah & Bilah Status Bilah Sisi
+command-palette-title = Palet Perintah
+command-palette-placeholder = Ketik perintah untuk memfilter…
+command-palette-empty = Tidak ada perintah yang cocok
+command-palette-footer-navigate = Navigasi
+command-palette-footer-select = Pilih
+command-palette-footer-close = Tutup
+command-group-translate = Terjemahan
+command-group-projects = Proyek
+command-group-view = Tampilan
+command-group-windows = Jendela
+command-add-language = Tambah bahasa
+command-add-target = Tambah target
+command-show-project = Tampilkan proyek
+command-add-translation = Tambah terjemahan
+command-new-source-file = File sumber baru
+command-open-project = Buka proyek
+command-new-project = Proyek baru
+command-import-localizations = Impor lokalisasi…
+command-build-project = Build semua target
+command-toggle-diagnostics = Alihkan panel diagnostik
+command-toggle-ai-assistant = Alihkan asisten AI
+command-next-project = Tab proyek berikutnya
+command-prev-project = Tab proyek sebelumnya
+command-new-window = Jendela baru
+command-switch-window = Ganti jendela
+command-open-settings = Buka pengaturan
+sidebar-status-command-palette = Palet perintah
+tooltip-command-palette-close = Tutup palet perintah (Esc)
+tooltip-command-palette-filter = Filter perintah yang tersedia
+tooltip-sidebar-command-palette = Buka palet perintah
+modal-select-project-new-file = File Sumber Baru — Pilih Proyek
+modal-select-project-add-language = Tambah Bahasa — Pilih Proyek
+modal-select-project-add-target = Tambah Target — Pilih Proyek
+modal-add-language-title = Tambah Bahasa — {$project}
+modal-add-target-title = Tambah Target — {$project}
+modal-no-open-projects = Tidak ada proyek yang terbuka saat ini.
+modal-no-open-projects-hint = Buka atau buat proyek terlebih dahulu untuk melanjutkan.
+modal-project-not-configured = Perlu penyiapan
+modal-target-already-added = Ditambahkan
+tooltip-modal-back = Kembali ke pemilihan proyek
+tooltip-modal-close = Tutup (Esc)
+
+# Notifikasi Build
+notification-build-title = Build Semua Target
+notification-build-success-title = Build Berhasil
+notification-build-warnings-title = Build Selesai dengan Peringatan
+notification-build-failed-title = Build Gagal
+notification-build-no-projects = Tidak ada proyek terkonfigurasi yang terbuka untuk di-build.
+notification-build-projects =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} proyek}}
+notification-build-summary = {$projects} · {$errors} · {$warnings} · {$duration}
+notification-target-added-title = Target Ditambahkan
+notification-target-added-body = Menambahkan {$target} ke {$project}.
+notification-language-added-title = Bahasa Ditambahkan
+notification-language-added-body = Menambahkan {$language} ke {$project}.
+notification-import-complete-title = Impor Selesai
+notification-import-complete-body = Mengimpor {$count} file sumber ke {$project}.
+
+# Modal Wisaya Impor
+import-wizard-title = Impor Lokalisasi
+import-wizard-step-folder = Pilih folder yang berisi file lokalisasi (format tunggal atau campuran). Polyglot akan memindai dan mendeteksi semua file yang didukung secara otomatis.
+import-wizard-pick-folder-btn = Pilih Folder…
+import-wizard-no-files = Tidak ditemukan file lokalisasi yang didukung di "{$path}".
+import-wizard-scan-error = Tidak dapat memindai folder: {$error}
+import-wizard-found-summary = {$selected} dari {$total} file dipilih
+import-wizard-select-all = Pilih Semua
+import-wizard-deselect-all = Batalkan Semua Pilihan
+import-wizard-source-language-label = Bahasa Sumber
+import-wizard-source-language-hint = Pilih bahasa mana yang ditemukan menjadi sumber acuan untuk proyek baru.
+import-wizard-project-name-label = Nama Proyek
+import-wizard-project-name-placeholder = Masukkan nama proyek…
+import-wizard-dest-folder-label = Folder Tujuan
+import-wizard-dest-folder-placeholder = Belum ada folder tujuan yang dipilih
+import-wizard-resolved-path = Akan membuat proyek di "{$path}"
+import-wizard-output-format-label = Format Sumber
+import-wizard-preserve-comments = Pertahankan komentar penerjemah
+import-wizard-preserve-comments-desc = Bawa komentar dan deskripsi dari file yang diimpor ke file sumber yang dihasilkan.
+import-wizard-add-targets = Tambahkan format yang diimpor sebagai target build
+import-wizard-add-targets-desc = Konfigurasikan secara otomatis target keluaran yang cocok di polyglot.toml untuk setiap format yang diimpor.
+import-wizard-back-btn = Kembali
+import-wizard-next-btn = Lanjut
+import-wizard-import-btn = Impor Proyek
+import-wizard-dest-exists = polyglot.toml sudah ada di "{$path}". Pilih folder tujuan yang kosong.
+import-wizard-import-error = Impor gagal: {$error}
+import-wizard-duplicates-summary = {$total} kunci duplikat ditemukan di file yang diimpor ({$conflicting} berkonflik, {$identical} identik)
+import-wizard-duplicates-hint = Pilih kebijakan default di bawah, atau pilih file sumber mana yang menang untuk setiap kunci.
+import-wizard-dup-strategy-label = Penanganan Duplikat Default
+import-wizard-dup-strategy-deduplicate = Hapus Duplikat (Pertahankan yang Pertama)
+import-wizard-dup-strategy-prefix = Awali dengan Nama Dasar File
+import-wizard-dup-strategy-keep = Pertahankan Semua (Manual)
+import-wizard-dup-badge-conflict = Konflik
+import-wizard-dup-badge-identical = Identik
+import-wizard-dup-prefix-key-btn = Awali Semua
+tooltip-import-dup-deduplicate = Pertahankan definisi file pertama untuk setiap kunci duplikat dan buang yang lain
+tooltip-import-dup-prefix = Ganti nama kunci yang bertabrakan agar menyertakan nama dasar file sehingga setiap nilai dipertahankan
+tooltip-import-dup-keep = Pertahankan semua kunci duplikat apa adanya untuk diselesaikan secara manual di editor
+tooltip-import-dup-prefix-key = Beri namespace "{$key}" dengan nama dasar setiap file agar semua nilai dipertahankan
+tooltip-import-dup-keep-stem = Pertahankan definisi "{$key}" dari "{$stem}"
+tooltip-import-pick-source = Pilih folder yang berisi file lokalisasi untuk dipindai
+tooltip-import-pick-dest = Pilih folder tujuan untuk proyek Polyglot baru
+tooltip-import-select-all = Pilih semua file lokalisasi yang ditemukan
+tooltip-import-deselect-all = Batalkan pilihan semua file lokalisasi yang ditemukan
+tooltip-import-source-language = Tetapkan {$locale} sebagai bahasa sumber
+tooltip-import-format-option = Hasilkan pesan yang diimpor sebagai {$format}
+tooltip-import-preserve-comments = Pertahankan komentar penerjemah saat menghasilkan file sumber
+tooltip-import-add-targets = Tambahkan target build secara otomatis untuk format yang diimpor
+tooltip-import-back = Kembali ke langkah sebelumnya
+tooltip-import-next = Lanjut ke pengaturan keluaran
+tooltip-import-submit = Buat proyek Polyglot baru dan impor file yang dipilih
+tooltip-empty-import = Impor lokalisasi yang sudah ada dari Apple, Android, Flutter, Gettext, XLIFF, JSON, YAML, dan lainnya
+notification-already-open-other-window = Proyek atau ruang kerja ini sudah terbuka di jendela lain. Beralih ke jendela tersebut.
+ai-chat-project-locked-other-window = Asisten AI lain sedang mengubah proyek ini di jendela lain. Tunggu hingga selesai sebelum memulai giliran baru.
+ai-chat-usage-summary = ↑ {$input}  ↓ {$output} · {$total} token
+ai-chat-usage-turn-tokens-duration = {$total} tok · {$duration}
+ai-chat-usage-turn-tokens-only = {$total} tok
+ai-chat-usage-cached = {$count} di-cache
+ai-chat-usage-reasoning = {$count} penalaran
+tooltip-ai-usage-summary = Penggunaan sesi: {$input} masukan, {$output} keluaran ({$total} total) dalam {$duration}
+tooltip-ai-usage-summary-details = Penggunaan sesi: {$input} masukan, {$output} keluaran ({$total} total; {$details}) dalam {$duration}
+tooltip-ai-usage-duration-only = Total durasi sesi: {$duration}
+tooltip-ai-usage-turn = Penggunaan giliran: {$input} masukan, {$output} keluaran ({$total} total) dalam {$duration}
+tooltip-ai-usage-turn-details = Penggunaan giliran: {$input} masukan, {$output} keluaran ({$total} total; {$details}) dalam {$duration}
+tooltip-ai-usage-turn-duration-only = Durasi giliran: {$duration}
+editor-missing-project-heading = Proyek tidak lagi dapat ditemukan
+editor-missing-project-body = "{$name}" tidak dapat ditemukan di {$path}. Folder mungkin telah dipindahkan, diganti namanya, atau dihapus.
+editor-missing-project-close-btn = Tutup Proyek
+tooltip-editor-missing-project-close = Hapus proyek yang hilang ini dari jendela
+tooltip-tree-project-missing = Folder proyek tidak lagi dapat ditemukan di disk
+tooltip-tree-config-error = File konfigurasi memiliki kesalahan sintaks atau validasi

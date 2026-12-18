@@ -1,0 +1,178 @@
+### String Situs Web Polyglot (ICU MessageFormat v2)
+
+# Metadata halaman
+meta.title = Polyglot - Tulis terjemahan sekali, kompilasi ke platform mana pun
+meta.description = Studio desktop dan CLI yang mengompilasi file ICU MessageFormat v2 dan Fluent menjadi format native untuk aplikasi Apple, Android, web, dan backend.
+
+# Navigasi atas
+nav.brand = Polyglot
+nav.brand_title = Beranda Polyglot
+nav.features = Fitur
+nav.features_title = Jelajahi fitur Polyglot
+nav.targets = Format
+nav.targets_title = Lihat format lokalisasi yang didukung
+nav.cli = CLI
+nav.downloads = Unduhan
+nav.downloads_title = Unduh Polyglot
+nav.docs = Dokumentasi
+nav.docs_title = Baca dokumentasi Polyglot
+nav.github = GitHub
+nav.github_title = Lihat Polyglot di GitHub
+theme.switcher_label = Tema warna
+theme.system = Sistem
+theme.light = Terang
+theme.dark = Gelap
+
+# Bagian hero
+hero.badge = {$version} · Sumber terbuka · AGPL-3.0
+hero.title = Tulis sekali. Build untuk setiap bahasa dan platform.
+hero.subtitle = Polyglot adalah studio terjemahan modern berbantuan AI. Satukan pesan Anda lalu kompilasi untuk Web, Apple, Android, dan banyak format lainnya.
+hero.screenshot_alt = Aplikasi desktop Polyglot yang menampilkan pohon proyek ruang kerja, editor .mf2 dengan pewarnaan sintaks, panel diagnostik langsung, dan bilah sisi terjemahan AI.
+
+# Tombol unduhan dan bagian unduhan
+downloads.macos_label = Unduh untuk macOS
+downloads.macos_meta = Apple Silicon · .dmg
+downloads.windows_label = Unduh untuk Windows
+downloads.windows_meta = x64 · .zip
+downloads.linux_label = Unduh untuk Linux
+downloads.linux_meta = x64 · .tar.gz
+downloads.fallback_label = Unduh Polyglot
+downloads.fallback_meta = macOS, Linux & Windows
+downloads.all_platforms = Semua platform & paket
+downloads.eyebrow = Unduh {$version}
+downloads.heading = Dapatkan Polyglot untuk platform Anda
+downloads.subtitle = Studio desktop native dan biner CLI mandiri untuk macOS, Linux, dan Windows.
+downloads.platform_macos = macOS
+downloads.arch_macos = Apple Silicon (arm64)
+downloads.platform_linux = Linux
+downloads.arch_linux = x86_64
+downloads.platform_windows = Windows
+downloads.arch_windows = x86_64
+downloads.item_macos_dmg = Penginstal Desktop
+downloads.item_macos_zip = Arsip Aplikasi Desktop
+downloads.item_macos_cli = Biner CLI
+downloads.item_linux_targz = Bundel Desktop & CLI
+downloads.item_linux_deb = Paket Debian / Ubuntu
+downloads.item_linux_rpm_gui = Desktop Fedora / RHEL
+downloads.item_linux_rpm_cli = CLI Fedora / RHEL
+downloads.item_linux_arch = Paket Arch Linux
+downloads.item_linux_gui_bin = Biner Desktop
+downloads.item_linux_cli_bin = Biner CLI
+downloads.item_windows_zip = Bundel Desktop & CLI
+downloads.item_windows_gui_exe = Eksekutable Desktop
+downloads.item_windows_cli_exe = Eksekutable CLI
+downloads.checksums_label = Verifikasi unduhan Anda:
+downloads.checksums = SHA256SUMS.txt
+downloads.checksums_title = Unduh checksum rilis SHA-256
+
+# Strip target keluaran yang didukung
+targets.eyebrow = Impor & kompilasi setiap format
+targets.heading = Impor terjemahan yang sudah ada dan kompilasi ke setiap platform
+targets.subtitle = Mulai dari format apa pun yang didukung dengan mengimpor file Anda yang sudah ada ke ICU MessageFormat v2 atau Fluent. Kompilasi file siap-kirim untuk setiap platform yang Anda targetkan, lengkap dengan peringatan konversi yang jelas saat ada informasi yang hilang.
+targets.group_apple = Apple
+targets.group_android = Android
+targets.group_desktop = Desktop
+targets.group_windows = Windows
+targets.group_web = Web
+targets.group_more = Banyak lagi
+targets.apple_xcstrings = Katalog String Apple (.xcstrings)
+targets.apple_strings = Apple .strings & .stringsdict
+targets.apple_xcloc = Katalog Xcode Apple (.xcloc)
+targets.apple_plist = Daftar Properti Apple (.plist)
+targets.android_xml = Android strings.xml
+targets.compose_resources = Sumber Daya Compose (.xml)
+targets.flutter_arb = Flutter ARB (.arb)
+targets.fluent = Project Fluent (.ftl)
+targets.rust_keys = Kunci Rust (.rs)
+targets.icu_v2 = ICU MessageFormat v2
+targets.icu_v1 = ICU MessageFormat v1
+targets.i18next = i18next JSON v4
+targets.next_intl = next-intl JSON
+targets.react_intl_json = React Intl JSON (.json)
+targets.angular_translate_json = Angular Translate JSON (.json)
+targets.chrome_json = JSON Ekstensi Chrome (messages.json)
+targets.vue_i18n_json = Vue I18n (.json)
+targets.vue_i18n_yaml = Vue I18n (.yaml)
+targets.go_i18n_json = Go go-i18n (.json)
+targets.go_i18n_toml = Go go-i18n (.toml)
+targets.java_properties = Java Properties (.properties)
+targets.yaml = YAML (.yaml/.yml)
+targets.toml = TOML (.toml)
+targets.ruby_i18n = Ruby i18n (.yml)
+targets.php_array = Array PHP (.php)
+targets.laravel_json = Laravel JSON (.json)
+targets.nette_neon = Nette NEON (.neon)
+targets.windows_resjson = Windows RESJSON (.resjson)
+targets.windows_resw = Windows RESW (.resw)
+targets.windows_rc = Windows RC (.rc)
+targets.wix_wxl = Lokalisasi WiX (.wxl)
+targets.wpf_xaml = WPF XAML (.xaml)
+targets.dotnet_resx = {{.NET RESX (.resx)}}
+targets.mozilla_dtd = Mozilla DTD (.dtd)
+targets.gettext_po = GNU gettext (.po)
+targets.gettext_pot = Templat GNU gettext (.pot)
+targets.xliff_v1 = XLIFF 1.2 (.xlf)
+targets.xliff_v2 = XLIFF 2.0 (.xlf)
+targets.xliff_v21 = XLIFF 2.1 (.xlf)
+targets.xliff_v22 = XLIFF 2.2 (.xlf)
+targets.qt_ts_id = Qt Linguist berbasis ID (.ts)
+targets.qt_ts_context = Qt Linguist berbasis Konteks (.ts)
+targets.csv = CSV (.csv)
+targets.tsv = TSV (.tsv)
+
+# Bagian pameran fitur
+features.eyebrow = Di dalam studio
+features.heading = Ruang kerja tenang yang dibangun untuk lokalisasi
+features.subtitle = Kecepatan desktop native di macOS, Windows, dan Linux tanpa beban browser, menggunakan format terjemahan mutakhir: ICU MessageFormat v2 atau Fluent.
+
+features.summary.label = Ringkasan status proyek
+features.summary.title = Pantau kemajuan dan cakupan terjemahan secara sekilas
+features.summary.body = Buka proyek apa pun untuk melihat jumlah pesan, cakupan terjemahan keseluruhan, dan bilah kemajuan per bahasa. Polyglot menghitung hash setiap nilai pesan sehingga salinan yang belum diterjemahkan menonjol di samping kunci yang hilang, duplikat, dan ekstra—klik item mana pun untuk langsung menuju definisinya.
+features.summary.image_alt = Ringkasan status proyek Polyglot yang menampilkan statistik cakupan terjemahan, bilah kemajuan per bahasa, pesan sumber yang dapat difilter, dan lencana status.
+
+features.editor.label = Editor langsung & diagnostik
+features.editor.title = Edit file sumber dan lihat peringatan segera
+features.editor.body = Kerjakan file .mf2 atau .ftl dengan pewarnaan sintaks, tab multiproyek, dan kompilasi ulang otomatis saat Anda mengetik. Jika aturan plural, istilah, atau opsi pemformatan tidak dapat dipetakan dengan bersih ke salah satu target Anda, panel diagnostik langsung menunjuk ke barisnya.
+features.editor.image_alt = Editor studio Polyglot yang menampilkan kode sumber ICU MessageFormat v2 dengan pewarnaan sintaks dan peringatan kompilator langsung di panel diagnostik.
+
+features.config.label = Ruang kerja & konfigurasi visual
+features.config.title = Kelola ruang kerja, locale, dan target keluaran
+features.config.body = Kelompokkan beberapa aplikasi ke dalam satu ruang kerja untuk membuka dan mengompilasinya bersama. Konfigurasikan bahasa sumber, tambahkan locale dari katalog BCP 47, dan kelola target keluaran dari editor visual atau pohon bilah sisi.
+features.config.image_alt = Editor konfigurasi proyek visual Polyglot yang menampilkan pemilih format sumber, lencana locale BCP 47, dan target keluaran yang dikonfigurasi.
+
+features.import.label = Wisaya impor multiformat
+features.import.title = Migrasikan proyek yang ada dari format apa pun yang didukung
+features.import.body = Arahkan Wisaya Impor ke basis kode yang ada untuk memindai dan mendeteksi file lokalisasi di Apple, Android, web, Java, Go, Qt, gettext, XLIFF, dan lainnya. Tinjau file yang ditemukan, selesaikan kunci duplikat, dan konversi semuanya menjadi sumber ICU MessageFormat v2 atau Project Fluent yang bersih dengan target yang cocok dikonfigurasi otomatis.
+features.import.image_alt = Wisaya Impor Polyglot yang menampilkan file lokalisasi yang ditemukan dalam berbagai format, locale yang terdeteksi, lencana format, dan kontrol pemilihan.
+
+features.ai.label = Asisten AI bawaan
+features.ai.title = Susun terjemahan dengan kunci Anda sendiri atau model lokal
+features.ai.body = Hubungkan Anthropic, OpenAI, Gemini, OpenRouter, atau server Ollama lokal. Kunci API tetap tersimpan di keyring sistem operasi Anda dan tidak pernah ditulis ke disk. Minta asisten menerjemahkan kunci yang hilang atau meninjau pilihan kata sementara Polyglot menjaga file Anda tetap sinkron.
+features.ai.image_alt = Bilah sisi terjemahan AI Polyglot dengan pemilih model, ringkasan terjemahan streaming, dan pil status pemanggilan tool.
+
+features.themes.label = Desktop native & tema
+features.themes.title = Cepat, native, dan nyaman dilihat
+features.themes.body = Performa desktop native dengan startup instan, menu native, dan pintasan papan ketik. Beralih antara tampilan terang, gelap, atau sistem di sebelas palet warna termasuk Polyglot, Tokyo Night, Catppuccin, Nord, dan Everforest.
+features.themes.image_alt = Dialog Pengaturan Polyglot yang menampilkan pemilih mode tampilan dan contoh warna palet dengan tema Polyglot terpilih.
+
+# Bagian CLI & dogfooding
+cli.eyebrow = Mesin yang sama di terminal
+cli.heading = Gunakan CLI dalam skrip dan CI
+cli.body = Aplikasi desktop dan CLI menjalankan pustaka kompilator yang persis sama. Validasi terjemahan pada pull request dengan mode ketat, pantau folder selama pengembangan lokal, atau jalankan build dari runner CI mana pun.
+cli.dogfood_note = Halaman ini juga dilokalisasi dengan Polyglot. Setiap string di sini ditulis dalam ICU MessageFormat v2 dan dikompilasi oleh Polyglot CLI saat build situs.
+cli.cmd_init_comment = # Mulai proyek baru
+cli.cmd_check_comment = # Validasi sumber dan peringatan target tanpa menulis file
+cli.cmd_build_comment = # Kompilasi semua target yang dikonfigurasi
+cli.cmd_watch_comment = # Build ulang otomatis saat file berubah
+
+# Footer
+footer.tagline = Studio dan kompilator lokalisasi sumber terbuka.
+footer.github = GitHub
+footer.releases = Rilis
+footer.license = AGPL-3.0-or-later
+footer.built_with = String dikompilasi dengan Polyglot
+footer.language_label = Bahasa
+
+# Modal Lightbox Tangkapan Layar
+lightbox.title = Pratinjau tangkapan layar
+lightbox.close = Tutup pratinjau tangkapan layar

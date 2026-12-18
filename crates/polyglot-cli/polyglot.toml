@@ -7,6 +7,7 @@ source_locale = "en"
 locales = [
     "en",
     "fr",
+    "id",
 ]
 source_dir = "locales"
 strict = false

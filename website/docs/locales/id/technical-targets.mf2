@@ -1,0 +1,160 @@
+### Teknis > Target (STE)
+
+# Metadata halaman
+docs.targets.title = Target
+docs.targets.description = Format target keluaran dan matriks kompatibilitas fitur di Polyglot.
+docs.targets.intro = Polyglot mengompilasi katalog sumber menjadi file lokalisasi khusus platform. Tetapkan `format` pada setiap entri `[[targets]]` di `polyglot.toml` untuk memilih format keluaran. Anda juga dapat mengimpor file dalam format keluaran apa pun yang tercantum di halaman ini dan mengonversinya ke ICU MessageFormat v2 (`.mf2`) atau Project Fluent (`.ftl`).
+
+# Matriks kompatibilitas
+docs.targets.matrix.heading = Matriks kompatibilitas
+docs.targets.matrix.body = Tabel di bawah mencantumkan fitur lokalisasi mana yang didukung oleh setiap emitter target. Saat target tidak dapat merepresentasikan suatu fitur secara native, Polyglot menghasilkan peringatan kompilator.
+docs.targets.matrix.legend = `Ya`: dukungan native. `Sebagian`: dukungan terbatas atau lossy (misalnya, angka dengan penentu format, plural 2 bentuk, atau markup tanpa opsi). `Tidak`: tidak didukung oleh format.
+docs.targets.matrix.col.format = Format
+docs.targets.matrix.col.variables = Variabel
+docs.targets.matrix.col.plurals = Plural
+docs.targets.matrix.col.select = Seleksi
+docs.targets.matrix.col.numbers = Angka
+docs.targets.matrix.col.dates = Tanggal
+docs.targets.matrix.col.markup = Markup
+docs.targets.matrix.col.comments = Komentar
+docs.targets.matrix.support.yes = Ya
+docs.targets.matrix.support.partial = Sebagian
+docs.targets.matrix.support.no = Tidak
+
+# Bagian referensi format
+docs.targets.formats.heading = Format keluaran
+docs.targets.formats.body = Setiap entri di bawah menjelaskan satu format target dan menautkan ke spesifikasi kanoniknya.
+docs.targets.formats.spec_link = Spesifikasi kanonik
+
+# Format individual
+docs.targets.format.apple_xcstrings.name = Katalog String Apple (.xcstrings)
+docs.targets.format.apple_xcstrings.desc = Katalog string Xcode berbasis JSON yang menyimpan semua locale, plural, dan komentar penerjemah dalam satu file untuk platform Apple.
+
+docs.targets.format.apple_strings.name = Apple Strings (.strings / .stringsdict)
+docs.targets.format.apple_strings.desc = File `.strings` key-value Apple gaya lama yang dipasangkan dengan file XML `.stringsdict` untuk aturan plural CLDR.
+
+docs.targets.format.apple_xcloc.name = Katalog Lokalisasi Xcode Apple (.xcloc)
+docs.targets.format.apple_xcloc.desc = Bundel pertukaran lokalisasi Xcode yang berisi file XLIFF per locale dan metadata untuk alat terjemahan eksternal.
+
+docs.targets.format.apple_plist.name = Daftar Properti Apple (.plist)
+docs.targets.format.apple_plist.desc = Kamus properti XML untuk resource lokalisasi key-value di platform Apple.
+
+docs.targets.format.android_xml.name = Android XML (strings.xml)
+docs.targets.format.android_xml.desc = XML resource Android dengan elemen `<string>` dan `<plurals>`, atau string ICU MessageFormat saat `plural_style = "icu"` ditetapkan.
+
+docs.targets.format.flutter_arb.name = Flutter ARB (.arb)
+docs.targets.format.flutter_arb.desc = File JSON Application Resource Bundle dengan sintaks ICU MessageFormat dan metadata `@key` yang digunakan oleh `gen_l10n` Flutter.
+
+docs.targets.format.fluent.name = Project Fluent (.ftl)
+docs.targets.format.fluent.desc = File resource Project Fluent native yang mempertahankan pesan, atribut, istilah, selektor, dan fungsi bawaan.
+
+docs.targets.format.rust_keys.name = Kunci Rust (.rs)
+docs.targets.format.rust_keys.desc = Modul Rust yang dihasilkan yang mengekspor konstanta kunci string `pub const` dan komentar doc opsional untuk pencarian pesan yang type-safe.
+
+docs.targets.format.icu_v2.name = ICU MessageFormat v2 (.json)
+docs.targets.format.icu_v2.desc = Katalog key-value JSON yang berisi string pesan Unicode MessageFormat 2, termasuk selektor `.match` dan markup inline.
+
+docs.targets.format.icu_v1.name = ICU MessageFormat v1 (.json)
+docs.targets.format.icu_v1.desc = Katalog key-value JSON yang berisi string ICU MessageFormat v1 klasik dengan ekspresi `plural`, `select`, `number`, dan `date`.
+
+docs.targets.format.i18next.name = i18next (.json)
+docs.targets.format.i18next.desc = File terjemahan JSON yang menggunakan sufiks plural i18next v4 (`_one`, `_other`) dan interpolasi `\{\{variable\}\}`.
+
+docs.targets.format.next_intl.name = next-intl (.json)
+docs.targets.format.next_intl.desc = Katalog JSON bersarang yang menggunakan sintaks ICU MessageFormat v1 dan markup rich-text `<tag>` untuk aplikasi Next.js dan React.
+
+docs.targets.format.gettext_po.name = GNU gettext (.po)
+docs.targets.format.gettext_po.desc = File terjemahan Portable Object dengan `msgid`, `msgstr`, bentuk plural `msgid_plural`, dan komentar penerjemah.
+
+docs.targets.format.xliff_v1.name = XLIFF 1.2 (.xlf)
+docs.targets.format.xliff_v1.desc = OASIS XML Localisation Interchange File Format 1.2 dengan `<trans-unit>`, placeholder `<ph>`, dan komentar `<note>`.
+
+docs.targets.format.xliff_v2.name = XLIFF 2.0 (.xlf)
+docs.targets.format.xliff_v2.desc = OASIS XML Localisation Interchange File Format 2.0 dengan `<unit>`, `<segment>`, placeholder `<ph>`, dan metadata `<notes>`.
+
+docs.targets.format.qt_ts_id.name = Qt Linguist berbasis ID (.ts)
+docs.targets.format.qt_ts_id.desc = File sumber terjemahan XML Qt Linguist yang dikunci berdasarkan pengenal pesan (atribut `id`) untuk pencarian `qtTrId()`.
+
+docs.targets.format.qt_ts_context.name = Qt Linguist berbasis Konteks (.ts)
+docs.targets.format.qt_ts_context.desc = File sumber terjemahan XML Qt Linguist yang dikelompokkan berdasarkan `<context>` dan `<source>` untuk pencarian `tr()`.
+
+docs.targets.format.windows_resjson.name = Windows RESJSON (.resjson)
+docs.targets.format.windows_resjson.desc = File resource JSON datar dengan entri `_key.comment` yang digunakan oleh aplikasi web Windows dan UWP.
+
+docs.targets.format.windows_rc.name = Windows RC (.rc)
+docs.targets.format.windows_rc.desc = File skrip Win32 Resource Compiler yang berisi entri `STRINGTABLE` dan header C pendamping.
+
+docs.targets.format.wix_wxl.name = Lokalisasi WiX (.wxl)
+docs.targets.format.wix_wxl.desc = File lokalisasi XML yang berisi entri `<String Id="...">` untuk penginstal Windows WiX Toolset.
+
+docs.targets.format.wpf_xaml.name = WPF XAML (.xaml)
+docs.targets.format.wpf_xaml.desc = File XAML `ResourceDictionary` Windows Presentation Foundation yang mendefinisikan entri `<sys:String>`.
+
+docs.targets.format.mozilla_dtd.name = Mozilla DTD (.dtd)
+docs.targets.format.mozilla_dtd.desc = File XML Document Type Definition yang mendeklarasikan definisi string `<!ENTITY>` untuk aplikasi Mozilla lama.
+
+docs.targets.format.go_i18n_json.name = Go go-i18n (.json)
+docs.targets.format.go_i18n_json.desc = Katalog pesan JSON yang diformat untuk `go-i18n` dengan variabel template Go dan bidang plural CLDR.
+
+docs.targets.format.go_i18n_toml.name = Go go-i18n (.toml)
+docs.targets.format.go_i18n_toml.desc = Katalog pesan TOML yang diformat untuk `go-i18n` dengan variabel template Go dan bidang plural CLDR.
+
+docs.targets.format.compose_resources.name = Sumber Daya Compose (.xml)
+docs.targets.format.compose_resources.desc = File XML Compose Resources Kotlin Multiplatform (`values/strings.xml`) dengan entri `<string>` dan `<plurals>`.
+
+docs.targets.format.vue_i18n_json.name = Vue I18n (.json)
+docs.targets.format.vue_i18n_json.desc = Katalog pesan JSON bersarang yang menggunakan interpolasi `\{variable\}` Vue I18n dan plurisasi yang dipisahkan pipa.
+
+docs.targets.format.vue_i18n_yaml.name = Vue I18n (.yaml)
+docs.targets.format.vue_i18n_yaml.desc = Katalog pesan YAML bersarang yang menggunakan interpolasi `\{variable\}` Vue I18n, plurisasi yang dipisahkan pipa, dan komentar YAML.
+
+docs.targets.format.csv.name = CSV (.csv)
+docs.targets.format.csv.desc = Ekspor tabular dipisahkan koma dengan satu baris per kunci, satu kolom per locale, dan kolom komentar opsional.
+
+docs.targets.format.tsv.name = TSV (.tsv)
+docs.targets.format.tsv.desc = Ekspor tabular dipisahkan tab dengan satu baris per kunci, satu kolom per locale, dan kolom komentar opsional.
+
+docs.targets.format.java_properties.name = Java Properties (.properties)
+docs.targets.format.java_properties.desc = Bundel resource `.properties` Java UTF-8 (`messages_<locale>.properties`) yang menggunakan string ICU MessageFormat v1 dan komentar penerjemah `#` untuk `ResourceBundle` Java dan `MessageSource` Spring.
+
+docs.targets.format.yaml.name = YAML (.yaml/.yml)
+docs.targets.format.yaml.desc = Katalog pesan YAML 1.2 bersarang (`<locale>.yaml`) dengan placeholder `\{variable\}`, peta plural CLDR, dan komentar penerjemah `#` untuk Symfony, Rails, dan lokalisasi generik.
+
+docs.targets.format.ruby_i18n.name = Ruby i18n (.yml)
+docs.targets.format.ruby_i18n.desc = Katalog YAML Ruby on Rails (`<locale>.yml`) yang dibungkus di bawah kunci locale tingkat atas, menggunakan interpolasi `%\{variable\}`, peta plural CLDR, dan komentar `#`.
+
+docs.targets.format.php_array.name = Array PHP (.php)
+docs.targets.format.php_array.desc = Array terjemahan PHP bersarang `return [ ... ];` (`<locale>/messages.php`) dengan placeholder `:variable`, plurisasi pipa, dan komentar penerjemah `//` untuk Laravel, Symfony, dan PHP generik.
+
+docs.targets.format.laravel_json.name = Laravel JSON (.json)
+docs.targets.format.laravel_json.desc = File terjemahan JSON Laravel datar (`<locale>.json`) yang menggunakan placeholder `:variable` dan plurisasi pipa.
+
+docs.targets.format.gettext_pot.name = Templat GNU gettext (.pot)
+docs.targets.format.gettext_pot.desc = Katalog sumber Portable Object Template (`messages.pot`) yang dihasilkan dari bahasa sumber dengan `msgctxt`, `msgid`, `msgid_plural`, entri `msgstr` kosong, dan komentar penerjemah `#.`.
+
+docs.targets.format.dotnet_resx.name = {{.NET RESX (.resx)}}
+docs.targets.format.dotnet_resx.desc = File resource XML (`Strings.<locale>.resx`) dengan entri `<data>`, string `<value>`, dan catatan `<comment>` untuk .NET, ASP.NET, WinForms, dan MAUI.
+
+docs.targets.format.windows_resw.name = Windows RESW (.resw)
+docs.targets.format.windows_resw.desc = File resource XML UWP dan WinUI 3 (`Strings/<locale>/Resources.resw`) yang menggunakan elemen `<data>`, `<value>`, dan `<comment>`.
+
+docs.targets.format.xliff_v21.name = XLIFF 2.1 (.xlf)
+docs.targets.format.xliff_v21.desc = File pertukaran XML OASIS XLIFF 2.1 (`<locale>.xlf`) dengan elemen `<unit>`, `<segment>`, `<source>`, `<target>`, dan `<notes>` untuk alat CAT dan sistem manajemen terjemahan.
+
+docs.targets.format.xliff_v22.name = XLIFF 2.2 (.xlf)
+docs.targets.format.xliff_v22.desc = File pertukaran XML OASIS XLIFF 2.2 (`<locale>.xlf`) dengan elemen `<unit>`, `<segment>`, `<source>`, `<target>`, dan `<notes>`.
+
+docs.targets.format.toml.name = TOML (.toml)
+docs.targets.format.toml.desc = Katalog terjemahan key-value TOML generik (`<locale>.toml`) dengan placeholder `\{variable\}` dan komentar penerjemah `#`.
+
+docs.targets.format.chrome_json.name = JSON Ekstensi Chrome (messages.json)
+docs.targets.format.chrome_json.desc = Katalog WebExtension Chrome, Firefox, dan Edge (`_locales/<locale>/messages.json`) dengan entri `message`, `description`, dan `$PLACEHOLDER$`.
+
+docs.targets.format.react_intl_json.name = React Intl JSON (.json)
+docs.targets.format.react_intl_json.desc = Katalog JSON deskriptor FormatJS / React Intl (`<locale>.json`) dengan string `defaultMessage` ICU MessageFormat v1 dan catatan penerjemah `description`.
+
+docs.targets.format.angular_translate_json.name = Angular Translate JSON (.json)
+docs.targets.format.angular_translate_json.desc = Katalog JSON bersarang (`<locale>.json`) yang menggunakan interpolasi Mustache `\{\{variable\}\}` untuk `ngx-translate` dan Angular Translate.
+
+docs.targets.format.nette_neon.name = Nette NEON (.neon)
+docs.targets.format.nette_neon.desc = File terjemahan NEON Nette Framework (`<locale>.neon`) dengan placeholder `\{variable\}`, peta plural CLDR, dan komentar penerjemah `#`.

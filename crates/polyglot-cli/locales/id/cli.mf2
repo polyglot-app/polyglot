@@ -1,0 +1,148 @@
+### String Polyglot CLI (ICU MessageFormat v2)
+
+# Bantuan Perintah Root & Subperintah
+cli-about = Kompilator lokalisasi untuk ICU MessageFormat v2 & Fluent yang menargetkan Rust, Apple, Android, Flutter, ICU, CSV/TSV, dan gettext
+cli-init-about = Siapkan polyglot.toml baru dan file lokalisasi awal
+cli-init-path-help = Direktori yang akan diinisialisasi (default ke direktori saat ini)
+cli-init-name-help = Nama proyek
+cli-init-source-format-help = Format katalog sumber (icu-v2 secara default, atau fluent)
+cli-init-force-help = Timpa polyglot.toml yang sudah ada jika ada
+cli-build-about = Kompilasi file sumber ke format target yang dikonfigurasi
+cli-build-config-help = Jalur ke polyglot.toml atau direktori proyek
+cli-build-target-help = Kompilasi hanya target dengan ID ini
+cli-build-strict-help = Gagalkan build jika ada peringatan kompilator
+cli-build-dry-run-help = Jalankan kompilasi dan laporkan diagnostik tanpa menulis file keluaran
+cli-check-about = Validasi file sumber dan kompatibilitas target tanpa menulis keluaran
+cli-check-config-help = Jalur ke polyglot.toml atau direktori proyek
+cli-check-target-help = Periksa hanya target dengan ID ini
+cli-check-strict-help = Gagalkan pemeriksaan jika ada peringatan kompilator
+cli-inspect-about = Inspeksi locale, file sumber, dan target yang dikonfigurasi
+cli-inspect-config-help = Jalur ke polyglot.toml atau direktori proyek
+cli-watch-about = Pantau file sumber dan polyglot.toml lalu build ulang secara otomatis saat ada perubahan
+cli-watch-config-help = Jalur ke polyglot.toml atau direktori proyek
+cli-watch-target-help = Pantau dan kompilasi hanya target dengan ID ini
+cli-watch-strict-help = Gagalkan build ulang jika ada peringatan kompilator
+
+# Label Format Sumber & Target
+source-format-icu-v2 = ICU MessageFormat v2 (.mf2)
+source-format-fluent = Project Fluent (.ftl)
+target-format-fluent = Fluent (.ftl)
+target-format-rust-keys = Kunci Rust (.rs)
+target-format-apple-xcstrings = Katalog String Apple (.xcstrings)
+target-format-apple-strings = Apple Strings (.strings/.stringsdict)
+target-format-apple-xcloc = Katalog Xcode Apple (.xcloc)
+target-format-apple-plist = Daftar Properti Apple (.plist)
+target-format-android-xml = Android XML (strings.xml)
+target-format-flutter-arb = Flutter ARB (.arb)
+target-format-csv = CSV (.csv)
+target-format-tsv = TSV (.tsv)
+target-format-icu-v1 = ICU MessageFormat v1
+target-format-icu-v2 = ICU MessageFormat v2
+target-format-i18next = i18next (.json)
+target-format-next-intl = next-intl (.json)
+target-format-gettext-po = GNU gettext (.po)
+target-format-gettext-pot = Templat GNU gettext (.pot)
+target-format-xliff-v1 = XLIFF 1.2 (.xlf)
+target-format-xliff-v2 = XLIFF 2.0 (.xlf)
+target-format-xliff-v21 = XLIFF 2.1 (.xlf)
+target-format-xliff-v22 = XLIFF 2.2 (.xlf)
+target-format-qt-ts-id = Qt Linguist berbasis ID (.ts)
+target-format-qt-ts-context = Qt Linguist berbasis Konteks (.ts)
+target-format-windows-resjson = Windows RESJSON (.resjson)
+target-format-windows-rc = Windows RC (.rc)
+target-format-wix-wxl = Lokalisasi WiX (.wxl)
+target-format-wpf-xaml = WPF XAML (.xaml)
+target-format-dotnet-resx = {{.NET RESX (.resx)}}
+target-format-windows-resw = Windows RESW (.resw)
+target-format-mozilla-dtd = Mozilla DTD (.dtd)
+target-format-go-i18n-json = Go go-i18n (.json)
+target-format-go-i18n-toml = Go go-i18n (.toml)
+target-format-compose-resources = Sumber Daya Compose (.xml)
+target-format-vue-i18n-json = Vue I18n (.json)
+target-format-vue-i18n-yaml = Vue I18n (.yaml)
+target-format-java-properties = Java Properties (.properties)
+target-format-yaml = YAML (.yaml/.yml)
+target-format-ruby-i18n = Ruby i18n (.yml)
+target-format-php-array = Array PHP (.php)
+target-format-laravel-json = Laravel JSON (.json)
+target-format-toml = TOML (.toml)
+target-format-chrome-json = JSON Ekstensi Chrome (messages.json)
+target-format-react-intl-json = React Intl JSON (.json)
+target-format-angular-translate-json = Angular Translate JSON (.json)
+target-format-nette-neon = Nette NEON (.neon)
+
+# Keluaran Perintah Init
+init-already-exists = {$path} sudah ada (berikan --force untuk menimpa)
+init-success = Proyek Polyglot ({$format}) diinisialisasi di {$dir}
+
+# Fragmen Jumlah Plural
+count-targets =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} target}}
+
+count-files =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} file}}
+
+count-generated-files =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} file yang dihasilkan}}
+
+count-errors =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} kesalahan}}
+
+count-warnings =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} peringatan}}
+
+count-messages =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} pesan}}
+
+count-terms =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} istilah}}
+
+# Keluaran Build & Check
+build-failed = kompilasi gagal dengan {$errors} dan {$warnings}
+build-failed-strict = kompilasi gagal dengan {$errors} dan {$warnings} (mode ketat)
+build-dry-run-complete = Uji coba selesai: {$targets}, {$files}, {$warnings}.
+build-complete = Selesai build {$targets} -> {$files} ({$warnings}):
+build-waiting-lock = Menunggu kunci build pada {$project}…
+
+# Keluaran Perintah Inspect
+inspect-project = Proyek: {$name} (format: {$format}, sumber: {$source})
+inspect-config = Konfigurasi: {$path}
+inspect-locales-heading = Locale:
+inspect-locale-summary =   - {$locale}: {$messages}, {$terms}, {$files}
+inspect-targets-heading = Target:
+inspect-target-summary =   - {$id} [{$format}] -> {$output}
+
+# Keluaran Perintah Watch
+watch-starting = Memantau {$config} dan {$dir} (Ctrl+C untuk berhenti)...
+watch-initial-build-failed = Build awal gagal: {$error}
+watch-change-detected = Perubahan terdeteksi, build ulang...
+watch-rebuild-failed = Build ulang gagal: {$error}
+
+# Perintah Import
+cli-import-about = Impor file lokalisasi dari format yang didukung ke proyek Polyglot baru
+cli-import-source-help = Direktori sumber yang berisi file lokalisasi untuk dipindai dan diimpor
+cli-import-output-help = Direktori tujuan untuk proyek Polyglot baru
+cli-import-source-locale-help = Tag BCP 47 bahasa sumber (terdeteksi otomatis jika dihilangkan)
+cli-import-source-format-help = Format sumber keluaran (icu-v2 atau fluent)
+cli-import-name-help = Nama proyek (default ke nama direktori tujuan)
+cli-import-no-comments-help = Hilangkan komentar penerjemah dari file sumber yang dihasilkan
+cli-import-no-targets-help = Jangan konfigurasikan target build secara otomatis untuk format yang diimpor
+cli-import-on-duplicate-help = Cara menangani kunci duplikat antar file yang diimpor (deduplicate, prefix, atau keep)
+cli-import-force-help = Timpa polyglot.toml yang sudah ada di direktori tujuan
+import-no-files = Tidak ditemukan file lokalisasi yang didukung di {$path}
+import-no-source-locale = Tidak dapat menentukan bahasa sumber; berikan --source-locale <TAG>
+import-complete = Mengimpor {$files} ke {$path} (format: {$format}, sumber: {$source})
