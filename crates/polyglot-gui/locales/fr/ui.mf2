@@ -183,6 +183,7 @@ config-editor-title = Configuration du projet
 ws-config-editor-title = Configuration de l'espace de travail
 ws-config-close-btn = Fermer
 tooltip-ws-config-close = Revenir à la vue d'ensemble de l'espace de travail
+tooltip-config-close = Revenir à la vue d'ensemble du projet
 ws-config-field-name = Nom de l'espace de travail
 ws-config-field-name-placeholder = Nom d'affichage facultatif de l'espace de travail
 tooltip-ws-config-name = Nom affiché pour cet espace de travail (facultatif ; nom du dossier par défaut)

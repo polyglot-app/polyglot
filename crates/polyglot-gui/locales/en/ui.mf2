@@ -183,6 +183,7 @@ config-editor-title = Project Configuration
 ws-config-editor-title = Workspace Configuration
 ws-config-close-btn = Close
 tooltip-ws-config-close = Return to Workspace Overview
+tooltip-config-close = Return to Project Overview
 ws-config-field-name = Workspace Name
 ws-config-field-name-placeholder = Optional workspace display name
 tooltip-ws-config-name = Display name shown for this workspace (optional; defaults to folder name)

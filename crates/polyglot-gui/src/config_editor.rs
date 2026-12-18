@@ -893,23 +893,12 @@ impl Render for ConfigEditorView {
                     .w_full()
                     .max_w(px(760.))
                     .gap_6()
-                    // Header
+                    // Subtitle
                     .child(
-                        v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child(t(keys::CONFIG_EDITOR_TITLE)),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(t(keys::CONFIG_EDITOR_SUBTITLE)),
-                            ),
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::CONFIG_EDITOR_SUBTITLE)),
                     )
                     // Setup banner when format or source language has not yet been selected
                     .when(needs_setup, |col| {

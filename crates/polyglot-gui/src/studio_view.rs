@@ -7636,63 +7636,81 @@ impl PolyglotStudio {
                                 .size_full(),
                         )
                         .into_any_element()
-                } else if is_config_file && config_mode == ConfigEditorMode::Gui {
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.config_editor.clone())
-                        .into_any_element()
-                } else if self.model.active_file().is_some() {
-                    let config_err = is_config_file
-                        .then(|| {
-                            self.model
-                                .active_project()
-                                .and_then(|p| p.config_error.clone())
-                        })
-                        .flatten();
+                } else if is_config_file {
+                    let config_err = self
+                        .model
+                        .active_project()
+                        .and_then(|p| p.config_error.clone());
                     v_flex()
                         .flex_1()
                         .min_h_0()
-                        .when_some(config_err, |col, err| {
-                            col.child(
-                                h_flex()
-                                    .w_full()
-                                    .px_3()
-                                    .py_2()
-                                    .gap_2()
-                                    .items_start()
-                                    .border_b_1()
-                                    .border_color(cx.theme().danger.opacity(0.45))
-                                    .bg(cx.theme().danger.opacity(0.10))
-                                    .child(
-                                        Icon::new(IconName::TriangleAlert)
-                                            .size_4()
-                                            .mt(px(1.))
-                                            .text_color(cx.theme().danger),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_xs()
-                                            .text_color(cx.theme().danger)
-                                            .child(err),
-                                    ),
-                            )
-                        })
-                        .child(
+                        .child(self.render_project_config_header(config_mode, cx))
+                        .child(if config_mode == ConfigEditorMode::Gui {
                             div()
-                                .id("editor-source-wrap")
-                                .accessibility_id("editor.source")
                                 .flex_1()
                                 .min_h_0()
+                                .child(self.config_editor.clone())
+                                .into_any_element()
+                        } else {
+                            v_flex()
+                                .flex_1()
+                                .min_h_0()
+                                .when_some(config_err, |col, err| {
+                                    col.child(
+                                        h_flex()
+                                            .w_full()
+                                            .px_3()
+                                            .py_2()
+                                            .gap_2()
+                                            .items_start()
+                                            .border_b_1()
+                                            .border_color(cx.theme().danger.opacity(0.45))
+                                            .bg(cx.theme().danger.opacity(0.10))
+                                            .child(
+                                                Icon::new(IconName::TriangleAlert)
+                                                    .size_4()
+                                                    .mt(px(1.))
+                                                    .text_color(cx.theme().danger),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().danger)
+                                                    .child(err),
+                                            ),
+                                    )
+                                })
                                 .child(
-                                    Editor::new(&self.source_editor)
-                                        .aria_label(t(keys::TOOLTIP_EDITOR_SOURCE))
-                                        .readonly(is_ai_locked)
-                                        .bordered(false)
-                                        .size_full(),
-                                ),
+                                    div()
+                                        .id("editor-source-wrap")
+                                        .accessibility_id("editor.source")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .child(
+                                            Editor::new(&self.source_editor)
+                                                .aria_label(t(keys::TOOLTIP_EDITOR_SOURCE))
+                                                .readonly(is_ai_locked)
+                                                .bordered(false)
+                                                .size_full(),
+                                        ),
+                                )
+                                .into_any_element()
+                        })
+                        .into_any_element()
+                } else if self.model.active_file().is_some() {
+                    div()
+                        .id("editor-source-wrap")
+                        .accessibility_id("editor.source")
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            Editor::new(&self.source_editor)
+                                .aria_label(t(keys::TOOLTIP_EDITOR_SOURCE))
+                                .readonly(is_ai_locked)
+                                .bordered(false)
+                                .size_full(),
                         )
                         .into_any_element()
                 } else {
@@ -7845,9 +7863,6 @@ impl PolyglotStudio {
                                         .child(t(keys::STATUS_READ_ONLY)),
                                 )
                             })
-                            .when(is_config_file, |row| {
-                                row.child(self.render_config_mode_tabs(config_mode, cx))
-                            })
                             .when_some(output_format_label, |row, label| {
                                 row.child(Tag::secondary().small().child(label))
                             }),
@@ -7917,6 +7932,69 @@ impl PolyglotStudio {
                 )
             })
             .into_any_element()
+    }
+
+    fn render_project_config_header(
+        &self,
+        config_mode: ConfigEditorMode,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let can_close = self
+            .model
+            .active_project()
+            .is_some_and(|p| p.is_configured && p.config_error.is_none());
+        let active_proj_ix = self.model.active_project_ix;
+
+        h_flex()
+            .w_full()
+            .px_4()
+            .py_2p5()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(
+                        Icon::new(IconName::FileCog)
+                            .size_4()
+                            .text_color(cx.theme().primary),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(t(keys::CONFIG_EDITOR_TITLE)),
+                    )
+                    .child(Tag::secondary().small().outline().child("polyglot.toml")),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.render_config_mode_tabs(config_mode, cx))
+                    .child(with_tooltip(
+                        "project-config-close-tip",
+                        t(keys::TOOLTIP_CONFIG_CLOSE),
+                        Button::new("project-config-close-btn")
+                            .accessibility_id("config.close")
+                            .accessibility_label(t(keys::WS_CONFIG_CLOSE_BTN))
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::X)
+                            .disabled(!can_close)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(proj_ix) = active_proj_ix {
+                                    this.open_project_overview(proj_ix, window, cx);
+                                }
+                            })),
+                    )),
+            )
     }
 
     fn render_config_mode_tabs(
