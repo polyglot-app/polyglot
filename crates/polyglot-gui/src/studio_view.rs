@@ -53,7 +53,7 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask, Scrollbar};
 use gpui_kit::component::select::{
     Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
 };
@@ -512,6 +512,7 @@ pub struct PolyglotStudio {
     #[cfg(debug_assertions)]
     persist_disabled: bool,
     chat_input: Entity<TextareaState>,
+    ai_chat_scroll: ScrollHandle,
     ai_keystore: Arc<KeyStore>,
     ai_client: genai::Client,
     ai_providers: Vec<ProviderInfo>,
@@ -1640,6 +1641,7 @@ impl PolyglotStudio {
             #[cfg(debug_assertions)]
             persist_disabled,
             chat_input,
+            ai_chat_scroll: ScrollHandle::new(),
             ai_keystore,
             ai_client,
             ai_providers,
@@ -6446,6 +6448,7 @@ impl PolyglotStudio {
         };
 
         let (tx, mut rx) = mpsc::unbounded_channel::<TurnChannelMsg>();
+        self.ai_chat_scroll.scroll_to_bottom();
         let client = self.ai_client.clone();
         let model_for_task = model_spec.clone();
         let tokio_handle = self.tokio_rt.spawn(async move {
@@ -6649,6 +6652,7 @@ impl PolyglotStudio {
             }
         }
 
+        self.ai_chat_scroll.scroll_to_bottom();
         cx.notify();
     }
 
@@ -8506,32 +8510,47 @@ impl PolyglotStudio {
             )
             .child(
                 div()
-                    .id("ai-chat-scroll")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scrollbar()
-                    .p_3()
-                    .child(if !has_project {
-                        Self::render_ai_chat_no_project(cx)
-                    } else if show_no_keys {
-                        self.render_ai_chat_no_keys(cx)
-                    } else {
-                        v_flex()
-                            .gap_2()
-                            .children(session.entries.iter().enumerate().map(|(ix, entry)| {
-                                self.render_chat_entry(
-                                    ix,
-                                    entry,
-                                    active_project_format.as_deref(),
-                                    cx,
-                                )
-                            }))
-                            .when(
-                                is_empty_conversation && self.ai_has_models && !is_streaming,
-                                |col| col.child(self.render_ai_quick_prompts(quick_prompts, cx)),
-                            )
-                            .into_any_element()
-                    }),
+                    .child(
+                        div()
+                            .id("ai-chat-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.ai_chat_scroll)
+                            .p_3()
+                            .child(if !has_project {
+                                Self::render_ai_chat_no_project(cx)
+                            } else if show_no_keys {
+                                self.render_ai_chat_no_keys(cx)
+                            } else {
+                                v_flex()
+                                    .gap_2()
+                                    .children(session.entries.iter().enumerate().map(
+                                        |(ix, entry)| {
+                                            self.render_chat_entry(
+                                                ix,
+                                                entry,
+                                                active_project_format.as_deref(),
+                                                cx,
+                                            )
+                                        },
+                                    ))
+                                    .when(
+                                        is_empty_conversation
+                                            && self.ai_has_models
+                                            && !is_streaming,
+                                        |col| {
+                                            col.child(
+                                                self.render_ai_quick_prompts(quick_prompts, cx),
+                                            )
+                                        },
+                                    )
+                                    .into_any_element()
+                            }),
+                    )
+                    .child(Scrollbar::vertical(&self.ai_chat_scroll)),
             )
             .when(
                 has_project
