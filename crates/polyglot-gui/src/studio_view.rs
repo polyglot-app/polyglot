@@ -24,7 +24,7 @@ use crate::command_palette::{
     kbd_for_shortcut,
 };
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
-use crate::glossary_view::{GlossaryView, GlossaryViewEvent};
+use crate::glossary_view::{GlossaryScopeLocales, GlossaryView, GlossaryViewEvent};
 use crate::glossary_wizard_modal::{GlossaryWizardEvent, GlossaryWizardModal};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
@@ -1121,6 +1121,42 @@ impl PolyglotStudio {
             .position(|p| canonical_config_key(&p.root_dir).starts_with(&canon_ws))
     }
 
+    fn glossary_scope_locales(
+        &self,
+        project_ix: Option<usize>,
+        ws_root: Option<&Path>,
+    ) -> GlossaryScopeLocales {
+        let project = project_ix
+            .and_then(|ix| self.model.projects.get(ix))
+            .map(|p| p.config.project.locales.clone())
+            .unwrap_or_default();
+
+        let workspace = if let Some(ws) = ws_root {
+            let canon_ws = canonical_config_key(ws);
+            self.model
+                .projects
+                .iter()
+                .filter(|p| canonical_config_key(&p.root_dir).starts_with(&canon_ws))
+                .flat_map(|p| p.config.project.locales.iter().cloned())
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let global = self
+            .model
+            .projects
+            .iter()
+            .flat_map(|p| p.config.project.locales.iter().cloned())
+            .collect();
+
+        GlossaryScopeLocales {
+            project,
+            workspace,
+            global,
+        }
+    }
+
     fn load_glossary_into_view(
         &self,
         project_ix: usize,
@@ -1133,9 +1169,10 @@ impl PolyglotStudio {
             .get(project_ix)
             .map(|p| p.root_dir.clone());
         let ws_root = self.workspace_root_for_project(project_ix);
+        let scope_locales = self.glossary_scope_locales(Some(project_ix), ws_root.as_deref());
         if root.is_some() || ws_root.is_some() {
             self.glossary_view.update(cx, |view, cx| {
-                view.load_glossary(root, ws_root, glossary_id, cx);
+                view.load_glossary(root, ws_root, scope_locales, glossary_id, cx);
             });
         }
     }
@@ -1148,13 +1185,14 @@ impl PolyglotStudio {
     ) {
         self.model.clear_workspace_summary();
         let ws_root = self.workspace_root_for_project(project_ix);
+        let scope_locales = self.glossary_scope_locales(Some(project_ix), ws_root.as_deref());
         if let Some(proj) = self.model.projects.get_mut(project_ix) {
             proj.active_doc = Some(ActiveDocument::Glossary {
                 glossary_id: glossary_id.to_string(),
             });
             let root = proj.root_dir.clone();
             self.glossary_view.update(cx, |view, cx| {
-                view.load_glossary(Some(root), ws_root, glossary_id, cx);
+                view.load_glossary(Some(root), ws_root, scope_locales, glossary_id, cx);
             });
         }
         self.sync_tree_selection_to_active_doc(cx);
@@ -1177,8 +1215,9 @@ impl PolyglotStudio {
             .map(|ws| ws.root_dir.clone())
         {
             self.model.clear_workspace_summary();
+            let scope_locales = self.glossary_scope_locales(None, Some(&ws_root));
             self.glossary_view.update(cx, |view, cx| {
-                view.load_glossary(None, Some(ws_root), glossary_id, cx);
+                view.load_glossary(None, Some(ws_root), scope_locales, glossary_id, cx);
             });
             cx.notify();
         }

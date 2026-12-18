@@ -321,6 +321,26 @@ impl TranslationStore {
             .ok_or_else(|| PolyglotError::Storage(format!("glossary '{glossary_id}' not found")))
     }
 
+    /// Returns the sorted list of distinct non-empty locales seen across all synced projects.
+    pub fn list_all_project_locales(&self) -> Result<Vec<String>, PolyglotError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT locale FROM source_files
+             UNION
+             SELECT DISTINCT locale FROM entries
+             ORDER BY locale ASC",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut locales = Vec::new();
+        for row in rows {
+            let loc = row?;
+            let trimmed = loc.trim();
+            if !trimmed.is_empty() {
+                locales.push(trimmed.to_string());
+            }
+        }
+        Ok(locales)
+    }
+
     /// Attaches an existing glossary to a project.
     pub fn attach_glossary_to_project(
         &self,
@@ -587,7 +607,14 @@ impl TranslationStore {
             for (loc, text) in &item.translations {
                 let loc_trimmed = loc.trim();
                 let text_trimmed = text.trim();
-                if loc_trimmed.is_empty() || text_trimmed.is_empty() {
+                if loc_trimmed.is_empty() {
+                    continue;
+                }
+                if text_trimmed.is_empty() {
+                    self.conn.execute(
+                        "DELETE FROM glossary_translations WHERE term_id = ?1 AND locale = ?2",
+                        params![term_id, loc_trimmed],
+                    )?;
                     continue;
                 }
                 self.conn.execute(
