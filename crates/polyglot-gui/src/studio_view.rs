@@ -730,11 +730,13 @@ impl PolyglotStudio {
             let ai_available = self.is_ai_assistant_available();
             let can_enforce_protected = self.has_enforceable_protected_terms();
             let can_sync_keys = self.has_syncable_keys();
+            let can_format_files = self.has_formattable_projects();
             self.command_palette.update(cx, |palette, cx| {
                 palette.open(
                     ai_available,
                     can_enforce_protected,
                     can_sync_keys,
+                    can_format_files,
                     window,
                     cx,
                 );
@@ -745,6 +747,12 @@ impl PolyglotStudio {
 
     fn is_ai_assistant_available(&self) -> bool {
         self.ai_has_models && self.selected_model.is_some()
+    }
+
+    fn has_formattable_projects(&self) -> bool {
+        self.model.projects.iter().any(|proj| {
+            proj.is_configured && !proj.is_missing && !self.is_project_ai_running(&proj.config_path)
+        })
     }
 
     fn has_enforceable_protected_terms(&self) -> bool {
@@ -2477,6 +2485,82 @@ impl PolyglotStudio {
         self.build_projects_with_notification(indices, window, cx);
     }
 
+    fn format_all_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let targets: Vec<(PathBuf, polyglot_core::PolyglotConfig)> = self
+            .model
+            .projects
+            .iter()
+            .filter(|proj| {
+                proj.is_configured
+                    && !proj.is_missing
+                    && !self.is_project_ai_running(&proj.config_path)
+            })
+            .map(|proj| (proj.root_dir.clone(), proj.config.clone()))
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move { format_projects_batch(targets) })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_format_all_project_files(outcome, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_format_all_project_files(
+        &mut self,
+        outcome: Result<FormatFilesBatchOutcome, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(batch) => {
+                self.reload_active_editor_if_modified(&batch.formatted_files, window, cx);
+                let formatted = batch.formatted_files.len() as i64;
+                let skipped = batch.skipped_count as i64;
+                let note = if formatted > 0 && skipped > 0 {
+                    Notification::warning(tf(
+                        keys::NOTIFICATION_FORMAT_FILES_SUCCESS_SKIPPED,
+                        &[("formatted", formatted.into()), ("skipped", skipped.into())],
+                    ))
+                    .title(t(keys::NOTIFICATION_FORMAT_FILES_TITLE))
+                } else if formatted > 0 {
+                    Notification::success(tf(
+                        keys::NOTIFICATION_FORMAT_FILES_SUCCESS,
+                        &[("count", formatted.into())],
+                    ))
+                    .title(t(keys::NOTIFICATION_FORMAT_FILES_TITLE))
+                } else if skipped > 0 {
+                    Notification::warning(tf(
+                        keys::NOTIFICATION_FORMAT_FILES_NOOP_SKIPPED,
+                        &[("skipped", skipped.into())],
+                    ))
+                    .title(t(keys::NOTIFICATION_FORMAT_FILES_TITLE))
+                } else {
+                    Notification::info(t(keys::NOTIFICATION_FORMAT_FILES_NOOP))
+                        .title(t(keys::NOTIFICATION_FORMAT_FILES_TITLE))
+                };
+                window.push_notification(note, cx);
+            }
+            Err(err) => {
+                window.push_notification(
+                    Notification::error(tf(
+                        keys::NOTIFICATION_FORMAT_FILES_FAILED,
+                        &[("error", err.into())],
+                    ))
+                    .title(t(keys::NOTIFICATION_FORMAT_FILES_TITLE)),
+                    cx,
+                );
+            }
+        }
+    }
+
     fn build_projects_with_notification(
         &mut self,
         project_indices: Vec<usize>,
@@ -2662,6 +2746,9 @@ impl PolyglotStudio {
             }
             "build-project" => {
                 self.build_all_targets(window, cx);
+            }
+            "format-files" => {
+                self.format_all_project_files(window, cx);
             }
             "new-source-file" => {
                 self.open_project_action_modal(ProjectActionKind::NewSourceFile, window, cx);
@@ -12866,6 +12953,27 @@ fn render_project_info_section(
             true,
             cx,
         ))
+}
+
+struct FormatFilesBatchOutcome {
+    formatted_files: HashSet<PathBuf>,
+    skipped_count: usize,
+}
+
+fn format_projects_batch(
+    targets: Vec<(PathBuf, polyglot_core::PolyglotConfig)>,
+) -> Result<FormatFilesBatchOutcome, String> {
+    let mut outcome = FormatFilesBatchOutcome {
+        formatted_files: HashSet::new(),
+        skipped_count: 0,
+    };
+    for (root_dir, config) in targets {
+        let report =
+            polyglot_core::format_project_files(&root_dir, &config).map_err(|e| e.to_string())?;
+        outcome.formatted_files.extend(report.formatted_files);
+        outcome.skipped_count += report.skipped_files.len();
+    }
+    Ok(outcome)
 }
 
 fn collect_extra_key_samples<'a>(

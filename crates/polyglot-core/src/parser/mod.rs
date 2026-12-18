@@ -1,9 +1,14 @@
 pub mod delete;
 pub mod fluent;
+pub mod format;
 pub mod icu_mf2;
 
 pub use delete::{delete_message_from_project_files, delete_message_from_source};
 pub use fluent::parse_ftl;
+pub use format::{
+    FormatFilesReport, format_fluent_source, format_mf2_source, format_project_files,
+    format_source_str,
+};
 
 use crate::config::SourceFormat;
 use crate::diagnostics::CompilerDiagnostic;

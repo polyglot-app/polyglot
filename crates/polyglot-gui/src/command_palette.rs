@@ -236,6 +236,23 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             icon: IconName::RefreshCw,
         },
         CommandSpec {
+            id: "format-files",
+            group: CommandGroup::Projects,
+            label_key: keys::COMMAND_FORMAT_FILES,
+            keywords: &[
+                "format",
+                "whitespace",
+                "normalize",
+                "indent",
+                "tidy",
+                "mf2",
+                "ftl",
+                "fluent",
+            ],
+            shortcut: primary_shortcut!("alt-shift-f"),
+            icon: IconName::FileCode,
+        },
+        CommandSpec {
             id: "new-source-file",
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_NEW_SOURCE_FILE,
@@ -404,6 +421,7 @@ pub struct CommandPaletteView {
     ai_available: bool,
     can_enforce_protected: bool,
     can_sync_keys: bool,
+    can_format_files: bool,
     list_state: ListState,
     last_selected_command_id: Option<&'static str>,
     _subscriptions: Vec<Subscription>,
@@ -439,6 +457,7 @@ impl CommandPaletteView {
             ai_available: false,
             can_enforce_protected: false,
             can_sync_keys: false,
+            can_format_files: false,
             list_state,
             last_selected_command_id: None,
             _subscriptions: vec![input_sub],
@@ -451,12 +470,14 @@ impl CommandPaletteView {
         ai_available: bool,
         can_enforce_protected: bool,
         can_sync_keys: bool,
+        can_format_files: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.ai_available = ai_available;
         self.can_enforce_protected = can_enforce_protected;
         self.can_sync_keys = can_sync_keys;
+        self.can_format_files = can_format_files;
         self.filter_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -472,6 +493,7 @@ impl CommandPaletteView {
         (cmd.group == CommandGroup::AiAssistant && !self.ai_available)
             || (cmd.id == "enforce-protected-terms" && !self.can_enforce_protected)
             || (cmd.id == "sync-missing-keys" && !self.can_sync_keys)
+            || (cmd.id == "format-files" && !self.can_format_files)
     }
 
     fn is_filtered_ix_disabled(&self, filtered_ix: usize) -> bool {

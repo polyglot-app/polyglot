@@ -49,7 +49,10 @@ pub use locales::{
     match_supported_locale, parse_and_canonicalize_bcp47, search_supported_locales,
 };
 pub use lock::ProjectBuildLock;
-pub use parser::{delete_message_from_project_files, delete_message_from_source};
+pub use parser::{
+    FormatFilesReport, delete_message_from_project_files, delete_message_from_source,
+    format_fluent_source, format_mf2_source, format_project_files, format_source_str,
+};
 pub use preview::{
     MessagePreviewSnapshot, MessageVariableSpec, PreviewLocaleEntry, PreviewLocaleStatus,
     VariableKind, build_message_preview, find_pattern_by_key, inspect_pattern_variables,
