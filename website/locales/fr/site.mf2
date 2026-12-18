@@ -26,7 +26,7 @@ theme.dark = Sombre
 # Section héro
 hero.badge = {$version} · Open source · AGPL-3.0
 hero.title = Écrivez une fois. Compilez pour chaque langue et chaque plateforme.
-hero.subtitle = Polyglot est un studio de traduction assisté par IA. Conservez vos chaînes en ICU MessageFormat v2 ou en Fluent, puis compilez-les pour le Web, Apple, Android et bien d'autres formats.
+hero.subtitle = Polyglot est un studio de traduction assisté par IA. Unifiez vos messages puis compilez-les pour le Web, Apple, Android et bien d'autres formats.
 hero.screenshot_alt = Application de bureau Polyglot affichant l'arborescence des projets de l'espace de travail, un éditeur .mf2 avec coloration syntaxique, le panneau de diagnostics en direct et la barre latérale de traduction par IA.
 
 # Boutons de téléchargement et section Téléchargements
@@ -123,7 +123,7 @@ targets.tsv = TSV (.tsv)
 # Section de présentation des fonctionnalités
 features.eyebrow = Dans le studio
 features.heading = Un espace de travail sobre, conçu pour la localisation
-features.subtitle = La vitesse d'une application de bureau native sur macOS, Windows et Linux, sans la lourdeur d'un navigateur.
+features.subtitle = La vitesse d'une application de bureau native sur macOS, Windows et Linux, sans la lourdeur d'un navigateur, avec des formats de traduction de pointe : ICU MessageFormat v2 ou Fluent.
 
 features.summary.label = Vue d'ensemble de l'état du projet
 features.summary.title = Suivez la progression des traductions et la couverture en un coup d'œil
