@@ -232,6 +232,9 @@ impl LoadedProject {
                         .into_iter()
                         .map(|(loc, files)| (loc.to_string(), files))
                         .collect();
+                if let Ok(mut store) = TranslationStore::open_default() {
+                    let _ = store.sync_project_from_disk(&root_dir, &config);
+                }
                 (config, true, files_by_locale, CompileStatus::Dirty)
             }
             Err(_) => {
