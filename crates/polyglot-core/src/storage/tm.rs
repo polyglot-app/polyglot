@@ -184,6 +184,9 @@ impl TranslationStore {
             })?
             .collect::<Result<_, _>>()?;
 
+        let protected = self
+            .protected_term_matcher_for_project_id(project_id)
+            .unwrap_or_default();
         let total_source_keys = source_rows.len();
         let mut missing_count = 0usize;
         let mut untranslated_count = 0usize;
@@ -218,11 +221,19 @@ impl TranslationStore {
                 )
                 .optional()?;
 
+            let is_protected_match = !protected.is_empty() && protected.is_exact_match(&src_body);
             let (state, prev_src_body) = match (&target_body, ts_row) {
                 (None, _) => (TranslationStateKind::Missing, None),
-                (Some(_), Some((st_str, prev_body))) => {
-                    let st = TranslationStateKind::parse(&st_str)
+                (Some(tb), Some((st_str, prev_body))) => {
+                    let mut st = TranslationStateKind::parse(&st_str)
                         .unwrap_or(TranslationStateKind::Translated);
+                    if st == TranslationStateKind::Untranslated
+                        && is_protected_match
+                        && !tb.trim().is_empty()
+                        && tb == &src_body
+                    {
+                        st = TranslationStateKind::Translated;
+                    }
                     let prev = if st == TranslationStateKind::Stale {
                         prev_body
                     } else {
@@ -231,7 +242,7 @@ impl TranslationStore {
                     (st, prev)
                 }
                 (Some(tb), None) => {
-                    if tb.trim().is_empty() || tb == &src_body {
+                    if tb.trim().is_empty() || (tb == &src_body && !is_protected_match) {
                         (TranslationStateKind::Untranslated, None)
                     } else {
                         (TranslationStateKind::Translated, None)

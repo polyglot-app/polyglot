@@ -15,12 +15,60 @@ use std::collections::{HashMap, HashSet};
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
 
+/// Fast in-memory exact matcher for active Protected Terms (Do-Not-Translate).
+///
+/// Built once from a project's active `GlossaryKind::Protected` glossaries and queried in `O(1)`
+/// per source message during status calculation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProtectedTermMatcher {
+    exact_sensitive: HashSet<String>,
+    exact_insensitive: HashSet<String>,
+}
+
+impl ProtectedTermMatcher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Inserts a protected term into the matcher, honoring its `case_sensitive` flag.
+    pub fn insert(&mut self, term: &str, case_sensitive: bool) {
+        let trimmed = term.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if case_sensitive {
+            self.exact_sensitive.insert(trimmed.to_string());
+        } else {
+            self.exact_insensitive.insert(trimmed.to_lowercase());
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.exact_sensitive.is_empty() && self.exact_insensitive.is_empty()
+    }
+
+    /// Returns `true` if `text` (after trimming outer whitespace) exactly matches any protected term.
+    pub fn is_exact_match(&self, text: &str) -> bool {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if self.exact_sensitive.contains(trimmed) {
+            return true;
+        }
+        !self.exact_insensitive.is_empty()
+            && self.exact_insensitive.contains(&trimmed.to_lowercase())
+    }
+}
+
 /// Translation state for a single source key within one target locale.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum LocaleItemState {
     /// Key exists in target locale with a non-empty value whose canonical hash differs from source.
     Translated { hash: u64, span: SpanInfo },
+    /// Key's source value exactly matches an active Protected Term and the target keeps it verbatim.
+    Protected { hash: u64, span: SpanInfo },
     /// Key exists in target locale, but its value is empty or hashes equal to the source value.
     Untranslated { hash: u64, span: SpanInfo },
     /// Key exists in source locale but is absent in this target locale.
@@ -31,13 +79,19 @@ impl LocaleItemState {
     /// Returns the target locale source span if this key exists in the target locale.
     pub fn span(&self) -> Option<&SpanInfo> {
         match self {
-            Self::Translated { span, .. } | Self::Untranslated { span, .. } => Some(span),
+            Self::Translated { span, .. }
+            | Self::Protected { span, .. }
+            | Self::Untranslated { span, .. } => Some(span),
             Self::Missing => None,
         }
     }
 
     pub fn is_translated(&self) -> bool {
         matches!(self, Self::Translated { .. })
+    }
+
+    pub fn is_protected(&self) -> bool {
+        matches!(self, Self::Protected { .. })
     }
 
     pub fn is_untranslated(&self) -> bool {
@@ -64,6 +118,9 @@ pub struct MessageStatusEntry {
     pub source_preview: String,
     pub source_hash: u64,
     pub source_span: SpanInfo,
+    /// True when the source message's literal text exactly matches an active Protected Term.
+    #[serde(default)]
+    pub is_protected: bool,
     /// Additional duplicate spans recorded for this key in the source locale (empty when unique).
     pub source_duplicates: Vec<SpanInfo>,
     /// Per-target-locale status in configured project locale order.
@@ -82,6 +139,13 @@ impl MessageStatusEntry {
         self.locales
             .values()
             .filter(|s| s.state.is_untranslated())
+            .count()
+    }
+
+    pub fn protected_count(&self) -> usize {
+        self.locales
+            .values()
+            .filter(|s| s.state.is_protected())
             .count()
     }
 
@@ -116,6 +180,8 @@ pub struct LocaleStatusSummary {
     pub is_source: bool,
     pub total_source_keys: usize,
     pub translated_count: usize,
+    #[serde(default)]
+    pub protected_count: usize,
     pub untranslated_count: usize,
     pub missing_count: usize,
     pub duplicate_count: usize,
@@ -127,12 +193,13 @@ pub struct LocaleStatusSummary {
 }
 
 impl LocaleStatusSummary {
-    /// Percentage of source keys translated in this locale (`0..=100`).
+    /// Percentage of source keys translated (or kept verbatim as protected terms) in this locale (`0..=100`).
     pub fn completion_percent(&self) -> u8 {
         if self.total_source_keys == 0 {
             return 100;
         }
-        ((self.translated_count * 100) / self.total_source_keys).min(100) as u8
+        (((self.translated_count + self.protected_count) * 100) / self.total_source_keys).min(100)
+            as u8
     }
 }
 
@@ -143,6 +210,8 @@ pub struct ProjectStatusSummary {
     pub target_locales: Vec<String>,
     pub total_messages: usize,
     pub total_translated: usize,
+    #[serde(default)]
+    pub total_protected: usize,
     pub total_missing_keys: usize,
     pub total_untranslated: usize,
     pub total_duplicate_keys: usize,
@@ -160,16 +229,36 @@ impl ProjectStatusSummary {
         if total_slots == 0 {
             return None;
         }
-        Some(((self.total_translated * 100) / total_slots).min(100) as u8)
+        Some((((self.total_translated + self.total_protected) * 100) / total_slots).min(100) as u8)
     }
 }
 
 struct FlattenedSourceItem {
     key: String,
     preview: String,
+    exact_text: Option<String>,
     hash: u64,
     is_empty: bool,
     span: SpanInfo,
+}
+
+fn exact_plain_text(pattern: &Pattern) -> Option<String> {
+    if pattern.elements.is_empty() {
+        return None;
+    }
+    let mut buf = String::new();
+    for el in &pattern.elements {
+        match el {
+            PatternElement::Text(t) => buf.push_str(t),
+            _ => return None,
+        }
+    }
+    let trimmed = buf.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 fn flatten_locale_items(resource: &LocaleResource) -> IndexMap<String, FlattenedSourceItem> {
@@ -181,6 +270,7 @@ fn flatten_locale_items(resource: &LocaleResource) -> IndexMap<String, Flattened
                 FlattenedSourceItem {
                     key: msg.id.clone(),
                     preview: preview_pattern(val, 120),
+                    exact_text: exact_plain_text(val),
                     hash: hash_pattern(val),
                     is_empty: is_pattern_effectively_empty(val),
                     span: msg.span.clone(),
@@ -194,6 +284,7 @@ fn flatten_locale_items(resource: &LocaleResource) -> IndexMap<String, Flattened
                 FlattenedSourceItem {
                     key: flat_key,
                     preview: preview_pattern(attr_pat, 120),
+                    exact_text: exact_plain_text(attr_pat),
                     hash: hash_pattern(attr_pat),
                     is_empty: is_pattern_effectively_empty(attr_pat),
                     span: msg.span.clone(),
@@ -202,6 +293,39 @@ fn flatten_locale_items(resource: &LocaleResource) -> IndexMap<String, Flattened
         }
     }
     items
+}
+
+fn classify_target_item(
+    src_item: &FlattenedSourceItem,
+    trg_item: Option<&FlattenedSourceItem>,
+    is_protected: bool,
+) -> LocaleItemState {
+    let Some(trg_item) = trg_item else {
+        return LocaleItemState::Missing;
+    };
+    if trg_item.is_empty {
+        return LocaleItemState::Untranslated {
+            hash: trg_item.hash,
+            span: trg_item.span.clone(),
+        };
+    }
+    if trg_item.hash == src_item.hash {
+        return if is_protected {
+            LocaleItemState::Protected {
+                hash: trg_item.hash,
+                span: trg_item.span.clone(),
+            }
+        } else {
+            LocaleItemState::Untranslated {
+                hash: trg_item.hash,
+                span: trg_item.span.clone(),
+            }
+        };
+    }
+    LocaleItemState::Translated {
+        hash: trg_item.hash,
+        span: trg_item.span.clone(),
+    }
 }
 
 fn duplicates_by_key(dups: &[DuplicateKeyOccurrence]) -> HashMap<&str, Vec<SpanInfo>> {
@@ -215,13 +339,37 @@ fn duplicates_by_key(dups: &[DuplicateKeyOccurrence]) -> HashMap<&str, Vec<SpanI
 }
 
 /// Computes a fresh [`ProjectStatusSummary`] from a parsed [`ProjectCatalog`].
+/// Computes the project-wide translation status summary from a parsed [`ProjectCatalog`].
 pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary {
+    compute_project_status_with_protected(catalog, &ProtectedTermMatcher::default())
+}
+
+/// Computes the project-wide translation status summary, classifying source messages that exactly
+/// match an active Protected Term as [`LocaleItemState::Protected`] instead of
+/// [`LocaleItemState::Untranslated`] when target locales keep the source text verbatim.
+pub fn compute_project_status_with_protected(
+    catalog: &ProjectCatalog,
+    protected: &ProtectedTermMatcher,
+) -> ProjectStatusSummary {
     let source_locale_str = catalog.source_locale.to_string();
     let source_res = catalog.locales.get(&catalog.source_locale);
 
     let source_items: IndexMap<String, FlattenedSourceItem> =
         source_res.map(flatten_locale_items).unwrap_or_default();
     let source_keys_set: HashSet<&str> = source_items.keys().map(String::as_str).collect();
+    let protected_keys: HashSet<&str> = if protected.is_empty() {
+        HashSet::new()
+    } else {
+        source_items
+            .iter()
+            .filter_map(|(k, item)| {
+                item.exact_text
+                    .as_deref()
+                    .is_some_and(|t| protected.is_exact_match(t))
+                    .then_some(k.as_str())
+            })
+            .collect()
+    };
     let total_messages = source_items.len();
 
     let source_dups_list = source_res
@@ -259,6 +407,7 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
         is_source: true,
         total_source_keys: total_messages,
         translated_count: total_messages,
+        protected_count: protected_keys.len(),
         untranslated_count: 0,
         missing_count: 0,
         duplicate_count: source_dups_list.len(),
@@ -270,6 +419,7 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
     });
 
     let mut total_translated = 0usize;
+    let mut total_protected = 0usize;
     let mut total_missing_keys = 0usize;
     let mut total_untranslated = 0usize;
     let mut total_extra_keys = 0usize;
@@ -285,19 +435,17 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
             .unwrap_or_default();
 
         let mut translated_count = 0usize;
+        let mut protected_count = 0usize;
         let mut missing_keys = Vec::new();
         let mut untranslated_keys = Vec::new();
 
         for (key, src_item) in &source_items {
-            match loc_items.get(key) {
-                None => missing_keys.push(key.clone()),
-                Some(trg_item) => {
-                    if trg_item.is_empty || trg_item.hash == src_item.hash {
-                        untranslated_keys.push(key.clone());
-                    } else {
-                        translated_count += 1;
-                    }
-                }
+            let is_protected = protected_keys.contains(key.as_str());
+            match classify_target_item(src_item, loc_items.get(key), is_protected) {
+                LocaleItemState::Missing => missing_keys.push(key.clone()),
+                LocaleItemState::Untranslated { .. } => untranslated_keys.push(key.clone()),
+                LocaleItemState::Protected { .. } => protected_count += 1,
+                LocaleItemState::Translated { .. } => translated_count += 1,
             }
         }
 
@@ -322,6 +470,7 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
         let extra_count = extra_keys.len();
 
         total_translated += translated_count;
+        total_protected += protected_count;
         total_missing_keys += missing_count;
         total_untranslated += untranslated_count;
         total_extra_keys += extra_count;
@@ -331,6 +480,7 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
             is_source: false,
             total_source_keys: total_messages,
             translated_count,
+            protected_count,
             untranslated_count,
             missing_count,
             duplicate_count,
@@ -345,25 +495,11 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
     // Build per-key item rows in source catalog order.
     let mut items = Vec::with_capacity(total_messages);
     for (key, src_item) in &source_items {
+        let is_protected = protected_keys.contains(key.as_str());
         let mut per_locale = IndexMap::with_capacity(target_locales.len());
         for loc_str in &target_locales {
             let loc_items = &target_items_by_locale[loc_str];
-            let state = match loc_items.get(key) {
-                None => LocaleItemState::Missing,
-                Some(trg_item) => {
-                    if trg_item.is_empty || trg_item.hash == src_item.hash {
-                        LocaleItemState::Untranslated {
-                            hash: trg_item.hash,
-                            span: trg_item.span.clone(),
-                        }
-                    } else {
-                        LocaleItemState::Translated {
-                            hash: trg_item.hash,
-                            span: trg_item.span.clone(),
-                        }
-                    }
-                }
-            };
+            let state = classify_target_item(src_item, loc_items.get(key), is_protected);
 
             let dup_spans = target_dups_by_locale
                 .get(loc_str)
@@ -394,6 +530,7 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
             source_preview: src_item.preview.clone(),
             source_hash: src_item.hash,
             source_span: src_item.span.clone(),
+            is_protected,
             source_duplicates: src_dup_spans,
             locales: per_locale,
         });
@@ -406,6 +543,7 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
         target_locales,
         total_messages,
         total_translated,
+        total_protected,
         total_missing_keys,
         total_untranslated,
         total_duplicate_keys,

@@ -265,3 +265,103 @@ fn workspace_scope_inherits_across_members_and_switches_cleanly()
     assert_eq!(store.list_glossaries_for_project(proj_b.id)?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn protected_term_matcher_classifies_exact_matches_as_protected_not_untranslated() -> TestResult {
+    let dir = TempDir::new()?;
+    let project_dir = dir.path().join("protected-status");
+    std::fs::create_dir_all(project_dir.join("locales/en"))?;
+    std::fs::create_dir_all(project_dir.join("locales/fr"))?;
+
+    let config = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "ProtectedStatus".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: PathBuf::from("locales"),
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    std::fs::write(project_dir.join("polyglot.toml"), config.to_toml_string()?)?;
+    std::fs::write(
+        project_dir.join("locales/en/ui.mf2"),
+        "brand = Polyglot\nformat = json\nhello = Hello\nmissing-brand = Polyglot\n",
+    )?;
+    std::fs::write(
+        project_dir.join("locales/fr/ui.mf2"),
+        "brand = Polyglot\nformat = json\nhello = Hello\n",
+    )?;
+
+    let mut store = TranslationStore::open_in_memory()?;
+    let sync = store.init_project_from_disk(&project_dir, &config)?;
+    let g = store.create_glossary(
+        "Brand & Tech",
+        GlossaryKind::Protected,
+        "en",
+        None,
+        false,
+        Some(sync.project_id),
+    )?;
+    store.upsert_glossary_terms(
+        &g.id,
+        &[
+            GlossaryTermUpsert {
+                term: "Polyglot".to_string(),
+                case_sensitive: true,
+                ..GlossaryTermUpsert::default()
+            },
+            GlossaryTermUpsert {
+                term: "JSON".to_string(),
+                case_sensitive: false,
+                ..GlossaryTermUpsert::default()
+            },
+        ],
+        None,
+    )?;
+
+    let matcher = store.protected_term_matcher_for_project(&project_dir)?;
+    let catalog = polyglot_core::load_catalog(&project_dir, &config)?;
+    let status = polyglot_core::compute_project_status_with_protected(&catalog, &matcher);
+
+    assert_eq!(status.total_protected, 2);
+    assert_eq!(status.total_untranslated, 1); // only `hello`
+    assert_eq!(status.total_missing_keys, 1); // `missing-brand` still missing
+    assert_eq!(status.overall_completion_percent(), Some(50)); // 2 protected of 4 slots
+
+    let brand = status
+        .items
+        .iter()
+        .find(|i| i.key == "brand")
+        .ok_or("brand")?;
+    assert!(brand.is_protected);
+    assert!(brand.locales["fr"].state.is_protected());
+
+    let format = status
+        .items
+        .iter()
+        .find(|i| i.key == "format")
+        .ok_or("format")?;
+    assert!(format.is_protected);
+    assert!(format.locales["fr"].state.is_protected());
+
+    let hello = status
+        .items
+        .iter()
+        .find(|i| i.key == "hello")
+        .ok_or("hello")?;
+    assert!(!hello.is_protected);
+    assert!(hello.locales["fr"].state.is_untranslated());
+
+    let missing_brand = status
+        .items
+        .iter()
+        .find(|i| i.key == "missing-brand")
+        .ok_or("missing-brand")?;
+    assert!(missing_brand.is_protected);
+    assert!(missing_brand.locales["fr"].state.is_missing());
+    Ok(())
+}

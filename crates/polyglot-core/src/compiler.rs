@@ -7,7 +7,9 @@ use crate::emitters::compile_target;
 use crate::error::PolyglotError;
 use crate::ir::{DuplicateKeyOccurrence, LocaleResource, ProjectCatalog, SpanInfo};
 use crate::parser::parser_for;
-use crate::status::{ProjectStatusSummary, compute_project_status};
+use crate::status::{
+    ProjectStatusSummary, ProtectedTermMatcher, compute_project_status_with_protected,
+};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -328,6 +330,22 @@ pub fn compile_catalog(
     catalog: &ProjectCatalog,
     target_filter: Option<&str>,
 ) -> Result<BuildReport, PolyglotError> {
+    compile_catalog_with_protected(
+        config,
+        catalog,
+        target_filter,
+        &ProtectedTermMatcher::default(),
+    )
+}
+
+/// Compiles a parsed [`ProjectCatalog`] against configured targets, classifying exact
+/// Protected Term matches as [`crate::status::LocaleItemState::Protected`].
+pub fn compile_catalog_with_protected(
+    config: &PolyglotConfig,
+    catalog: &ProjectCatalog,
+    target_filter: Option<&str>,
+    protected: &ProtectedTermMatcher,
+) -> Result<BuildReport, PolyglotError> {
     let selected_targets: Vec<&TargetConfig> = match target_filter {
         Some(id) => {
             let t = config
@@ -344,7 +362,7 @@ pub fn compile_catalog(
     for target in selected_targets {
         targets.push(compile_target(catalog, target)?);
     }
-    let status = compute_project_status(catalog);
+    let status = compute_project_status_with_protected(catalog, protected);
 
     Ok(BuildReport {
         project_name: config.project.name.clone(),
@@ -366,7 +384,10 @@ pub fn compile_project_with_store(
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load(&config_path)?;
     let catalog = store.load_catalog_from_store(&project_root, &config)?;
-    let report = compile_catalog(&config, &catalog, target_filter)?;
+    let protected = store
+        .protected_term_matcher_for_project(&project_root)
+        .unwrap_or_default();
+    let report = compile_catalog_with_protected(&config, &catalog, target_filter, &protected)?;
     Ok((project_root, config, report))
 }
 
@@ -375,22 +396,47 @@ pub fn compile_project(
     input_path: &Path,
     target_filter: Option<&str>,
 ) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
+    compile_project_with_protected(input_path, target_filter, &ProtectedTermMatcher::default())
+}
+
+/// Loads `polyglot.toml`, discovers source files, and compiles targets synchronously with an
+/// explicit [`ProtectedTermMatcher`].
+pub fn compile_project_with_protected(
+    input_path: &Path,
+    target_filter: Option<&str>,
+    protected: &ProtectedTermMatcher,
+) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load(&config_path)?;
     let catalog = load_catalog(&project_root, &config)?;
-    let report = compile_catalog(&config, &catalog, target_filter)?;
+    let report = compile_catalog_with_protected(&config, &catalog, target_filter, protected)?;
     Ok((project_root, config, report))
 }
 
-/// Loads `polyglot.toml`, discovers `.ftl` files, and compiles targets asynchronously via Tokio.
+/// Loads `polyglot.toml`, discovers source files, and compiles targets asynchronously via Tokio.
 pub async fn compile_project_async(
     input_path: &Path,
     target_filter: Option<&str>,
 ) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
+    compile_project_async_with_protected(
+        input_path,
+        target_filter,
+        &ProtectedTermMatcher::default(),
+    )
+    .await
+}
+
+/// Loads `polyglot.toml`, discovers source files, and compiles targets asynchronously via Tokio
+/// with an explicit [`ProtectedTermMatcher`].
+pub async fn compile_project_async_with_protected(
+    input_path: &Path,
+    target_filter: Option<&str>,
+    protected: &ProtectedTermMatcher,
+) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load_async(&config_path).await?;
     let catalog = load_catalog_async(&project_root, &config).await?;
-    let report = compile_catalog(&config, &catalog, target_filter)?;
+    let report = compile_catalog_with_protected(&config, &catalog, target_filter, protected)?;
     Ok((project_root, config, report))
 }
 

@@ -1112,6 +1112,7 @@ impl PolyglotStudio {
             return;
         }
         self.refresh_tree(cx);
+        self.refresh_statuses_for_glossary_change(window, cx);
         window.push_notification(
             Notification::success(tf(
                 keys::NOTIFICATION_GLOSSARY_TERM_ADDED,
@@ -1343,6 +1344,7 @@ impl PolyglotStudio {
         match event {
             GlossaryViewEvent::GlossariesChanged => {
                 self.refresh_tree(cx);
+                self.refresh_statuses_for_glossary_change(window, cx);
                 cx.notify();
             }
             GlossaryViewEvent::RequestNewGlossary => {
@@ -1351,6 +1353,64 @@ impl PolyglotStudio {
                 }
             }
         }
+    }
+
+    fn refresh_statuses_for_glossary_change(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_persist_disabled() || self.database_missing {
+            return;
+        }
+        let targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)> = self
+            .model
+            .projects
+            .iter()
+            .filter(|p| p.is_configured && !p.is_missing)
+            .map(|p| {
+                (
+                    canonical_config_key(&p.config_path),
+                    p.root_dir.clone(),
+                    p.config.clone(),
+                )
+            })
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let updated = cx
+                .background_spawn(async move { recompute_statuses_with_protected(targets) })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.apply_refreshed_statuses(updated, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn apply_refreshed_statuses(
+        &mut self,
+        updated: Vec<(PathBuf, polyglot_core::ProjectStatusSummary)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for (key, status) in updated {
+            self.model.status_cache.insert(key.clone(), status.clone());
+            if let Some(ix) = self.project_index_by_key(&key)
+                && let Some(proj) = self.model.projects.get_mut(ix)
+            {
+                proj.status_summary = Some(status);
+            }
+        }
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+            self.sync_workspace_summary_view(ws_ix, false, window, cx);
+        } else {
+            self.sync_project_summary_view(false, window, cx);
+        }
+        cx.notify();
     }
 
     fn prompt_import_glossary(&mut self, cx: &mut Context<Self>) {
@@ -1463,7 +1523,7 @@ impl PolyglotStudio {
                                 .label(t(keys::GLOSSARY_DELETE_BTN))
                                 .on_click(move |_, window, cx| {
                                     studio_delete.update(cx, |this, cx| {
-                                        this.delete_glossary_by_id(&id_delete, cx);
+                                        this.delete_glossary_by_id(&id_delete, window, cx);
                                     });
                                     window.close_dialog(cx);
                                 }),
@@ -1472,7 +1532,12 @@ impl PolyglotStudio {
         });
     }
 
-    fn delete_glossary_by_id(&mut self, glossary_id: &str, cx: &mut Context<Self>) {
+    fn delete_glossary_by_id(
+        &mut self,
+        glossary_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Ok(store) = TranslationStore::open_default() {
             let _ = store.delete_glossary(glossary_id);
         }
@@ -1488,6 +1553,7 @@ impl PolyglotStudio {
             view.clear_if_matching(glossary_id, cx);
         });
         self.refresh_tree(cx);
+        self.refresh_statuses_for_glossary_change(window, cx);
         cx.notify();
     }
 
@@ -1879,7 +1945,12 @@ impl PolyglotStudio {
                 }
 
                 if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
-                    let fresh_status = polyglot_core::compute_project_status(&catalog);
+                    let protected = TranslationStore::open_default()
+                        .ok()
+                        .and_then(|s| s.protected_term_matcher_for_project(&root_dir).ok())
+                        .unwrap_or_default();
+                    let fresh_status =
+                        polyglot_core::compute_project_status_with_protected(&catalog, &protected);
                     self.model
                         .status_cache
                         .insert(canonical_config_key(&config_path), fresh_status.clone());
@@ -12463,6 +12534,24 @@ fn render_project_info_section(
             true,
             cx,
         ))
+}
+
+fn recompute_statuses_with_protected(
+    targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)>,
+) -> Vec<(PathBuf, polyglot_core::ProjectStatusSummary)> {
+    let store = TranslationStore::open_default().ok();
+    let mut out = Vec::with_capacity(targets.len());
+    for (key, root_dir, config) in targets {
+        let protected = store
+            .as_ref()
+            .and_then(|s| s.protected_term_matcher_for_project(&root_dir).ok())
+            .unwrap_or_default();
+        if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
+            let status = polyglot_core::compute_project_status_with_protected(&catalog, &protected);
+            out.push((key, status));
+        }
+    }
+    out
 }
 
 fn run_toolbar_fts_search(query: &str, targets: &[(usize, String, PathBuf)]) -> Vec<FlatSearchRow> {

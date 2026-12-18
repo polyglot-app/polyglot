@@ -6,8 +6,8 @@ use genai::chat::{Tool, ToolCall};
 use polyglot_core::{
     BuildReport, EntryUpsert, GlossaryKind, GlossaryTermUpsert, PolyglotConfig, SearchDocType,
     Severity, SourceFormat, TranslationOrigin, TranslationStateKind, TranslationStore,
-    compile_project, discover_source_files, find_supported_locale, parse_and_canonicalize_bcp47,
-    search_supported_locales,
+    compile_project_with_protected, discover_source_files, find_supported_locale,
+    parse_and_canonicalize_bcp47, search_supported_locales,
 };
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
@@ -757,8 +757,17 @@ struct ComputedProjectStatus {
 }
 
 fn compute_handle_status(handle: &ProjectHandle) -> Result<ComputedProjectStatus, String> {
-    let (_root, config, report) = compile_project(&handle.config_path, None)
-        .map_err(|err| format!("Failed to compile project for status: {err}"))?;
+    let protected = TranslationStore::open_default()
+        .ok()
+        .and_then(|store| {
+            store
+                .protected_term_matcher_for_project(&handle.root_dir)
+                .ok()
+        })
+        .unwrap_or_default();
+    let (_root, config, report) =
+        compile_project_with_protected(&handle.config_path, None, &protected)
+            .map_err(|err| format!("Failed to compile project for status: {err}"))?;
     Ok(ComputedProjectStatus {
         project_name: config.project.name,
         error_count: report.error_count(),
@@ -779,6 +788,7 @@ fn project_status_to_json(st: &ComputedProjectStatus) -> Value {
                 "completion_percent": loc.completion_percent(),
                 "total_source_keys": loc.total_source_keys,
                 "translated_count": loc.translated_count,
+                "protected_count": loc.protected_count,
                 "missing_count": loc.missing_count,
                 "untranslated_count": loc.untranslated_count,
                 "extra_count": loc.extra_count,
@@ -793,6 +803,7 @@ fn project_status_to_json(st: &ComputedProjectStatus) -> Value {
         "overall_completion_percent": s.overall_completion_percent(),
         "total_messages": s.total_messages,
         "total_translated": s.total_translated,
+        "total_protected": s.total_protected,
         "total_missing_keys": s.total_missing_keys,
         "total_untranslated": s.total_untranslated,
         "total_extra_keys": s.total_extra_keys,
@@ -833,6 +844,7 @@ fn tool_get_workspace_status(projects: &[NamedProjectHandle]) -> ToolOutcome {
     let mut project_values = Vec::with_capacity(projects.len());
     let mut total_messages = 0usize;
     let mut total_translated = 0usize;
+    let mut total_protected = 0usize;
     let mut total_slots = 0usize;
     let mut total_missing_keys = 0usize;
     let mut total_untranslated = 0usize;
@@ -846,6 +858,7 @@ fn tool_get_workspace_status(projects: &[NamedProjectHandle]) -> ToolOutcome {
             Ok(st) => {
                 total_messages += st.summary.total_messages;
                 total_translated += st.summary.total_translated;
+                total_protected += st.summary.total_protected;
                 total_slots += st.summary.total_messages * st.summary.target_locales.len();
                 total_missing_keys += st.summary.total_missing_keys;
                 total_untranslated += st.summary.total_untranslated;
@@ -864,7 +877,7 @@ fn tool_get_workspace_status(projects: &[NamedProjectHandle]) -> ToolOutcome {
         }
     }
 
-    let overall_completion_percent = (total_translated * 100)
+    let overall_completion_percent = ((total_translated + total_protected) * 100)
         .checked_div(total_slots)
         .map(|pct| pct.min(100) as u8);
     let pct_str = overall_completion_percent
@@ -879,6 +892,7 @@ fn tool_get_workspace_status(projects: &[NamedProjectHandle]) -> ToolOutcome {
         "overall_completion_percent": overall_completion_percent,
         "total_messages": total_messages,
         "total_translated": total_translated,
+        "total_protected": total_protected,
         "total_missing_keys": total_missing_keys,
         "total_untranslated": total_untranslated,
         "total_extra_keys": total_extra_keys,

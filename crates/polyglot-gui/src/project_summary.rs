@@ -101,6 +101,7 @@ enum SummaryFilter {
     Issues,
     Missing,
     Untranslated,
+    Protected,
     Duplicates,
     Extra,
     Translated,
@@ -817,6 +818,21 @@ impl ProjectSummaryView {
                                             cx.theme().success,
                                             span.clone(),
                                         ),
+                                        LocaleItemState::Protected { span, .. } => (
+                                            tf(
+                                                keys::SUMMARY_BADGE_PROTECTED,
+                                                &[("locale", loc_code.as_str().into())],
+                                            ),
+                                            tf(
+                                                keys::TOOLTIP_SUMMARY_JUMP_LOCALE_PROTECTED,
+                                                &[
+                                                    ("locale", loc_code.as_str().into()),
+                                                    ("key", item_key.as_str().into()),
+                                                ],
+                                            ),
+                                            cx.theme().info,
+                                            span.clone(),
+                                        ),
                                         LocaleItemState::Untranslated { span, .. } => (
                                             tf(
                                                 keys::SUMMARY_BADGE_UNTRANSLATED,
@@ -1286,6 +1302,18 @@ impl ProjectSummaryView {
                         Some(SummaryFilter::Untranslated),
                         cx,
                     ))
+                    .when(summary.total_protected > 0, |row| {
+                        row.child(self.render_stat_tile(
+                            "stat-protected",
+                            "summary.stat.protected",
+                            t(keys::SUMMARY_STAT_PROTECTED),
+                            summary.total_protected.to_string(),
+                            t(keys::TOOLTIP_SUMMARY_STAT_PROTECTED),
+                            Some(cx.theme().info),
+                            Some(SummaryFilter::Protected),
+                            cx,
+                        ))
+                    })
                     .child(self.render_stat_tile(
                         "stat-duplicates",
                         "summary.stat.duplicates",
@@ -1481,6 +1509,15 @@ impl ProjectSummaryView {
                                 t(keys::SUMMARY_FILTER_UNTRANSLATED),
                                 t(keys::TOOLTIP_SUMMARY_FILTER_UNTRANSLATED),
                                 Some(summary.total_untranslated),
+                                cx,
+                            ))
+                            .child(self.render_filter_pill(
+                                "filter-protected",
+                                "summary.filter.protected",
+                                SummaryFilter::Protected,
+                                t(keys::SUMMARY_FILTER_PROTECTED),
+                                t(keys::TOOLTIP_SUMMARY_FILTER_PROTECTED),
+                                Some(summary.total_protected),
                                 cx,
                             ))
                             .child(self.render_filter_pill(
@@ -1864,6 +1901,7 @@ fn merge_locale_summary(
             is_source: loc.is_source,
             total_source_keys: 0,
             translated_count: 0,
+            protected_count: 0,
             untranslated_count: 0,
             missing_count: 0,
             duplicate_count: 0,
@@ -1879,6 +1917,7 @@ fn merge_locale_summary(
     }
     entry.total_source_keys += loc.total_source_keys;
     entry.translated_count += loc.translated_count;
+    entry.protected_count += loc.protected_count;
     entry.untranslated_count += loc.untranslated_count;
     entry.missing_count += loc.missing_count;
     entry.duplicate_count += loc.duplicate_count;
@@ -1903,6 +1942,7 @@ fn aggregate_workspace_slices(
 
     let mut total_messages = 0usize;
     let mut total_translated = 0usize;
+    let mut total_protected = 0usize;
     let mut total_missing_keys = 0usize;
     let mut total_untranslated = 0usize;
     let mut total_duplicate_keys = 0usize;
@@ -1924,6 +1964,7 @@ fn aggregate_workspace_slices(
         if let Some(ref s) = slice.summary {
             total_messages += s.total_messages;
             total_translated += s.total_translated;
+            total_protected += s.total_protected;
             total_missing_keys += s.total_missing_keys;
             total_untranslated += s.total_untranslated;
             total_duplicate_keys += s.total_duplicate_keys;
@@ -1955,7 +1996,7 @@ fn aggregate_workspace_slices(
         });
     }
 
-    let overall_completion_pct = (total_translated * 100)
+    let overall_completion_pct = ((total_translated + total_protected) * 100)
         .checked_div(total_target_slots)
         .map(|p| p.min(100) as u8);
 
@@ -1964,6 +2005,7 @@ fn aggregate_workspace_slices(
         target_locales: target_locales_set,
         total_messages,
         total_translated,
+        total_protected,
         total_missing_keys,
         total_untranslated,
         total_duplicate_keys,
@@ -2036,10 +2078,14 @@ fn item_matches_filters(
         SummaryFilter::All => true,
         SummaryFilter::Extra => false,
         SummaryFilter::Issues => {
-            source_dup || check_locales(&|s| !s.state.is_translated() || !s.duplicates.is_empty())
+            source_dup
+                || check_locales(&|s| {
+                    s.state.is_missing() || s.state.is_untranslated() || !s.duplicates.is_empty()
+                })
         }
         SummaryFilter::Missing => check_locales(&|s| s.state.is_missing()),
         SummaryFilter::Untranslated => check_locales(&|s| s.state.is_untranslated()),
+        SummaryFilter::Protected => item.is_protected || check_locales(&|s| s.state.is_protected()),
         SummaryFilter::Duplicates => source_dup || check_locales(&|s| !s.duplicates.is_empty()),
         SummaryFilter::Translated => {
             if source_dup {
@@ -2431,11 +2477,13 @@ mod tests {
     }
 
     fn make_item(key: &str, preview: &str, fr_state: LocaleItemState) -> MessageStatusEntry {
+        let is_protected = fr_state.is_protected();
         let mut entry = MessageStatusEntry {
             key: key.to_string(),
             source_hash: 0,
             source_preview: preview.to_string(),
             source_span: sample_span(1),
+            is_protected,
             source_duplicates: Vec::new(),
             locales: Default::default(),
         };
@@ -2474,6 +2522,7 @@ mod tests {
             target_locales: vec!["fr".to_string()],
             total_messages: items.len(),
             total_translated: 1,
+            total_protected: 0,
             total_missing_keys: 1,
             total_untranslated: 1,
             total_duplicate_keys: 1,
@@ -2484,6 +2533,7 @@ mod tests {
                     is_source: true,
                     total_source_keys: 3,
                     translated_count: 3,
+                    protected_count: 0,
                     untranslated_count: 0,
                     missing_count: 0,
                     duplicate_count: 0,
@@ -2498,6 +2548,7 @@ mod tests {
                     is_source: false,
                     total_source_keys: 3,
                     translated_count: 1,
+                    protected_count: 0,
                     untranslated_count: 1,
                     missing_count: 1,
                     duplicate_count: 1,
@@ -2651,6 +2702,7 @@ mod tests {
             target_locales: vec!["fr".to_string()],
             total_messages: items.len(),
             total_translated: 0,
+            total_protected: 0,
             total_missing_keys: 0,
             total_untranslated: items.len(),
             total_duplicate_keys: 0,
@@ -2746,6 +2798,7 @@ mod tests {
             target_locales: Vec::new(),
             total_messages: 2,
             total_translated: 0,
+            total_protected: 0,
             total_missing_keys: 0,
             total_untranslated: 0,
             total_duplicate_keys: 0,
@@ -2755,6 +2808,7 @@ mod tests {
                 is_source: true,
                 total_source_keys: 2,
                 translated_count: 2,
+                protected_count: 0,
                 untranslated_count: 0,
                 missing_count: 0,
                 duplicate_count: 0,
@@ -2774,6 +2828,7 @@ mod tests {
                         line: Some(1),
                         column: Some(1),
                     },
+                    is_protected: false,
                     source_duplicates: Vec::new(),
                     locales: Default::default(),
                 },
@@ -2786,6 +2841,7 @@ mod tests {
                         line: Some(2),
                         column: Some(1),
                     },
+                    is_protected: false,
                     source_duplicates: Vec::new(),
                     locales: Default::default(),
                 },
@@ -2872,5 +2928,54 @@ mod tests {
             total: 2,
             is_first_group: true,
         }));
+    }
+
+    #[test]
+    fn protected_filter_isolates_protected_items_and_excludes_from_issues_and_untranslated() {
+        let mut summary = sample_summary();
+        summary.items.push(make_item(
+            "brand_name",
+            "Polyglot",
+            LocaleItemState::Protected {
+                hash: 0,
+                span: sample_span(4),
+            },
+        ));
+        summary.total_messages = summary.items.len();
+        summary.total_protected = 1;
+
+        let protected_rows = build_summary_rows(&summary, "en", SummaryFilter::Protected, None, "");
+        let protected_indices: Vec<usize> = protected_rows
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                SummaryRow::MessageItem { item_ix, .. } => Some(*item_ix),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(protected_indices, vec![3]);
+
+        let untranslated_rows =
+            build_summary_rows(&summary, "en", SummaryFilter::Untranslated, None, "");
+        let untranslated_indices: Vec<usize> = untranslated_rows
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                SummaryRow::MessageItem { item_ix, .. } => Some(*item_ix),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(untranslated_indices, vec![1]);
+
+        let issues_rows = build_summary_rows(&summary, "en", SummaryFilter::Issues, None, "");
+        let issue_indices: Vec<usize> = issues_rows
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                SummaryRow::MessageItem { item_ix, .. } => Some(*item_ix),
+                _ => None,
+            })
+            .collect();
+        assert!(!issue_indices.contains(&3));
     }
 }

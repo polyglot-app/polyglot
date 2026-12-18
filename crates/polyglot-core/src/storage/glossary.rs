@@ -772,6 +772,77 @@ impl TranslationStore {
         }
         Ok(summary)
     }
+
+    /// Loads all active Protected Terms (`kind = 'protected'`) applicable to `project_root`
+    /// (global, enclosing workspace or project-attached) into a fast `O(1)` in-memory matcher.
+    pub fn protected_term_matcher_for_project(
+        &self,
+        project_root: &Path,
+    ) -> Result<crate::status::ProtectedTermMatcher, PolyglotError> {
+        let canonical = canonicalize_project_root(project_root);
+        let project_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM projects WHERE canonical_root = ?1",
+                params![canonical],
+                |row| row.get(0),
+            )
+            .optional()?;
+        self.load_protected_term_matcher(project_id, Some(&canonical))
+    }
+
+    /// Loads all active Protected Terms applicable to `project_id` into a fast in-memory matcher.
+    pub fn protected_term_matcher_for_project_id(
+        &self,
+        project_id: i64,
+    ) -> Result<crate::status::ProtectedTermMatcher, PolyglotError> {
+        let canonical: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT canonical_root FROM projects WHERE id = ?1",
+                params![project_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        self.load_protected_term_matcher(Some(project_id), canonical.as_deref())
+    }
+
+    fn load_protected_term_matcher(
+        &self,
+        project_id: Option<i64>,
+        canonical_root: Option<&str>,
+    ) -> Result<crate::status::ProtectedTermMatcher, PolyglotError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT t.term, t.case_sensitive
+             FROM glossary_terms t
+             JOIN glossaries g ON g.id = t.glossary_id
+             LEFT JOIN project_glossaries pg
+               ON pg.glossary_id = g.id AND pg.project_id = ?1 AND pg.enabled = 1
+             WHERE g.kind = 'protected'
+               AND (
+                   g.is_global = 1
+                   OR (?1 IS NOT NULL AND pg.project_id IS NOT NULL)
+                   OR (
+                       g.workspace_root IS NOT NULL
+                       AND ?2 IS NOT NULL
+                       AND (
+                           ?2 = g.workspace_root
+                           OR ?2 LIKE (g.workspace_root || '/%')
+                           OR ?2 LIKE (g.workspace_root || '\\%')
+                       )
+                   )
+               )",
+        )?;
+        let rows = stmt.query_map(params![project_id, canonical_root], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0))
+        })?;
+        let mut matcher = crate::status::ProtectedTermMatcher::new();
+        for row in rows {
+            let (term, case_sensitive) = row?;
+            matcher.insert(&term, case_sensitive);
+        }
+        Ok(matcher)
+    }
 }
 
 fn append_protected_terms(

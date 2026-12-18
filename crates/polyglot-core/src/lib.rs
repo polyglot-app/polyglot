@@ -17,9 +17,10 @@ pub mod status;
 pub mod storage;
 
 pub use compiler::{
-    BuildReport, build_catalog_from_sources, compile_catalog, compile_project,
-    compile_project_async, compile_project_with_store, discover_source_files, load_catalog,
-    load_catalog_async, resolve_output_file_path, scaffold_sample_project,
+    BuildReport, build_catalog_from_sources, compile_catalog, compile_catalog_with_protected,
+    compile_project, compile_project_async, compile_project_async_with_protected,
+    compile_project_with_protected, compile_project_with_store, discover_source_files,
+    load_catalog, load_catalog_async, resolve_output_file_path, scaffold_sample_project,
     seed_target_locale_from_source, write_build_outputs, write_build_outputs_async,
 };
 pub use config::{
@@ -57,7 +58,8 @@ pub use preview::{
 pub use runtime::{FluentLocalizer, MessageArg};
 pub use status::{
     ExtraKeyEntry, LocaleItemState, LocaleItemStatus, LocaleStatusSummary, MessageStatusEntry,
-    ProjectStatusSummary, compute_project_status, hash_pattern, preview_pattern,
+    ProjectStatusSummary, ProtectedTermMatcher, compute_project_status,
+    compute_project_status_with_protected, hash_pattern, preview_pattern,
 };
 pub use storage::{
     AnnotationRecord, ChangeSummary, DATA_DIR_ENV, DbLocaleSummary, DbProjectStatus, EntryDocValue,

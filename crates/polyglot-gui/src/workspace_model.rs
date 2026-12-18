@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail};
 use polyglot_core::{
     BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, PolyglotConfigDraft,
     PolyglotManifest, ProjectBuildLock, ProjectConfig, ProjectStatusSummary, SourceFormat,
-    TargetCompileResult, TargetFormat, TranslationStore, compile_project_async,
+    TargetCompileResult, TargetFormat, TranslationStore, compile_project_async_with_protected,
     discover_source_files, resolve_config_path, scaffold_empty_project, write_build_outputs_async,
 };
 #[cfg(test)]
@@ -1826,7 +1826,17 @@ pub async fn compile_and_write_without_lock_async(
     config_path: PathBuf,
     write_to_disk: bool,
 ) -> Result<(PolyglotConfig, BuildReport)> {
-    let (project_root, config, report) = compile_project_async(&config_path, None).await?;
+    let (project_root_hint, _) = resolve_config_path(&config_path);
+    let protected = TranslationStore::open_default()
+        .ok()
+        .and_then(|store| {
+            store
+                .protected_term_matcher_for_project(&project_root_hint)
+                .ok()
+        })
+        .unwrap_or_default();
+    let (project_root, config, report) =
+        compile_project_async_with_protected(&config_path, None, &protected).await?;
     if write_to_disk && report.error_count() == 0 {
         write_build_outputs_async(&project_root, &config, &report).await?;
     }
