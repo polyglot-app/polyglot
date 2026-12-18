@@ -49,16 +49,6 @@ pub enum ToolTarget {
     Workspace { projects: Vec<NamedProjectHandle> },
 }
 
-impl ToolTarget {
-    /// Returns the number of configured projects addressable by this target.
-    pub fn project_count(&self) -> usize {
-        match self {
-            Self::Project(_) => 1,
-            Self::Workspace { projects, .. } => projects.len().max(1),
-        }
-    }
-}
-
 /// Side effect produced by a tool call that the GUI should apply deterministically to the
 /// targeted project's state on the GPUI thread.
 #[derive(Debug, Clone)]

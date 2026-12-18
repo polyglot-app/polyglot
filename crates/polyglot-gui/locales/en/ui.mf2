@@ -238,12 +238,14 @@ config-editor-target-plural-xml = Android <plurals> XML
 
 # Settings Dialog & Themes
 dialog-settings-title = Settings
+settings-tab-general = General
 settings-tab-appearance = Appearance
 settings-tab-ai-providers = AI Providers
-settings-tab-translate = Translate
+settings-general-heading = General
+settings-general-max-tool-rounds = Maximum AI tool calls per turn
+settings-general-max-tool-rounds-desc = Maximum number of tool-call rounds the AI assistant may run in a single turn ({$min}–{$max}).
 settings-appearance-heading = Appearance Mode
 settings-palette-heading = Color Palette
-settings-translate-heading = Automatic Translation
 settings-translate-auto-new-lang = Automatically translate when a new language is added
 settings-translate-auto-new-lang-desc = After creating a new language and copying source files, automatically prompt the AI assistant to translate it.
 settings-ai-keys-desc = API keys saved here are stored securely in your operating system's credential store and take priority over environment variables.
@@ -496,9 +498,10 @@ tooltip-dialog-delete-file-confirm = Permanently delete this message file
 tooltip-dialog-delete-locale-confirm = Permanently delete this target language and its files from disk
 tooltip-dialog-remove-target-confirm = Remove this target from polyglot.toml and delete generated outputs
 
+tooltip-settings-tab-general = Configure general application and AI assistant behavior
 tooltip-settings-tab-appearance = Configure light/dark appearance mode and color palette
 tooltip-settings-tab-ai = Manage AI provider API keys in your OS keyring
-tooltip-settings-tab-translate = Configure automatic translation behavior
+tooltip-settings-general-max-tool-rounds = Maximum number of tool-call rounds per AI assistant turn ({$min}–{$max})
 tooltip-settings-translate-auto-new-lang = Automatically send a translation prompt to the AI assistant when a new language is added
 tooltip-settings-theme-mode = Use {$mode} appearance mode
 tooltip-settings-palette = Apply the {$palette} color palette

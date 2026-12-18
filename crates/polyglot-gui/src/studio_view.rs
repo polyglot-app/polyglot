@@ -566,6 +566,8 @@ pub struct PolyglotStudio {
     settings_key_inputs: HashMap<&'static str, Entity<InputState>>,
     settings_provider_search: Option<Entity<InputState>>,
     settings_provider_search_sub: Option<Subscription>,
+    settings_max_tool_rounds_input: Option<Entity<InputState>>,
+    settings_max_tool_rounds_sub: Option<Subscription>,
     settings_key_error: Option<String>,
     file_dialog_error: Option<String>,
     file_dialog_sub: Option<Subscription>,
@@ -3038,6 +3040,8 @@ impl PolyglotStudio {
             settings_key_inputs: HashMap::new(),
             settings_provider_search: None,
             settings_provider_search_sub: None,
+            settings_max_tool_rounds_input: None,
+            settings_max_tool_rounds_sub: None,
             settings_key_error: None,
             file_dialog_error: None,
             file_dialog_sub: None,
@@ -6867,6 +6871,44 @@ impl PolyglotStudio {
             },
         ));
 
+        let max_tool_rounds_str = self.settings.ai_max_tool_rounds.to_string();
+        let max_tool_rounds_input =
+            if let Some(existing) = self.settings_max_tool_rounds_input.clone() {
+                existing.update(cx, |inp, cx| {
+                    inp.set_value(max_tool_rounds_str.clone(), window, cx);
+                });
+                existing
+            } else {
+                let state = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .default_value(max_tool_rounds_str.clone())
+                        .placeholder(crate::ai::MAX_TOOL_ROUNDS.to_string())
+                });
+                self.settings_max_tool_rounds_input = Some(state.clone());
+                state
+            };
+        self.settings_max_tool_rounds_sub = Some(cx.subscribe_in(
+            &max_tool_rounds_input,
+            window,
+            |this, state, event, window, cx| match event {
+                InputEvent::Change => {
+                    let raw = state.read(cx).value().trim().to_string();
+                    if let Ok(parsed) = raw.parse::<usize>() {
+                        this.set_ai_max_tool_rounds(parsed, cx);
+                    }
+                }
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                    let normalized = this.settings.ai_max_tool_rounds.to_string();
+                    if state.read(cx).value().as_ref() != normalized {
+                        state.update(cx, |inp, cx| {
+                            inp.set_value(normalized, window, cx);
+                        });
+                    }
+                }
+                _ => {}
+            },
+        ));
+
         self.settings_expanded_provider = None;
         // Pre-create masked InputState entities for every configurable AI provider.
         let configurable = all_configurable_providers();
@@ -6903,9 +6945,14 @@ impl PolyglotStudio {
             let studio_for_tabs = studio.clone();
 
             let tab_body = if active_tab == 0 {
+                Self::render_settings_general_tab(
+                    &studio,
+                    auto_translate_new_language,
+                    &max_tool_rounds_input,
+                    cx,
+                )
+            } else if active_tab == 1 {
                 Self::render_settings_appearance_tab(&studio, current_pref, current_palette, cx)
-            } else if active_tab == 2 {
-                Self::render_settings_translate_tab(&studio, auto_translate_new_language, cx)
             } else {
                 let backend_err = studio
                     .read(cx)
@@ -7033,6 +7080,16 @@ impl PolyglotStudio {
                                 .selected_index(active_tab)
                                 .child(
                                     Tab::new()
+                                        .accessibility_id("settings.tab.general")
+                                        .aria_label(t(keys::SETTINGS_TAB_GENERAL))
+                                        .tooltip(text_tooltip(t(
+                                            keys::TOOLTIP_SETTINGS_TAB_GENERAL,
+                                        )))
+                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                        .label(t(keys::SETTINGS_TAB_GENERAL)),
+                                )
+                                .child(
+                                    Tab::new()
                                         .accessibility_id("settings.tab.appearance")
                                         .aria_label(t(keys::SETTINGS_TAB_APPEARANCE))
                                         .tooltip(text_tooltip(t(
@@ -7048,16 +7105,6 @@ impl PolyglotStudio {
                                         .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_TAB_AI)))
                                         .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                         .label(t(keys::SETTINGS_TAB_AI_PROVIDERS)),
-                                )
-                                .child(
-                                    Tab::new()
-                                        .accessibility_id("settings.tab.translate")
-                                        .aria_label(t(keys::SETTINGS_TAB_TRANSLATE))
-                                        .tooltip(text_tooltip(t(
-                                            keys::TOOLTIP_SETTINGS_TAB_TRANSLATE,
-                                        )))
-                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                        .label(t(keys::SETTINGS_TAB_TRANSLATE)),
                                 )
                                 .on_click(move |ix, _, cx| {
                                     let chosen = *ix;
@@ -7164,14 +7211,40 @@ impl PolyglotStudio {
         cx.notify();
     }
 
-    fn render_settings_translate_tab(
+    pub fn set_ai_max_tool_rounds(&mut self, rounds: usize, cx: &mut Context<Self>) {
+        let clamped = crate::ai::clamp_tool_rounds(rounds);
+        if self.settings.ai_max_tool_rounds == clamped {
+            return;
+        }
+        self.settings.ai_max_tool_rounds = clamped;
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
+            warn!(error = %err, "failed to persist AI max tool rounds setting");
+        }
+        cx.notify();
+    }
+
+    fn render_settings_general_tab(
         studio: &Entity<Self>,
         auto_translate_new_language: bool,
+        max_tool_rounds_input: &Entity<InputState>,
         cx: &App,
     ) -> AnyElement {
         let studio_for_switch = studio.clone();
         let switch_label = t(keys::SETTINGS_TRANSLATE_AUTO_NEW_LANG);
         let switch_tip = t(keys::TOOLTIP_SETTINGS_TRANSLATE_AUTO_NEW_LANG);
+        let min_rounds = crate::ai::MIN_TOOL_ROUNDS as i64;
+        let max_rounds = crate::ai::MAX_CONFIGURABLE_TOOL_ROUNDS as i64;
+        let max_rounds_label = t(keys::SETTINGS_GENERAL_MAX_TOOL_ROUNDS);
+        let max_rounds_desc = tf(
+            keys::SETTINGS_GENERAL_MAX_TOOL_ROUNDS_DESC,
+            &[("min", min_rounds.into()), ("max", max_rounds.into())],
+        );
+        let max_rounds_tip = tf(
+            keys::TOOLTIP_SETTINGS_GENERAL_MAX_TOOL_ROUNDS,
+            &[("min", min_rounds.into()), ("max", max_rounds.into())],
+        );
 
         v_flex()
             .gap_3()
@@ -7179,7 +7252,7 @@ impl PolyglotStudio {
                 div()
                     .text_sm()
                     .font_semibold()
-                    .child(t(keys::SETTINGS_TRANSLATE_HEADING)),
+                    .child(t(keys::SETTINGS_GENERAL_HEADING)),
             )
             .child(
                 h_flex()
@@ -7214,13 +7287,13 @@ impl PolyglotStudio {
                     )
                     .child(
                         div()
-                            .id("settings-translate-auto-new-lang-wrap")
+                            .id("settings-general-auto-new-lang-wrap")
                             .flex_shrink_0()
-                            .accessibility_id("settings.translate.auto-new-language")
+                            .accessibility_id("settings.general.auto-new-language")
                             .tooltip(text_tooltip(switch_tip))
                             .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                             .child(
-                                Switch::new("settings-translate-auto-new-lang-switch")
+                                Switch::new("settings-general-auto-new-lang-switch")
                                     .accessibility_label(switch_label)
                                     .small()
                                     .checked(auto_translate_new_language)
@@ -7230,6 +7303,52 @@ impl PolyglotStudio {
                                             studio.set_auto_translate_new_language(enabled, cx);
                                         });
                                     }),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2p5()
+                    .gap_4()
+                    .items_center()
+                    .justify_between()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary.opacity(0.25))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .child(max_rounds_label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(max_rounds_desc),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("settings-general-max-tool-rounds-wrap")
+                            .w(px(88.))
+                            .flex_shrink_0()
+                            .tooltip(text_tooltip(max_rounds_tip))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                            .child(
+                                Input::new(max_tool_rounds_input)
+                                    .accessibility_id("settings.general.max-tool-rounds")
+                                    .aria_label(max_rounds_label)
+                                    .small(),
                             ),
                     ),
             )
@@ -8401,6 +8520,7 @@ impl PolyglotStudio {
         self.sync_ai_chat_list_and_scroll_to_end();
         let client = self.ai_client.clone();
         let model_for_task = model_spec.clone();
+        let max_tool_rounds = self.settings.ai_max_tool_rounds;
         let tokio_handle = self.tokio_rt.spawn(async move {
             let mut history = history_snapshot;
             let tx_events = tx.clone();
@@ -8410,6 +8530,7 @@ impl PolyglotStudio {
                 system,
                 &mut history,
                 tool_target,
+                max_tool_rounds,
                 move |event| {
                     let _ = tx_events.send(TurnChannelMsg::Event(event));
                 },
@@ -10816,7 +10937,7 @@ impl PolyglotStudio {
                                     .ghost()
                                     .icon(IconName::KeyRound)
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_settings_dialog(1, window, cx);
+                                        this.open_settings_dialog(2, window, cx);
                                     })),
                             ))
                             .child(with_tooltip(
@@ -11045,7 +11166,7 @@ impl PolyglotStudio {
                             .icon(IconName::KeyRound)
                             .label(t(keys::AI_CHAT_CONFIGURE_KEYS_BTN))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_settings_dialog(1, window, cx);
+                                this.open_settings_dialog(2, window, cx);
                             })),
                     ))
                     .child(with_tooltip(

@@ -169,6 +169,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_ai_max_tool_rounds() -> usize {
+    crate::ai::MAX_TOOL_ROUNDS
+}
+
 /// Persisted panel visibility, split sizes, and window geometry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedLayoutState {
@@ -230,6 +234,9 @@ pub struct GuiSettings {
     /// Whether adding a new language automatically sends a translation prompt to the AI assistant.
     #[serde(default = "default_true")]
     pub auto_translate_new_language: bool,
+    /// Maximum number of AI tool-call rounds permitted per user turn.
+    #[serde(default = "default_ai_max_tool_rounds")]
+    pub ai_max_tool_rounds: usize,
     /// Last selected editing mode for `polyglot.toml` (GUI vs TOML source).
     #[serde(default)]
     pub config_editor_mode: ConfigEditorMode,
@@ -251,6 +258,7 @@ impl Default for GuiSettings {
             palette: ThemePalette::default(),
             ai_model: None,
             auto_translate_new_language: true,
+            ai_max_tool_rounds: crate::ai::MAX_TOOL_ROUNDS,
             config_editor_mode: ConfigEditorMode::default(),
             recent_projects: Vec::new(),
             layout: SavedLayoutState::default(),
@@ -302,6 +310,8 @@ impl GuiSettings {
         if trimmed.starts_with('{') {
             if let Ok(mut settings) = serde_json::from_str::<GuiSettings>(trimmed) {
                 settings.recent_projects.truncate(MAX_RECENT_PROJECTS);
+                settings.ai_max_tool_rounds =
+                    crate::ai::clamp_tool_rounds(settings.ai_max_tool_rounds);
                 return settings;
             }
             return Self::default();
@@ -431,6 +441,7 @@ mod tests {
             palette: ThemePalette::Catppuccin,
             ai_model: Some("anthropic::claude-sonnet-4-5".to_string()),
             auto_translate_new_language: false,
+            ai_max_tool_rounds: 128,
             config_editor_mode: ConfigEditorMode::Toml,
             recent_projects: vec![PathBuf::from("/tmp/alpha"), PathBuf::from("/tmp/beta")],
             layout: SavedLayoutState {
@@ -496,6 +507,11 @@ mod tests {
         assert_eq!(legacy.recent_projects, vec![PathBuf::from("/tmp/legacy")]);
         assert!(legacy.auto_translate_new_language);
         assert!(GuiSettings::default().auto_translate_new_language);
+        assert_eq!(legacy.ai_max_tool_rounds, crate::ai::MAX_TOOL_ROUNDS);
+        assert_eq!(
+            GuiSettings::default().ai_max_tool_rounds,
+            crate::ai::MAX_TOOL_ROUNDS
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

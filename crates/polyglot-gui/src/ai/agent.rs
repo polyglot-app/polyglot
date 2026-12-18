@@ -1,10 +1,10 @@
 //! Streaming AI localization agent loop built on `genai::Client::exec_chat_stream`.
 
-use crate::ai::MAX_TOOL_ROUNDS;
 use crate::ai::tools::{
     ProjectHandle, ToolTarget, ToolUiEffect, describe_tool_call, execute_tool_for_target,
     tool_definitions_for_target,
 };
+use crate::ai::{MAX_TOOL_ROUNDS, clamp_tool_rounds};
 use anyhow::Result;
 use futures::{Stream, StreamExt};
 use genai::Client;
@@ -215,6 +215,7 @@ pub async fn run_turn(
         system,
         history,
         project.map(ToolTarget::Project),
+        MAX_TOOL_ROUNDS,
         on_event,
     )
     .await;
@@ -227,9 +228,19 @@ pub async fn run_turn_for_target(
     system: String,
     history: &mut Vec<ChatMessage>,
     target: Option<ToolTarget>,
+    max_tool_rounds: usize,
     on_event: impl FnMut(AgentEvent),
 ) {
-    run_turn_with_streamer_for_target(client, model_spec, system, history, target, on_event).await;
+    run_turn_with_streamer_for_target(
+        client,
+        model_spec,
+        system,
+        history,
+        target,
+        max_tool_rounds,
+        on_event,
+    )
+    .await;
 }
 
 const POLYGLOT_APP_NAME: &str = "Polyglot";
@@ -273,6 +284,7 @@ pub async fn run_turn_with_streamer(
         system,
         history,
         project.map(ToolTarget::Project),
+        MAX_TOOL_ROUNDS,
         on_event,
     )
     .await;
@@ -285,13 +297,11 @@ pub async fn run_turn_with_streamer_for_target(
     system: String,
     history: &mut Vec<ChatMessage>,
     target: Option<ToolTarget>,
+    max_tool_rounds: usize,
     mut on_event: impl FnMut(AgentEvent),
 ) {
     let tools = target.as_ref().map(tool_definitions_for_target);
-    let max_rounds = target
-        .as_ref()
-        .map(|t| (MAX_TOOL_ROUNDS * t.project_count()).min(64))
-        .unwrap_or(MAX_TOOL_ROUNDS);
+    let max_rounds = clamp_tool_rounds(max_tool_rounds);
 
     // Enable content, tool-call, and reasoning capture so `StreamEnd::into_assistant_message_for_tool_use`
     // preserves Gemini thought signatures and Anthropic signed thinking blocks across tool rounds.
