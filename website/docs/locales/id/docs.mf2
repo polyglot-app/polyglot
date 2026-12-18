@@ -91,7 +91,7 @@ ui.accordion.copied = Tautan Disalin
 ui.banner.close = Tutup Banner
 
 # Tabel tipe
-ui.type_table.prop = Prop
+ui.type_table.prop = Properti
 ui.type_table.type = Tipe
 ui.type_table.default = Default
 ui.type_table.parameters = Parameter

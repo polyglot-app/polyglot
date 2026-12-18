@@ -2,24 +2,36 @@
 
 # Metadata halaman
 docs.file_locations.title = Lokasi file
+
 docs.file_locations.description = Lokasi penyimpanan basis data terjemahan SQLite, konfigurasi dan file proyek Polyglot di setiap OS.
+
 docs.file_locations.intro = Polyglot menyimpan basis data terjemahan SQLite bermode WAL (`polyglot.db`) di direktori data aplikasi standar OS menggunakan pengenal `app.polyglot` untuk rilis dan `app.polyglot.debug` untuk debug.
 
 # Lokasi basis data
 docs.file_locations.db.heading = Lokasi basis data terjemahan
+
 docs.file_locations.db.body = Polyglot menentukan direktori basis data secara otomatis untuk OS Anda. Satu basis data menampung semua proyek agar Memori Terjemahan berfungsi lintas proyek tanpa menambahkan file tersembunyi ke repositori git.
+
 docs.file_locations.db.col.os = Sistem operasi
+
 docs.file_locations.db.col.release = Build rilis (`app.polyglot`)
+
 docs.file_locations.db.col.debug = Build debug (`app.polyglot.debug`)
+
 docs.file_locations.db.xdg_note = Di Linux, `$XDG_DATA_HOME` secara bawaan mengarah ke `~/.local/share`. Mode WAL SQLite juga membuat file `polyglot.db-wal` dan `polyglot.db-shm` saat terbuka.
 
 # Penimpaan direktori
 docs.file_locations.override.heading = Penimpaan direktori data khusus
+
 docs.file_locations.override.body = Tetapkan variabel lingkungan `POLYGLOT_DATA_DIR` untuk menyimpan `polyglot.db` di direktori khusus (berguna di CI atau pengujian terisolasi).
 
 # File proyek dan GUI
 docs.file_locations.project_files.heading = File proyek dan GUI
+
 docs.file_locations.project_files.body = Repositori proyek tetap menyimpan file sumber yang mudah dibaca bersama basis data lokal.
+
 docs.file_locations.project_files.config = `polyglot.toml` di akar proyek menentukan metadata proyek, bahasa dan target kompilasi.
+
 docs.file_locations.project_files.sources = File `.mf2` atau `.ftl` di bawah `project.source_dir` dapat menginisialisasi basis data dan dimaterialisasi kembali kapan saja.
+
 docs.file_locations.project_files.settings = Preferensi dan tata letak sesi GUI disimpan terpisah di `$HOME/.config/polyglot/gui_settings.json`.

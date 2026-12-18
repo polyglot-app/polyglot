@@ -2,40 +2,62 @@
 
 # Metadata halaman
 docs.doc_structure.title = Struktur dokumen
+
 docs.doc_structure.description = Tata letak kanonis dokumen Automerge CRDT dan arsitektur model baca SQLite di Polyglot.
+
 docs.doc_structure.intro = Polyglot menyimpan riwayat terjemahan kanonis untuk setiap bahasa proyek dalam dokumen Automerge CRDT di dalam SQLite. Halaman ini merupakan referensi kanonis untuk skema dokumen.
 
 # Granularitas
 docs.doc_structure.granularity.heading = Model dokumen hibrida
+
 docs.doc_structure.granularity.body = Polyglot menggunakan satu dokumen Automerge per bahasa proyek. Setiap dokumen menggabungkan peta terstruktur per kunci dengan nilai Text Automerge untuk isi pesan asli.
+
 docs.doc_structure.granularity.point1 = Kunci pesan yang terpisah digabungkan tanpa konflik pada sinkronisasi P2P mendatang.
+
 docs.doc_structure.granularity.point2 = Isi entri asli `.mf2` dan `.ftl` mempertahankan sintaks, pemformatan dan suntingan sementara.
+
 docs.doc_structure.granularity.point3 = Perubahan IR kompilator tidak merusak riwayat komit Automerge.
 
 # Pohon skema
 docs.doc_structure.schema.heading = Pohon dokumen kanonis
+
 docs.doc_structure.schema.body = Setiap dokumen Automerge per bahasa menggunakan struktur peta akar berikut.
 
 # Referensi bidang
 docs.doc_structure.fields.heading = Bidang akar
+
 docs.doc_structure.fields.body = Setiap bidang tingkat atas memiliki tipe dan peran tetap.
+
 docs.doc_structure.fields.col.path = Bidang
+
 docs.doc_structure.fields.col.type = Tipe
+
 docs.doc_structure.fields.col.purpose = Tujuan
+
 docs.doc_structure.fields.schema_version = Versi skema bilangan bulat untuk tata letak dokumen Automerge (saat ini `1`).
+
 docs.doc_structure.fields.source_format = Tag format sumber proyek (`icu_v2` atau `fluent`).
+
 docs.doc_structure.fields.files = Peta jalur file relatif ke tanda file datar, komentar sumber daya dan daftar `entry_order`.
+
 docs.doc_structure.fields.messages = Peta ID pesan ke file target, teks `body`, atribut Fluent dan komentar penerjemah opsional.
+
 docs.doc_structure.fields.terms = Peta ID istilah Fluent (tanpa `-`) ke file target, teks `body`, atribut dan komentar.
+
 docs.doc_structure.fields.annotations = Peta ID anotasi tinjauan UUIDv4 ke `entry_key`, `parent_id`, `author_person_id`, `author_label`, `body`, status `resolved` dan stempel waktu.
 
 # Dokumen glosarium
 docs.doc_structure.glossary.heading = Pohon dokumen per glosarium
+
 docs.doc_structure.glossary.body = Polyglot juga menyimpan setiap glosarium CAT dalam dokumen Automerge tersendiri (`glossary_automerge_docs` dan `glossary_automerge_changes`) agar riwayat terminologi terjaga dan tergabung bersih antar perangkat.
 
 # Model baca SQLite
 docs.doc_structure.sqlite.heading = Model baca SQLite dan cache IR
+
 docs.doc_structure.sqlite.body = SQLite menyimpan cuplikan Automerge ringkas, log perubahan inkremental dan tabel turunan untuk kompilasi serta pencarian cepat.
+
 docs.doc_structure.sqlite.point1 = Tabel `entries` menyimpan cache IR kompilator berformat `postcard` agar kompilasi ulang tidak mem-parsing ulang teks sumber.
+
 docs.doc_structure.sqlite.point2 = Tabel `translation_state` dan `tm_segments` melacak hash sumber saat terjemahan dibuat untuk mendeteksi kunci usang dan menyediakan saran TM.
+
 docs.doc_structure.sqlite.point3 = Tabel `search_documents` mengisi indeks FTS5 trigram pada pesan, istilah, atribut, komentar, anotasi dan istilah glosarium.

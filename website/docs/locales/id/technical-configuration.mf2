@@ -2,80 +2,136 @@
 
 # Metadata halaman
 docs.config.title = Konfigurasi
+
 docs.config.description = Referensi skema TOML untuk file `polyglot.toml` ruang kerja dan proyek Polyglot.
+
 docs.config.intro = Polyglot membaca konfigurasi dari file `polyglot.toml`. Setiap file mendefinisikan manifes `[workspace]` atau manifes `[project]`. Jangan mendefinisikan `[workspace]` dan `[project]` sekaligus dalam file yang sama.
 
 # Header tabel bersama
 docs.config.col.field = Bidang
+
 docs.config.col.type = Tipe
+
 docs.config.col.required = Wajib
+
 docs.config.col.default = Default
+
 docs.config.col.description = Deskripsi
+
 docs.config.required.yes = Ya
+
 docs.config.required.no = Tidak
+
 docs.config.default.none = Tidak ada
 
 # Bagian ruang kerja
 docs.config.workspace.heading = Ruang Kerja
+
 docs.config.workspace.body = Manifes ruang kerja mengelompokkan beberapa proyek Polyglot di bawah satu file `polyglot.toml` akar. Gunakan ruang kerja untuk membuka atau mem-build proyek lokalisasi yang terkait bersama-sama.
 
 docs.config.workspace.fields.heading = Bidang ruang kerja
+
 docs.config.workspace.field.version.type = Integer
+
 docs.config.workspace.field.version.desc = Versi skema konfigurasi. Harus `1`.
+
 docs.config.workspace.field.name.type = String
+
 docs.config.workspace.field.name.default = Nama direktori akar atau `"Workspace"`
+
 docs.config.workspace.field.name.desc = Nama tampilan untuk ruang kerja.
+
 docs.config.workspace.field.members.type = Array string
+
 docs.config.workspace.field.members.desc = Jalur relatif atau absolut ke direktori proyek anggota atau file `polyglot.toml`.
 
 docs.config.workspace.rules.heading = Aturan validasi ruang kerja
+
 docs.config.workspace.rules.exclusive = Jangan mendefinisikan `[workspace]` dan `[project]` sekaligus dalam file `polyglot.toml` yang sama.
+
 docs.config.workspace.rules.non_empty = Sertakan setidaknya satu jalur yang tidak kosong di `workspace.members`.
+
 docs.config.workspace.rules.exists = Setiap jalur anggota harus mengarah ke file `polyglot.toml` yang ada.
+
 docs.config.workspace.rules.unique = Jangan mencantumkan jalur anggota yang sama lebih dari sekali, dan jangan merujuk ruang kerja itu sendiri.
+
 docs.config.workspace.rules.no_nesting = Ruang kerja bersarang tidak diizinkan. Tidak ada `polyglot.toml` anggota yang boleh mendefinisikan `[workspace]`.
 
 # Bagian proyek
 docs.config.project.heading = Proyek
+
 docs.config.project.body = Manifes proyek mengonfigurasi satu proyek lokalisasi, termasuk format sumber, locale, aturan penemuan, dan target keluarannya.
 
 docs.config.project.fields.heading = Bidang proyek
+
 docs.config.project.field.version.type = Integer
+
 docs.config.project.field.version.desc = Versi skema konfigurasi. Harus `1`.
+
 docs.config.project.field.name.type = String
+
 docs.config.project.field.name.desc = Nama tampilan proyek yang tidak kosong.
+
 docs.config.project.field.source_format.type = String
+
 docs.config.project.field.source_format.desc = Format file sumber. Menerima `"icu_v2"` atau `"fluent"`.
+
 docs.config.project.field.source_locale.type = String
+
 docs.config.project.field.source_locale.desc = Pengenal bahasa BCP-47 untuk locale sumber, seperti `"en"` atau `"en-US"`.
+
 docs.config.project.field.locales.type = Array string
+
 docs.config.project.field.locales.default = `[source_locale]`
+
 docs.config.project.field.locales.desc = Daftar terurut pengenal locale BCP-47. Jika `source_locale` tidak ada dalam daftar ini, Polyglot menyisipkannya di awal.
+
 docs.config.project.field.source_dir.type = String
+
 docs.config.project.field.source_dir.desc = Direktori yang berisi subdirektori sumber per locale, relatif terhadap akar proyek.
+
 docs.config.project.field.include.type = Array string
+
 docs.config.project.field.include.default = `["**/*.mf2"]` atau `["**/*.ftl"]`
+
 docs.config.project.field.include.desc = Pola glob yang dicocokkan di dalam setiap direktori locale. Default diturunkan dari `project.source_format`.
+
 docs.config.project.field.strict.type = Boolean
+
 docs.config.project.field.strict.desc = Menggagalkan kompilasi saat ada peringatan kompilator.
 
 # Tabel target di dalam proyek
 docs.config.targets.heading = Bidang target
+
 docs.config.targets.body = Tambahkan satu tabel `[[targets]]` per artefak keluaran. Proyek dapat mendefinisikan nol atau lebih target.
+
 docs.config.targets.field.id.type = String
+
 docs.config.targets.field.id.desc = Pengenal unik yang tidak kosong untuk target di dalam proyek.
+
 docs.config.targets.field.format.type = String
+
 docs.config.targets.field.format.desc = Kunci format keluaran, seperti `"apple_xcstrings"`, `"android_xml"`, atau `"next_intl"`.
+
 docs.config.targets.field.output.type = String
+
 docs.config.targets.field.output.desc = Jalur file atau direktori keluaran relatif terhadap akar proyek.
+
 docs.config.targets.field.plural_style.type = String
+
 docs.config.targets.field.plural_style.desc = Format plural untuk target `android_xml`. Menerima `"icu"` (`MessageFormat` ICU Android API 24+) atau `"plurals_xml"` (XML `<plurals>`).
+
 docs.config.targets.field.include_comments.type = Boolean
+
 docs.config.targets.field.include_comments.desc = Menghasilkan komentar penerjemah saat format target mendukungnya.
 
 # Aturan validasi proyek
 docs.config.project.rules.heading = Aturan validasi proyek
+
 docs.config.project.rules.version = `version` harus `1`.
+
 docs.config.project.rules.name = `project.name` tidak boleh kosong.
+
 docs.config.project.rules.locales = `project.source_locale` dan setiap entri di `project.locales` harus pengenal bahasa BCP-47 yang valid.
+
 docs.config.project.rules.targets = Setiap entri `[[targets]]` harus memiliki `id` yang tidak kosong dan unik di dalam proyek.

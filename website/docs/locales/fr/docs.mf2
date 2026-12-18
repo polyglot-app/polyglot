@@ -2,23 +2,35 @@
 
 # Métadonnées de page
 meta.title = Polyglot Docs
+
 meta.title_suffix = {$title} | Polyglot Docs
+
 meta.description = Documentation de Polyglot.
+
 meta.not_found = Page introuvable
 
 # Navigation
 nav.brand = Polyglot
+
 nav.installation = Installation
+
 nav.glossaries = Glossaires
+
 nav.technical = Technique
+
 nav.configuration = Configuration
+
 nav.sources = Sources
+
 nav.compiler_ir = IR du compilateur
+
 nav.targets = Cibles
 
 # Page d'index
 docs.index.title = Documentation
+
 docs.index.description = Documentation technique de Polyglot.
+
 docs.index.body = Sélectionnez une section dans la barre latérale pour lire la documentation de Polyglot.
 
 # Habillage de l'interface Fumadocs
@@ -26,89 +38,145 @@ ui.display_name = Français
 
 # Recherche
 ui.search.dialog = Rechercher
+
 ui.search.trigger = Rechercher
+
 ui.search.open = Ouvrir la recherche
+
 ui.search.close = Fermer la recherche
+
 ui.search.no_results = Aucun résultat trouvé
+
 ui.search.failed = Échec de la recherche
+
 ui.search.failed_for_query = Échec de la recherche, affichage des résultats pour {$query}
 
 # Barre latérale et navigation
 ui.sidebar.open = Ouvrir la barre latérale
+
 ui.sidebar.open_aria = Ouvrir la barre latérale
+
 ui.sidebar.close = Fermer la barre latérale
+
 ui.sidebar.close_aria = Fermer la barre latérale
+
 ui.sidebar.collapse = Réduire la barre latérale
+
 ui.sidebar.hide = Masquer la barre latérale
+
 ui.sidebar.show = Afficher la barre latérale
+
 ui.nav.skip_to_content = Aller au contenu
+
 ui.nav.toggle_menu = Afficher ou masquer le menu
+
 ui.nav.layout_tab = Onglet de mise en page
+
 ui.nav.options = Options
 
 # Table des matières
 ui.toc.on_this_page = Sur cette page
+
 ui.toc.no_headings = Aucun titre
+
 ui.toc.inline_title = Table des matières
 
 # Pagination et métadonnées de page
 ui.pagination.previous = Page précédente
+
 ui.pagination.next = Page suivante
+
 ui.page.last_updated = Dernière mise à jour le
+
 ui.page.edit_on_github = Modifier sur GitHub
 
 # Sélecteur de thème
 ui.theme.label = Thème
+
 ui.theme.toggle = Changer de thème
+
 ui.theme.light = Clair
+
 ui.theme.dark = Sombre
+
 ui.theme.system = Système
 
 # Sélecteur de langue
 ui.language.label = Langue
+
 ui.language.choose = Choisir une langue
 
 # Copie et actions de page
 ui.actions.ask_ai = Demander à l'IA
+
 ui.actions.open = Ouvrir
+
 ui.actions.copy_markdown = Copier le Markdown
+
 ui.actions.copied_markdown = Markdown copié
+
 ui.actions.view_markdown = Afficher en Markdown
+
 ui.actions.open_github = Ouvrir dans GitHub
+
 ui.actions.open_chatgpt = Ouvrir dans ChatGPT
+
 ui.actions.open_claude = Ouvrir dans Claude
+
 ui.actions.open_cursor = Ouvrir dans Cursor
+
 ui.actions.open_scira = Ouvrir dans Scira AI
+
 ui.actions.ask_prompt = Lis {$url}, je veux te poser des questions à ce sujet.
 
 # Blocs de code, titres, accordéons et bannières
 ui.code.copy = Copier le texte
+
 ui.code.copied = Texte copié
+
 ui.heading.copy = Copier le lien d'ancrage
+
 ui.heading.copied = Lien d'ancrage copié
+
 ui.accordion.copy = Copier le lien
+
 ui.accordion.copied = Lien copié
+
 ui.banner.close = Fermer la bannière
 
 # Tableau de types
 ui.type_table.prop = Propriété
+
 ui.type_table.type = Type
+
 ui.type_table.default = Valeur par défaut
+
 ui.type_table.parameters = Paramètres
+
 ui.type_table.returns = Retour
 
 # Zoom des images
 ui.image.close = Fermer
+
 ui.image.zoom_in = Zoom avant
+
 ui.image.zoom_out = Zoom arrière
+
 ui.image.viewer = Visionneuse d'images
+
 ui.image.images = Images
+
 ui.image.thumbnails = Vignettes
+
 ui.image.carousel = carrousel
+
 ui.image.slide = diapositive
+
 ui.image.counter = {$index} sur {$total}
 
 # Page 404
 ui.not_found.title = Page introuvable
+
 ui.not_found.description = La page que vous recherchez a peut-être été supprimée, renommée ou elle est temporairement indisponible.
+
 ui.not_found.back_home = Retour à l'accueil
