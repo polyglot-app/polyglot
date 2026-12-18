@@ -32,17 +32,22 @@ fi
 cp -f "$BUILD_DIR/polyglot-gui" "$OUT_DIR/bin/polyglot-gui"
 cp -f "$BUILD_DIR/polyglot" "$OUT_DIR/bin/polyglot"
 chmod +x "$OUT_DIR/bin/polyglot-gui" "$OUT_DIR/bin/polyglot"
-cp -f "$OUT_DIR/bin/polyglot-gui" "$OUT_DIR/polyglot-gui-$VERSION-linux-$ARCH"
-cp -f "$OUT_DIR/bin/polyglot" "$OUT_DIR/polyglot-cli-$VERSION-linux-$ARCH"
+cp -f "$OUT_DIR/bin/polyglot-gui" "$OUT_DIR/polyglot-gui-$VERSION-linux-$ARCH-ce"
+cp -f "$OUT_DIR/bin/polyglot" "$OUT_DIR/polyglot-cli-$VERSION-linux-$ARCH-ce"
 
 # Tarball with standalone executables
-tar -C "$OUT_DIR/bin" -czf "$OUT_DIR/polyglot-$VERSION-linux-$ARCH.tar.gz" polyglot-gui polyglot
+tar -C "$OUT_DIR/bin" -czf "$OUT_DIR/polyglot-$VERSION-linux-$ARCH-ce.tar.gz" polyglot-gui polyglot
 
 # RPM package via cargo-generate-rpm (if installed) or rpmbuild
 if command -v cargo-generate-rpm >/dev/null 2>&1 || cargo generate-rpm --version >/dev/null 2>&1; then
     echo "==> Building .rpm package via cargo-generate-rpm (version $VERSION)"
     cargo generate-rpm -p crates/polyglot-gui -s "version = \"$VERSION\"" -o "$OUT_DIR/"
     cargo generate-rpm -p crates/polyglot-cli -s "version = \"$VERSION\"" -o "$OUT_DIR/"
+    for rpm_file in "$OUT_DIR"/*.rpm; do
+        [[ -e "$rpm_file" ]] || continue
+        [[ "$rpm_file" == *-ce.rpm ]] && continue
+        mv -f "$rpm_file" "${rpm_file%.rpm}-ce.rpm"
+    done
 else
     echo "note: cargo-generate-rpm not installed; install with: cargo install cargo-generate-rpm"
 fi
@@ -59,11 +64,26 @@ if [[ "$HOST_OS" == "Linux" ]] && command -v cargo-packager >/dev/null 2>&1; the
     fi
     cargo packager "${PACKAGER_ARGS[@]}" || true
     rm -f "$PACKAGER_CFG"
+    for deb_file in "$OUT_DIR"/*.deb; do
+        [[ -e "$deb_file" ]] || continue
+        [[ "$deb_file" == *-ce.deb ]] && continue
+        mv -f "$deb_file" "${deb_file%.deb}-ce.deb"
+    done
+    for appimage_file in "$OUT_DIR"/*.AppImage; do
+        [[ -e "$appimage_file" ]] || continue
+        [[ "$appimage_file" == *-ce.AppImage ]] && continue
+        mv -f "$appimage_file" "${appimage_file%.AppImage}-ce.AppImage"
+    done
+    for pkg_file in "$OUT_DIR"/*.pkg.tar.zst; do
+        [[ -e "$pkg_file" ]] || continue
+        [[ "$pkg_file" == *-ce.pkg.tar.zst ]] && continue
+        mv -f "$pkg_file" "${pkg_file%.pkg.tar.zst}-ce.pkg.tar.zst"
+    done
 elif command -v cargo-packager >/dev/null 2>&1; then
     echo "note: skipping cargo-packager Linux formats (deb/appimage/pacman require a Linux host)"
 fi
 
-if ! compgen -G "$OUT_DIR/*.pkg.tar.zst" >/dev/null && command -v zstd >/dev/null 2>&1; then
+if ! compgen -G "$OUT_DIR/*-ce.pkg.tar.zst" >/dev/null && command -v zstd >/dev/null 2>&1; then
     echo "==> Building Arch Linux .pkg.tar.zst package"
     PKG_ARCH="$ARCH"
     STAGE="$OUT_DIR/arch-pkg-root"
@@ -94,9 +114,9 @@ size = ${SIZE_BYTES}
 arch = ${PKG_ARCH}
 license = AGPL-3.0-or-later
 PKGINFO
-    tar --zstd -C "$STAGE" -cf "$OUT_DIR/polyglot-${VERSION}-1-${PKG_ARCH}.pkg.tar.zst" .PKGINFO usr
+    tar --zstd -C "$STAGE" -cf "$OUT_DIR/polyglot-${VERSION}-1-${PKG_ARCH}-ce.pkg.tar.zst" .PKGINFO usr
     rm -rf "$STAGE"
-elif ! compgen -G "$OUT_DIR/*.pkg.tar.zst" >/dev/null; then
+elif ! compgen -G "$OUT_DIR/*-ce.pkg.tar.zst" >/dev/null; then
     echo "note: zstd not installed; install zstd to generate .pkg.tar.zst"
 fi
 

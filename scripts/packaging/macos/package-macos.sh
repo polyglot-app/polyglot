@@ -28,10 +28,10 @@ echo "==> Assembling & signing $APP_NAME via XcodeGen + xcodebuild"
 codesign --verify --deep --strict "$APP_DIR"
 
 IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
-ZIP_PATH="$OUT_DIR/Polyglot-$VERSION-$ARCH_LABEL.app.zip"
-CLI_TAR_PATH="$OUT_DIR/polyglot-cli-$VERSION-$ARCH_LABEL.tar.gz"
+ZIP_PATH="$OUT_DIR/Polyglot-$VERSION-$ARCH_LABEL-ce.app.zip"
+CLI_TAR_PATH="$OUT_DIR/polyglot-cli-$VERSION-$ARCH_LABEL-ce.tar.gz"
 CLI_STAGE="$OUT_DIR/cli-staging"
-DMG_PATH="$OUT_DIR/Polyglot-$VERSION-$ARCH_LABEL.dmg"
+DMG_PATH="$OUT_DIR/Polyglot-$VERSION-$ARCH_LABEL-ce.dmg"
 DMG_STAGE="$OUT_DIR/dmg-staging"
 
 rm -rf "$CLI_STAGE"

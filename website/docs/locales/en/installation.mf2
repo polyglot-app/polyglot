@@ -10,38 +10,38 @@ docs.install.downloads_link = Go to Downloads
 docs.install.macos.heading = macOS
 docs.install.macos.body = Prebuilt macOS packages target Apple Silicon (`aarch64-apple-darwin`) on macOS 11.0 or later.
 docs.install.macos.dmg.heading = Desktop app (.dmg)
-docs.install.macos.dmg.step1 = Download `Polyglot-<version>-aarch64-apple-darwin.dmg`.
+docs.install.macos.dmg.step1 = Download `Polyglot-<version>-aarch64-apple-darwin-ce.dmg`.
 docs.install.macos.dmg.step2 = Open the disk image and drag `Polyglot.app` into the `Applications` folder.
 docs.install.macos.dmg.step3 = Launch Polyglot from `Applications`.
-docs.install.macos.zip.body = You can also download `Polyglot-<version>-aarch64-apple-darwin.app.zip`, extract the archive, and move `Polyglot.app` into `/Applications`.
+docs.install.macos.zip.body = You can also download `Polyglot-<version>-aarch64-apple-darwin-ce.app.zip`, extract the archive and move `Polyglot.app` into `/Applications`.
 docs.install.macos.cli.heading = CLI (.tar.gz)
-docs.install.macos.cli.body = Download `polyglot-cli-<version>-aarch64-apple-darwin.tar.gz`, extract the binary, and move it into a directory on your `PATH`.
+docs.install.macos.cli.body = Download `polyglot-cli-<version>-aarch64-apple-darwin-ce.tar.gz`, extract the binary and move it into a directory on your `PATH`.
 
 # Linux
 docs.install.linux.heading = Linux
 docs.install.linux.body = Prebuilt Linux packages target `x86_64` systems. Choose the package format for your distribution.
 
 docs.install.linux.deb.heading = Debian and Ubuntu (.deb)
-docs.install.linux.deb.body = Download `polyglot-gui_<version>_amd64.deb` and install it with `apt` so dependencies resolve automatically.
+docs.install.linux.deb.body = Download `polyglot_<version>_amd64-ce.deb` and install it with `apt` so dependencies resolve automatically.
 docs.install.linux.deb.dpkg = You can also install the package directly with `dpkg` and repair any missing dependencies with `apt-get`.
 
-docs.install.linux.rpm.heading = Fedora, RHEL, and openSUSE (.rpm)
-docs.install.linux.rpm.body = Download `polyglot-gui-<version>-1.x86_64.rpm` (desktop app) and `polyglot-cli-<version>-1.x86_64.rpm` (CLI). Install one or both packages with `dnf` on Fedora and RHEL.
+docs.install.linux.rpm.heading = Fedora, RHEL and openSUSE (.rpm)
+docs.install.linux.rpm.body = Download `polyglot-gui-<version>-1.x86_64-ce.rpm` (desktop app) and `polyglot-cli-<version>-1.x86_64-ce.rpm` (CLI). Install one or both packages with `dnf` on Fedora and RHEL.
 docs.install.linux.rpm.rpm = On distributions without `dnf`, use `rpm` directly or `zypper` on openSUSE.
 
 docs.install.linux.arch.heading = Arch Linux (.pkg.tar.zst)
-docs.install.linux.arch.body = Download `polyglot-<version>-1-x86_64.pkg.tar.zst` and install it with `pacman`.
+docs.install.linux.arch.body = Download `polyglot-<version>-1-x86_64-ce.pkg.tar.zst` and install it with `pacman`.
 
 docs.install.linux.tarball.heading = Tarball and standalone binaries
-docs.install.linux.tarball.body = Download `polyglot-<version>-linux-x86_64.tar.gz` to install without a system package manager, or download the standalone `polyglot-gui` and `polyglot-cli` binaries and mark them executable with `chmod +x`.
+docs.install.linux.tarball.body = Download `polyglot-<version>-linux-x86_64-ce.tar.gz` to install without a system package manager, or download the standalone `polyglot-gui-<version>-linux-x86_64-ce` and `polyglot-cli-<version>-linux-x86_64-ce` binaries and mark them executable with `chmod +x`.
 
 # Windows
 docs.install.windows.heading = Windows
 docs.install.windows.body = Prebuilt Windows archives target 64-bit x86 systems (`x86_64-pc-windows-msvc`).
-docs.install.windows.zip.step1 = Download `polyglot-<version>-x86_64-pc-windows-msvc.zip` and extract it to a folder such as `C:\\Program Files\\Polyglot`.
+docs.install.windows.zip.step1 = Download `polyglot-<version>-x86_64-pc-windows-msvc-ce.zip` and extract it to a folder such as `C:\\Program Files\\Polyglot`.
 docs.install.windows.zip.step2 = Run `polyglot-gui.exe` to open the desktop application.
 docs.install.windows.zip.step3 = Add the extracted folder to your user or system `PATH` to run `polyglot.exe` from PowerShell or Command Prompt.
-docs.install.windows.exe.body = Standalone `polyglot-gui-<version>-x86_64-pc-windows-msvc.exe` and `polyglot-cli-<version>-x86_64-pc-windows-msvc.exe` executables are also available on each release.
+docs.install.windows.exe.body = Standalone `polyglot-gui-<version>-x86_64-pc-windows-msvc-ce.exe` and `polyglot-cli-<version>-x86_64-pc-windows-msvc-ce.exe` executables are also available on each release.
 
 # Verification
 docs.install.verify.heading = Verify your installation

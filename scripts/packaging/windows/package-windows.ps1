@@ -25,8 +25,8 @@ $GuiExe = Join-Path $RootDir "target\release\polyglot-gui.exe"
 $CliExe = Join-Path $RootDir "target\release\polyglot.exe"
 
 $TargetTriple = "x86_64-pc-windows-msvc"
-$GuiReleaseExe = Join-Path $Dest "polyglot-gui-$Version-$TargetTriple.exe"
-$CliReleaseExe = Join-Path $Dest "polyglot-cli-$Version-$TargetTriple.exe"
+$GuiReleaseExe = Join-Path $Dest "polyglot-gui-$Version-$TargetTriple-ce.exe"
+$CliReleaseExe = Join-Path $Dest "polyglot-cli-$Version-$TargetTriple-ce.exe"
 
 Copy-Item -Force $GuiExe $GuiReleaseExe
 Copy-Item -Force $CliExe $CliReleaseExe
@@ -37,7 +37,7 @@ New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 Copy-Item -Force $GuiExe (Join-Path $StageDir "polyglot-gui.exe")
 Copy-Item -Force $CliExe (Join-Path $StageDir "polyglot.exe")
 
-$ZipPath = Join-Path $Dest "polyglot-$Version-$TargetTriple.zip"
+$ZipPath = Join-Path $Dest "polyglot-$Version-$TargetTriple-ce.zip"
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
 Compress-Archive -Path (Join-Path $StageDir "polyglot-gui.exe"), (Join-Path $StageDir "polyglot.exe") -DestinationPath $ZipPath
 Remove-Item -Recurse -Force $StageDir

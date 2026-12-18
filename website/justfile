@@ -61,12 +61,14 @@ fetch-download *args:
         exit 1
     fi
     tag="v${version#v}"
+    stamp_key="${tag}-ce"
     stamp_file=".astro/downloads-version"
 
-    if [[ "$force" -eq 0 && -f "$stamp_file" && "$(cat "$stamp_file")" == "$tag" && -f "public/downloads/SHA256SUMS.txt" ]]; then
+    if [[ "$force" -eq 0 && -f "$stamp_file" && "$(cat "$stamp_file")" == "$stamp_key" && -f "public/downloads/SHA256SUMS.txt" ]]; then
         all_present=1
         while read -r _hash filename; do
             [[ -z "${filename:-}" ]] && continue
+            [[ "$filename" == *-ce || "$filename" == *-ce.* ]] || continue
             if [[ ! -f "public/downloads/${filename}" ]]; then
                 all_present=0
                 break
@@ -74,16 +76,22 @@ fetch-download *args:
         done < "public/downloads/SHA256SUMS.txt"
 
         if [[ "$all_present" -eq 1 ]]; then
-            echo "Downloads for ${tag} are already up to date in public/downloads."
+            echo "Downloads for ${tag} (CE) are already up to date in public/downloads."
             exit 0
         fi
     fi
 
     rm -rf public/downloads
     mkdir -p public/downloads
-    echo "Downloading Polyglot ${tag} release assets into public/downloads..."
-    gh release download "${tag}" --repo "${GH_REPO:-polyglot-app/polyglot}" --dir public/downloads --clobber
+    echo "Downloading Polyglot ${tag} (CE) release assets into public/downloads..."
+    gh release download "${tag}" \
+        --repo "${GH_REPO:-polyglot-app/polyglot}" \
+        --dir public/downloads \
+        --pattern '*-ce' \
+        --pattern '*-ce.*' \
+        --pattern 'SHA256SUMS.txt' \
+        --clobber
     rm -f public/downloads/polyglot-website-*.zip
     mkdir -p "$(dirname "$stamp_file")"
-    printf '%s\n' "${tag}" > "$stamp_file"
+    printf '%s\n' "${stamp_key}" > "$stamp_file"
     ls -lh public/downloads

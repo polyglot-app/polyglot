@@ -100,9 +100,9 @@ jobs:
         with:
           name: polyglot-macos
           path: |
-            dist/macos/*.dmg
-            dist/macos/*.app.zip
-            dist/macos/polyglot-cli-*.tar.gz
+            dist/macos/*-ce.dmg
+            dist/macos/*-ce.app.zip
+            dist/macos/polyglot-cli-*-ce.tar.gz
 
       - name: Capture headless website screenshots
         run: just capture-website-screenshots
@@ -131,9 +131,9 @@ jobs:
         with:
           name: polyglot-windows
           path: |
-            dist/windows/polyglot-gui-*.exe
-            dist/windows/polyglot-cli-*.exe
-            dist/windows/*.zip
+            dist/windows/polyglot-gui-*-ce.exe
+            dist/windows/polyglot-cli-*-ce.exe
+            dist/windows/*-ce.zip
 
   linux:
     name: Linux (GUI & CLI binaries + .tar.gz + .rpm + .pkg.tar.zst + .deb)
@@ -167,13 +167,13 @@ jobs:
         with:
           name: polyglot-linux
           path: |
-            dist/linux/polyglot-gui-*-linux-*
-            dist/linux/polyglot-cli-*-linux-*
-            dist/linux/*.tar.gz
-            dist/linux/*.rpm
-            dist/linux/*.pkg.tar.zst
-            dist/linux/*.deb
-            dist/linux/*.AppImage
+            dist/linux/polyglot-gui-*-linux-*-ce
+            dist/linux/polyglot-cli-*-linux-*-ce
+            dist/linux/*-ce.tar.gz
+            dist/linux/*-ce.rpm
+            dist/linux/*-ce.pkg.tar.zst
+            dist/linux/*-ce.deb
+            dist/linux/*-ce.AppImage
 
   release:
     name: Create GitHub Release
