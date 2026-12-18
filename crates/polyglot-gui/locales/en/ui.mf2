@@ -17,6 +17,7 @@ menu-open-recent = Open Recent
 menu-no-recent-projects = No Recent Projects
 menu-clear-recents = Clear Recent
 menu-close-project-tab = Close Project Tab
+menu-close-window = Close Window
 menu-edit = Edit
 menu-undo = Undo
 menu-redo = Redo

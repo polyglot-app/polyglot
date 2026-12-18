@@ -13,10 +13,11 @@ use crate::ai::providers::{
 };
 use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
 use crate::app_menu::{
-    AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, FocusSearch,
-    ImportProject, MinimizeWindow, NewProject, NewSourceFile, NextProjectTab, OpenAbout,
-    OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab, ShowProject, ToggleAiChatPanel,
-    ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
+    AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, CloseWindow,
+    FocusSearch, ImportProject, MinimizeWindow, NewProject, NewSourceFile, NextProjectTab,
+    OpenAbout, OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab, ShowProject,
+    ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home,
+    set_app_menus,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, FOCUS_SEARCH_SHORTCUT,
@@ -2915,6 +2916,21 @@ impl PolyglotStudio {
                 self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
             }
         }
+    }
+
+    fn close_current_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
+            window.window_bounds(),
+        ));
+        self.persist_session(cx);
+        crate::unregister_window(self.window_id, cx);
+        set_app_menus(
+            self.show_diagnostics,
+            self.show_ai_chat,
+            &self.settings.recent_projects,
+            cx,
+        );
+        window.remove_window();
     }
 
     fn close_project_tab(&mut self, proj_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -9093,12 +9109,7 @@ impl PolyglotStudio {
                             )),
                     ),
             )
-            .child(self.render_diagnostics_list_body(
-                diagnostics,
-                last_err,
-                project_root,
-                cx,
-            ))
+            .child(self.render_diagnostics_list_body(diagnostics, last_err, project_root, cx))
     }
 
     fn render_diagnostics_list_body(
@@ -9143,21 +9154,24 @@ impl PolyglotStudio {
                     .relative()
                     .size_full()
                     .child(
-                        list(self.diagnostics_list_state.clone(), move |ix, _window, cx| {
-                            let diagnostics = Arc::clone(&diagnostics);
-                            let last_err = last_err.clone();
-                            let project_root = project_root.clone();
-                            view.update(cx, |this, cx| {
-                                this.render_virtual_diagnostic_row(
-                                    ix,
-                                    total_items,
-                                    &diagnostics,
-                                    last_err.as_deref(),
-                                    project_root.as_deref(),
-                                    cx,
-                                )
-                            })
-                        })
+                        list(
+                            self.diagnostics_list_state.clone(),
+                            move |ix, _window, cx| {
+                                let diagnostics = Arc::clone(&diagnostics);
+                                let last_err = last_err.clone();
+                                let project_root = project_root.clone();
+                                view.update(cx, |this, cx| {
+                                    this.render_virtual_diagnostic_row(
+                                        ix,
+                                        total_items,
+                                        &diagnostics,
+                                        last_err.as_deref(),
+                                        project_root.as_deref(),
+                                        cx,
+                                    )
+                                })
+                            },
+                        )
                         .size_full(),
                     )
                     .vertical_scrollbar(&self.diagnostics_list_state),
@@ -10341,7 +10355,12 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &CloseProjectTab, window, cx| {
                 if let Some(ix) = this.model.active_project_ix {
                     this.close_project_tab(ix, window, cx);
+                } else {
+                    this.close_current_window(window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                this.close_current_window(window, cx);
             }))
             .on_action(cx.listener(|this, _: &BuildProject, window, cx| {
                 this.build_all_targets(window, cx);

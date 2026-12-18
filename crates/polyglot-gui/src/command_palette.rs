@@ -73,6 +73,7 @@ pub const NEW_WINDOW_SHORTCUT: &str = primary_shortcut!("n");
 pub const NEW_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-n");
 pub const IMPORT_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-i");
 pub const CLOSE_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("w");
+pub const CLOSE_WINDOW_SHORTCUT: &str = primary_shortcut!("shift-w");
 pub const BUILD_PROJECT_SHORTCUT: &str = primary_shortcut!("b");
 pub const FOCUS_SEARCH_SHORTCUT: &str = primary_shortcut!("k");
 pub const COMMAND_PALETTE_SHORTCUT: &str = primary_shortcut!("shift-p");
@@ -355,11 +356,8 @@ impl CommandPaletteView {
         let commands = mock_commands().to_vec();
         let filtered_indices: Vec<usize> = (0..commands.len()).collect();
         let visual_rows = build_palette_rows(&commands, &filtered_indices);
-        let list_state = ListState::new(
-            visual_rows.len(),
-            ListAlignment::Top,
-            px(LIST_OVERDRAW_PX),
-        );
+        let list_state =
+            ListState::new(visual_rows.len(), ListAlignment::Top, px(LIST_OVERDRAW_PX));
 
         Self {
             focus_handle: cx.focus_handle(),

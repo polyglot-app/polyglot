@@ -1,10 +1,10 @@
 use crate::command_palette::{
     ADD_LANGUAGE_SHORTCUT, ADD_TARGET_SHORTCUT, BUILD_PROJECT_SHORTCUT, CLOSE_PROJECT_TAB_SHORTCUT,
-    COMMAND_PALETTE_SHORTCUT, FOCUS_SEARCH_SHORTCUT, IMPORT_PROJECT_SHORTCUT, NEW_PROJECT_SHORTCUT,
-    NEW_SOURCE_FILE_SHORTCUT, NEW_WINDOW_SHORTCUT, NEXT_PROJECT_TAB_SHORTCUT,
-    OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT, PREV_PROJECT_TAB_SHORTCUT,
-    SHOW_PROJECT_SHORTCUT, SWITCH_WINDOW_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT,
-    TOGGLE_DIAGNOSTICS_SHORTCUT,
+    CLOSE_WINDOW_SHORTCUT, COMMAND_PALETTE_SHORTCUT, FOCUS_SEARCH_SHORTCUT,
+    IMPORT_PROJECT_SHORTCUT, NEW_PROJECT_SHORTCUT, NEW_SOURCE_FILE_SHORTCUT, NEW_WINDOW_SHORTCUT,
+    NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT,
+    PREV_PROJECT_TAB_SHORTCUT, SHOW_PROJECT_SHORTCUT, SWITCH_WINDOW_SHORTCUT,
+    TOGGLE_AI_ASSISTANT_SHORTCUT, TOGGLE_DIAGNOSTICS_SHORTCUT,
 };
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -20,6 +20,7 @@ gpui_kit::actions!(
         NewProject,
         ImportProject,
         CloseProjectTab,
+        CloseWindow,
         ClearRecentProjects,
         NoRecentProjects,
         BuildProject,
@@ -73,6 +74,7 @@ pub fn init_app_menu(
         KeyBinding::new(NEW_PROJECT_SHORTCUT, NewProject, None),
         KeyBinding::new(IMPORT_PROJECT_SHORTCUT, ImportProject, None),
         KeyBinding::new(CLOSE_PROJECT_TAB_SHORTCUT, CloseProjectTab, None),
+        KeyBinding::new(CLOSE_WINDOW_SHORTCUT, CloseWindow, None),
         KeyBinding::new(BUILD_PROJECT_SHORTCUT, BuildProject, None),
         KeyBinding::new(SHOW_PROJECT_SHORTCUT, ShowProject, None),
         KeyBinding::new(NEW_SOURCE_FILE_SHORTCUT, NewSourceFile, None),
@@ -152,6 +154,7 @@ pub fn set_app_menus(
             MenuItem::submenu(Menu::new(t(keys::MENU_OPEN_RECENT)).items(recent_items)),
             MenuItem::separator(),
             MenuItem::action(t(keys::MENU_CLOSE_PROJECT_TAB), CloseProjectTab),
+            MenuItem::action(t(keys::MENU_CLOSE_WINDOW), CloseWindow),
         ]),
         Menu::new(t(keys::MENU_EDIT)).items([
             MenuItem::os_action(t(keys::MENU_UNDO), Undo, OsAction::Undo),

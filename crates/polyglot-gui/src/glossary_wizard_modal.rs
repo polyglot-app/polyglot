@@ -135,7 +135,7 @@ impl GlossaryWizardModal {
                     self.selected_terms.insert(c.term.clone());
                 }
             }
-        self.candidates = found;
+            self.candidates = found;
         }
         self.candidates_list_state.reset(self.candidates.len());
         self.step = WizardStep::SeedTerms;
@@ -421,9 +421,12 @@ impl GlossaryWizardModal {
             .rounded(px(6.))
             .overflow_hidden()
             .child(
-                list(self.candidates_list_state.clone(), move |ix, _window, cx| {
-                    view.update(cx, |this, cx| this.render_candidate_row(ix, cx))
-                })
+                list(
+                    self.candidates_list_state.clone(),
+                    move |ix, _window, cx| {
+                        view.update(cx, |this, cx| this.render_candidate_row(ix, cx))
+                    },
+                )
                 .size_full(),
             )
             .vertical_scrollbar(&self.candidates_list_state);

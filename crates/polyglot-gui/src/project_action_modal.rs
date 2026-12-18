@@ -1044,8 +1044,8 @@ impl ProjectActionModal {
                 .child(t(keys::TREE_ADD_LOCALE_SEARCH_EMPTY))
                 .into_any_element()
         } else {
-            let list_h = (self.filtered_locales.len() as f32 * 36.0 + 12.0)
-                .clamp(48.0, LIST_MAX_HEIGHT_PX);
+            let list_h =
+                (self.filtered_locales.len() as f32 * 36.0 + 12.0).clamp(48.0, LIST_MAX_HEIGHT_PX);
             let view = cx.entity().clone();
             div()
                 .id("project-action-language-list")

@@ -584,7 +584,9 @@ impl ImportWizardModal {
                     .overflow_hidden()
                     .child(
                         list(self.files_list_state.clone(), move |ix, _window, cx| {
-                            view.update(cx, |this, cx| this.render_virtual_discovered_file_row(ix, cx))
+                            view.update(cx, |this, cx| {
+                                this.render_virtual_discovered_file_row(ix, cx)
+                            })
                         })
                         .size_full(),
                     )
@@ -860,7 +862,9 @@ impl ImportWizardModal {
                     .overflow_hidden()
                     .child(
                         list(self.conflicts_list_state.clone(), move |ix, _window, cx| {
-                            view.update(cx, |this, cx| this.render_virtual_duplicate_key_card(ix, cx))
+                            view.update(cx, |this, cx| {
+                                this.render_virtual_duplicate_key_card(ix, cx)
+                            })
                         })
                         .size_full(),
                     )
