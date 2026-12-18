@@ -12,7 +12,7 @@ on:
           - staging
           - production
       release_version:
-        description: "Release version for downloads (e.g. 0.3.0). Leave blank to use website/release-version.toml."
+        description: "Release version for downloads (e.g. 0.3.0). Leave blank to use [workspace.package].version from root Cargo.toml."
         type: string
         required: false
         default: ""

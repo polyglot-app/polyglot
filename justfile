@@ -2,6 +2,10 @@
 default:
     @just --list
 
+# Print the workspace version from root Cargo.toml
+version:
+    @./scripts/workspace-version.sh
+
 # Type-check all workspace targets with Cargo.lock locked
 check:
     cargo check --workspace --locked --all-targets
