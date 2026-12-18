@@ -1327,19 +1327,6 @@ impl PolyglotStudio {
                     self.open_glossary_wizard(ix, window, cx);
                 }
             }
-            GlossaryViewEvent::Deleted { .. } => {
-                if let Some(proj) = self.model.active_project_mut() {
-                    proj.active_doc = Some(ActiveDocument::ProjectSummary);
-                }
-                self.refresh_tree(cx);
-                cx.notify();
-            }
-            GlossaryViewEvent::RequestImportGlossary => {
-                self.prompt_import_glossary(cx);
-            }
-            GlossaryViewEvent::RequestExportGlossary { glossary_id, name } => {
-                self.prompt_export_glossary(glossary_id.clone(), name.clone(), cx);
-            }
         }
     }
 
@@ -1385,6 +1372,100 @@ impl PolyglotStudio {
             }
         })
         .detach();
+    }
+
+    fn prompt_export_glossary_by_id(&mut self, glossary_id: String, cx: &mut Context<Self>) {
+        let name = TranslationStore::open_default()
+            .ok()
+            .and_then(|store| store.get_glossary(&glossary_id).ok().flatten())
+            .map(|g| g.name)
+            .unwrap_or_else(|| "glossary".to_string());
+        self.prompt_export_glossary(glossary_id, name, cx);
+    }
+
+    fn confirm_delete_glossary(
+        &mut self,
+        glossary_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = TranslationStore::open_default()
+            .ok()
+            .and_then(|store| store.get_glossary(&glossary_id).ok().flatten())
+            .map(|g| g.name)
+            .unwrap_or_else(|| "Glossary".to_string());
+        let body = tf(
+            keys::DIALOG_DELETE_GLOSSARY_BODY,
+            &[("name", name.as_str().into())],
+        );
+        let studio_entity = cx.entity().clone();
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_delete = studio_entity.clone();
+            let id_delete = glossary_id.clone();
+            dialog
+                .title(t(keys::DIALOG_DELETE_GLOSSARY_TITLE))
+                .w(px(440.))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(body.clone()),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "delete-glossary-cancel-tip",
+                            t(keys::TOOLTIP_DIALOG_CANCEL),
+                            Button::new("delete-glossary-cancel-btn")
+                                .accessibility_id("dialog.delete-glossary.cancel")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "delete-glossary-confirm-tip",
+                            t(keys::GLOSSARY_DELETE_BTN),
+                            Button::new("delete-glossary-confirm-btn")
+                                .accessibility_id("dialog.delete-glossary.confirm")
+                                .accessibility_label(t(keys::GLOSSARY_DELETE_BTN))
+                                .small()
+                                .danger()
+                                .label(t(keys::GLOSSARY_DELETE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    studio_delete.update(cx, |this, cx| {
+                                        this.delete_glossary_by_id(&id_delete, cx);
+                                    });
+                                    window.close_dialog(cx);
+                                }),
+                        )),
+                )
+        });
+    }
+
+    fn delete_glossary_by_id(&mut self, glossary_id: &str, cx: &mut Context<Self>) {
+        if let Ok(store) = TranslationStore::open_default() {
+            let _ = store.delete_glossary(glossary_id);
+        }
+        for proj in &mut self.model.projects {
+            if matches!(
+                proj.active_doc.as_ref(),
+                Some(ActiveDocument::Glossary { glossary_id: id }) if id == glossary_id
+            ) {
+                proj.active_doc = Some(ActiveDocument::ProjectSummary);
+            }
+        }
+        self.glossary_view.update(cx, |view, cx| {
+            view.clear_if_matching(glossary_id, cx);
+        });
+        self.refresh_tree(cx);
+        cx.notify();
     }
 
     fn prompt_export_glossary(
@@ -11184,6 +11265,7 @@ fn build_tree_context_menu(
         }
         TreeNodeKind::WorkspaceGlossariesRoot { workspace_ix } => {
             let v_new = view.clone();
+            let v_imp = view.clone();
             menu.item(PopupMenuItem::new(t(keys::GLOSSARY_NEW_BTN)).on_click(
                 move |_, window, cx| {
                     v_new.update(cx, |s, cx| {
@@ -11198,18 +11280,53 @@ fn build_tree_context_menu(
                     });
                 },
             ))
+            .item(
+                PopupMenuItem::new(t(keys::GLOSSARY_IMPORT_BTN)).on_click(move |_, _, cx| {
+                    v_imp.update(cx, |s, cx| s.prompt_import_glossary(cx));
+                }),
+            )
         }
         TreeNodeKind::WorkspaceGlossaryItem {
             workspace_ix,
             glossary_id,
         } => {
             let v_open = view.clone();
+            let v_imp = view.clone();
+            let v_exp = view.clone();
+            let v_del = view.clone();
+            let id_open = glossary_id.clone();
+            let id_exp = glossary_id.clone();
+            let id_del = glossary_id;
             menu.item(
                 PopupMenuItem::new("Open Glossary").on_click(move |_, _, cx| {
                     v_open.update(cx, |s, cx| {
-                        s.open_workspace_glossary_document(workspace_ix, &glossary_id, cx)
+                        s.open_workspace_glossary_document(workspace_ix, &id_open, cx)
                     });
                 }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(t(keys::GLOSSARY_IMPORT_BTN)).on_click(move |_, _, cx| {
+                    v_imp.update(cx, |s, cx| s.prompt_import_glossary(cx));
+                }),
+            )
+            .item(
+                PopupMenuItem::new(t(keys::GLOSSARY_EXPORT_BTN)).on_click(move |_, _, cx| {
+                    v_exp.update(cx, |s, cx| {
+                        s.prompt_export_glossary_by_id(id_exp.clone(), cx)
+                    });
+                }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(t(keys::GLOSSARY_DELETE_BTN))
+                    .icon(IconName::Trash)
+                    .danger()
+                    .on_click(move |_, window, cx| {
+                        v_del.update(cx, |s, cx| {
+                            s.confirm_delete_glossary(id_del.clone(), window, cx)
+                        });
+                    }),
             )
         }
         TreeNodeKind::GlossaryItem {
@@ -11218,10 +11335,16 @@ fn build_tree_context_menu(
         } => {
             let v_open = view.clone();
             let v_new = view.clone();
+            let v_imp = view.clone();
+            let v_exp = view.clone();
+            let v_del = view.clone();
+            let id_open = glossary_id.clone();
+            let id_exp = glossary_id.clone();
+            let id_del = glossary_id;
             menu.item(
                 PopupMenuItem::new("Open Glossary").on_click(move |_, _, cx| {
                     v_open.update(cx, |s, cx| {
-                        s.open_glossary_document(project_ix, &glossary_id, cx)
+                        s.open_glossary_document(project_ix, &id_open, cx)
                     });
                 }),
             )
@@ -11229,6 +11352,30 @@ fn build_tree_context_menu(
                 PopupMenuItem::new(t(keys::GLOSSARY_NEW_BTN)).on_click(move |_, window, cx| {
                     v_new.update(cx, |s, cx| s.open_glossary_wizard(project_ix, window, cx));
                 }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(t(keys::GLOSSARY_IMPORT_BTN)).on_click(move |_, _, cx| {
+                    v_imp.update(cx, |s, cx| s.prompt_import_glossary(cx));
+                }),
+            )
+            .item(
+                PopupMenuItem::new(t(keys::GLOSSARY_EXPORT_BTN)).on_click(move |_, _, cx| {
+                    v_exp.update(cx, |s, cx| {
+                        s.prompt_export_glossary_by_id(id_exp.clone(), cx)
+                    });
+                }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(t(keys::GLOSSARY_DELETE_BTN))
+                    .icon(IconName::Trash)
+                    .danger()
+                    .on_click(move |_, window, cx| {
+                        v_del.update(cx, |s, cx| {
+                            s.confirm_delete_glossary(id_del.clone(), window, cx)
+                        });
+                    }),
             )
         }
         TreeNodeKind::ProjectRoot { project_ix } | TreeNodeKind::OutputRoot { project_ix } => {

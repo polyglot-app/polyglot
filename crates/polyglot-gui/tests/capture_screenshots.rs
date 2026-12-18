@@ -413,15 +413,14 @@ mod headless {
                     ..GlossaryTermUpsert::default()
                 };
                 for (loc, val) in *translations {
-                    u.translations.insert((*loc).to_string(), (*val).to_string());
+                    u.translations
+                        .insert((*loc).to_string(), (*val).to_string());
                 }
                 u
             })
             .collect();
         let terms = store.upsert_glossary_terms(&glossary.id, &upserts, None)?;
-        let glossary = store
-            .get_glossary(&glossary.id)?
-            .unwrap_or(glossary);
+        let glossary = store.get_glossary(&glossary.id)?.unwrap_or(glossary);
         Ok((glossary, terms))
     }
 

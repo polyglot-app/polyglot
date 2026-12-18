@@ -9,9 +9,7 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -84,10 +82,7 @@ fn collect_scope_target_locales(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GlossaryViewEvent {
     GlossariesChanged,
-    RequestImportGlossary,
-    RequestExportGlossary { glossary_id: String, name: String },
     RequestNewGlossary,
-    Deleted { glossary_id: String },
 }
 
 /// Center-pane editor for inspecting and modifying a single CAT glossary.
@@ -636,64 +631,6 @@ impl GlossaryView {
         }
     }
 
-    fn confirm_delete_current_glossary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(glossary) = self.glossary.as_ref() else {
-            return;
-        };
-        let body = tf(
-            keys::DIALOG_DELETE_GLOSSARY_BODY,
-            &[("name", glossary.name.as_str().into())],
-        );
-        let view_entity = cx.entity().clone();
-        window.open_dialog(cx, move |dialog, _window, cx| {
-            let view_delete = view_entity.clone();
-            dialog
-                .title(t(keys::DIALOG_DELETE_GLOSSARY_TITLE))
-                .w(px(440.))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().foreground)
-                        .child(body.clone()),
-                )
-                .footer(
-                    h_flex()
-                        .w_full()
-                        .justify_end()
-                        .gap_2()
-                        .child(with_tooltip(
-                            "delete-glossary-cancel-tip",
-                            t(keys::TOOLTIP_DIALOG_CANCEL),
-                            Button::new("delete-glossary-cancel-btn")
-                                .accessibility_id("dialog.delete-glossary.cancel")
-                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
-                                .small()
-                                .outline()
-                                .label(t(keys::DIALOG_CANCEL_BTN))
-                                .on_click(|_, window, cx| {
-                                    window.close_dialog(cx);
-                                }),
-                        ))
-                        .child(with_tooltip(
-                            "delete-glossary-confirm-tip",
-                            t(keys::GLOSSARY_DELETE_BTN),
-                            Button::new("delete-glossary-confirm-btn")
-                                .accessibility_id("dialog.delete-glossary.confirm")
-                                .accessibility_label(t(keys::GLOSSARY_DELETE_BTN))
-                                .small()
-                                .danger()
-                                .label(t(keys::GLOSSARY_DELETE_BTN))
-                                .on_click(move |_, window, cx| {
-                                    view_delete.update(cx, |this, cx| {
-                                        this.delete_current_glossary(cx);
-                                    });
-                                    window.close_dialog(cx);
-                                }),
-                        )),
-                )
-        });
-    }
-
     fn change_scope(&mut self, scope: GlossaryScope, window: &mut Window, cx: &mut Context<Self>) {
         let Some(glossary) = self.glossary.as_ref() else {
             return;
@@ -796,20 +733,17 @@ impl GlossaryView {
         row.into_any_element()
     }
 
-    fn delete_current_glossary(&mut self, cx: &mut Context<Self>) {
-        let Some(glossary) = self.glossary.take() else {
-            return;
-        };
-        if let Ok(store) = TranslationStore::open_default() {
-            let _ = store.delete_glossary(&glossary.id);
+    /// Clears the loaded glossary state if it matches `glossary_id` (e.g. after deletion from the
+    /// sidebar tree context menu).
+    pub fn clear_if_matching(&mut self, glossary_id: &str, cx: &mut Context<Self>) {
+        if self.glossary.as_ref().is_some_and(|g| g.id == glossary_id) {
+            self.glossary = None;
+            self.terms.clear();
+            self.editing = None;
+            self.highlighted_term_id = None;
+            self.list_state.reset(0);
+            cx.notify();
         }
-        self.terms.clear();
-        self.editing = None;
-        self.list_state.reset(0);
-        cx.emit(GlossaryViewEvent::Deleted {
-            glossary_id: glossary.id,
-        });
-        cx.notify();
     }
 
     fn render_kind_tag(kind: GlossaryKind) -> Tag {
@@ -1128,19 +1062,6 @@ impl GlossaryView {
                     .truncate()
                     .child(details),
             )
-            .child(with_tooltip(
-                SharedString::from(format!("glossary-edit-term-tip-{ix}")),
-                t(keys::TOOLTIP_GLOSSARY_EDIT_TERM),
-                Button::new(("glossary-edit-term-btn", ix))
-                    .accessibility_id(format!("glossary.term.{ix}.edit"))
-                    .accessibility_label(t(keys::GLOSSARY_CTX_EDIT_TERM))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Pencil)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.start_editing_term(ix, window, cx);
-                    })),
-            ))
             .context_menu(move |menu, _window, _cx| {
                 let view_edit = view_entity.clone();
                 let view_del = view_entity.clone();
@@ -1198,8 +1119,6 @@ impl Render for GlossaryView {
                 .into_any_element();
         };
 
-        let export_id = glossary.id.clone();
-        let export_name = glossary.name.clone();
         let kind = glossary.kind;
         let active_scope = glossary.scope();
 
@@ -1219,67 +1138,16 @@ impl Render for GlossaryView {
                         h_flex()
                             .w_full()
                             .items_center()
-                            .justify_between()
                             .gap_2()
                             .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_base()
-                                            .font_semibold()
-                                            .text_color(cx.theme().foreground)
-                                            .child(glossary.name.clone()),
-                                    )
-                                    .child(Self::render_kind_tag(kind))
-                                    .child(self.render_scope_switcher(active_scope, cx)),
+                                div()
+                                    .text_base()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(glossary.name.clone()),
                             )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(with_tooltip(
-                                        "glossary-import-tip",
-                                        t(keys::GLOSSARY_IMPORT_BTN),
-                                        Button::new("glossary-import-btn")
-                                            .accessibility_id("glossary.import")
-                                            .accessibility_label(t(keys::GLOSSARY_IMPORT_BTN))
-                                            .xsmall()
-                                            .label(t(keys::GLOSSARY_IMPORT_BTN))
-                                            .on_click(cx.listener(|_, _, _, cx| {
-                                                cx.emit(GlossaryViewEvent::RequestImportGlossary);
-                                            })),
-                                    ))
-                                    .child(with_tooltip(
-                                        "glossary-export-tip",
-                                        t(keys::GLOSSARY_EXPORT_BTN),
-                                        Button::new("glossary-export-btn")
-                                            .accessibility_id("glossary.export")
-                                            .accessibility_label(t(keys::GLOSSARY_EXPORT_BTN))
-                                            .xsmall()
-                                            .label(t(keys::GLOSSARY_EXPORT_BTN))
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                cx.emit(GlossaryViewEvent::RequestExportGlossary {
-                                                    glossary_id: export_id.clone(),
-                                                    name: export_name.clone(),
-                                                });
-                                            })),
-                                    ))
-                                    .child(with_tooltip(
-                                        "glossary-delete-tip",
-                                        t(keys::GLOSSARY_DELETE_BTN),
-                                        Button::new("glossary-delete-btn")
-                                            .accessibility_id("glossary.delete")
-                                            .accessibility_label(t(keys::GLOSSARY_DELETE_BTN))
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Trash)
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.confirm_delete_current_glossary(window, cx);
-                                            })),
-                                    )),
-                            ),
+                            .child(Self::render_kind_tag(kind))
+                            .child(self.render_scope_switcher(active_scope, cx)),
                     )
                     .child(
                         h_flex()

@@ -222,6 +222,7 @@ impl GlossaryWizardModal {
         v_flex()
             .w_full()
             .gap_3()
+            .child(self.render_scope_selector(cx))
             .child(self.render_kind_card(
                 GlossaryKind::Protected,
                 IconName::Lock,
@@ -255,7 +256,6 @@ impl GlossaryWizardModal {
                     .small()
                     .w_full(),
             )
-            .child(self.render_scope_selector(cx))
             .into_any_element()
     }
 
