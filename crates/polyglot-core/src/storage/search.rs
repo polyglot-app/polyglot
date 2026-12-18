@@ -240,8 +240,21 @@ impl TranslationStore {
                            SELECT 1 FROM glossaries g
                            LEFT JOIN project_glossaries pg
                              ON pg.glossary_id = g.id AND pg.project_id = ?2 AND pg.enabled = 1
+                           LEFT JOIN projects p ON p.id = ?2
                            WHERE d.source_ref LIKE ('glossary:' || g.id || ':%')
-                             AND (g.is_global = 1 OR pg.project_id IS NOT NULL)
+                             AND (
+                                 g.is_global = 1
+                                 OR pg.project_id IS NOT NULL
+                                 OR (
+                                     g.workspace_root IS NOT NULL
+                                     AND p.canonical_root IS NOT NULL
+                                     AND (
+                                         p.canonical_root = g.workspace_root
+                                         OR p.canonical_root LIKE (g.workspace_root || '/%')
+                                         OR p.canonical_root LIKE (g.workspace_root || '\\%')
+                                     )
+                                 )
+                             )
                        )
                    )
                )
@@ -277,8 +290,21 @@ impl TranslationStore {
                            SELECT 1 FROM glossaries g
                            LEFT JOIN project_glossaries pg
                              ON pg.glossary_id = g.id AND pg.project_id = ?1 AND pg.enabled = 1
+                           LEFT JOIN projects p ON p.id = ?1
                            WHERE d.source_ref LIKE ('glossary:' || g.id || ':%')
-                             AND (g.is_global = 1 OR pg.project_id IS NOT NULL)
+                             AND (
+                                 g.is_global = 1
+                                 OR pg.project_id IS NOT NULL
+                                 OR (
+                                     g.workspace_root IS NOT NULL
+                                     AND p.canonical_root IS NOT NULL
+                                     AND (
+                                         p.canonical_root = g.workspace_root
+                                         OR p.canonical_root LIKE (g.workspace_root || '/%')
+                                         OR p.canonical_root LIKE (g.workspace_root || '\\%')
+                                     )
+                                 )
+                             )
                        )
                    )
                )

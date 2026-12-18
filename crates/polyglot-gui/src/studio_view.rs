@@ -86,7 +86,7 @@ use gpui_kit::{
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    AndroidPluralStyle, GlossaryExchangeFormat, GlossaryKind, GlossaryTermUpsert,
+    AndroidPluralStyle, GlossaryExchangeFormat, GlossaryKind, GlossaryScope, GlossaryTermUpsert,
     SUPPORTED_LOCALES, SearchDocType, Severity, SpanInfo, TargetConfig, TargetFormat,
     TranslationStore, seed_target_locale_from_source,
 };
@@ -1047,20 +1047,40 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    fn workspace_root_for_project(&self, project_ix: usize) -> Option<PathBuf> {
+        let proj = self.model.projects.get(project_ix)?;
+        let canon_proj = canonical_config_key(&proj.root_dir);
+        self.model
+            .workspaces
+            .iter()
+            .find(|ws| canon_proj.starts_with(canonical_config_key(&ws.root_dir)))
+            .map(|ws| ws.root_dir.clone())
+    }
+
+    fn first_project_ix_in_workspace(&self, workspace_ix: usize) -> Option<usize> {
+        let ws = self.model.workspaces.get(workspace_ix)?;
+        let canon_ws = canonical_config_key(&ws.root_dir);
+        self.model
+            .projects
+            .iter()
+            .position(|p| canonical_config_key(&p.root_dir).starts_with(&canon_ws))
+    }
+
     fn load_glossary_into_view(
         &self,
         project_ix: usize,
         glossary_id: &str,
         cx: &mut Context<Self>,
     ) {
-        if let Some(root) = self
+        let root = self
             .model
             .projects
             .get(project_ix)
-            .map(|p| p.root_dir.clone())
-        {
+            .map(|p| p.root_dir.clone());
+        let ws_root = self.workspace_root_for_project(project_ix);
+        if root.is_some() || ws_root.is_some() {
             self.glossary_view.update(cx, |view, cx| {
-                view.load_glossary(root, glossary_id, cx);
+                view.load_glossary(root, ws_root, glossary_id, cx);
             });
         }
     }
@@ -1072,17 +1092,41 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         self.model.clear_workspace_summary();
+        let ws_root = self.workspace_root_for_project(project_ix);
         if let Some(proj) = self.model.projects.get_mut(project_ix) {
             proj.active_doc = Some(ActiveDocument::Glossary {
                 glossary_id: glossary_id.to_string(),
             });
             let root = proj.root_dir.clone();
             self.glossary_view.update(cx, |view, cx| {
-                view.load_glossary(root, glossary_id, cx);
+                view.load_glossary(Some(root), ws_root, glossary_id, cx);
             });
         }
         self.sync_tree_selection_to_active_doc(cx);
         cx.notify();
+    }
+
+    fn open_workspace_glossary_document(
+        &mut self,
+        workspace_ix: usize,
+        glossary_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(proj_ix) = self.first_project_ix_in_workspace(workspace_ix) {
+            self.model.select_project(proj_ix);
+            self.open_glossary_document(proj_ix, glossary_id, cx);
+        } else if let Some(ws_root) = self
+            .model
+            .workspaces
+            .get(workspace_ix)
+            .map(|ws| ws.root_dir.clone())
+        {
+            self.model.clear_workspace_summary();
+            self.glossary_view.update(cx, |view, cx| {
+                view.load_glossary(None, Some(ws_root), glossary_id, cx);
+            });
+            cx.notify();
+        }
     }
 
     fn open_glossary_wizard(
@@ -1091,14 +1135,25 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_glossary_wizard_with_scope(project_ix, GlossaryScope::Project, window, cx);
+    }
+
+    fn open_glossary_wizard_with_scope(
+        &mut self,
+        project_ix: usize,
+        default_scope: GlossaryScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(proj) = self.model.projects.get(project_ix) else {
             return;
         };
         let root = proj.root_dir.clone();
+        let ws_root = self.workspace_root_for_project(project_ix);
         let src_locale = proj.config.project.source_locale.clone();
         self.glossary_wizard_open = true;
         self.glossary_wizard.update(cx, |wiz, cx| {
-            wiz.open_for_project(root, src_locale, window, cx);
+            wiz.open_for_project(root, ws_root, default_scope, src_locale, window, cx);
         });
         cx.notify();
     }
@@ -3300,7 +3355,14 @@ impl PolyglotStudio {
                     canonical_config_key(&p.config_path).display()
                 ))
             }
-            TreeNodeKind::GlossaryItem { .. } => None,
+            TreeNodeKind::WorkspaceGlossariesRoot { workspace_ix } => {
+                let ws = self.model.workspaces.get(*workspace_ix)?;
+                Some(format!(
+                    "ws-gloss-root:{}",
+                    canonical_config_key(&ws.root_dir).display()
+                ))
+            }
+            TreeNodeKind::GlossaryItem { .. } | TreeNodeKind::WorkspaceGlossaryItem { .. } => None,
             TreeNodeKind::OutputRoot { project_ix } => {
                 self.model.projects.get(*project_ix).map(|p| {
                     format!(
@@ -6524,6 +6586,15 @@ impl PolyglotStudio {
                 self.focus_project_from_tree(project_ix, false, window, cx);
                 self.open_glossary_document(project_ix, &glossary_id, cx);
             }
+            TreeNodeKind::WorkspaceGlossaryItem {
+                workspace_ix,
+                glossary_id,
+            } => {
+                self.open_workspace_glossary_document(workspace_ix, &glossary_id, cx);
+            }
+            TreeNodeKind::WorkspaceGlossariesRoot { workspace_ix } => {
+                self.open_workspace_overview(workspace_ix, window, cx);
+            }
             TreeNodeKind::GlossariesRoot { project_ix }
             | TreeNodeKind::LocaleFolder { project_ix, .. }
             | TreeNodeKind::OutputRoot { project_ix }
@@ -6663,6 +6734,17 @@ impl PolyglotStudio {
             } => {
                 self.focus_project_from_tree(project_ix, false, window, cx);
                 self.open_glossary_document(project_ix, &glossary_id, cx);
+            }
+            TreeNodeKind::WorkspaceGlossaryItem {
+                workspace_ix,
+                glossary_id,
+            } => {
+                self.open_workspace_glossary_document(workspace_ix, &glossary_id, cx);
+                self.last_observed_tree_selection = Some(node_id.to_string());
+            }
+            TreeNodeKind::WorkspaceGlossariesRoot { workspace_ix } => {
+                self.open_workspace_overview(workspace_ix, window, cx);
+                self.last_observed_tree_selection = Some(node_id.to_string());
             }
             TreeNodeKind::GlossariesRoot { project_ix }
             | TreeNodeKind::LocaleFolder { project_ix, .. }
@@ -8289,10 +8371,14 @@ impl PolyglotStudio {
                                     keys::TOOLTIP_TREE_SOURCE_FILE,
                                     &[("name", item_label.as_str().into())],
                                 ),
-                                Some(TreeNodeKind::GlossariesRoot { .. }) => {
-                                    t(keys::TREE_GLOSSARIES_ROOT)
-                                }
-                                Some(TreeNodeKind::GlossaryItem { .. }) => item_label.clone(),
+                                Some(
+                                    TreeNodeKind::GlossariesRoot { .. }
+                                    | TreeNodeKind::WorkspaceGlossariesRoot { .. },
+                                ) => t(keys::TREE_GLOSSARIES_ROOT),
+                                Some(
+                                    TreeNodeKind::GlossaryItem { .. }
+                                    | TreeNodeKind::WorkspaceGlossaryItem { .. },
+                                ) => item_label.clone(),
                                 Some(TreeNodeKind::OutputRoot { .. }) => {
                                     t(keys::TOOLTIP_TREE_OUTPUT_ROOT)
                                 }
@@ -10507,6 +10593,36 @@ fn build_tree_context_menu(
                 }),
             )
         }
+        TreeNodeKind::WorkspaceGlossariesRoot { workspace_ix } => {
+            let v_new = view.clone();
+            menu.item(PopupMenuItem::new(t(keys::GLOSSARY_NEW_BTN)).on_click(
+                move |_, window, cx| {
+                    v_new.update(cx, |s, cx| {
+                        if let Some(proj_ix) = s.first_project_ix_in_workspace(workspace_ix) {
+                            s.open_glossary_wizard_with_scope(
+                                proj_ix,
+                                GlossaryScope::Workspace,
+                                window,
+                                cx,
+                            );
+                        }
+                    });
+                },
+            ))
+        }
+        TreeNodeKind::WorkspaceGlossaryItem {
+            workspace_ix,
+            glossary_id,
+        } => {
+            let v_open = view.clone();
+            menu.item(
+                PopupMenuItem::new("Open Glossary").on_click(move |_, _, cx| {
+                    v_open.update(cx, |s, cx| {
+                        s.open_workspace_glossary_document(workspace_ix, &glossary_id, cx)
+                    });
+                }),
+            )
+        }
         TreeNodeKind::GlossaryItem {
             project_ix,
             glossary_id,
@@ -11194,6 +11310,7 @@ fn tree_node_icon(kind: Option<&TreeNodeKind>, expanded: bool) -> IconName {
         Some(
             TreeNodeKind::LocaleFolder { .. }
             | TreeNodeKind::GlossariesRoot { .. }
+            | TreeNodeKind::WorkspaceGlossariesRoot { .. }
             | TreeNodeKind::OutputRoot { .. }
             | TreeNodeKind::OutputGroup { .. },
         ) => {
@@ -11203,7 +11320,9 @@ fn tree_node_icon(kind: Option<&TreeNodeKind>, expanded: bool) -> IconName {
                 IconName::Folder
             }
         }
-        Some(TreeNodeKind::GlossaryItem { .. }) => IconName::Lock,
+        Some(TreeNodeKind::GlossaryItem { .. } | TreeNodeKind::WorkspaceGlossaryItem { .. }) => {
+            IconName::Lock
+        }
         Some(TreeNodeKind::SourceFile { .. } | TreeNodeKind::OutputFile { .. }) | None => {
             IconName::FileCode
         }

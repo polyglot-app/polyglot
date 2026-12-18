@@ -395,7 +395,10 @@ fn cli_glossary_import_list_suggest_and_export_workflow() {
         .stdout
         .clone();
     let import_str = String::from_utf8_lossy(&import_out);
-    assert!(import_str.contains("Imported glossary \"Brand Terms\" [protected] with 2 term(s)"));
+    assert!(
+        import_str
+            .contains("Imported glossary \"Brand Terms\" [protected] (project) with 2 term(s)")
+    );
     let glossary_id = import_str
         .split("id=")
         .nth(1)

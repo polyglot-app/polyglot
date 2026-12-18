@@ -215,3 +215,81 @@ fn tbx_csv_tsv_and_json_round_trip() -> TestResult {
     assert_eq!(parsed_prot.terms[0].term, "Polyglot");
     Ok(())
 }
+
+#[test]
+fn workspace_scope_inherits_across_members_and_switches_cleanly()
+-> Result<(), Box<dyn std::error::Error>> {
+    use polyglot_core::GlossaryScope;
+
+    let tmp = TempDir::new()?;
+    let ws_root = tmp.path().join("monorepo");
+    let app_a = ws_root.join("apps").join("web");
+    let app_b = ws_root.join("apps").join("cli");
+    let outside = tmp.path().join("other-project");
+    std::fs::create_dir_all(&app_a)?;
+    std::fs::create_dir_all(&app_b)?;
+    std::fs::create_dir_all(&outside)?;
+
+    let cfg = PolyglotConfig::default_sample("Demo");
+    let mut store = TranslationStore::open_in_memory()?;
+    let proj_a = store.sync_project_config(&app_a, &cfg)?;
+    let proj_b = store.sync_project_config(&app_b, &cfg)?;
+    let proj_out = store.sync_project_config(&outside, &cfg)?;
+
+    let g = store.create_glossary_with_workspace(
+        "Workspace Brands",
+        GlossaryKind::Protected,
+        "en",
+        None,
+        false,
+        Some(&ws_root),
+        None,
+    )?;
+    assert_eq!(g.scope(), GlossaryScope::Workspace);
+    store.upsert_glossary_terms(
+        &g.id,
+        &[GlossaryTermUpsert {
+            term: "AcmeCloud".to_string(),
+            ..GlossaryTermUpsert::default()
+        }],
+        None,
+    )?;
+
+    // Both member projects inherit the workspace glossary + FTS5 search hits; outside project does not.
+    assert_eq!(store.list_glossaries_for_workspace(&ws_root)?.len(), 1);
+    assert_eq!(store.list_glossaries_for_project(proj_a.id)?.len(), 1);
+    assert_eq!(store.list_glossaries_for_project(proj_b.id)?.len(), 1);
+    assert_eq!(store.list_glossaries_for_project(proj_out.id)?.len(), 0);
+    assert_eq!(
+        store
+            .search_project(proj_b.id, "AcmeCloud", None, None, 10)?
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .search_project(proj_out.id, "AcmeCloud", None, None, 10)?
+            .len(),
+        0
+    );
+
+    // Move Workspace -> Global: now outside project sees it too.
+    let g = store.set_glossary_scope(&g.id, GlossaryScope::Global, None, None)?;
+    assert_eq!(g.scope(), GlossaryScope::Global);
+    assert_eq!(store.list_glossaries_for_workspace(&ws_root)?.len(), 0);
+    assert_eq!(store.list_glossaries_for_project(proj_out.id)?.len(), 1);
+
+    // Move Global -> Project (proj_a only): only proj_a sees it.
+    let g = store.set_glossary_scope(&g.id, GlossaryScope::Project, Some(proj_a.id), None)?;
+    assert_eq!(g.scope(), GlossaryScope::Project);
+    assert_eq!(store.list_glossaries_for_project(proj_a.id)?.len(), 1);
+    assert_eq!(store.list_glossaries_for_project(proj_b.id)?.len(), 0);
+    assert_eq!(store.list_glossaries_for_project(proj_out.id)?.len(), 0);
+
+    // Move Project -> Workspace: both member projects see it again.
+    let g = store.set_glossary_scope(&g.id, GlossaryScope::Workspace, None, Some(&ws_root))?;
+    assert_eq!(g.scope(), GlossaryScope::Workspace);
+    assert_eq!(store.list_glossaries_for_project(proj_a.id)?.len(), 1);
+    assert_eq!(store.list_glossaries_for_project(proj_b.id)?.len(), 1);
+    Ok(())
+}

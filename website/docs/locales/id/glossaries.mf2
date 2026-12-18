@@ -19,9 +19,10 @@ docs.glossaries.kinds.forbidden.name = Istilah Terlarang
 docs.glossaries.kinds.forbidden.desc = Menandai kata yang usang atau dilarang serta dapat menentukan istilah pengganti yang disetujui.
 
 # Cakupan
-docs.glossaries.scope.heading = Cakupan proyek dan global
-docs.glossaries.scope.body = Lampirkan glosarium ke satu proyek atau tandai sebagai global untuk semua proyek.
-docs.glossaries.scope.project = Glosarium proyek berlaku pada proyek yang terhubung dengannya di SQLite.
+docs.glossaries.scope.heading = Cakupan proyek, ruang kerja dan global
+docs.glossaries.scope.body = Tetapkan glosarium ke satu proyek, bagikan ke seluruh ruang kerja atau terapkan secara global. Anda dapat memindahkan cakupan glosarium kapan saja dari header editor glosarium.
+docs.glossaries.scope.project = Glosarium proyek berlaku pada proyek tertentu yang terhubung dengannya di SQLite.
+docs.glossaries.scope.workspace = Glosarium ruang kerja berlaku otomatis pada setiap proyek anggota di bawah akar ruang kerja tersebut, termasuk proyek yang baru ditambahkan.
 docs.glossaries.scope.global = Glosarium global berlaku otomatis pada setiap proyek yang terbuka.
 
 # Saran kandidat

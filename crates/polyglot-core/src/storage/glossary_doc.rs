@@ -23,6 +23,7 @@ impl GlossaryDoc {
         source_locale: &str,
         description: Option<&str>,
         is_global: bool,
+        workspace_root: Option<&str>,
     ) -> Result<Self, PolyglotError> {
         let mut doc = AutoCommit::new();
         doc.put(ROOT, "schema_version", GLOSSARY_DOC_SCHEMA_VERSION)
@@ -46,6 +47,10 @@ impl GlossaryDoc {
             }
         }
         doc.put(ROOT, "is_global", is_global).map_err(am_err)?;
+        match workspace_root {
+            Some(ws) => doc.put(ROOT, "workspace_root", ws).map_err(am_err)?,
+            None => doc.put(ROOT, "workspace_root", ()).map_err(am_err)?,
+        }
         doc.put_object(ROOT, "terms", ObjType::Map)
             .map_err(am_err)?;
         Ok(Self { doc })
@@ -69,10 +74,29 @@ impl GlossaryDoc {
         name: &str,
         description: Option<&str>,
         is_global: bool,
+        workspace_root: Option<&str>,
     ) -> Result<(), PolyglotError> {
         self.put_or_update_text(&ROOT, "name", name)?;
         self.sync_optional_text(&ROOT, "description", description)?;
         self.doc.put(ROOT, "is_global", is_global).map_err(am_err)?;
+        match workspace_root {
+            Some(ws) => self.doc.put(ROOT, "workspace_root", ws).map_err(am_err)?,
+            None => self.doc.put(ROOT, "workspace_root", ()).map_err(am_err)?,
+        }
+        Ok(())
+    }
+
+    /// Updates only the scope fields (`is_global` and `workspace_root`).
+    pub fn update_scope(
+        &mut self,
+        is_global: bool,
+        workspace_root: Option<&str>,
+    ) -> Result<(), PolyglotError> {
+        self.doc.put(ROOT, "is_global", is_global).map_err(am_err)?;
+        match workspace_root {
+            Some(ws) => self.doc.put(ROOT, "workspace_root", ws).map_err(am_err)?,
+            None => self.doc.put(ROOT, "workspace_root", ()).map_err(am_err)?,
+        }
         Ok(())
     }
 

@@ -7,10 +7,12 @@ use crate::storage::glossary_doc::GlossaryDoc;
 use crate::storage::search::{
     delete_all_glossary_search_docs, delete_glossary_search_doc, upsert_glossary_search_doc,
 };
+use crate::storage::sync::canonicalize_project_root;
 use crate::storage::{TranslationStore, now_epoch_ms};
 use indexmap::IndexMap;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use uuid::Uuid;
 
 /// CAT glossary category.
@@ -45,6 +47,38 @@ impl GlossaryKind {
     }
 }
 
+/// Visibility scope of a glossary.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum GlossaryScope {
+    /// Attached to one or more specific projects via `project_glossaries`.
+    #[default]
+    Project,
+    /// Shared across all member projects under a workspace root directory.
+    Workspace,
+    /// Applies automatically to every project in the database.
+    Global,
+}
+
+impl GlossaryScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Workspace => "workspace",
+            Self::Global => "global",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "project" => Some(Self::Project),
+            "workspace" => Some(Self::Workspace),
+            "global" => Some(Self::Global),
+            _ => None,
+        }
+    }
+}
+
 /// Top-level glossary metadata stored in `glossaries`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GlossaryRecord {
@@ -54,9 +88,23 @@ pub struct GlossaryRecord {
     pub source_locale: String,
     pub description: Option<String>,
     pub is_global: bool,
+    pub workspace_root: Option<String>,
     pub term_count: usize,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+impl GlossaryRecord {
+    /// Returns the effective visibility scope of this glossary.
+    pub fn scope(&self) -> GlossaryScope {
+        if self.is_global {
+            GlossaryScope::Global
+        } else if self.workspace_root.is_some() {
+            GlossaryScope::Workspace
+        } else {
+            GlossaryScope::Project
+        }
+    }
 }
 
 /// Per-locale target translation for a glossary term.
@@ -131,6 +179,29 @@ impl TranslationStore {
         is_global: bool,
         attach_project_id: Option<i64>,
     ) -> Result<GlossaryRecord, PolyglotError> {
+        self.create_glossary_with_workspace(
+            name,
+            kind,
+            source_locale,
+            description,
+            is_global,
+            None,
+            attach_project_id,
+        )
+    }
+
+    /// Creates a new glossary scoped to a project, a workspace root or globally.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_glossary_with_workspace(
+        &mut self,
+        name: &str,
+        kind: GlossaryKind,
+        source_locale: &str,
+        description: Option<&str>,
+        is_global: bool,
+        workspace_root: Option<&Path>,
+        attach_project_id: Option<i64>,
+    ) -> Result<GlossaryRecord, PolyglotError> {
         let now = now_epoch_ms();
         let id = Uuid::new_v4().to_string();
         let trimmed_name = name.trim();
@@ -139,10 +210,15 @@ impl TranslationStore {
                 "glossary name cannot be empty".to_string(),
             ));
         }
+        let canon_ws = if is_global {
+            None
+        } else {
+            workspace_root.map(canonicalize_project_root)
+        };
 
         self.conn.execute(
-            "INSERT INTO glossaries (id, name, kind, source_locale, description, is_global, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            "INSERT INTO glossaries (id, name, kind, source_locale, description, is_global, workspace_root, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
             params![
                 id,
                 trimmed_name,
@@ -150,11 +226,19 @@ impl TranslationStore {
                 source_locale,
                 description,
                 i64::from(is_global),
+                canon_ws,
                 now
             ],
         )?;
 
-        let mut doc = GlossaryDoc::new(trimmed_name, kind, source_locale, description, is_global)?;
+        let mut doc = GlossaryDoc::new(
+            trimmed_name,
+            kind,
+            source_locale,
+            description,
+            is_global,
+            canon_ws.as_deref(),
+        )?;
         let (snapshot, heads) = doc.save_snapshot();
         self.conn.execute(
             "INSERT INTO glossary_automerge_docs (glossary_id, doc_snapshot, heads, change_count, updated_at)
@@ -162,7 +246,10 @@ impl TranslationStore {
             params![id, snapshot, heads, now],
         )?;
 
-        if let Some(pid) = attach_project_id {
+        if !is_global
+            && canon_ws.is_none()
+            && let Some(pid) = attach_project_id
+        {
             self.attach_glossary_to_project(pid, &id)?;
         }
 
@@ -173,10 +260,65 @@ impl TranslationStore {
             source_locale: source_locale.to_string(),
             description: description.map(str::to_string),
             is_global,
+            workspace_root: canon_ws,
             term_count: 0,
             created_at: now,
             updated_at: now,
         })
+    }
+
+    /// Moves a glossary between `Global`, `Workspace` and `Project` scope in both Automerge and SQLite.
+    pub fn set_glossary_scope(
+        &mut self,
+        glossary_id: &str,
+        scope: GlossaryScope,
+        project_id: Option<i64>,
+        workspace_root: Option<&Path>,
+    ) -> Result<GlossaryRecord, PolyglotError> {
+        let (is_global, canon_ws, attach_pid) = match scope {
+            GlossaryScope::Global => (true, None, None),
+            GlossaryScope::Workspace => {
+                let ws = workspace_root.ok_or_else(|| {
+                    PolyglotError::Storage("workspace_root is required for workspace scope".into())
+                })?;
+                (false, Some(canonicalize_project_root(ws)), None)
+            }
+            GlossaryScope::Project => {
+                let pid = project_id.ok_or_else(|| {
+                    PolyglotError::Storage("project_id is required for project scope".into())
+                })?;
+                (false, None, Some(pid))
+            }
+        };
+
+        let (mut doc, change_count) = load_glossary_doc(&self.conn, glossary_id)?;
+        doc.update_scope(is_global, canon_ws.as_deref())?;
+        persist_glossary_doc_commit(
+            &self.conn,
+            glossary_id,
+            &mut doc,
+            change_count,
+            Some(&self.local_person.id),
+            Some(&self.local_person.display_name),
+            Some(&format!("Change glossary scope to {}", scope.as_str())),
+        )?;
+
+        let now = now_epoch_ms();
+        self.conn.execute(
+            "UPDATE glossaries SET is_global = ?1, workspace_root = ?2, updated_at = ?3
+             WHERE id = ?4",
+            params![i64::from(is_global), canon_ws, now, glossary_id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM project_glossaries WHERE glossary_id = ?1",
+            params![glossary_id],
+        )?;
+        if let Some(pid) = attach_pid {
+            self.attach_glossary_to_project(pid, glossary_id)?;
+        }
+
+        self.get_glossary(glossary_id)?
+            .ok_or_else(|| PolyglotError::Storage(format!("glossary '{glossary_id}' not found")))
     }
 
     /// Attaches an existing glossary to a project.
@@ -209,8 +351,16 @@ impl TranslationStore {
                 "glossary name cannot be empty".to_string(),
             ));
         }
+        let existing = self
+            .get_glossary(glossary_id)?
+            .ok_or_else(|| PolyglotError::Storage(format!("glossary '{glossary_id}' not found")))?;
+        let ws = if is_global {
+            None
+        } else {
+            existing.workspace_root.as_deref()
+        };
         let (mut doc, change_count) = load_glossary_doc(&self.conn, glossary_id)?;
-        doc.update_metadata(trimmed, description, is_global)?;
+        doc.update_metadata(trimmed, description, is_global, ws)?;
         persist_glossary_doc_commit(
             &self.conn,
             glossary_id,
@@ -222,9 +372,9 @@ impl TranslationStore {
         )?;
         let now = now_epoch_ms();
         self.conn.execute(
-            "UPDATE glossaries SET name = ?1, description = ?2, is_global = ?3, updated_at = ?4
-             WHERE id = ?5",
-            params![trimmed, description, i64::from(is_global), now, glossary_id],
+            "UPDATE glossaries SET name = ?1, description = ?2, is_global = ?3, workspace_root = ?4, updated_at = ?5
+             WHERE id = ?6",
+            params![trimmed, description, i64::from(is_global), ws, now, glossary_id],
         )?;
         self.get_glossary(glossary_id)?
             .ok_or_else(|| PolyglotError::Storage(format!("glossary '{glossary_id}' not found")))
@@ -244,6 +394,7 @@ impl TranslationStore {
             .conn
             .query_row(
                 "SELECT g.id, g.name, g.kind, g.source_locale, g.description, g.is_global,
+                        g.workspace_root,
                         (SELECT COUNT(*) FROM glossary_terms t WHERE t.glossary_id = g.id),
                         g.created_at, g.updated_at
                  FROM glossaries g WHERE g.id = ?1",
@@ -254,22 +405,57 @@ impl TranslationStore {
         Ok(row)
     }
 
-    /// Lists all glossaries active for `project_id` (both project-attached and global).
+    /// Lists all glossaries active for `project_id` (project-attached, workspace-scoped and global).
     pub fn list_glossaries_for_project(
         &self,
         project_id: i64,
     ) -> Result<Vec<GlossaryRecord>, PolyglotError> {
         let mut stmt = self.conn.prepare(
             "SELECT DISTINCT g.id, g.name, g.kind, g.source_locale, g.description, g.is_global,
+                    g.workspace_root,
                     (SELECT COUNT(*) FROM glossary_terms t WHERE t.glossary_id = g.id),
                     g.created_at, g.updated_at
              FROM glossaries g
              LEFT JOIN project_glossaries pg
                ON pg.glossary_id = g.id AND pg.project_id = ?1 AND pg.enabled = 1
-             WHERE g.is_global = 1 OR pg.project_id IS NOT NULL
+             LEFT JOIN projects p ON p.id = ?1
+             WHERE g.is_global = 1
+                OR pg.project_id IS NOT NULL
+                OR (
+                    g.workspace_root IS NOT NULL
+                    AND p.canonical_root IS NOT NULL
+                    AND (
+                        p.canonical_root = g.workspace_root
+                        OR p.canonical_root LIKE (g.workspace_root || '/%')
+                        OR p.canonical_root LIKE (g.workspace_root || '\\%')
+                    )
+                )
              ORDER BY g.kind ASC, g.name ASC",
         )?;
         let rows = stmt.query_map(params![project_id], map_glossary_row)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Lists all glossaries explicitly scoped to `workspace_root`.
+    pub fn list_glossaries_for_workspace(
+        &self,
+        workspace_root: &Path,
+    ) -> Result<Vec<GlossaryRecord>, PolyglotError> {
+        let canon = canonicalize_project_root(workspace_root);
+        let mut stmt = self.conn.prepare(
+            "SELECT g.id, g.name, g.kind, g.source_locale, g.description, g.is_global,
+                    g.workspace_root,
+                    (SELECT COUNT(*) FROM glossary_terms t WHERE t.glossary_id = g.id),
+                    g.created_at, g.updated_at
+             FROM glossaries g
+             WHERE g.workspace_root = ?1 AND g.is_global = 0
+             ORDER BY g.kind ASC, g.name ASC",
+        )?;
+        let rows = stmt.query_map(params![canon], map_glossary_row)?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -598,9 +784,10 @@ fn map_glossary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GlossaryRecord>
         source_locale: row.get(3)?,
         description: row.get(4)?,
         is_global: row.get::<_, i64>(5)? != 0,
-        term_count: row.get::<_, i64>(6)? as usize,
-        created_at: row.get(7)?,
-        updated_at: row.get(8)?,
+        workspace_root: row.get(6)?,
+        term_count: row.get::<_, i64>(7)? as usize,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
     })
 }
 

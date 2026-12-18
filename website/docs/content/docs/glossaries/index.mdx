@@ -22,6 +22,7 @@ import { t } from '@/i18n';
 <P id="docs.glossaries.scope.body" />
 
 - <T id="docs.glossaries.scope.project" />
+- <T id="docs.glossaries.scope.workspace" />
 - <T id="docs.glossaries.scope.global" />
 
 ## {t('docs.glossaries.suggestions.heading')} [#suggestions]
@@ -52,8 +53,9 @@ polyglot glossary list
 # Suggest Protected Terms candidates from source-locale messages
 polyglot glossary suggest --limit 25
 
-# Import a glossary from TBX, CSV, TSV or JSON
+# Import a glossary from TBX, CSV, TSV or JSON (project, workspace or global scope)
 polyglot glossary import brand-terms.tbx --kind protected
+polyglot glossary import brand-terms.tbx --kind protected --workspace
 
 # Export a glossary to TBX v3, CSV, TSV or JSON
 polyglot glossary export <glossary-id> --format tbx --out brand-terms.tbx

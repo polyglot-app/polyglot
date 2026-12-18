@@ -6,7 +6,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,7 +15,9 @@ use gpui_kit::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, list,
     px,
 };
-use polyglot_core::{GlossaryKind, GlossaryTermUpsert, ProtectedTermCandidate, TranslationStore};
+use polyglot_core::{
+    GlossaryKind, GlossaryScope, GlossaryTermUpsert, ProtectedTermCandidate, TranslationStore,
+};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -43,10 +44,11 @@ enum WizardStep {
 pub struct GlossaryWizardModal {
     focus_handle: FocusHandle,
     project_root: Option<PathBuf>,
+    workspace_root: Option<PathBuf>,
     source_locale: String,
     step: WizardStep,
     kind: GlossaryKind,
-    is_global: bool,
+    scope: GlossaryScope,
     name_input: Entity<InputState>,
     desc_input: Entity<InputState>,
     candidates: Vec<ProtectedTermCandidate>,
@@ -75,10 +77,11 @@ impl GlossaryWizardModal {
         Self {
             focus_handle,
             project_root: None,
+            workspace_root: None,
             source_locale: "en".to_string(),
             step: WizardStep::Basics,
             kind: GlossaryKind::Protected,
-            is_global: false,
+            scope: GlossaryScope::Project,
             name_input,
             desc_input,
             candidates: Vec::new(),
@@ -91,15 +94,22 @@ impl GlossaryWizardModal {
     pub fn open_for_project(
         &mut self,
         project_root: PathBuf,
+        workspace_root: Option<PathBuf>,
+        default_scope: GlossaryScope,
         source_locale: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.project_root = Some(project_root);
+        self.workspace_root = workspace_root;
         self.source_locale = source_locale;
         self.step = WizardStep::Basics;
         self.kind = GlossaryKind::Protected;
-        self.is_global = false;
+        self.scope = if default_scope == GlossaryScope::Workspace && self.workspace_root.is_none() {
+            GlossaryScope::Project
+        } else {
+            default_scope
+        };
         self.candidates.clear();
         self.candidates_list_state.reset(0);
         self.selected_terms.clear();
@@ -164,13 +174,22 @@ impl GlossaryWizardModal {
             .flatten()
             .map(|p| p.id);
 
-        match store.create_glossary(
+        let is_global = self.scope == GlossaryScope::Global;
+        let ws_root = (self.scope == GlossaryScope::Workspace)
+            .then_some(self.workspace_root.as_deref())
+            .flatten();
+        let attach_pid = (self.scope == GlossaryScope::Project)
+            .then_some(project_id)
+            .flatten();
+
+        match store.create_glossary_with_workspace(
             &name,
             self.kind,
             &self.source_locale,
             (!desc.is_empty()).then_some(desc.as_str()),
-            self.is_global,
-            project_id,
+            is_global,
+            ws_root,
+            attach_pid,
         ) {
             Ok(glossary) => {
                 if !self.selected_terms.is_empty() {
@@ -304,29 +323,64 @@ impl GlossaryWizardModal {
                     .small()
                     .w_full(),
             )
+            .child(self.render_scope_selector(cx))
+            .into_any_element()
+    }
+
+    fn render_scope_selector(&self, cx: &mut Context<Self>) -> AnyElement {
+        let make_btn = |scope: GlossaryScope,
+                        id: &'static str,
+                        acc_id: &'static str,
+                        label: String,
+                        cx: &mut Context<Self>| {
+            let active = self.scope == scope;
+            let btn = Button::new(id)
+                .accessibility_id(acc_id)
+                .accessibility_label(label.clone())
+                .xsmall()
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.scope = scope;
+                    cx.notify();
+                }));
+            if active { btn.primary() } else { btn.outline() }
+        };
+
+        let mut btns = h_flex().items_center().gap_1p5().child(make_btn(
+            GlossaryScope::Project,
+            "glossary-wizard-scope-project",
+            "glossary-wizard.scope.project",
+            t(keys::GLOSSARY_SCOPE_PROJECT),
+            cx,
+        ));
+        if self.workspace_root.is_some() {
+            btns = btns.child(make_btn(
+                GlossaryScope::Workspace,
+                "glossary-wizard-scope-workspace",
+                "glossary-wizard.scope.workspace",
+                t(keys::GLOSSARY_SCOPE_WORKSPACE),
+                cx,
+            ));
+        }
+        btns = btns.child(make_btn(
+            GlossaryScope::Global,
+            "glossary-wizard-scope-global",
+            "glossary-wizard.scope.global",
+            t(keys::GLOSSARY_SCOPE_GLOBAL),
+            cx,
+        ));
+
+        h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
             .child(
-                h_flex()
-                    .id("glossary-wizard-global-row")
-                    .accessibility_id("glossary-wizard.global")
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().foreground)
-                            .child(t(keys::GLOSSARY_SCOPE_GLOBAL)),
-                    )
-                    .child(
-                        Switch::new("glossary-wizard-global-switch")
-                            .accessibility_label(t(keys::GLOSSARY_SCOPE_GLOBAL))
-                            .checked(self.is_global)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.is_global = *checked;
-                                cx.notify();
-                            })),
-                    ),
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::GLOSSARY_SCOPE_LABEL)),
             )
+            .child(btns)
             .into_any_element()
     }
 

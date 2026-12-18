@@ -19,9 +19,10 @@ docs.glossaries.kinds.forbidden.name = Forbidden Terms
 docs.glossaries.kinds.forbidden.desc = Flags deprecated or prohibited words and can specify an approved replacement term.
 
 # Scope
-docs.glossaries.scope.heading = Project and global scope
-docs.glossaries.scope.body = Attach a glossary to one project or mark it as global for all projects.
-docs.glossaries.scope.project = Project glossaries apply to the projects they are attached to in SQLite.
+docs.glossaries.scope.heading = Project, workspace and global scope
+docs.glossaries.scope.body = Scope a glossary to one project, share it across a workspace or apply it globally. You can switch a glossary between scopes at any time from the glossary editor header.
+docs.glossaries.scope.project = Project glossaries apply to the specific projects they are attached to in SQLite.
+docs.glossaries.scope.workspace = Workspace glossaries apply automatically to every member project under that workspace root, including newly added projects.
 docs.glossaries.scope.global = Global glossaries apply to every open project automatically.
 
 # Candidate suggestions

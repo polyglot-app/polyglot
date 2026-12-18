@@ -220,9 +220,14 @@ CREATE TABLE glossaries (
     source_locale  TEXT    NOT NULL,
     description    TEXT,
     is_global      INTEGER NOT NULL DEFAULT 0,
+    workspace_root TEXT,
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL
 );
+
+CREATE INDEX idx_glossaries_workspace_root
+    ON glossaries (workspace_root)
+    WHERE workspace_root IS NOT NULL;
 
 -- Per-glossary Automerge CRDT snapshots and incremental change logs (for history & future P2P sync)
 CREATE TABLE glossary_automerge_docs (

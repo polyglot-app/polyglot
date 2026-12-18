@@ -15,10 +15,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
+    px,
 };
 use polyglot_core::{
-    GlossaryKind, GlossaryRecord, GlossaryTermRecord, GlossaryTermUpsert, TranslationStore,
+    GlossaryKind, GlossaryRecord, GlossaryScope, GlossaryTermRecord, GlossaryTermUpsert,
+    TranslationStore,
 };
 use std::path::PathBuf;
 
@@ -39,6 +41,7 @@ pub enum GlossaryViewEvent {
 pub struct GlossaryView {
     focus_handle: FocusHandle,
     project_root: Option<PathBuf>,
+    workspace_root: Option<PathBuf>,
     glossary: Option<GlossaryRecord>,
     terms: Vec<GlossaryTermRecord>,
     list_state: ListState,
@@ -79,6 +82,7 @@ impl GlossaryView {
         Self {
             focus_handle,
             project_root: None,
+            workspace_root: None,
             glossary: None,
             terms: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
@@ -94,14 +98,24 @@ impl GlossaryView {
 
     pub fn load_glossary(
         &mut self,
-        project_root: PathBuf,
+        project_root: Option<PathBuf>,
+        workspace_root: Option<PathBuf>,
         glossary_id: &str,
         cx: &mut Context<Self>,
     ) {
-        self.project_root = Some(project_root);
+        self.project_root = project_root;
+        self.workspace_root = workspace_root;
         self.status_message = None;
         if let Ok(store) = TranslationStore::open_default() {
             self.glossary = store.get_glossary(glossary_id).ok().flatten();
+            if self.workspace_root.is_none()
+                && let Some(ws) = self
+                    .glossary
+                    .as_ref()
+                    .and_then(|g| g.workspace_root.as_deref())
+            {
+                self.workspace_root = Some(PathBuf::from(ws));
+            }
             self.terms = store
                 .list_glossary_terms(
                     glossary_id,
@@ -114,8 +128,13 @@ impl GlossaryView {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        if let (Some(root), Some(g)) = (self.project_root.clone(), self.glossary.clone()) {
-            self.load_glossary(root, &g.id, cx);
+        if let Some(g) = self.glossary.clone() {
+            self.load_glossary(
+                self.project_root.clone(),
+                self.workspace_root.clone(),
+                &g.id,
+                cx,
+            );
         }
     }
 
@@ -288,6 +307,107 @@ impl GlossaryView {
         });
     }
 
+    fn change_scope(&mut self, scope: GlossaryScope, cx: &mut Context<Self>) {
+        let Some(glossary) = self.glossary.as_ref() else {
+            return;
+        };
+        if glossary.scope() == scope {
+            return;
+        }
+        let Ok(mut store) = TranslationStore::open_default() else {
+            return;
+        };
+        let project_id = if scope == GlossaryScope::Project {
+            self.project_root
+                .as_deref()
+                .and_then(|root| store.get_project_by_root(root).ok().flatten())
+                .map(|p| p.id)
+        } else {
+            None
+        };
+        let ws_root = if scope == GlossaryScope::Workspace {
+            self.workspace_root.as_deref()
+        } else {
+            None
+        };
+        match store.set_glossary_scope(&glossary.id, scope, project_id, ws_root) {
+            Ok(updated) => {
+                self.glossary = Some(updated);
+                self.status_message = None;
+                cx.emit(GlossaryViewEvent::GlossariesChanged);
+            }
+            Err(err) => {
+                self.status_message = Some(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_scope_switcher(
+        &self,
+        active_scope: GlossaryScope,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let can_project = self.project_root.is_some();
+        let can_workspace = self.workspace_root.is_some();
+        let make_btn = |scope: GlossaryScope,
+                        id: &'static str,
+                        acc_id: &'static str,
+                        label: String,
+                        tip: String,
+                        cx: &mut Context<Self>| {
+            let active = active_scope == scope;
+            let btn = Button::new(id)
+                .accessibility_id(acc_id)
+                .accessibility_label(label.clone())
+                .xsmall()
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_scope(scope, cx);
+                }));
+            let btn = if active { btn.primary() } else { btn.ghost() };
+            with_tooltip(SharedString::from(format!("{id}-tip")), tip, btn)
+        };
+
+        let mut row = h_flex()
+            .items_center()
+            .gap_0p5()
+            .p_0p5()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.35));
+        if can_project {
+            row = row.child(make_btn(
+                GlossaryScope::Project,
+                "glossary-scope-project",
+                "glossary.scope.project",
+                t(keys::GLOSSARY_SCOPE_PROJECT),
+                t(keys::TOOLTIP_GLOSSARY_SCOPE_PROJECT),
+                cx,
+            ));
+        }
+        if can_workspace {
+            row = row.child(make_btn(
+                GlossaryScope::Workspace,
+                "glossary-scope-workspace",
+                "glossary.scope.workspace",
+                t(keys::GLOSSARY_SCOPE_WORKSPACE),
+                t(keys::TOOLTIP_GLOSSARY_SCOPE_WORKSPACE),
+                cx,
+            ));
+        }
+        row = row.child(make_btn(
+            GlossaryScope::Global,
+            "glossary-scope-global",
+            "glossary.scope.global",
+            t(keys::GLOSSARY_SCOPE_GLOBAL),
+            t(keys::TOOLTIP_GLOSSARY_SCOPE_GLOBAL),
+            cx,
+        ));
+        row.into_any_element()
+    }
+
     fn delete_current_glossary(&mut self, cx: &mut Context<Self>) {
         let Some(glossary) = self.glossary.take() else {
             return;
@@ -444,11 +564,7 @@ impl Render for GlossaryView {
         let export_id = glossary.id.clone();
         let export_name = glossary.name.clone();
         let kind = glossary.kind;
-        let scope_label = if glossary.is_global {
-            t(keys::GLOSSARY_SCOPE_GLOBAL)
-        } else {
-            t(keys::GLOSSARY_SCOPE_PROJECT)
-        };
+        let active_scope = glossary.scope();
 
         v_flex()
             .track_focus(&self.focus_handle)
@@ -480,7 +596,7 @@ impl Render for GlossaryView {
                                             .child(glossary.name.clone()),
                                     )
                                     .child(Self::render_kind_tag(kind))
-                                    .child(Tag::secondary().xsmall().child(scope_label)),
+                                    .child(self.render_scope_switcher(active_scope, cx)),
                             )
                             .child(
                                 h_flex()

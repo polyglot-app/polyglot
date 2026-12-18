@@ -76,6 +76,13 @@ pub enum TreeNodeKind {
         project_ix: usize,
         glossary_id: String,
     },
+    WorkspaceGlossariesRoot {
+        workspace_ix: usize,
+    },
+    WorkspaceGlossaryItem {
+        workspace_ix: usize,
+        glossary_id: String,
+    },
     OutputRoot {
         project_ix: usize,
     },
@@ -1369,13 +1376,47 @@ impl WorkspaceModel {
                 continue;
             }
 
-            let member_nodes: Vec<TreeDescriptor> = member_indices
+            let mut ws_children: Vec<TreeDescriptor> = member_indices
                 .into_iter()
                 .filter(|&proj_ix| claimed_projects.insert(proj_ix))
-                .map(|proj_ix| self.build_project_tree_node(proj_ix))
+                .map(|proj_ix| self.build_project_tree_node(proj_ix, true))
                 .collect();
-            if member_nodes.is_empty() {
+            if ws_children.is_empty() {
                 continue;
+            }
+            let ws_root_dir = self.workspaces[workspace_ix].root_dir.clone();
+            if let Ok(store) = TranslationStore::open_default()
+                && let Ok(ws_glossaries) = store.list_glossaries_for_workspace(&ws_root_dir)
+                && !ws_glossaries.is_empty()
+            {
+                let mut ws_glossary_nodes = Vec::with_capacity(ws_glossaries.len());
+                for g in ws_glossaries {
+                    let g_node_id = format!("ws-glossary:{workspace_ix}:{}", g.id);
+                    self.node_lookup.insert(
+                        g_node_id.clone(),
+                        TreeNodeKind::WorkspaceGlossaryItem {
+                            workspace_ix,
+                            glossary_id: g.id.clone(),
+                        },
+                    );
+                    ws_glossary_nodes.push(TreeDescriptor {
+                        id: g_node_id,
+                        label: g.name,
+                        expanded: false,
+                        children: Vec::new(),
+                    });
+                }
+                let ws_gloss_root_id = format!("ws-glossaries-root:{workspace_ix}");
+                self.node_lookup.insert(
+                    ws_gloss_root_id.clone(),
+                    TreeNodeKind::WorkspaceGlossariesRoot { workspace_ix },
+                );
+                ws_children.push(TreeDescriptor {
+                    id: ws_gloss_root_id,
+                    label: t(keys::TREE_GLOSSARIES_ROOT),
+                    expanded: true,
+                    children: ws_glossary_nodes,
+                });
             }
             let ws_id = format!("ws:{workspace_ix}");
             self.node_lookup
@@ -1384,20 +1425,20 @@ impl WorkspaceModel {
                 id: ws_id,
                 label: ws_name,
                 expanded: true,
-                children: member_nodes,
+                children: ws_children,
             });
         }
 
         for project_ix in 0..self.projects.len() {
             if !claimed_projects.contains(&project_ix) {
-                roots.push(self.build_project_tree_node(project_ix));
+                roots.push(self.build_project_tree_node(project_ix, false));
             }
         }
 
         roots
     }
 
-    fn build_project_tree_node(&mut self, project_ix: usize) -> TreeDescriptor {
+    fn build_project_tree_node(&mut self, project_ix: usize, in_workspace: bool) -> TreeDescriptor {
         let proj = &self.projects[project_ix];
         let is_active_proj = self.active_project_ix == Some(project_ix);
         let proj_id = format!("proj:{project_ix}");
@@ -1532,7 +1573,10 @@ impl WorkspaceModel {
                 && let Ok(Some(db_proj)) = store.get_project_by_root(&proj.root_dir)
                 && let Ok(glossaries) = store.list_glossaries_for_project(db_proj.id)
             {
-                for g in glossaries {
+                for g in glossaries
+                    .into_iter()
+                    .filter(|g| !(in_workspace && g.workspace_root.is_some()))
+                {
                     let g_node_id = format!("glossary:{project_ix}:{}", g.id);
                     self.node_lookup.insert(
                         g_node_id.clone(),

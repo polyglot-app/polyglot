@@ -24,8 +24,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use annotations::AnnotationRecord;
 pub use automerge_doc::{ChangeSummary, EntryDocValue, FileDocMeta, LocaleDoc};
 pub use glossary::{
-    GlossaryKind, GlossaryPromptSummary, GlossaryRecord, GlossaryTermRecord, GlossaryTermUpsert,
-    GlossaryTranslationRecord,
+    GlossaryKind, GlossaryPromptSummary, GlossaryRecord, GlossaryScope, GlossaryTermRecord,
+    GlossaryTermUpsert, GlossaryTranslationRecord,
 };
 pub use glossary_doc::GlossaryDoc;
 pub use glossary_io::{

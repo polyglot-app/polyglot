@@ -19,9 +19,10 @@ docs.glossaries.kinds.forbidden.name = Termes interdits
 docs.glossaries.kinds.forbidden.desc = Signale les termes obsoletes ou prohibes et permet de definir un terme de remplacement.
 
 # Portee
-docs.glossaries.scope.heading = Portee projet et globale
-docs.glossaries.scope.body = Attachez un glossaire a un projet ou marquez-le comme global pour tous les projets.
-docs.glossaries.scope.project = Les glossaires de projet s'appliquent aux projets auxquels ils sont attaches dans SQLite.
+docs.glossaries.scope.heading = Portee projet, espace de travail et globale
+docs.glossaries.scope.body = Associez un glossaire a un projet, partagez-le dans un espace de travail ou appliquez-le globalement. Vous pouvez changer la portee d'un glossaire a tout moment depuis l'en-tete de l'editeur.
+docs.glossaries.scope.project = Les glossaires de projet s'appliquent aux projets specifiques auxquels ils sont attaches dans SQLite.
+docs.glossaries.scope.workspace = Les glossaires d'espace de travail s'appliquent automatiquement a tous les projets membres de cet espace de travail, y compris les nouveaux projets.
 docs.glossaries.scope.global = Les glossaires globaux s'appliquent automatiquement a chaque projet ouvert.
 
 # Suggestions

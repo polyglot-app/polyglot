@@ -175,6 +175,8 @@ enum GlossaryCommands {
         kind: Option<String>,
         #[arg(long)]
         global: bool,
+        #[arg(long)]
+        workspace: bool,
     },
     #[command(about = t(keys::CLI_GLOSSARY_EXPORT_ABOUT))]
     Export {
@@ -829,7 +831,15 @@ fn cmd_glossary(command: GlossaryCommands) -> Result<()> {
             name,
             kind,
             global,
-        } => cmd_glossary_import(&file, &config, name.as_deref(), kind.as_deref(), global),
+            workspace,
+        } => cmd_glossary_import(
+            &file,
+            &config,
+            name.as_deref(),
+            kind.as_deref(),
+            global,
+            workspace,
+        ),
         GlossaryCommands::Export {
             glossary_id,
             output,
@@ -851,7 +861,7 @@ fn cmd_glossary_list(config_input: &Path) -> Result<()> {
             glossaries.len()
         );
         for g in glossaries {
-            let scope = if g.is_global { "global" } else { "project" };
+            let scope = g.scope().as_str();
             println!(
                 "  - {} [{}] ({scope}, {} terms)  id={}",
                 g.name,
@@ -901,11 +911,10 @@ fn cmd_glossary_import(
     name: Option<&str>,
     kind_raw: Option<&str>,
     global: bool,
+    workspace: bool,
 ) -> Result<()> {
-    let (project_root, config_path) = resolve_config_path(config_input);
-    let config = PolyglotConfig::load(&config_path)?;
+    let (root_dir, config_path) = resolve_config_path(config_input);
     let mut store = TranslationStore::open_default()?;
-    let project = store.sync_project_config(&project_root, &config)?;
     let kind_override = match kind_raw {
         Some(raw) => Some(GlossaryKind::parse(raw).ok_or_else(|| {
             anyhow::anyhow!(
@@ -914,18 +923,46 @@ fn cmd_glossary_import(
         })?),
         None => None,
     };
-    let (glossary, count) = store.import_glossary_file(
+
+    let (project_id, source_locale, ws_root) =
+        if let Ok(PolyglotManifest::Workspace(_)) = PolyglotManifest::load(&config_path) {
+            (None, "en".to_string(), (!global).then_some(root_dir))
+        } else {
+            let config = PolyglotConfig::load(&config_path)?;
+            let project = store.sync_project_config(&root_dir, &config)?;
+            let ws = if workspace && !global {
+                Some(root_dir)
+            } else {
+                None
+            };
+            (
+                ws.is_none().then_some(project.id),
+                config.project.source_locale,
+                ws,
+            )
+        };
+
+    let (mut glossary, count) = store.import_glossary_file(
         file,
-        Some(project.id),
-        &config.project.source_locale,
+        project_id,
+        &source_locale,
         kind_override,
         name,
         global,
     )?;
+    if let Some(ws) = ws_root {
+        glossary = store.set_glossary_scope(
+            &glossary.id,
+            polyglot_core::GlossaryScope::Workspace,
+            None,
+            Some(&ws),
+        )?;
+    }
     println!(
-        "Imported glossary \"{}\" [{}] with {} term(s) (id={})",
+        "Imported glossary \"{}\" [{}] ({}) with {} term(s) (id={})",
         glossary.name,
         glossary.kind.as_str(),
+        glossary.scope().as_str(),
         count,
         glossary.id
     );
