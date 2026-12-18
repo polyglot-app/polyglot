@@ -20,9 +20,10 @@ case "$env_name" in
 esac
 
 tag="$(read_release_tag)"
+version_num="${tag#v}"
 download_base="https://downloads.polyglotstudio.app/${tag}"
 
-just build-deploy "$site_url" "$download_base"
+PUBLIC_RELEASE_VERSION="$version_num" just build-deploy "$site_url" "$download_base"
 
 if [[ "$env_name" == "staging" ]]; then
     cat > dist/_headers <<'EOF'
@@ -33,4 +34,4 @@ else
     rm -f dist/_headers
 fi
 
-pnpm exec wrangler deploy --env "$env_name"
+run_wrangler deploy --env "$env_name"
