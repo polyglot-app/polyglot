@@ -272,6 +272,53 @@ pub fn enforceable_protected_stats_for_summaries<'a>(
     }
 }
 
+/// Counts how many target locale keys are missing from or extraneous relative to the source locale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SyncKeysStats {
+    pub missing_keys: usize,
+    pub extra_keys: usize,
+    pub locales: usize,
+}
+
+impl SyncKeysStats {
+    pub fn total_changes(self) -> usize {
+        self.missing_keys + self.extra_keys
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.missing_keys == 0 && self.extra_keys == 0
+    }
+}
+
+/// Aggregates [`SyncKeysStats`] across one or more [`ProjectStatusSummary`] values,
+/// deduplicating locale tags across projects.
+pub fn sync_keys_stats_for_summaries<'a>(
+    summaries: impl IntoIterator<Item = &'a ProjectStatusSummary>,
+) -> SyncKeysStats {
+    let mut missing_keys = 0usize;
+    let mut extra_keys = 0usize;
+    let mut locales: HashSet<&'a str> = HashSet::new();
+
+    for summary in summaries {
+        for loc in &summary.locales {
+            if loc.is_source {
+                continue;
+            }
+            if loc.missing_count > 0 || loc.extra_count > 0 {
+                missing_keys += loc.missing_count;
+                extra_keys += loc.extra_count;
+                locales.insert(loc.locale.as_str());
+            }
+        }
+    }
+
+    SyncKeysStats {
+        missing_keys,
+        extra_keys,
+        locales: locales.len(),
+    }
+}
+
 impl ProjectStatusSummary {
     /// Overall translation completion percentage across all target locales (`None` if no target locales or no source keys).
     pub fn overall_completion_percent(&self) -> Option<u8> {
@@ -286,6 +333,11 @@ impl ProjectStatusSummary {
     /// differ from the source text (excluding `Missing` and already-`Protected` entries).
     pub fn enforceable_protected_stats(&self) -> EnforceableProtectedStats {
         enforceable_protected_stats_for_summaries(std::iter::once(self))
+    }
+
+    /// Counts missing and extraneous target locale keys relative to the source locale.
+    pub fn sync_keys_stats(&self) -> SyncKeysStats {
+        sync_keys_stats_for_summaries(std::iter::once(self))
     }
 }
 

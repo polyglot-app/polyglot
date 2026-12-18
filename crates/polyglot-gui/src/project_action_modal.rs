@@ -15,7 +15,9 @@ use gpui_kit::{
     ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, div, list, px,
 };
-use polyglot_core::{EnforceableProtectedStats, SUPPORTED_LOCALES, SupportedLocale, TargetFormat};
+use polyglot_core::{
+    EnforceableProtectedStats, SUPPORTED_LOCALES, SupportedLocale, SyncKeysStats, TargetFormat,
+};
 use std::collections::HashSet;
 
 const MODAL_WIDTH_PX: f32 = 520.0;
@@ -153,6 +155,7 @@ pub enum ProjectActionKind {
     AddLanguage,
     AddTarget,
     EnforceProtectedTerms,
+    SyncMissingKeys,
 }
 
 /// Snapshot of an open project (or workspace scope) presented in [`ProjectActionModal`].
@@ -170,6 +173,9 @@ pub struct ProjectOption {
     pub used_targets: HashSet<TargetFormat>,
     pub used_locales: HashSet<String>,
     pub enforceable_protected: EnforceableProtectedStats,
+    pub sync_keys: SyncKeysStats,
+    /// Up to a few sample extraneous target-only key names that would be deleted by Sync Missing Keys.
+    pub extra_key_samples: Vec<String>,
 }
 
 impl ProjectOption {
@@ -179,8 +185,13 @@ impl ProjectOption {
 
     pub fn is_selectable_for(&self, kind: ProjectActionKind) -> bool {
         self.is_selectable()
-            && (kind != ProjectActionKind::EnforceProtectedTerms
-                || !self.enforceable_protected.is_empty())
+            && match kind {
+                ProjectActionKind::EnforceProtectedTerms => !self.enforceable_protected.is_empty(),
+                ProjectActionKind::SyncMissingKeys => !self.sync_keys.is_empty(),
+                ProjectActionKind::NewSourceFile
+                | ProjectActionKind::AddLanguage
+                | ProjectActionKind::AddTarget => true,
+            }
     }
 }
 
@@ -205,6 +216,10 @@ pub enum ProjectActionModalEvent {
         format: TargetFormat,
     },
     ConfirmEnforceProtectedTerms {
+        project_ix: usize,
+        workspace_ix: Option<usize>,
+    },
+    ConfirmSyncMissingKeys {
         project_ix: usize,
         workspace_ix: Option<usize>,
     },
@@ -425,7 +440,7 @@ impl ProjectActionModal {
                     input.focus(window, cx);
                 });
             }
-            ProjectActionKind::EnforceProtectedTerms => {
+            ProjectActionKind::EnforceProtectedTerms | ProjectActionKind::SyncMissingKeys => {
                 self.focus_handle.focus(window, cx);
             }
         }
@@ -570,7 +585,8 @@ impl ProjectActionModal {
                 self.handle_target_list_key(event, cx);
             }
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile)
-            | (ModalStep::Action(_), ProjectActionKind::EnforceProtectedTerms) => {}
+            | (ModalStep::Action(_), ProjectActionKind::EnforceProtectedTerms)
+            | (ModalStep::Action(_), ProjectActionKind::SyncMissingKeys) => {}
         }
     }
 
@@ -675,6 +691,9 @@ impl ProjectActionModal {
             (ModalStep::SelectProject, ProjectActionKind::EnforceProtectedTerms) => {
                 t(keys::MODAL_SELECT_PROJECT_ENFORCE_PROTECTED)
             }
+            (ModalStep::SelectProject, ProjectActionKind::SyncMissingKeys) => {
+                t(keys::MODAL_SELECT_PROJECT_SYNC_KEYS)
+            }
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {
                 let locale = self
                     .current_project()
@@ -708,6 +727,13 @@ impl ProjectActionModal {
                     keys::MODAL_ENFORCE_PROTECTED_TITLE,
                     &[("project", project.into())],
                 )
+            }
+            (ModalStep::Action(_), ProjectActionKind::SyncMissingKeys) => {
+                let project = self
+                    .current_project()
+                    .map(|p| p.display_name.as_str())
+                    .unwrap_or_default();
+                tf(keys::MODAL_SYNC_KEYS_TITLE, &[("project", project.into())])
             }
         }
     }
@@ -839,7 +865,10 @@ impl ProjectActionModal {
         let selectable = proj.is_selectable_for(self.kind);
         let is_workspace = proj.workspace_ix.is_some();
         let is_enforce = self.kind == ProjectActionKind::EnforceProtectedTerms;
+        let is_sync_keys = self.kind == ProjectActionKind::SyncMissingKeys;
         let enforce_count = proj.enforceable_protected.translations;
+        let sync_missing = proj.sync_keys.missing_keys;
+        let sync_extra = proj.sync_keys.extra_keys;
         let row_id = SharedString::from(format!("project-action-project-{pos}"));
         let a11y_id = if let Some(ws_ix) = proj.workspace_ix {
             format!("project-action-modal.workspace.{ws_ix}")
@@ -937,8 +966,30 @@ impl ProjectActionModal {
                                 .child(t(keys::MODAL_ENFORCE_PROTECTED_NONE)),
                         )
                     })
+                    .when(!unconfigured && is_sync_keys && sync_missing > 0, |row| {
+                        row.child(Tag::warning().small().outline().child(tf(
+                            keys::MODAL_SYNC_KEYS_MISSING_TAG,
+                            &[("count", (sync_missing as i64).into())],
+                        )))
+                    })
+                    .when(!unconfigured && is_sync_keys && sync_extra > 0, |row| {
+                        row.child(Tag::danger().small().outline().child(tf(
+                            keys::MODAL_SYNC_KEYS_DELETE_TAG,
+                            &[("count", (sync_extra as i64).into())],
+                        )))
+                    })
                     .when(
-                        !unconfigured && !is_enforce && !locale_tag.is_empty(),
+                        !unconfigured && is_sync_keys && sync_missing == 0 && sync_extra == 0,
+                        |row| {
+                            row.child(
+                                Tag::secondary()
+                                    .small()
+                                    .child(t(keys::MODAL_SYNC_KEYS_IN_SYNC)),
+                            )
+                        },
+                    )
+                    .when(
+                        !unconfigured && !is_enforce && !is_sync_keys && !locale_tag.is_empty(),
                         |row| row.child(Tag::secondary().small().child(locale_tag)),
                     ),
             )
@@ -1332,6 +1383,186 @@ impl ProjectActionModal {
             )
             .into_any_element()
     }
+    fn confirm_sync_missing_keys(&mut self, cx: &mut Context<Self>) {
+        let Some(proj) = self.current_project().cloned() else {
+            return;
+        };
+        cx.emit(ProjectActionModalEvent::ConfirmSyncMissingKeys {
+            project_ix: proj.project_ix,
+            workspace_ix: proj.workspace_ix,
+        });
+    }
+
+    fn render_sync_missing_keys_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(proj) = self.current_project() else {
+            return div().into_any_element();
+        };
+        let stats = proj.sync_keys;
+        let has_deletes = stats.extra_keys > 0;
+        let body = format_sync_keys_confirm_body(stats, &proj.display_name);
+        let delete_sample = format_extra_key_sample(&proj.extra_key_samples, stats.extra_keys);
+
+        let confirm_btn = Button::new("sync-keys-confirm-btn")
+            .accessibility_id("project-action-modal.sync-keys.confirm")
+            .small()
+            .icon(IconName::RefreshCw)
+            .label(t(keys::MODAL_SYNC_KEYS_CONFIRM_BTN))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_sync_missing_keys(cx);
+            }));
+        let confirm_btn = if has_deletes {
+            confirm_btn.danger()
+        } else {
+            confirm_btn.primary()
+        };
+
+        v_flex()
+            .id("project-action-sync-keys-step")
+            .accessibility_id("project-action-modal.sync-keys.step")
+            .p_4()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(body),
+            )
+            .when(has_deletes, |col| {
+                col.child(render_sync_keys_delete_warning(
+                    stats.extra_keys,
+                    delete_sample,
+                    cx,
+                ))
+            })
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::MODAL_SYNC_KEYS_CONFIRM_NOTE)),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap_2()
+                    .pt_2()
+                    .child(with_tooltip(
+                        "sync-keys-cancel-tip",
+                        t(keys::TOOLTIP_DIALOG_CANCEL),
+                        Button::new("sync-keys-cancel-btn")
+                            .accessibility_id("project-action-modal.sync-keys.cancel")
+                            .small()
+                            .outline()
+                            .label(t(keys::DIALOG_CANCEL_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cancel(cx);
+                            })),
+                    ))
+                    .child(with_tooltip(
+                        "sync-keys-confirm-tip",
+                        t(keys::TOOLTIP_MODAL_SYNC_KEYS_CONFIRM),
+                        confirm_btn,
+                    )),
+            )
+            .into_any_element()
+    }
+}
+
+fn format_sync_keys_confirm_body(stats: SyncKeysStats, project_name: &str) -> String {
+    if stats.missing_keys > 0 && stats.extra_keys > 0 {
+        tf(
+            keys::MODAL_SYNC_KEYS_CONFIRM_ADD_AND_DELETE,
+            &[
+                ("missing", (stats.missing_keys as i64).into()),
+                ("extra", (stats.extra_keys as i64).into()),
+                ("locales", (stats.locales as i64).into()),
+                ("project", project_name.into()),
+            ],
+        )
+    } else if stats.extra_keys > 0 {
+        tf(
+            keys::MODAL_SYNC_KEYS_CONFIRM_DELETE_ONLY,
+            &[
+                ("extra", (stats.extra_keys as i64).into()),
+                ("locales", (stats.locales as i64).into()),
+                ("project", project_name.into()),
+            ],
+        )
+    } else {
+        tf(
+            keys::MODAL_SYNC_KEYS_CONFIRM_ADD_ONLY,
+            &[
+                ("missing", (stats.missing_keys as i64).into()),
+                ("locales", (stats.locales as i64).into()),
+                ("project", project_name.into()),
+            ],
+        )
+    }
+}
+
+fn render_sync_keys_delete_warning(
+    extra_count: usize,
+    delete_sample: String,
+    cx: &App,
+) -> AnyElement {
+    h_flex()
+        .id("project-action-sync-keys-delete-warning")
+        .accessibility_id("project-action-modal.sync-keys.delete-warning")
+        .items_start()
+        .gap_2p5()
+        .p_3()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().danger.opacity(0.4))
+        .bg(cx.theme().danger.opacity(0.08))
+        .child(
+            Icon::new(IconName::TriangleAlert)
+                .size_4()
+                .mt_0p5()
+                .text_color(cx.theme().danger),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().danger)
+                        .child(tf(
+                            keys::MODAL_SYNC_KEYS_DELETE_WARNING_TITLE,
+                            &[("count", (extra_count as i64).into())],
+                        )),
+                )
+                .when(!delete_sample.is_empty(), |w| {
+                    w.child(div().text_xs().text_color(cx.theme().foreground).child(tf(
+                        keys::MODAL_SYNC_KEYS_DELETE_WARNING_BODY,
+                        &[("sample", delete_sample.into())],
+                    )))
+                }),
+        )
+        .into_any_element()
+}
+
+fn format_extra_key_sample(samples: &[String], total_extra: usize) -> String {
+    if samples.is_empty() {
+        return String::new();
+    }
+    let joined = samples.join(", ");
+    let remaining = total_extra.saturating_sub(samples.len());
+    if remaining > 0 {
+        tf(
+            keys::MODAL_SYNC_KEYS_DELETE_WARNING_MORE,
+            &[
+                ("sample", joined.into()),
+                ("more", (remaining as i64).into()),
+            ],
+        )
+    } else {
+        joined
+    }
 }
 
 impl Render for ProjectActionModal {
@@ -1350,6 +1581,9 @@ impl Render for ProjectActionModal {
             (ModalStep::Action(_), ProjectActionKind::AddTarget) => self.render_add_target_step(cx),
             (ModalStep::Action(_), ProjectActionKind::EnforceProtectedTerms) => {
                 self.render_enforce_protected_step(cx)
+            }
+            (ModalStep::Action(_), ProjectActionKind::SyncMissingKeys) => {
+                self.render_sync_missing_keys_step(cx)
             }
         };
 

@@ -1282,7 +1282,7 @@ fn index_entry_for_search(
     Ok(())
 }
 
-fn delete_entry_search_docs(
+pub(crate) fn delete_entry_search_docs(
     conn: &Connection,
     project_id: i64,
     entry_id: i64,

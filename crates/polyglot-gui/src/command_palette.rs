@@ -144,6 +144,16 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             shortcut: primary_shortcut!("alt-shift-p"),
             icon: IconName::Lock,
         },
+        CommandSpec {
+            id: "sync-missing-keys",
+            group: CommandGroup::Translate,
+            label_key: keys::COMMAND_SYNC_MISSING_KEYS,
+            keywords: &[
+                "sync", "missing", "keys", "extra", "delete", "locale", "target", "source",
+            ],
+            shortcut: primary_shortcut!("alt-shift-s"),
+            icon: IconName::RefreshCw,
+        },
         // AI Assistant
         CommandSpec {
             id: "add-translation",
@@ -393,6 +403,7 @@ pub struct CommandPaletteView {
     selected_ix: usize,
     ai_available: bool,
     can_enforce_protected: bool,
+    can_sync_keys: bool,
     list_state: ListState,
     last_selected_command_id: Option<&'static str>,
     _subscriptions: Vec<Subscription>,
@@ -427,6 +438,7 @@ impl CommandPaletteView {
             selected_ix: 0,
             ai_available: false,
             can_enforce_protected: false,
+            can_sync_keys: false,
             list_state,
             last_selected_command_id: None,
             _subscriptions: vec![input_sub],
@@ -438,11 +450,13 @@ impl CommandPaletteView {
         &mut self,
         ai_available: bool,
         can_enforce_protected: bool,
+        can_sync_keys: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.ai_available = ai_available;
         self.can_enforce_protected = can_enforce_protected;
+        self.can_sync_keys = can_sync_keys;
         self.filter_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -457,6 +471,7 @@ impl CommandPaletteView {
     fn is_command_disabled(&self, cmd: &CommandSpec) -> bool {
         (cmd.group == CommandGroup::AiAssistant && !self.ai_available)
             || (cmd.id == "enforce-protected-terms" && !self.can_enforce_protected)
+            || (cmd.id == "sync-missing-keys" && !self.can_sync_keys)
     }
 
     fn is_filtered_ix_disabled(&self, filtered_ix: usize) -> bool {

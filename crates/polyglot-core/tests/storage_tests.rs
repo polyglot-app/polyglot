@@ -300,3 +300,74 @@ fn upsert_entries_preserves_existing_comments_and_compact_materialization()
     assert_eq!(updated_fr, expected_fr);
     Ok(())
 }
+
+#[test]
+fn sync_target_keys_adds_missing_and_removes_extra_keys() -> TestResult {
+    let dir = TempDir::new()?;
+    let project_dir = dir.path().join("sync-keys");
+    std::fs::create_dir_all(project_dir.join("locales/en"))?;
+    std::fs::create_dir_all(project_dir.join("locales/fr"))?;
+
+    let config = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "SyncKeys".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string(), "de".to_string()],
+            source_dir: PathBuf::from("locales"),
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    std::fs::write(project_dir.join("polyglot.toml"), config.to_toml_string()?)?;
+    std::fs::write(
+        project_dir.join("locales/en/ui.mf2"),
+        "greeting = Hello\nfarewell = Goodbye\n",
+    )?;
+    // fr has `greeting` translated, is missing `farewell`, and has an extraneous `obsolete` key.
+    // de has no file on disk yet (missing both `greeting` and `farewell`).
+    std::fs::write(
+        project_dir.join("locales/fr/ui.mf2"),
+        "greeting = Bonjour\nobsolete = Ancien\n",
+    )?;
+
+    let before_catalog = polyglot_core::load_catalog(&project_dir, &config)?;
+    let before_status = polyglot_core::compute_project_status(&before_catalog);
+    let stats = before_status.sync_keys_stats();
+    assert_eq!(stats.missing_keys, 3); // fr.farewell + de.greeting + de.farewell
+    assert_eq!(stats.extra_keys, 1); // fr.obsolete
+    assert_eq!(stats.locales, 2); // fr, de
+
+    let mut store = TranslationStore::open_in_memory()?;
+    store.init_project_from_disk(&project_dir, &config)?;
+
+    let report = store.sync_target_keys(&project_dir, &config)?;
+    assert_eq!(report.added_keys, 3);
+    assert_eq!(report.deleted_keys, 1);
+    assert_eq!(
+        report.affected_locales,
+        vec!["de".to_string(), "fr".to_string()]
+    );
+
+    let fr_disk = std::fs::read_to_string(project_dir.join("locales/fr/ui.mf2"))?;
+    assert!(fr_disk.contains("greeting = Bonjour"));
+    assert!(fr_disk.contains("farewell = Goodbye"));
+    assert!(!fr_disk.contains("obsolete"));
+
+    let de_disk = std::fs::read_to_string(project_dir.join("locales/de/ui.mf2"))?;
+    assert!(de_disk.contains("greeting = Hello"));
+    assert!(de_disk.contains("farewell = Goodbye"));
+
+    let after_catalog = polyglot_core::load_catalog(&project_dir, &config)?;
+    let after_status = polyglot_core::compute_project_status(&after_catalog);
+    assert!(after_status.sync_keys_stats().is_empty());
+
+    // Second run is a no-op.
+    let second = store.sync_target_keys(&project_dir, &config)?;
+    assert_eq!(second.added_keys, 0);
+    assert_eq!(second.deleted_keys, 0);
+    assert!(second.affected_locales.is_empty());
+    Ok(())
+}

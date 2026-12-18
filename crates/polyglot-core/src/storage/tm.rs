@@ -14,14 +14,14 @@ use crate::storage::search::{
     SearchDocType, delete_search_doc, quote_fts5_literal, upsert_search_doc,
 };
 use crate::storage::sync::{
-    ProjectRecord, compute_entry_metrics, load_or_create_locale_doc, persist_locale_doc_commit,
-    refresh_translation_states,
+    ProjectRecord, compute_entry_metrics, delete_entry_search_docs, load_or_create_locale_doc,
+    persist_locale_doc_commit, refresh_translation_states,
 };
 use crate::storage::{TranslationStore, now_epoch_ms};
 use indexmap::IndexMap;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Translation lifecycle state stored in `translation_state.state`.
@@ -149,6 +149,37 @@ pub struct EnforceProtectedReport {
     pub affected_locales: Vec<String>,
     /// Files written to disk during materialization.
     pub written_files: Vec<PathBuf>,
+}
+
+/// Summary of synchronizing target locale keys with the source locale.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncTargetKeysReport {
+    /// Number of missing keys (message values and attributes) added across target locales.
+    pub added_keys: usize,
+    /// Number of extraneous target-only keys (message values and attributes) deleted across target locales.
+    pub deleted_keys: usize,
+    /// Target locales that were updated on disk.
+    pub affected_locales: Vec<String>,
+    /// Files written to disk during materialization.
+    pub written_files: Vec<PathBuf>,
+}
+
+struct SourceSyncEntry {
+    key: String,
+    raw_body: String,
+    attributes: IndexMap<String, String>,
+    comment: Option<String>,
+    has_value: bool,
+}
+
+struct TargetSyncEntry {
+    id: i64,
+    key: String,
+    raw_body: String,
+    attributes: IndexMap<String, String>,
+    file_id: i64,
+    rel_path: Option<String>,
+    has_value: bool,
 }
 
 struct SourceProtectedEntry {
@@ -676,6 +707,79 @@ impl TranslationStore {
         report.affected_messages = affected_keys.len();
         Ok(report)
     }
+
+    /// Synchronizes all target locales with the source locale by adding any missing keys
+    /// (seeded from the source text) and removing any extraneous target-only keys that no
+    /// longer exist in the source locale.
+    pub fn sync_target_keys(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+    ) -> Result<SyncTargetKeysReport, PolyglotError> {
+        self.sync_project_from_disk(project_root, config)?;
+        let project = self.sync_project_config(project_root, config)?;
+
+        let source_entries =
+            collect_source_sync_entries(&self.conn, project.id, &project.source_locale)?;
+        let source_map: HashMap<&str, &SourceSyncEntry> =
+            source_entries.iter().map(|e| (e.key.as_str(), e)).collect();
+
+        let mut target_locales: BTreeSet<String> = config
+            .project
+            .locales
+            .iter()
+            .filter(|loc| loc.as_str() != project.source_locale)
+            .cloned()
+            .collect();
+        target_locales.extend(list_project_target_locales(
+            &self.conn,
+            project.id,
+            &project.source_locale,
+        )?);
+
+        let mut report = SyncTargetKeysReport::default();
+
+        for locale in target_locales {
+            let target_entries = collect_target_sync_entries(&self.conn, project.id, &locale)?;
+            let plan = plan_locale_key_sync(&source_entries, &source_map, &target_entries);
+            if plan.upserts.is_empty() && plan.deletes.is_empty() {
+                continue;
+            }
+
+            if !plan.deletes.is_empty() {
+                delete_locale_messages(
+                    &self.conn,
+                    &project,
+                    &locale,
+                    &plan.deletes,
+                    &self.local_person.id,
+                    &self.local_person.display_name,
+                )?;
+            }
+
+            let written = if !plan.upserts.is_empty() {
+                self.upsert_entries(
+                    project_root,
+                    config,
+                    &locale,
+                    &plan.upserts,
+                    TranslationOrigin::Human,
+                    None,
+                    Some("Sync missing keys"),
+                )?
+            } else {
+                self.materialize_project_to_disk(project_root, config, Some(&locale))?
+                    .files_written
+            };
+
+            report.added_keys += plan.added_keys;
+            report.deleted_keys += plan.deleted_keys;
+            report.affected_locales.push(locale);
+            report.written_files.extend(written);
+        }
+
+        Ok(report)
+    }
 }
 
 fn load_project_by_id(conn: &Connection, project_id: i64) -> Result<ProjectRecord, PolyglotError> {
@@ -1020,4 +1124,225 @@ fn build_enforce_entry_upsert(
         },
         reverted,
     ))
+}
+
+struct LocaleKeySyncPlan {
+    upserts: Vec<EntryUpsert>,
+    deletes: Vec<(i64, String, i64)>,
+    added_keys: usize,
+    deleted_keys: usize,
+}
+
+fn entry_has_value(ir_bytes: Option<&[u8]>, raw_body: &str) -> bool {
+    ir_bytes
+        .and_then(|b| postcard::from_bytes::<MessageEntry>(b).ok())
+        .map(|m| m.value.is_some())
+        .unwrap_or_else(|| !raw_body.is_empty())
+}
+
+fn collect_source_sync_entries(
+    conn: &Connection,
+    project_id: i64,
+    source_locale: &str,
+) -> Result<Vec<SourceSyncEntry>, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT e.entry_key, e.raw_body, e.attributes_json, e.comment, e.ir_postcard
+         FROM entries e
+         LEFT JOIN source_files sf ON sf.id = e.file_id
+         WHERE e.project_id = ?1 AND e.locale = ?2 AND e.entry_kind = 'message'
+         ORDER BY sf.rel_path ASC, e.id ASC",
+    )?;
+    let rows = stmt.query_map(params![project_id, source_locale], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, Option<Vec<u8>>>(4)?,
+        ))
+    })?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        let (key, raw_body, attrs_json, comment, ir_bytes) = row?;
+        let attributes: IndexMap<String, String> =
+            serde_json::from_str(&attrs_json).unwrap_or_default();
+        let has_value = entry_has_value(ir_bytes.as_deref(), &raw_body);
+        out.push(SourceSyncEntry {
+            key,
+            raw_body,
+            attributes,
+            comment,
+            has_value,
+        });
+    }
+    Ok(out)
+}
+
+fn collect_target_sync_entries(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+) -> Result<Vec<TargetSyncEntry>, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT e.id, e.entry_key, e.raw_body, e.attributes_json, e.file_id, sf.rel_path, e.ir_postcard
+         FROM entries e
+         LEFT JOIN source_files sf ON sf.id = e.file_id
+         WHERE e.project_id = ?1 AND e.locale = ?2 AND e.entry_kind = 'message'
+         ORDER BY e.id ASC",
+    )?;
+    let rows = stmt.query_map(params![project_id, locale], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, i64>(4)?,
+            row.get::<_, Option<String>>(5)?,
+            row.get::<_, Option<Vec<u8>>>(6)?,
+        ))
+    })?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, key, raw_body, attrs_json, file_id, rel_path, ir_bytes) = row?;
+        let attributes: IndexMap<String, String> =
+            serde_json::from_str(&attrs_json).unwrap_or_default();
+        let has_value = entry_has_value(ir_bytes.as_deref(), &raw_body);
+        out.push(TargetSyncEntry {
+            id,
+            key,
+            raw_body,
+            attributes,
+            file_id,
+            rel_path,
+            has_value,
+        });
+    }
+    Ok(out)
+}
+
+fn plan_locale_key_sync(
+    source_entries: &[SourceSyncEntry],
+    source_map: &HashMap<&str, &SourceSyncEntry>,
+    target_entries: &[TargetSyncEntry],
+) -> LocaleKeySyncPlan {
+    let target_map: HashMap<&str, &TargetSyncEntry> =
+        target_entries.iter().map(|e| (e.key.as_str(), e)).collect();
+
+    let mut upserts = Vec::new();
+    let mut added_keys = 0usize;
+    let mut deleted_keys = 0usize;
+
+    for src in source_entries {
+        if let Some(trg) = target_map.get(src.key.as_str()) {
+            let mut new_attrs = trg.attributes.clone();
+            let mut changed = false;
+            for (attr_name, src_attr_val) in &src.attributes {
+                if !new_attrs.contains_key(attr_name) {
+                    new_attrs.insert(attr_name.clone(), src_attr_val.clone());
+                    added_keys += 1;
+                    changed = true;
+                }
+            }
+            let before_len = new_attrs.len();
+            new_attrs.retain(|attr_name, _| src.attributes.contains_key(attr_name));
+            let removed_attrs = before_len - new_attrs.len();
+            if removed_attrs > 0 {
+                deleted_keys += removed_attrs;
+                changed = true;
+            }
+            if changed {
+                upserts.push(EntryUpsert {
+                    key: trg.key.clone(),
+                    body: trg.raw_body.clone(),
+                    attributes: new_attrs,
+                    comment: None,
+                    file: trg.rel_path.clone(),
+                });
+            }
+        } else {
+            added_keys += usize::from(src.has_value) + src.attributes.len();
+            upserts.push(EntryUpsert {
+                key: src.key.clone(),
+                body: src.raw_body.clone(),
+                attributes: src.attributes.clone(),
+                comment: src.comment.clone(),
+                file: None,
+            });
+        }
+    }
+
+    let mut deletes = Vec::new();
+    for trg in target_entries {
+        if !source_map.contains_key(trg.key.as_str()) {
+            deleted_keys += usize::from(trg.has_value) + trg.attributes.len();
+            deletes.push((trg.id, trg.key.clone(), trg.file_id));
+        }
+    }
+
+    LocaleKeySyncPlan {
+        upserts,
+        deletes,
+        added_keys,
+        deleted_keys,
+    }
+}
+
+fn delete_locale_messages(
+    conn: &Connection,
+    project: &ProjectRecord,
+    locale: &str,
+    deletes: &[(i64, String, i64)],
+    author_person_id: &str,
+    author_label: &str,
+) -> Result<(), PolyglotError> {
+    let (doc_row_id, mut locale_doc, change_count) =
+        load_or_create_locale_doc(conn, project.id, locale, project.source_format)?;
+
+    let mut deleted_by_file: HashMap<i64, HashSet<&str>> = HashMap::new();
+    for (entry_id, key, file_id) in deletes {
+        locale_doc.delete_message(key)?;
+        delete_entry_search_docs(conn, project.id, *entry_id)?;
+        conn.execute("DELETE FROM entries WHERE id = ?1", params![entry_id])?;
+        deleted_by_file
+            .entry(*file_id)
+            .or_default()
+            .insert(key.as_str());
+    }
+
+    let now = now_epoch_ms();
+    for (file_id, removed_keys) in deleted_by_file {
+        let order_json: Option<String> = conn
+            .query_row(
+                "SELECT entry_order_json FROM source_files WHERE id = ?1",
+                params![file_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(json) = order_json {
+            let mut order: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
+            order.retain(|k| !removed_keys.contains(k.as_str()));
+            let updated_json = serde_json::to_string(&order)?;
+            conn.execute(
+                "UPDATE source_files SET entry_order_json = ?1, updated_at = ?2 WHERE id = ?3",
+                params![updated_json, now, file_id],
+            )?;
+        }
+    }
+
+    let msg = format!("Remove {} extraneous key(s) in {locale}", deletes.len());
+    persist_locale_doc_commit(
+        conn,
+        doc_row_id,
+        &mut locale_doc,
+        change_count,
+        Some(author_person_id),
+        Some(author_label),
+        Some(&msg),
+    )?;
+    let mut filter = HashSet::with_capacity(1);
+    filter.insert(locale.to_string());
+    refresh_translation_states(conn, project, Some(&filter))?;
+    Ok(())
 }

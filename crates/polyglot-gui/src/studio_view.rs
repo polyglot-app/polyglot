@@ -729,8 +729,15 @@ impl PolyglotStudio {
             self.command_palette_open = true;
             let ai_available = self.is_ai_assistant_available();
             let can_enforce_protected = self.has_enforceable_protected_terms();
+            let can_sync_keys = self.has_syncable_keys();
             self.command_palette.update(cx, |palette, cx| {
-                palette.open(ai_available, can_enforce_protected, window, cx);
+                palette.open(
+                    ai_available,
+                    can_enforce_protected,
+                    can_sync_keys,
+                    window,
+                    cx,
+                );
             });
             cx.notify();
         }
@@ -749,6 +756,18 @@ impl PolyglotStudio {
                     .status_summary
                     .as_ref()
                     .is_some_and(|s| !s.enforceable_protected_stats().is_empty())
+        })
+    }
+
+    fn has_syncable_keys(&self) -> bool {
+        self.model.projects.iter().any(|proj| {
+            proj.is_configured
+                && !proj.is_missing
+                && !self.is_project_ai_running(&proj.config_path)
+                && proj
+                    .status_summary
+                    .as_ref()
+                    .is_some_and(|s| !s.sync_keys_stats().is_empty())
         })
     }
 
@@ -1634,6 +1653,16 @@ impl PolyglotStudio {
                 .as_ref()
                 .map(polyglot_core::ProjectStatusSummary::enforceable_protected_stats)
                 .unwrap_or_default(),
+            sync_keys: proj
+                .status_summary
+                .as_ref()
+                .map(polyglot_core::ProjectStatusSummary::sync_keys_stats)
+                .unwrap_or_default(),
+            extra_key_samples: proj
+                .status_summary
+                .as_ref()
+                .map(|s| collect_extra_key_samples(std::iter::once(s), 5))
+                .unwrap_or_default(),
         })
     }
 
@@ -1679,8 +1708,12 @@ impl PolyglotStudio {
             used_targets: HashSet::new(),
             used_locales: common_locales.unwrap_or_default(),
             enforceable_protected: polyglot_core::enforceable_protected_stats_for_summaries(
-                member_summaries,
+                member_summaries.iter().copied(),
             ),
+            sync_keys: polyglot_core::sync_keys_stats_for_summaries(
+                member_summaries.iter().copied(),
+            ),
+            extra_key_samples: collect_extra_key_samples(member_summaries, 5),
         })
     }
 
@@ -1737,7 +1770,9 @@ impl PolyglotStudio {
         self.message_preview_modal_open = false;
         let supports_workspace = matches!(
             kind,
-            ProjectActionKind::AddLanguage | ProjectActionKind::EnforceProtectedTerms
+            ProjectActionKind::AddLanguage
+                | ProjectActionKind::EnforceProtectedTerms
+                | ProjectActionKind::SyncMissingKeys
         );
         let options: Vec<ProjectOption> = if supports_workspace {
             self.build_add_language_tree_options()
@@ -2183,7 +2218,134 @@ impl PolyglotStudio {
                 self.close_project_action_modal(window, cx);
                 self.enforce_protected_terms_for_scope(*project_ix, *workspace_ix, window, cx);
             }
+            ProjectActionModalEvent::ConfirmSyncMissingKeys {
+                project_ix,
+                workspace_ix,
+            } => {
+                self.close_project_action_modal(window, cx);
+                self.sync_missing_keys_for_scope(*project_ix, *workspace_ix, window, cx);
+            }
         }
+    }
+
+    fn sync_missing_keys_for_scope(
+        &mut self,
+        project_ix: usize,
+        workspace_ix: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = self.collect_scope_targets(project_ix, workspace_ix);
+        if targets.is_empty() {
+            return;
+        }
+
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move { sync_missing_keys_batch(targets) })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_sync_missing_keys(outcome, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_sync_missing_keys(
+        &mut self,
+        outcome: Result<SyncKeysBatchOutcome, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(batch) => {
+                self.reload_active_editor_if_modified(&batch.written_files, window, cx);
+                self.apply_refreshed_statuses(batch.updated_statuses, window, cx);
+                if !batch.written_files.is_empty() {
+                    self.refresh_tree(cx);
+                }
+                for key in &batch.modified_project_keys {
+                    if let Some(proj_ix) = self.project_index_by_key(key) {
+                        self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
+                    }
+                }
+                let locales_count = batch.affected_locales.len() as i64;
+                let note = if batch.added_keys > 0 && batch.deleted_keys > 0 {
+                    Notification::success(tf(
+                        keys::NOTIFICATION_SYNC_KEYS_ADDED_AND_DELETED,
+                        &[
+                            ("added", (batch.added_keys as i64).into()),
+                            ("deleted", (batch.deleted_keys as i64).into()),
+                            ("locales", locales_count.into()),
+                        ],
+                    ))
+                    .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE))
+                } else if batch.added_keys > 0 {
+                    Notification::success(tf(
+                        keys::NOTIFICATION_SYNC_KEYS_ADDED,
+                        &[
+                            ("added", (batch.added_keys as i64).into()),
+                            ("locales", locales_count.into()),
+                        ],
+                    ))
+                    .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE))
+                } else if batch.deleted_keys > 0 {
+                    Notification::success(tf(
+                        keys::NOTIFICATION_SYNC_KEYS_DELETED,
+                        &[
+                            ("deleted", (batch.deleted_keys as i64).into()),
+                            ("locales", locales_count.into()),
+                        ],
+                    ))
+                    .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE))
+                } else {
+                    Notification::info(t(keys::NOTIFICATION_SYNC_KEYS_NOOP))
+                        .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE))
+                };
+                window.push_notification(note, cx);
+            }
+            Err(err) => {
+                window.push_notification(
+                    Notification::error(tf(
+                        keys::NOTIFICATION_SYNC_KEYS_FAILED,
+                        &[("error", err.into())],
+                    ))
+                    .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE)),
+                    cx,
+                );
+            }
+        }
+    }
+
+    fn collect_scope_targets(
+        &self,
+        project_ix: usize,
+        workspace_ix: Option<usize>,
+    ) -> Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)> {
+        let project_indices: Vec<usize> = if let Some(ws_ix) = workspace_ix {
+            self.model.workspace_member_project_indices(ws_ix)
+        } else {
+            vec![project_ix]
+        };
+
+        project_indices
+            .into_iter()
+            .filter_map(|ix| {
+                let proj = self.model.projects.get(ix)?;
+                if !proj.is_configured
+                    || proj.is_missing
+                    || self.is_project_ai_running(&proj.config_path)
+                {
+                    return None;
+                }
+                Some((
+                    canonical_config_key(&proj.config_path),
+                    proj.root_dir.clone(),
+                    proj.config.clone(),
+                ))
+            })
+            .collect()
     }
 
     fn enforce_protected_terms_for_scope(
@@ -2482,6 +2644,9 @@ impl PolyglotStudio {
                     window,
                     cx,
                 );
+            }
+            "sync-missing-keys" => {
+                self.open_project_action_modal(ProjectActionKind::SyncMissingKeys, window, cx);
             }
             "new-project" => {
                 self.on_new_project_click(window, cx);
@@ -12701,6 +12866,70 @@ fn render_project_info_section(
             true,
             cx,
         ))
+}
+
+fn collect_extra_key_samples<'a>(
+    summaries: impl IntoIterator<Item = &'a polyglot_core::ProjectStatusSummary>,
+    limit: usize,
+) -> Vec<String> {
+    let mut samples = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for summary in summaries {
+        for extra in &summary.extra_items {
+            if seen.insert(extra.key.as_str()) {
+                samples.push(extra.key.clone());
+                if samples.len() >= limit {
+                    return samples;
+                }
+            }
+        }
+    }
+    samples
+}
+
+struct SyncKeysBatchOutcome {
+    added_keys: usize,
+    deleted_keys: usize,
+    affected_locales: HashSet<String>,
+    written_files: HashSet<PathBuf>,
+    modified_project_keys: Vec<PathBuf>,
+    updated_statuses: Vec<(PathBuf, polyglot_core::ProjectStatusSummary)>,
+}
+
+fn sync_missing_keys_batch(
+    targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)>,
+) -> Result<SyncKeysBatchOutcome, String> {
+    let mut store = TranslationStore::open_default().map_err(|e| e.to_string())?;
+    let mut outcome = SyncKeysBatchOutcome {
+        added_keys: 0,
+        deleted_keys: 0,
+        affected_locales: HashSet::new(),
+        written_files: HashSet::new(),
+        modified_project_keys: Vec::new(),
+        updated_statuses: Vec::with_capacity(targets.len()),
+    };
+
+    for (key, root_dir, config) in targets {
+        let report = store
+            .sync_target_keys(&root_dir, &config)
+            .map_err(|e| e.to_string())?;
+        if report.added_keys > 0 || report.deleted_keys > 0 {
+            outcome.added_keys += report.added_keys;
+            outcome.deleted_keys += report.deleted_keys;
+            outcome.affected_locales.extend(report.affected_locales);
+            outcome.written_files.extend(report.written_files);
+            outcome.modified_project_keys.push(key.clone());
+        }
+        let protected = store
+            .protected_term_matcher_for_project(&root_dir)
+            .unwrap_or_default();
+        if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
+            let status = polyglot_core::compute_project_status_with_protected(&catalog, &protected);
+            outcome.updated_statuses.push((key, status));
+        }
+    }
+
+    Ok(outcome)
 }
 
 struct EnforceProtectedBatchOutcome {
