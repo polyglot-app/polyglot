@@ -431,3 +431,166 @@ fn cli_glossary_import_list_and_export_workflow() {
     assert!(tbx_text.contains("<tbx"));
     assert!(tbx_text.contains("Polyglot"));
 }
+
+#[test]
+fn cli_all_commands_support_workspace_manifest() {
+    let tmp = TempDir::new().unwrap();
+    let ws_dir = tmp.path().join("ws");
+    let app_dir = ws_dir.join("app");
+    let web_dir = ws_dir.join("web");
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::create_dir_all(&web_dir).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["init", app_dir.to_str().unwrap(), "--name", "AppMember"])
+        .assert()
+        .success();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["init", web_dir.to_str().unwrap(), "--name", "WebMember"])
+        .assert()
+        .success();
+
+    fs::write(
+        ws_dir.join("polyglot.toml"),
+        "version = 1\n\n[workspace]\nname = \"All Commands Workspace\"\nmembers = [\"app\", \"web\"]\n",
+    )
+    .unwrap();
+
+    let ws_arg = ws_dir.to_str().unwrap();
+
+    // 1. build, check, inspect
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["build", "--config", ws_arg])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Workspace: All Commands Workspace",
+        ));
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["check", "--config", ws_arg])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Workspace: All Commands Workspace",
+        ));
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["inspect", "--config", ws_arg])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Workspace: All Commands Workspace",
+        ))
+        .stdout(predicate::str::contains("AppMember"))
+        .stdout(predicate::str::contains("WebMember"));
+
+    // 2. db init, status, history, materialize
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["db", "init", "--config", ws_arg])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("AppMember"))
+        .stdout(predicate::str::contains("WebMember"));
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["db", "history", "--config", ws_arg])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Project: AppMember"))
+        .stdout(predicate::str::contains("Project: WebMember"));
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["db", "materialize", "--config", ws_arg])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("AppMember"))
+        .stdout(predicate::str::contains("WebMember"));
+
+    // 3. glossary import & list
+    let csv_in = tmp.path().join("ws_terms.csv");
+    fs::write(&csv_in, "term,definition\nPolyglot,Brand name\n").unwrap();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args([
+            "glossary",
+            "import",
+            csv_in.to_str().unwrap(),
+            "--config",
+            ws_arg,
+            "--kind",
+            "protected",
+            "--name",
+            "Workspace Brand",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Imported glossary \"Workspace Brand\" [protected] (workspace)",
+        ));
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["glossary", "list", "--config", ws_arg])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Workspace Brand [protected]"));
+
+    // 4. watch: starts cleanly, performs initial build, and rebuilds on member file change
+    let bin = assert_cmd::cargo::cargo_bin("polyglot");
+    let mut child = std::process::Command::new(bin)
+        .args(["watch", "--config", ws_arg])
+        .env("LANG", "en_US.UTF-8")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn polyglot watch");
+
+    // Allow watch to start and run the initial build.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "polyglot watch should stay running for a workspace manifest"
+    );
+
+    // Trigger a change in a member's source file and verify watch stays healthy and rebuilds.
+    let app_en = app_dir.join("locales/en/main.mf2");
+    let mut content = fs::read_to_string(&app_en).unwrap();
+    content.push_str("\nwatch-probe = Rebuilt!\n");
+    fs::write(&app_en, content).unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let _ = child.kill();
+    let output = child
+        .wait_with_output()
+        .expect("collect polyglot watch output");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stdout.contains("Workspace: All Commands Workspace"),
+        "expected workspace banner in watch stdout, got stdout={stdout:?}, stderr={stderr:?}"
+    );
+    assert!(
+        stdout.contains("Change detected, rebuilding..."),
+        "expected rebuild after member file change, got stdout={stdout:?}, stderr={stderr:?}"
+    );
+}

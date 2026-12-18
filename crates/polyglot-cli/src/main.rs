@@ -11,6 +11,7 @@ use polyglot_core::{
     load_catalog_async, resolve_config_path, scaffold_sample_project, scan_directory_for_imports,
     write_build_outputs_async, write_imported_project,
 };
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -609,20 +610,53 @@ async fn cmd_watch(
     target_filter: Option<&str>,
     strict_flag: bool,
 ) -> Result<()> {
-    let (project_root, config_path) = resolve_config_path(config_input);
-    let config = PolyglotConfig::load_async(&config_path).await?;
-    let watch_dir = project_root.join(&config.project.source_dir);
+    let mut watch_files: Vec<PathBuf> = Vec::new();
+    let mut watch_dirs: Vec<PathBuf> = Vec::new();
 
-    println!(
-        "{}",
-        tf(
-            keys::WATCH_STARTING,
-            &[
-                ("config", config_path.display().to_string().into()),
-                ("dir", watch_dir.display().to_string().into()),
-            ],
-        )
-    );
+    match PolyglotManifest::load(config_input)? {
+        PolyglotManifest::Workspace(ws) => {
+            println!(
+                "Workspace: {} ({} members)",
+                ws.name,
+                ws.member_configs.len()
+            );
+            watch_files.push(ws.config_path.clone());
+            for member_cfg in &ws.member_configs {
+                let (member_root, member_config_path) = resolve_config_path(member_cfg);
+                let config = PolyglotConfig::load_async(&member_config_path).await?;
+                let watch_dir = member_root.join(&config.project.source_dir);
+                println!(
+                    "{}",
+                    tf(
+                        keys::WATCH_STARTING,
+                        &[
+                            ("config", member_config_path.display().to_string().into()),
+                            ("dir", watch_dir.display().to_string().into()),
+                        ],
+                    )
+                );
+                watch_files.push(member_config_path);
+                watch_dirs.push(watch_dir);
+            }
+        }
+        PolyglotManifest::Project(_) => {
+            let (project_root, config_path) = resolve_config_path(config_input);
+            let config = PolyglotConfig::load_async(&config_path).await?;
+            let watch_dir = project_root.join(&config.project.source_dir);
+            println!(
+                "{}",
+                tf(
+                    keys::WATCH_STARTING,
+                    &[
+                        ("config", config_path.display().to_string().into()),
+                        ("dir", watch_dir.display().to_string().into()),
+                    ],
+                )
+            );
+            watch_files.push(config_path);
+            watch_dirs.push(watch_dir);
+        }
+    }
 
     if let Err(err) = cmd_build(config_input, target_filter, strict_flag, false).await {
         eprintln!(
@@ -644,11 +678,17 @@ async fn cmd_watch(
             }
         })?;
 
-    if watch_dir.exists() {
-        watcher.watch(&watch_dir, RecursiveMode::Recursive)?;
+    let mut seen_dirs = HashSet::new();
+    for dir in watch_dirs {
+        if dir.exists() && seen_dirs.insert(dir.clone()) {
+            watcher.watch(&dir, RecursiveMode::Recursive)?;
+        }
     }
-    if config_path.exists() {
-        watcher.watch(&config_path, RecursiveMode::NonRecursive)?;
+    let mut seen_files = HashSet::new();
+    for file in watch_files {
+        if file.exists() && seen_files.insert(file.clone()) {
+            watcher.watch(&file, RecursiveMode::NonRecursive)?;
+        }
     }
 
     while rx.recv().await.is_some() {
@@ -885,10 +925,17 @@ fn cmd_glossary_import(
         None => None,
     };
 
-    let (project_id, source_locale, ws_root) =
-        if let Ok(PolyglotManifest::Workspace(_)) = PolyglotManifest::load(&config_path) {
-            (None, "en".to_string(), (!global).then_some(root_dir))
-        } else {
+    let (project_id, source_locale, ws_root) = match PolyglotManifest::load(&config_path)? {
+        PolyglotManifest::Workspace(ws) => {
+            let source_locale = ws
+                .member_configs
+                .first()
+                .and_then(|cfg| PolyglotConfig::load(cfg).ok())
+                .map(|cfg| cfg.project.source_locale)
+                .unwrap_or_else(|| "en".to_string());
+            (None, source_locale, (!global).then_some(ws.root_dir))
+        }
+        PolyglotManifest::Project(_) => {
             let config = PolyglotConfig::load(&config_path)?;
             let project = store.sync_project_config(&root_dir, &config)?;
             let ws = if workspace && !global {
@@ -901,7 +948,8 @@ fn cmd_glossary_import(
                 config.project.source_locale,
                 ws,
             )
-        };
+        }
+    };
 
     let (mut glossary, count) = store.import_glossary_file(
         file,
