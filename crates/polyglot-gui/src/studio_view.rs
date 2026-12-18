@@ -2721,7 +2721,9 @@ impl PolyglotStudio {
     fn apply_tree_expanded_state(&mut self, nodes: &mut [TreeDescriptor]) {
         for node in nodes {
             if let Some(key) = self.stable_tree_node_key(&node.id) {
-                if let Some(&saved) = self.tree_expanded_state.get(&key) {
+                if node.children.is_empty() {
+                    self.tree_expanded_state.remove(&key);
+                } else if let Some(&saved) = self.tree_expanded_state.get(&key) {
                     node.expanded = saved;
                 } else {
                     self.tree_expanded_state.insert(key, node.expanded);
