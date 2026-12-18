@@ -2,9 +2,9 @@ use crate::i18n::{keys, t, tf};
 use anyhow::{Context, Result, bail};
 use polyglot_core::{
     BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, PolyglotConfigDraft,
-    PolyglotManifest, ProjectConfig, ProjectStatusSummary, SourceFormat, TargetCompileResult,
-    TargetFormat, compile_project_async, discover_source_files, resolve_config_path,
-    scaffold_empty_project, write_build_outputs_async,
+    PolyglotManifest, ProjectBuildLock, ProjectConfig, ProjectStatusSummary, SourceFormat,
+    TargetCompileResult, TargetFormat, compile_project_async, discover_source_files,
+    resolve_config_path, scaffold_empty_project, write_build_outputs_async,
 };
 #[cfg(test)]
 use polyglot_core::{TargetConfig, scaffold_sample_project};
@@ -1689,10 +1689,27 @@ pub fn normalize_locale_file_name(raw: &str, expected_ext: &str) -> Result<Strin
 }
 
 /// Runs async `polyglot-core` compilation and writes generated targets on a Tokio runtime.
+///
+/// When `write_to_disk` is `true`, acquires the cross-process [`ProjectBuildLock`] before
+/// compiling and holds it until all output artifacts are atomically written.
 pub async fn compile_and_write_async(
     config_path: PathBuf,
     write_to_disk: bool,
 ) -> Result<(PolyglotConfig, BuildReport)> {
+    let _build_lock = if write_to_disk {
+        let (lock_root, _) = resolve_config_path(&config_path);
+        let lock = ProjectBuildLock::acquire_async(lock_root, move |lock_path| {
+            tracing::info!(
+                lock = %lock_path.display(),
+                "waiting for project build lock held by another process"
+            );
+        })
+        .await?;
+        Some(lock)
+    } else {
+        None
+    };
+
     let (project_root, config, report) = compile_project_async(&config_path, None).await?;
     if write_to_disk && report.error_count() == 0 {
         write_build_outputs_async(&project_root, &config, &report).await?;

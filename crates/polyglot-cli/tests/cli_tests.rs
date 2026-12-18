@@ -198,3 +198,52 @@ fn cli_build_fails_on_fluent_syntax_error() {
         .failure()
         .stderr(predicate::str::contains("error[E001]"));
 }
+
+#[test]
+fn cli_build_waits_for_held_project_lock_and_completes_on_release() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["init", dir.to_str().unwrap()])
+        .assert()
+        .success();
+
+    // Hold the cross-process project build lock in the test process before spawning `polyglot build`.
+    let lock = polyglot_core::ProjectBuildLock::try_acquire(dir)
+        .unwrap()
+        .expect("test process should acquire initial lock");
+
+    let bin = assert_cmd::cargo::cargo_bin("polyglot");
+    let mut child = std::process::Command::new(bin)
+        .args(["build", "--config", dir.to_str().unwrap()])
+        .env("LANG", "en_US.UTF-8")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn polyglot build");
+
+    // Child should still be blocked waiting on the kernel file lock after 150ms.
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "child build process must block while parent holds ProjectBuildLock"
+    );
+
+    // Release the lock; child should proceed and exit cleanly.
+    drop(lock);
+    let output = child
+        .wait_with_output()
+        .expect("child process should finish");
+    assert!(
+        output.status.success(),
+        "child build failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Waiting for build lock"),
+        "expected waiting message on stderr, got: {stderr:?}"
+    );
+}

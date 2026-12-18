@@ -6,9 +6,10 @@ use i18n::{count, keys, source_format_label, t, target_format_label, tf};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
     BuildReport, DuplicateKeyStrategy, ImportOptions, ImportSelection, PolyglotConfig,
-    PolyglotManifest, Severity, SourceFormat, compile_project_async, discover_source_files,
-    import_sources, load_catalog_async, resolve_config_path, scaffold_sample_project,
-    scan_directory_for_imports, write_build_outputs_async, write_imported_project,
+    PolyglotManifest, ProjectBuildLock, Severity, SourceFormat, compile_project_async,
+    discover_source_files, import_sources, load_catalog_async, resolve_config_path,
+    scaffold_sample_project, scan_directory_for_imports, write_build_outputs_async,
+    write_imported_project,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -351,6 +352,28 @@ async fn cmd_build_project(
     strict_flag: bool,
     dry_run: bool,
 ) -> Result<()> {
+    let _build_lock = if dry_run {
+        None
+    } else {
+        let (lock_root, _) = resolve_config_path(config_input);
+        let project_label = lock_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("project")
+            .to_string();
+        let lock = ProjectBuildLock::acquire_async(lock_root, move |_| {
+            eprintln!(
+                "{}",
+                tf(
+                    keys::BUILD_WAITING_LOCK,
+                    &[("project", project_label.as_str().into())]
+                )
+            );
+        })
+        .await?;
+        Some(lock)
+    };
+
     let (project_root, config, report) = compile_project_async(config_input, target_filter).await?;
     print_report(&report);
 

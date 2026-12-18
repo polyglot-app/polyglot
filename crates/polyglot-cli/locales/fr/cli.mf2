@@ -123,6 +123,7 @@ build-failed = la compilation a échoué avec {$errors} et {$warnings}
 build-failed-strict = la compilation a échoué avec {$errors} et {$warnings} (mode strict)
 build-dry-run-complete = Simulation terminée : {$targets}, {$files}, {$warnings}.
 build-complete = {$targets} compilées -> {$files} ({$warnings}) :
+build-waiting-lock = En attente du verrou de compilation pour {$project}…
 
 # Sortie de la commande inspect
 inspect-project = Projet : {$name} (format : {$format}, source : {$source})

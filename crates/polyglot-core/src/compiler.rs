@@ -380,7 +380,7 @@ pub async fn compile_project_async(
     Ok((project_root, config, report))
 }
 
-/// Writes compiled target artifacts to disk synchronously.
+/// Writes compiled target artifacts to disk synchronously using atomic temp-file renames.
 pub fn write_build_outputs(
     project_root: &Path,
     config: &PolyglotConfig,
@@ -399,17 +399,15 @@ pub fn write_build_outputs(
                     source,
                 })?;
             }
-            std::fs::write(&dest, file.content.as_bytes()).map_err(|source| PolyglotError::Io {
-                path: dest.clone(),
-                source,
-            })?;
+            atomic_write_sync(&dest, file.content.as_bytes())?;
             written.push(dest);
         }
     }
     Ok(written)
 }
 
-/// Writes compiled target artifacts to disk asynchronously via Tokio.
+/// Writes compiled target artifacts to disk asynchronously via Tokio using atomic temp-file
+/// renames.
 pub async fn write_build_outputs_async(
     project_root: &Path,
     config: &PolyglotConfig,
@@ -430,16 +428,54 @@ pub async fn write_build_outputs_async(
                         source,
                     })?;
             }
-            tokio::fs::write(&dest, file.content.as_bytes())
-                .await
-                .map_err(|source| PolyglotError::Io {
-                    path: dest.clone(),
-                    source,
-                })?;
+            atomic_write_async(&dest, file.content.as_bytes()).await?;
             written.push(dest);
         }
     }
     Ok(written)
+}
+
+fn temp_output_path(dest: &Path) -> PathBuf {
+    static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let pid = std::process::id();
+    let file_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("output");
+    dest.with_file_name(format!(".{file_name}.{pid}.{seq}.polyglot.tmp"))
+}
+
+fn atomic_write_sync(dest: &Path, bytes: &[u8]) -> Result<(), PolyglotError> {
+    let tmp = temp_output_path(dest);
+    if let Err(source) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(PolyglotError::Io { path: tmp, source });
+    }
+    if let Err(source) = std::fs::rename(&tmp, dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(PolyglotError::Io {
+            path: dest.to_path_buf(),
+            source,
+        });
+    }
+    Ok(())
+}
+
+async fn atomic_write_async(dest: &Path, bytes: &[u8]) -> Result<(), PolyglotError> {
+    let tmp = temp_output_path(dest);
+    if let Err(source) = tokio::fs::write(&tmp, bytes).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(PolyglotError::Io { path: tmp, source });
+    }
+    if let Err(source) = tokio::fs::rename(&tmp, dest).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(PolyglotError::Io {
+            path: dest.to_path_buf(),
+            source,
+        });
+    }
+    Ok(())
 }
 
 /// Resolves the final output path for a compiled artifact relative to `project_root`.

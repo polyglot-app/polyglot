@@ -8,6 +8,7 @@ pub mod error;
 pub mod importers;
 pub mod ir;
 pub mod locales;
+pub mod lock;
 pub mod parser;
 pub mod preview;
 pub mod resolver;
@@ -45,6 +46,7 @@ pub use locales::{
     SUPPORTED_LOCALES, SupportedLocale, detect_host_locale, find_supported_locale,
     match_supported_locale, parse_and_canonicalize_bcp47, search_supported_locales,
 };
+pub use lock::ProjectBuildLock;
 pub use parser::{delete_message_from_project_files, delete_message_from_source};
 pub use preview::{
     MessagePreviewSnapshot, MessageVariableSpec, PreviewLocaleEntry, PreviewLocaleStatus,

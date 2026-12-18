@@ -123,6 +123,7 @@ build-failed = compilation failed with {$errors} and {$warnings}
 build-failed-strict = compilation failed with {$errors} and {$warnings} (strict mode)
 build-dry-run-complete = Dry run complete: {$targets}, {$files}, {$warnings}.
 build-complete = Built {$targets} -> {$files} ({$warnings}):
+build-waiting-lock = Waiting for build lock on {$project}…
 
 # Inspect Command Output
 inspect-project = Project: {$name} (format: {$format}, source: {$source})
