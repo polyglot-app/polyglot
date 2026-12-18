@@ -11,13 +11,17 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div, px,
+    InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
+    px,
 };
 use polyglot_core::{
     GlossaryKind, GlossaryRecord, GlossaryTermRecord, GlossaryTermUpsert, TranslationStore,
 };
 use std::path::PathBuf;
+
+/// Vertical overdraw (in pixels) pre-rendered above and below the visible viewport.
+const LIST_OVERDRAW_PX: f32 = 400.0;
 
 /// Events emitted by [`GlossaryView`] back to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +39,7 @@ pub struct GlossaryView {
     project_root: Option<PathBuf>,
     glossary: Option<GlossaryRecord>,
     terms: Vec<GlossaryTermRecord>,
+    list_state: ListState,
     filter_input: Entity<InputState>,
     new_term_input: Entity<InputState>,
     new_def_input: Entity<InputState>,
@@ -74,6 +79,7 @@ impl GlossaryView {
             project_root: None,
             glossary: None,
             terms: Vec::new(),
+            list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
             filter_input,
             new_term_input,
             new_def_input,
@@ -101,6 +107,7 @@ impl GlossaryView {
                 )
                 .unwrap_or_default();
         }
+        self.list_state.reset(self.terms.len());
         cx.notify();
     }
 
@@ -229,6 +236,7 @@ impl GlossaryView {
             let _ = store.delete_glossary(&glossary.id);
         }
         self.terms.clear();
+        self.list_state.reset(0);
         cx.emit(GlossaryViewEvent::Deleted {
             glossary_id: glossary.id,
         });
@@ -247,6 +255,18 @@ impl GlossaryView {
                 .xsmall()
                 .child(t(keys::GLOSSARY_KIND_FORBIDDEN)),
         }
+    }
+
+    fn render_virtual_term_row(
+        &self,
+        ix: usize,
+        kind: GlossaryKind,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(term) = self.terms.get(ix) else {
+            return div().into_any_element();
+        };
+        self.render_term_row(ix, kind, term, cx)
     }
 
     fn render_term_row(
@@ -536,15 +556,22 @@ impl Render for GlossaryView {
                     .child(t(keys::GLOSSARY_EMPTY_TERMS))
                     .into_any_element()
             } else {
-                let mut list = v_flex()
+                let view = cx.entity().clone();
+                div()
                     .id("glossary-terms-list")
+                    .accessibility_id("glossary.terms.list")
+                    .relative()
                     .flex_1()
+                    .min_h_0()
                     .w_full()
-                    .overflow_y_scrollbar();
-                for (ix, term) in self.terms.iter().enumerate() {
-                    list = list.child(self.render_term_row(ix, kind, term, cx));
-                }
-                list.into_any_element()
+                    .child(
+                        list(self.list_state.clone(), move |ix, _window, cx| {
+                            view.update(cx, |this, cx| this.render_virtual_term_row(ix, kind, cx))
+                        })
+                        .size_full(),
+                    )
+                    .vertical_scrollbar(&self.list_state)
+                    .into_any_element()
             })
             .into_any_element()
     }
