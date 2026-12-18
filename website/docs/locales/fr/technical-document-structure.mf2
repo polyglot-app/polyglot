@@ -1,0 +1,37 @@
+### Technique > Structure des documents
+
+# Metadonnees de page
+docs.doc_structure.title = Structure des documents
+docs.doc_structure.description = Schema canonique des documents Automerge CRDT et modele de lecture SQLite dans Polyglot.
+docs.doc_structure.intro = Polyglot stocke l'historique canonique des traductions de chaque langue de projet dans un document Automerge CRDT au sein de SQLite. Cette page constitue la reference canonique du schema de document.
+
+# Granularite
+docs.doc_structure.granularity.heading = Modele de document hybride
+docs.doc_structure.granularity.body = Polyglot utilise un document Automerge par langue de projet. Chaque document combine des cartes structurees par cle et des champs Text Automerge pour les corps de messages natifs.
+docs.doc_structure.granularity.point1 = Les cles de messages distinctes fusionnent sans conflit lors d'une future synchronisation P2P.
+docs.doc_structure.granularity.point2 = Les corps natifs `.mf2` et `.ftl` preservent la syntaxe exacte, le formatage et les editions en cours.
+docs.doc_structure.granularity.point3 = Les evolutions de l'IR du compilateur ne cassent pas l'historique Automerge.
+
+# Arbre du schema
+docs.doc_structure.schema.heading = Arbre canonique du document
+docs.doc_structure.schema.body = Chaque document Automerge par langue utilise la structure de carte racine suivante.
+
+# Reference des champs
+docs.doc_structure.fields.heading = Champs racine
+docs.doc_structure.fields.body = Chaque champ de premier niveau possede un type et un role fixes.
+docs.doc_structure.fields.col.path = Champ
+docs.doc_structure.fields.col.type = Type
+docs.doc_structure.fields.col.purpose = Role
+docs.doc_structure.fields.schema_version = Version entiere du schema Automerge (actuellement `1`).
+docs.doc_structure.fields.source_format = Format source du projet (`icu_v2` ou `fluent`).
+docs.doc_structure.fields.files = Carte des chemins relatifs vers les drapeaux de fichier plat, commentaires de ressource et listes `entry_order`.
+docs.doc_structure.fields.messages = Carte des identifiants de messages vers le fichier cible, le texte `body`, les attributs Fluent et le commentaire traducteur.
+docs.doc_structure.fields.terms = Carte des identifiants de termes Fluent (sans `-`) vers le fichier cible, le texte `body`, les attributs et le commentaire.
+docs.doc_structure.fields.annotations = Carte des identifiants UUIDv4 d'annotations vers `entry_key`, `parent_id`, `author_person_id`, `author_label`, `body`, `resolved` et l'horodatage.
+
+# Modele de lecture SQLite
+docs.doc_structure.sqlite.heading = Modele de lecture SQLite et cache IR
+docs.doc_structure.sqlite.body = SQLite stocke les instantanes Automerge compactes, les journaux de changements incrementaux et les tables derivees pour la compilation et la recherche rapides.
+docs.doc_structure.sqlite.point1 = La table `entries` met en cache l'IR serialise en `postcard` afin que les compilations chaudes evitent le re-parsing.
+docs.doc_structure.sqlite.point2 = Les tables `translation_state` et `tm_segments` suivent les empreintes source pour detecter les cles obsoletes et proposer des suggestions TM.
+docs.doc_structure.sqlite.point3 = La table `search_documents` alimente un index FTS5 trigramme sur les messages, termes, attributs, commentaires et annotations.

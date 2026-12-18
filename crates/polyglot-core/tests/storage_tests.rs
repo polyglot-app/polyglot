@@ -1,0 +1,246 @@
+use indexmap::IndexMap;
+use polyglot_core::{
+    EntryUpsert, PolyglotConfig, ProjectConfig, SearchDocType, SourceFormat, TargetConfig,
+    TargetFormat, TeamRole, TranslationOrigin, TranslationStateKind, TranslationStore,
+    compile_project, compile_project_with_store, storage_app_identifier,
+};
+use std::path::PathBuf;
+use tempfile::TempDir;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn write_sample_mf2_project(
+    root: &std::path::Path,
+) -> Result<PolyglotConfig, Box<dyn std::error::Error>> {
+    let config = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "Demo App".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: PathBuf::from("locales"),
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: vec![TargetConfig {
+            id: "i18next".to_string(),
+            format: TargetFormat::I18next,
+            output: PathBuf::from("out/i18next"),
+            plural_style: Default::default(),
+            include_comments: true,
+        }],
+    };
+    std::fs::write(root.join("polyglot.toml"), config.to_toml_string()?)?;
+    std::fs::create_dir_all(root.join("locales/en"))?;
+    std::fs::create_dir_all(root.join("locales/fr"))?;
+    std::fs::write(
+        root.join("locales/en/app.mf2"),
+        "### Main application strings\n\n# Save button label\nsave = Save\n\ngreeting = Hello, {$name}!\n",
+    )?;
+    std::fs::write(
+        root.join("locales/fr/app.mf2"),
+        "### Chaines principales\n\n# Bouton enregistrer\nsave = Enregistrer\n\ngreeting = Hello, {$name}!\n",
+    )?;
+    Ok(config)
+}
+
+#[test]
+fn wal_mode_and_default_local_person_and_teams() -> TestResult {
+    let dir = TempDir::new()?;
+    let db_path = dir.path().join("polyglot.db");
+    let store = TranslationStore::open_at(&db_path)?;
+
+    assert_eq!(store.journal_mode()?.to_lowercase(), "wal");
+    if cfg!(debug_assertions) {
+        assert_eq!(storage_app_identifier(), "app.polyglot.debug");
+    } else {
+        assert_eq!(storage_app_identifier(), "app.polyglot");
+    }
+
+    let local = store.local_person();
+    assert!(local.is_local);
+    assert!(!local.display_name.is_empty());
+    assert_eq!(local.id.len(), 36); // UUIDv4
+
+    let alice = store.create_person("Alice", Some("alice@example.com"))?;
+    let team = store.create_team("Core Localization", Some("Primary translators"))?;
+    store.upsert_team_member(&team.id, &local.id, TeamRole::Owner)?;
+    store.upsert_team_member(&team.id, &alice.id, TeamRole::Translator)?;
+
+    assert_eq!(store.list_people()?.len(), 2);
+    assert_eq!(store.list_teams()?.len(), 1);
+    assert_eq!(store.list_team_members(&team.id)?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn init_materialize_compile_parity_and_stale_semantic_diff() -> TestResult {
+    let dir = TempDir::new()?;
+    let project_dir = dir.path().join("proj");
+    std::fs::create_dir_all(&project_dir)?;
+    let config = write_sample_mf2_project(&project_dir)?;
+
+    let mut store = TranslationStore::open_in_memory()?;
+    let first_sync = store.init_project_from_disk(&project_dir, &config)?;
+    assert_eq!(first_sync.files_ingested, 2);
+    assert_eq!(first_sync.entries_upserted, 4);
+
+    // Warm sync skips unchanged files
+    let warm_sync = store.sync_project_from_disk(&project_dir, &config)?;
+    assert_eq!(warm_sync.files_ingested, 0);
+
+    // Compiler parity between direct disk load and SQLite postcard IR cache
+    let (_, _, direct_report) = compile_project(&project_dir.join("polyglot.toml"), None)?;
+    let (_, _, db_report) =
+        compile_project_with_store(&mut store, &project_dir.join("polyglot.toml"), None)?;
+    assert_eq!(direct_report.targets.len(), db_report.targets.len());
+    assert_eq!(
+        direct_report.targets[0].files[0].content,
+        db_report.targets[0].files[0].content
+    );
+
+    // Update English `save` on disk -> `fr.save` becomes stale!
+    std::fs::write(
+        project_dir.join("locales/en/app.mf2"),
+        "### Main application strings\n\n# Save button label\nsave = Save changes\n\ngreeting = Hello, {$name}!\n",
+    )?;
+    let resync = store.sync_project_from_disk(&project_dir, &config)?;
+    assert_eq!(resync.files_ingested, 1);
+    assert_eq!(resync.entries_marked_stale, 1);
+
+    let diff = store.compute_semantic_diff(resync.project_id, "fr", None, 20, 0)?;
+    assert_eq!(diff.stale_count, 1);
+    assert_eq!(diff.untranslated_count, 1); // greeting is identical to en
+    let stale_item = diff
+        .items
+        .iter()
+        .find(|i| i.key == "save")
+        .ok_or("missing stale item")?;
+    assert_eq!(stale_item.state, TranslationStateKind::Stale);
+    assert_eq!(stale_item.previous_source_body.as_deref(), Some("Save"));
+    assert_eq!(stale_item.source_body, "Save changes");
+    assert_eq!(
+        stale_item.current_target_body.as_deref(),
+        Some("Enregistrer")
+    );
+
+    // Upsert French translation via AI origin -> write-through materializes disk
+    let written = store.upsert_entries(
+        &project_dir,
+        &config,
+        "fr",
+        &[EntryUpsert {
+            key: "save".to_string(),
+            body: "Enregistrer les modifications".to_string(),
+            attributes: IndexMap::new(),
+            comment: Some("Bouton enregistrer".to_string()),
+            file: None,
+        }],
+        TranslationOrigin::Ai,
+        Some("ai:test"),
+        Some("Translate stale save key"),
+    )?;
+    assert_eq!(written.len(), 1);
+    let fr_disk = std::fs::read_to_string(project_dir.join("locales/fr/app.mf2"))?;
+    assert!(fr_disk.contains("save = Enregistrer les modifications"));
+
+    // Verify Automerge history recorded commits
+    let history = store.list_history(resync.project_id, Some("fr"), 10)?;
+    assert!(history.len() >= 2);
+    Ok(())
+}
+
+#[test]
+fn unified_fts5_fuzzy_search_across_messages_comments_and_annotations() -> TestResult {
+    let dir = TempDir::new()?;
+    let project_dir = dir.path().join("proj");
+    std::fs::create_dir_all(&project_dir)?;
+    let config = write_sample_mf2_project(&project_dir)?;
+
+    let mut store = TranslationStore::open_in_memory()?;
+    let sync = store.init_project_from_disk(&project_dir, &config)?;
+
+    store.add_annotation(
+        sync.project_id,
+        SourceFormat::IcuV2,
+        "en",
+        Some("fr"),
+        "save",
+        None,
+        None,
+        "Prefer imperative form for button actions",
+    )?;
+
+    // Substring trigram match in French message
+    let fr_hits = store.search_project(sync.project_id, "enreg", Some("fr"), None, 10)?;
+    assert!(!fr_hits.is_empty());
+    assert!(
+        fr_hits
+            .iter()
+            .any(|h| h.doc_type == SearchDocType::Message && h.entry_key == "save")
+    );
+
+    // Filter by Comment doc_type
+    let comment_hits = store.search_project(
+        sync.project_id,
+        "button",
+        Some("en"),
+        Some(SearchDocType::Comment),
+        10,
+    )?;
+    assert_eq!(comment_hits.len(), 1);
+    assert_eq!(comment_hits[0].entry_key, "save");
+
+    // Filter by Annotation doc_type
+    let ann_hits = store.search_project(
+        sync.project_id,
+        "imperative",
+        Some("fr"),
+        Some(SearchDocType::Annotation),
+        10,
+    )?;
+    assert_eq!(ann_hits.len(), 1);
+    assert_eq!(ann_hits[0].entry_key, "save");
+
+    Ok(())
+}
+
+#[test]
+fn fluent_round_trip_preserves_terms_and_attributes() -> TestResult {
+    let dir = TempDir::new()?;
+    let project_dir = dir.path().join("ftl_proj");
+    std::fs::create_dir_all(project_dir.join("locales/en"))?;
+    let config = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "Fluent App".to_string(),
+            source_format: SourceFormat::Fluent,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string()],
+            source_dir: PathBuf::from("locales"),
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    std::fs::write(project_dir.join("polyglot.toml"), config.to_toml_string()?)?;
+    std::fs::write(
+        project_dir.join("locales/en/main.ftl"),
+        "-brand = Polyglot\n\n# Login heading\nlogin-button = Sign in\n    .aria-label = Sign in to { -brand }\n",
+    )?;
+
+    let mut store = TranslationStore::open_in_memory()?;
+    store.init_project_from_disk(&project_dir, &config)?;
+
+    // Delete on-disk file and materialize it back from SQLite
+    std::fs::remove_file(project_dir.join("locales/en/main.ftl"))?;
+    let mat = store.materialize_project_to_disk(&project_dir, &config, None)?;
+    assert_eq!(mat.files_written.len(), 1);
+
+    let regenerated = std::fs::read_to_string(project_dir.join("locales/en/main.ftl"))?;
+    assert!(regenerated.contains("-brand = Polyglot"));
+    assert!(regenerated.contains("login-button = Sign in"));
+    assert!(regenerated.contains(".aria-label = Sign in to { -brand }"));
+    Ok(())
+}

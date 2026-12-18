@@ -1,0 +1,69 @@
+---
+title: docs.doc_structure.title
+description: docs.doc_structure.description
+---
+
+import { t } from '@/i18n';
+
+<P id="docs.doc_structure.intro" />
+
+## {t('docs.doc_structure.granularity.heading')} [#granularity]
+
+<P id="docs.doc_structure.granularity.body" />
+
+- <T id="docs.doc_structure.granularity.point1" />
+- <T id="docs.doc_structure.granularity.point2" />
+- <T id="docs.doc_structure.granularity.point3" />
+
+## {t('docs.doc_structure.schema.heading')} [#schema]
+
+<P id="docs.doc_structure.schema.body" />
+
+```text
+Root Map
+├── schema_version: u64 (1)
+├── source_format: "icu_v2" | "fluent"
+├── files: Map<rel_path, Map>
+│   ├── is_flat_file: bool
+│   ├── resource_comments: List<Text>
+│   └── entry_order: List<String>
+├── messages: Map<message_id, Map>
+│   ├── file: String
+│   ├── body: Text
+│   ├── attributes: Map<attr_name, Text>
+│   └── comment: Text | Null
+├── terms: Map<term_id, Map>
+│   ├── file: String
+│   ├── body: Text
+│   ├── attributes: Map<attr_name, Text>
+│   └── comment: Text | Null
+└── annotations: Map<annotation_id, Map>
+    ├── entry_key: String
+    ├── parent_id: String | Null
+    ├── author_person_id: String | Null
+    ├── author_label: String
+    ├── body: Text
+    ├── resolved: bool
+    └── created_at: i64
+```
+
+## {t('docs.doc_structure.fields.heading')} [#fields]
+
+<P id="docs.doc_structure.fields.body" />
+
+| {t('docs.doc_structure.fields.col.path')} | {t('docs.doc_structure.fields.col.type')} | {t('docs.doc_structure.fields.col.purpose')} |
+| --- | --- | --- |
+| `schema_version` | `u64` | <T id="docs.doc_structure.fields.schema_version" /> |
+| `source_format` | `String` | <T id="docs.doc_structure.fields.source_format" /> |
+| `files` | `Map` | <T id="docs.doc_structure.fields.files" /> |
+| `messages` | `Map` | <T id="docs.doc_structure.fields.messages" /> |
+| `terms` | `Map` | <T id="docs.doc_structure.fields.terms" /> |
+| `annotations` | `Map` | <T id="docs.doc_structure.fields.annotations" /> |
+
+## {t('docs.doc_structure.sqlite.heading')} [#sqlite-read-model]
+
+<P id="docs.doc_structure.sqlite.body" />
+
+- <T id="docs.doc_structure.sqlite.point1" />
+- <T id="docs.doc_structure.sqlite.point2" />
+- <T id="docs.doc_structure.sqlite.point3" />

@@ -214,15 +214,18 @@ source files.\n\n\
 - Configured build targets: {targets}\n\
 - Currently focused file: {active}\n\n\
 ## Tools & Localization Workflow\n\
-1. Inspect before editing: use `list_existing_locales` and `list_source_files` to understand the \
-catalog structure, and `read_source_file` to read existing source-locale and target-locale files \
-before making edits.\n\
+1. Prefer semantic diffs over full file reads: call `get_translation_diff` for a target locale to \
+inspect only missing, untranslated and stale keys (with old vs. new source text, annotations and \
+Translation Memory suggestions) instead of reading entire source files. Use `list_existing_locales`, \
+`list_source_files`, `search_project` and `read_source_file` when you need broader context.\n\
 2. Adding locales: use `list_supported_locales` to check supported BCP 47 locale tags and display \
 names, and call `add_locale` to register a new canonical BCP 47 locale in `polyglot.toml` and \
 scaffold its directory.\n\
-3. Writing translations: use `write_source_file` with complete, valid {format_name} file contents. \
-Preserve all message IDs, variable/placeholder names, formatting functions, and comments. Never \
-modify the source locale (`{source_locale}`) unless the user explicitly asks you to.\n\
+3. Writing translations: prefer `upsert_translations` to update specific keys directly in the \
+Automerge + SQLite store (automatically materializing affected on-disk files) rather than rewriting \
+whole files with `write_source_file`. Reserve `write_source_file` for `polyglot.toml` or full-file \
+restructuring. Preserve all message IDs, variable/placeholder names, formatting functions and \
+comments. Never modify the source locale (`{source_locale}`) unless the user explicitly asks you to.\n\
 4. Always compile & iterate: after writing or editing files, ALWAYS call `compile_project` to \
 verify the catalog compiles cleanly. If `compile_project` reports any errors (`severity: \"error\"`), \
 read the diagnostics carefully, fix the source files, and re-run `compile_project` until \

@@ -247,3 +247,66 @@ fn cli_build_waits_for_held_project_lock_and_completes_on_release() {
         "expected waiting message on stderr, got: {stderr:?}"
     );
 }
+
+#[test]
+fn cli_db_init_status_history_and_materialize_workflow() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("proj");
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+
+    // 1. Scaffold a sample project
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["init", dir.to_str().unwrap(), "--name", "DbApp"])
+        .assert()
+        .success();
+
+    // 2. polyglot db init
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["db", "init", "--config", dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Initialized database for \"DbApp\"",
+        ));
+
+    assert!(data_dir.join("polyglot.db").exists());
+
+    // 3. polyglot db status
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["db", "status", "--config", dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Project:  DbApp"));
+
+    // 4. polyglot db history
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["db", "history", "--config", dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("disk-sync"));
+
+    // 5. Delete on-disk source file and materialize from DB
+    let en_file = dir.join("locales/en/main.mf2");
+    fs::remove_file(&en_file).unwrap();
+    assert!(!en_file.exists());
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["db", "materialize", "--config", dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Materialized"));
+
+    assert!(en_file.exists());
+}

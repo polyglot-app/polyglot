@@ -51,4 +51,10 @@ pub enum PolyglotError {
 
     #[error("compilation failed with {errors} error(s) and {warnings} warning(s)")]
     CompilationFailed { errors: usize, warnings: usize },
+
+    #[error("database error: {0}")]
+    Database(#[from] rusqlite::Error),
+
+    #[error("storage error: {0}")]
+    Storage(String),
 }

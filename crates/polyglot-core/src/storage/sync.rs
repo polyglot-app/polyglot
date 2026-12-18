@@ -1,0 +1,1760 @@
+//! Bidirectional synchronization between on-disk `.mf2`/`.ftl` source files, per-locale
+//! Automerge documents and the SQLite materialized read-model (`entries` + `ir_postcard` +
+//! `translation_state` + `tm_segments` + `search_documents`).
+
+use crate::compiler::discover_source_files;
+use crate::config::{PolyglotConfig, SourceFormat, parse_langid};
+use crate::diagnostics::CompilerDiagnostic;
+use crate::error::PolyglotError;
+use crate::ir::{LocaleResource, MessageEntry, Pattern, ProjectCatalog, SpanInfo, TermEntry};
+use crate::parser::parser_for;
+use crate::status::{hash_pattern, preview_pattern};
+use crate::storage::automerge_doc::{
+    COMPACTION_THRESHOLD, ChangeSummary, EntryDocValue, FileDocMeta, LocaleDoc, bytes_to_hex,
+    parse_source_format_tag, source_format_tag,
+};
+use crate::storage::search::{SearchDocType, delete_search_doc, upsert_search_doc};
+use crate::storage::{IR_SCHEMA_VERSION, TranslationStore, fnv1a_hash_i64, now_epoch_ms};
+use indexmap::IndexMap;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+/// Registered project metadata stored in SQLite `projects` table.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectRecord {
+    pub id: i64,
+    pub canonical_root: String,
+    pub name: String,
+    pub source_format: SourceFormat,
+    pub source_locale: String,
+    pub source_dir: String,
+    pub strict: bool,
+    pub ir_schema_version: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Summary of a disk-to-DB synchronization pass.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SyncReport {
+    pub project_id: i64,
+    pub files_checked: usize,
+    pub files_ingested: usize,
+    pub locales_updated: usize,
+    pub entries_upserted: usize,
+    pub entries_marked_stale: usize,
+}
+
+/// Summary of a DB-to-disk materialization pass.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MaterializeReport {
+    pub project_id: i64,
+    pub files_written: Vec<PathBuf>,
+}
+
+/// Per-locale database summary returned by [`TranslationStore::db_project_status`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DbLocaleSummary {
+    pub locale: String,
+    pub is_source: bool,
+    pub entry_count: usize,
+    pub change_count: usize,
+    pub translated_count: usize,
+    pub untranslated_count: usize,
+    pub stale_count: usize,
+    pub missing_count: usize,
+}
+
+/// Project-level database status summary.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DbProjectStatus {
+    pub db_path: String,
+    pub project: ProjectRecord,
+    pub locales: Vec<DbLocaleSummary>,
+}
+
+/// Canonicalizes a project root path into a stable string key for `projects.canonical_root`.
+pub fn canonicalize_project_root(project_root: &Path) -> String {
+    let resolved = std::fs::canonicalize(project_root)
+        .or_else(|_| std::path::absolute(project_root))
+        .unwrap_or_else(|_| project_root.to_path_buf());
+    resolved.to_string_lossy().to_string()
+}
+
+pub(crate) fn load_or_create_locale_doc(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+    source_format: SourceFormat,
+) -> Result<(i64, LocaleDoc, i64), PolyglotError> {
+    let existing: Option<(i64, Vec<u8>, i64)> = conn
+        .query_row(
+            "SELECT id, doc_snapshot, change_count
+             FROM automerge_docs WHERE project_id = ?1 AND locale = ?2",
+            params![project_id, locale],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+
+    if let Some((doc_id, snapshot, change_count)) = existing {
+        let mut stmt = conn.prepare(
+            "SELECT change_bytes FROM automerge_changes
+             WHERE doc_id = ?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![doc_id], |row| row.get::<_, Vec<u8>>(0))?;
+        let mut inc = Vec::new();
+        for r in rows {
+            inc.push(r?);
+        }
+        let doc = LocaleDoc::load_from_parts(&snapshot, &inc)?;
+        return Ok((doc_id, doc, change_count));
+    }
+
+    let mut doc = LocaleDoc::new(source_format)?;
+    let (snapshot, heads) = doc.save_snapshot();
+    let now = now_epoch_ms();
+    conn.execute(
+        "INSERT INTO automerge_docs (project_id, locale, doc_snapshot, heads, change_count, updated_at)
+         VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+        params![project_id, locale, snapshot, heads, now],
+    )?;
+    let doc_id = conn.last_insert_rowid();
+    Ok((doc_id, doc, 0))
+}
+
+pub(crate) fn persist_locale_doc_commit(
+    conn: &Connection,
+    doc_id: i64,
+    doc: &mut LocaleDoc,
+    current_change_count: i64,
+    author_person_id: Option<&str>,
+    author_label: Option<&str>,
+    message: Option<&str>,
+) -> Result<Option<Vec<u8>>, PolyglotError> {
+    let Some(commit) = doc.commit_incremental(message)? else {
+        return Ok(None);
+    };
+    let now = now_epoch_ms();
+    conn.execute(
+        "INSERT OR IGNORE INTO automerge_changes (
+            doc_id, change_hash, change_bytes, actor_id,
+            author_person_id, author_label, message, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            doc_id,
+            commit.change_hash,
+            commit.change_bytes,
+            commit.actor_id,
+            author_person_id,
+            author_label,
+            message,
+            now
+        ],
+    )?;
+
+    let next_count = current_change_count + 1;
+    if next_count >= COMPACTION_THRESHOLD {
+        let (snapshot, heads) = doc.save_snapshot();
+        conn.execute(
+            "UPDATE automerge_docs
+             SET doc_snapshot = ?1, heads = ?2, change_count = 0, updated_at = ?3
+             WHERE id = ?4",
+            params![snapshot, heads, now, doc_id],
+        )?;
+    } else {
+        conn.execute(
+            "UPDATE automerge_docs
+             SET heads = ?1, change_count = ?2, updated_at = ?3
+             WHERE id = ?4",
+            params![commit.heads, next_count, now, doc_id],
+        )?;
+    }
+
+    Ok(Some(commit.change_hash))
+}
+
+impl TranslationStore {
+    /// Registers or updates a project row in `projects` so SQLite stays in sync with
+    /// `polyglot.toml` (called on open, init and whenever the config editor saves).
+    pub fn sync_project_config(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+    ) -> Result<ProjectRecord, PolyglotError> {
+        let canonical_root = canonicalize_project_root(project_root);
+        let now = now_epoch_ms();
+        let format_tag = source_format_tag(config.project.source_format);
+        let source_dir = config.project.source_dir.to_string_lossy().to_string();
+        let strict_int = i64::from(config.project.strict);
+
+        self.conn.execute(
+            "INSERT INTO projects (
+                canonical_root, name, source_format, source_locale, source_dir,
+                strict, ir_schema_version, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+             ON CONFLICT(canonical_root) DO UPDATE SET
+                name = excluded.name,
+                source_format = excluded.source_format,
+                source_locale = excluded.source_locale,
+                source_dir = excluded.source_dir,
+                strict = excluded.strict,
+                updated_at = excluded.updated_at",
+            params![
+                canonical_root,
+                config.project.name,
+                format_tag,
+                config.project.source_locale,
+                source_dir,
+                strict_int,
+                IR_SCHEMA_VERSION,
+                now
+            ],
+        )?;
+
+        self.get_project_by_root(project_root)?
+            .ok_or_else(|| PolyglotError::Storage("failed to load synced project row".to_string()))
+    }
+
+    /// Looks up a registered project by its root directory.
+    pub fn get_project_by_root(
+        &self,
+        project_root: &Path,
+    ) -> Result<Option<ProjectRecord>, PolyglotError> {
+        let canonical_root = canonicalize_project_root(project_root);
+        let row = self
+            .conn
+            .query_row(
+                "SELECT id, canonical_root, name, source_format, source_locale, source_dir,
+                        strict, ir_schema_version, created_at, updated_at
+                 FROM projects WHERE canonical_root = ?1",
+                params![canonical_root],
+                map_project_row,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Initializes or reconciles a project in SQLite from its on-disk `.mf2`/`.ftl` files.
+    ///
+    /// Unchanged files (matching `disk_mtime_ms` and `disk_hash`) are skipped for fast
+    /// repeated calls. Changed files are parsed and diff-committed into per-locale Automerge
+    /// documents, updating `entries` (with `ir_postcard`), `translation_state`, `tm_segments`
+    /// and `search_documents`.
+    pub fn sync_project_from_disk(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+    ) -> Result<SyncReport, PolyglotError> {
+        let project = self.sync_project_config(project_root, config)?;
+        let files_by_locale = discover_source_files(project_root, config)?;
+        let source_root = project_root.join(&config.project.source_dir);
+
+        let mut report = SyncReport {
+            project_id: project.id,
+            ..SyncReport::default()
+        };
+
+        let mut source_locale_changed = false;
+        let mut changed_locales = HashSet::new();
+
+        for (loc, paths) in &files_by_locale {
+            let locale_str = loc.to_string();
+            let locale_changed =
+                self.sync_locale_files(&project, &locale_str, &source_root, paths, &mut report)?;
+            if locale_changed {
+                report.locales_updated += 1;
+                changed_locales.insert(locale_str.clone());
+                if locale_str == project.source_locale {
+                    source_locale_changed = true;
+                }
+            }
+        }
+
+        if source_locale_changed || !changed_locales.is_empty() {
+            let stale_count = refresh_translation_states(
+                &self.conn,
+                &project,
+                if source_locale_changed {
+                    None
+                } else {
+                    Some(&changed_locales)
+                },
+            )?;
+            report.entries_marked_stale = stale_count;
+        }
+
+        Ok(report)
+    }
+
+    /// Convenience alias for initializing a project database from on-disk message files.
+    pub fn init_project_from_disk(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+    ) -> Result<SyncReport, PolyglotError> {
+        self.sync_project_from_disk(project_root, config)
+    }
+
+    fn sync_locale_files(
+        &mut self,
+        project: &ProjectRecord,
+        locale: &str,
+        source_root: &Path,
+        paths: &[PathBuf],
+        report: &mut SyncReport,
+    ) -> Result<bool, PolyglotError> {
+        let existing_files = load_source_file_fingerprints(&self.conn, project.id, locale)?;
+        let mut seen_rel_paths = HashSet::new();
+        let mut files_to_ingest = Vec::new();
+
+        for path in paths {
+            report.files_checked += 1;
+            let (rel_path, is_flat) = compute_rel_path(source_root, locale, path);
+            seen_rel_paths.insert(rel_path.clone());
+            let mtime_ms = file_mtime_ms(path);
+
+            if let Some(prev) = existing_files.get(&rel_path)
+                && prev.disk_mtime_ms == Some(mtime_ms)
+                && prev.disk_hash.is_some()
+            {
+                continue;
+            }
+
+            let content = std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            let content_hash = fnv1a_hash_i64(content.as_bytes());
+            if let Some(prev) = existing_files.get(&rel_path)
+                && prev.disk_hash == Some(content_hash)
+            {
+                update_file_mtime(&self.conn, prev.id, mtime_ms)?;
+                continue;
+            }
+
+            files_to_ingest.push(PendingDiskFile {
+                abs_path: path.clone(),
+                rel_path,
+                is_flat,
+                content,
+                content_hash,
+                mtime_ms,
+            });
+        }
+
+        let removed_paths: Vec<(i64, String)> = existing_files
+            .iter()
+            .filter(|(rel, _)| !seen_rel_paths.contains(*rel))
+            .map(|(rel, fp)| (fp.id, rel.clone()))
+            .collect();
+
+        if files_to_ingest.is_empty() && removed_paths.is_empty() {
+            return Ok(false);
+        }
+
+        let (doc_row_id, mut locale_doc, change_count) =
+            load_or_create_locale_doc(&self.conn, project.id, locale, project.source_format)?;
+
+        let mut pending_entries = Vec::new();
+        for file in &files_to_ingest {
+            report.files_ingested += 1;
+            let parsed_bundle = parse_disk_file(project.source_format, locale, file);
+            let file_id =
+                upsert_source_file_row(&self.conn, project.id, locale, file, &parsed_bundle)?;
+            locale_doc.upsert_file_meta(
+                &file.rel_path,
+                &FileDocMeta {
+                    is_flat_file: file.is_flat,
+                    resource_comments: parsed_bundle.resource_comments.clone(),
+                    entry_order: parsed_bundle.entry_order.clone(),
+                },
+            )?;
+            sync_resource_comment_search(
+                &self.conn,
+                project.id,
+                locale,
+                file_id,
+                &parsed_bundle.resource_comments,
+            )?;
+            apply_file_entries_to_doc(&mut locale_doc, &file.rel_path, &parsed_bundle)?;
+            pending_entries.push((file_id, file.rel_path.clone(), parsed_bundle));
+        }
+
+        for (removed_file_id, _rel) in &removed_paths {
+            remove_deleted_file_entries(&self.conn, &mut locale_doc, project.id, *removed_file_id)?;
+        }
+
+        let commit_msg = format!(
+            "Sync {} file(s) from disk ({locale})",
+            files_to_ingest.len()
+        );
+        let change_hash = persist_locale_doc_commit(
+            &self.conn,
+            doc_row_id,
+            &mut locale_doc,
+            change_count,
+            Some(&self.local_person.id),
+            Some("disk-sync"),
+            Some(&commit_msg),
+        )?;
+
+        for (file_id, _rel_path, bundle) in pending_entries {
+            let count = upsert_parsed_entries_sql(
+                &self.conn,
+                project.id,
+                locale,
+                file_id,
+                &bundle,
+                change_hash.as_deref(),
+            )?;
+            report.entries_upserted += count;
+        }
+
+        Ok(true)
+    }
+
+    /// Loads a [`ProjectCatalog`] directly from SQLite's `entries.ir_postcard` cache.
+    ///
+    /// Runs a fast `mtime`-based disk sync first so external edits are always picked up while
+    /// warm compiles perform zero `.mf2`/`.ftl` parsing.
+    pub fn load_catalog_from_store(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+    ) -> Result<ProjectCatalog, PolyglotError> {
+        let _sync = self.sync_project_from_disk(project_root, config)?;
+        let project = self
+            .get_project_by_root(project_root)?
+            .ok_or_else(|| PolyglotError::Storage("project missing after sync".to_string()))?;
+
+        let source_format = config.project.source_format;
+        let source_locale = config.parsed_source_locale()?;
+        let configured_locales = config.parsed_locales()?;
+        let source_root = project_root.join(&config.project.source_dir);
+
+        let mut locales = IndexMap::new();
+        let mut diagnostics = Vec::new();
+        let parser = parser_for(source_format);
+
+        for loc in configured_locales {
+            let loc_str = loc.to_string();
+            let resource = hydrate_locale_resource(
+                &self.conn,
+                project.id,
+                &loc,
+                &loc_str,
+                source_format,
+                &source_root,
+                &mut diagnostics,
+            )?;
+            diagnostics.extend(parser.validate_locale(&loc, &resource));
+            locales.insert(loc, resource);
+        }
+
+        Ok(ProjectCatalog {
+            source_format,
+            source_locale,
+            locales,
+            diagnostics,
+        })
+    }
+
+    /// Materializes `.mf2` or `.ftl` message files from the SQLite database to disk.
+    ///
+    /// Preserves flat vs. nested file layout, resource comments, translator comments and
+    /// deterministic `entry_order`, then updates `disk_hash` and `disk_mtime_ms`.
+    pub fn materialize_project_to_disk(
+        &self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale_filter: Option<&str>,
+    ) -> Result<MaterializeReport, PolyglotError> {
+        let Some(project) = self.get_project_by_root(project_root)? else {
+            return Err(PolyglotError::Storage(format!(
+                "project at {} is not initialized in the database",
+                project_root.display()
+            )));
+        };
+        let source_root = project_root.join(&config.project.source_dir);
+        let files = load_all_source_files(&self.conn, project.id, locale_filter)?;
+        let mut written = Vec::new();
+
+        for sf in files {
+            let out_path =
+                resolve_disk_path(&source_root, &sf.locale, &sf.rel_path, sf.is_flat_file);
+            let content = render_source_file(&self.conn, &project, &sf)?;
+            if let Some(parent) = out_path.parent() {
+                std::fs::create_dir_all(parent).map_err(|source| PolyglotError::Io {
+                    path: parent.to_path_buf(),
+                    source,
+                })?;
+            }
+            std::fs::write(&out_path, &content).map_err(|source| PolyglotError::Io {
+                path: out_path.clone(),
+                source,
+            })?;
+            let hash = fnv1a_hash_i64(content.as_bytes());
+            let mtime = file_mtime_ms(&out_path);
+            self.conn.execute(
+                "UPDATE source_files SET disk_hash = ?1, disk_mtime_ms = ?2, updated_at = ?3
+                 WHERE id = ?4",
+                params![hash, mtime, now_epoch_ms(), sf.id],
+            )?;
+            written.push(out_path);
+        }
+
+        Ok(MaterializeReport {
+            project_id: project.id,
+            files_written: written,
+        })
+    }
+
+    /// Returns database status for a project (entry counts, Automerge change counts and
+    /// translated/untranslated/stale/missing counts per locale).
+    pub fn db_project_status(
+        &self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+    ) -> Result<DbProjectStatus, PolyglotError> {
+        let project = self.get_project_by_root(project_root)?.ok_or_else(|| {
+            PolyglotError::Storage("project not initialized in database".to_string())
+        })?;
+
+        let source_count: usize = self.conn.query_row(
+            "SELECT COUNT(*) FROM entries
+             WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message'",
+            params![project.id, project.source_locale],
+            |row| row.get::<_, i64>(0),
+        )? as usize;
+
+        let mut locale_summaries = Vec::new();
+        for loc in config.parsed_locales()? {
+            let loc_str = loc.to_string();
+            let is_source = loc_str == project.source_locale;
+            let entry_count = self.conn.query_row(
+                "SELECT COUNT(*) FROM entries WHERE project_id = ?1 AND locale = ?2",
+                params![project.id, loc_str],
+                |row| row.get::<_, i64>(0),
+            )? as usize;
+            let change_count = self.conn.query_row(
+                "SELECT COUNT(*) FROM automerge_changes c
+                 JOIN automerge_docs d ON d.id = c.doc_id
+                 WHERE d.project_id = ?1 AND d.locale = ?2",
+                params![project.id, loc_str],
+                |row| row.get::<_, i64>(0),
+            )? as usize;
+
+            let (translated, untranslated, stale, missing) = if is_source {
+                (source_count, 0, 0, 0)
+            } else {
+                count_locale_states(&self.conn, project.id, &loc_str, source_count)?
+            };
+
+            locale_summaries.push(DbLocaleSummary {
+                locale: loc_str,
+                is_source,
+                entry_count,
+                change_count,
+                translated_count: translated,
+                untranslated_count: untranslated,
+                stale_count: stale,
+                missing_count: missing,
+            });
+        }
+
+        Ok(DbProjectStatus {
+            db_path: self
+                .db_path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| ":memory:".to_string()),
+            project,
+            locales: locale_summaries,
+        })
+    }
+
+    /// Lists Automerge commit history for a project, optionally filtered by locale.
+    pub fn list_history(
+        &self,
+        project_id: i64,
+        locale_filter: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ChangeSummary>, PolyglotError> {
+        let limit_i64 = i64::try_from(limit).unwrap_or(50);
+        let mut stmt = self.conn.prepare(
+            "SELECT d.locale, c.change_hash, c.actor_id, c.author_person_id,
+                    c.author_label, c.message, c.created_at
+             FROM automerge_changes c
+             JOIN automerge_docs d ON d.id = c.doc_id
+             WHERE d.project_id = ?1
+               AND (?2 IS NULL OR d.locale = ?2)
+             ORDER BY c.created_at DESC, c.id DESC
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![project_id, locale_filter, limit_i64], |row| {
+            let hash_bytes: Vec<u8> = row.get(1)?;
+            Ok(ChangeSummary {
+                locale: row.get(0)?,
+                change_hash_hex: bytes_to_hex(&hash_bytes),
+                actor_id: row.get(2)?,
+                author_person_id: row.get(3)?,
+                author_label: row.get(4)?,
+                message: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+struct SourceFileFingerprint {
+    id: i64,
+    disk_hash: Option<i64>,
+    disk_mtime_ms: Option<i64>,
+}
+
+struct StoredSourceFile {
+    id: i64,
+    locale: String,
+    rel_path: String,
+    is_flat_file: bool,
+    resource_comments: Vec<String>,
+    entry_order: Vec<String>,
+}
+
+struct PendingDiskFile {
+    abs_path: PathBuf,
+    rel_path: String,
+    is_flat: bool,
+    content: String,
+    content_hash: i64,
+    mtime_ms: i64,
+}
+
+struct ParsedEntryRecord {
+    kind: &'static str,
+    key: String,
+    raw_body: String,
+    attributes: IndexMap<String, String>,
+    comment: Option<String>,
+    semantic_hash: i64,
+    preview: String,
+    is_empty: bool,
+    ir_postcard: Option<Vec<u8>>,
+    diagnostics: Vec<CompilerDiagnostic>,
+}
+
+struct ParsedDiskBundle {
+    resource_comments: Vec<String>,
+    entry_order: Vec<String>,
+    entries: Vec<ParsedEntryRecord>,
+}
+
+fn map_project_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectRecord> {
+    let fmt: String = row.get(3)?;
+    Ok(ProjectRecord {
+        id: row.get(0)?,
+        canonical_root: row.get(1)?,
+        name: row.get(2)?,
+        source_format: parse_source_format_tag(&fmt),
+        source_locale: row.get(4)?,
+        source_dir: row.get(5)?,
+        strict: row.get::<_, i64>(6)? != 0,
+        ir_schema_version: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+    })
+}
+
+fn load_source_file_fingerprints(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+) -> Result<HashMap<String, SourceFileFingerprint>, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, rel_path, disk_hash, disk_mtime_ms
+         FROM source_files WHERE project_id = ?1 AND locale = ?2",
+    )?;
+    let rows = stmt.query_map(params![project_id, locale], |row| {
+        Ok((
+            row.get::<_, String>(1)?,
+            SourceFileFingerprint {
+                id: row.get(0)?,
+                disk_hash: row.get(2)?,
+                disk_mtime_ms: row.get(3)?,
+            },
+        ))
+    })?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (k, v) = row?;
+        out.insert(k, v);
+    }
+    Ok(out)
+}
+
+fn update_file_mtime(conn: &Connection, file_id: i64, mtime_ms: i64) -> Result<(), PolyglotError> {
+    conn.execute(
+        "UPDATE source_files SET disk_mtime_ms = ?1 WHERE id = ?2",
+        params![mtime_ms, file_id],
+    )?;
+    Ok(())
+}
+
+fn compute_rel_path(source_root: &Path, locale: &str, path: &Path) -> (String, bool) {
+    let locale_dir = source_root.join(locale);
+    if let Ok(rel) = path.strip_prefix(&locale_dir) {
+        return (rel.to_string_lossy().replace('\\', "/"), false);
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| format!("{locale}.mf2"));
+    (name, true)
+}
+
+fn resolve_disk_path(source_root: &Path, locale: &str, rel_path: &str, is_flat: bool) -> PathBuf {
+    if is_flat {
+        source_root.join(rel_path)
+    } else {
+        source_root.join(locale).join(rel_path)
+    }
+}
+
+fn file_mtime_ms(path: &Path) -> i64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn parse_disk_file(format: SourceFormat, locale: &str, file: &PendingDiskFile) -> ParsedDiskBundle {
+    let parser = parser_for(format);
+    let parsed = parser.parse_file(&file.content, &file.abs_path, locale);
+    let raw_map = extract_raw_bodies(format, &file.content);
+
+    let mut diag_by_key: HashMap<String, Vec<CompilerDiagnostic>> = HashMap::new();
+    for d in parsed.diagnostics {
+        let k = d.message_id.clone().unwrap_or_default();
+        diag_by_key.entry(k).or_default().push(d);
+    }
+
+    let mut entry_order = Vec::new();
+    let mut entries = Vec::new();
+
+    for (id, msg) in parsed.messages {
+        entry_order.push(id.clone());
+        let raw_body = raw_map
+            .messages
+            .get(&id)
+            .map(|r| r.body.clone())
+            .unwrap_or_else(|| fallback_pattern_text(msg.value.as_ref()));
+        let attrs = raw_map
+            .messages
+            .get(&id)
+            .map(|r| r.attributes.clone())
+            .unwrap_or_else(|| fallback_attrs_text(&msg.attributes));
+        let (semantic_hash, preview, is_empty) =
+            compute_entry_metrics(msg.value.as_ref(), &raw_body);
+        let ir_postcard = postcard::to_allocvec(&msg).ok();
+        let diagnostics = diag_by_key.remove(&id).unwrap_or_default();
+
+        entries.push(ParsedEntryRecord {
+            kind: "message",
+            key: id,
+            raw_body,
+            attributes: attrs,
+            comment: msg.comment,
+            semantic_hash,
+            preview,
+            is_empty,
+            ir_postcard,
+            diagnostics,
+        });
+    }
+
+    for (id, term) in parsed.terms {
+        entry_order.push(format!("-{id}"));
+        let raw_body = raw_map
+            .terms
+            .get(&id)
+            .map(|r| r.body.clone())
+            .unwrap_or_else(|| fallback_pattern_text(Some(&term.value)));
+        let attrs = raw_map
+            .terms
+            .get(&id)
+            .map(|r| r.attributes.clone())
+            .unwrap_or_else(|| fallback_attrs_text(&term.attributes));
+        let (semantic_hash, preview, is_empty) =
+            compute_entry_metrics(Some(&term.value), &raw_body);
+        let ir_postcard = postcard::to_allocvec(&term).ok();
+
+        entries.push(ParsedEntryRecord {
+            kind: "term",
+            key: id,
+            raw_body,
+            attributes: attrs,
+            comment: term.comment,
+            semantic_hash,
+            preview,
+            is_empty,
+            ir_postcard,
+            diagnostics: Vec::new(),
+        });
+    }
+
+    ParsedDiskBundle {
+        resource_comments: parsed.resource_comments,
+        entry_order,
+        entries,
+    }
+}
+
+pub(crate) fn compute_entry_metrics(
+    value: Option<&Pattern>,
+    raw_body: &str,
+) -> (i64, String, bool) {
+    match value {
+        Some(pat) => {
+            let h = hash_pattern(pat) as i64;
+            let prev = preview_pattern(pat, 120);
+            let empty = pat.is_empty();
+            (h, prev, empty)
+        }
+        None => {
+            let trimmed = raw_body.trim();
+            let h = fnv1a_hash_i64(trimmed.as_bytes());
+            let prev: String = trimmed.chars().take(120).collect();
+            (h, prev, trimmed.is_empty())
+        }
+    }
+}
+
+fn fallback_pattern_text(value: Option<&Pattern>) -> String {
+    value.map(|p| preview_pattern(p, 4096)).unwrap_or_default()
+}
+
+fn fallback_attrs_text(attrs: &IndexMap<String, Pattern>) -> IndexMap<String, String> {
+    attrs
+        .iter()
+        .map(|(k, v)| (k.clone(), preview_pattern(v, 4096)))
+        .collect()
+}
+
+#[derive(Default)]
+struct RawEntrySlice {
+    body: String,
+    attributes: IndexMap<String, String>,
+}
+
+#[derive(Default)]
+struct RawFileSlices {
+    messages: IndexMap<String, RawEntrySlice>,
+    terms: IndexMap<String, RawEntrySlice>,
+}
+
+/// Extracts raw native entry bodies directly from `.mf2` or `.ftl` source text so Automerge
+/// preserves exact native syntax (including `.local` / `.input` and formatting).
+fn extract_raw_bodies(format: SourceFormat, source: &str) -> RawFileSlices {
+    match format {
+        SourceFormat::IcuV2 => extract_raw_mf2_bodies(source),
+        SourceFormat::Fluent => extract_raw_ftl_bodies(source),
+    }
+}
+
+fn extract_raw_mf2_bodies(source: &str) -> RawFileSlices {
+    let mut out = RawFileSlices::default();
+    let lines: Vec<&str> = source.lines().collect();
+    let mut ix = 0usize;
+
+    while ix < lines.len() {
+        let line = lines[ix];
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            ix += 1;
+            continue;
+        }
+        let Some((lhs, rhs)) = line.split_once('=') else {
+            ix += 1;
+            continue;
+        };
+        let key = lhs.trim();
+        if key.is_empty() || line.starts_with(char::is_whitespace) {
+            ix += 1;
+            continue;
+        }
+        let mut body_lines = Vec::new();
+        let first_rhs = rhs.trim();
+        if !first_rhs.is_empty() {
+            body_lines.push(first_rhs.to_string());
+        }
+        ix += 1;
+        while ix < lines.len() {
+            let cont = lines[ix];
+            if cont.starts_with(' ') || cont.starts_with('\t') {
+                let stripped = cont
+                    .strip_prefix("    ")
+                    .unwrap_or_else(|| cont.trim_start());
+                body_lines.push(stripped.to_string());
+                ix += 1;
+            } else {
+                break;
+            }
+        }
+        out.messages.insert(
+            key.to_string(),
+            RawEntrySlice {
+                body: body_lines.join("\n"),
+                attributes: IndexMap::new(),
+            },
+        );
+    }
+    out
+}
+
+fn extract_raw_ftl_bodies(source: &str) -> RawFileSlices {
+    let mut out = RawFileSlices::default();
+    let lines: Vec<&str> = source.lines().collect();
+    let mut ix = 0usize;
+
+    while ix < lines.len() {
+        let line = lines[ix];
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || line.starts_with(char::is_whitespace) {
+            ix += 1;
+            continue;
+        }
+        let Some((lhs, rhs)) = line.split_once('=') else {
+            ix += 1;
+            continue;
+        };
+        let raw_id = lhs.trim();
+        if raw_id.is_empty() {
+            ix += 1;
+            continue;
+        }
+        let (is_term, id) = match raw_id.strip_prefix('-') {
+            Some(tid) => (true, tid.to_string()),
+            None => (false, raw_id.to_string()),
+        };
+
+        let mut slice = RawEntrySlice::default();
+        let mut val_lines = Vec::new();
+        let first_rhs = rhs.trim();
+        if !first_rhs.is_empty() {
+            val_lines.push(first_rhs.to_string());
+        }
+        ix += 1;
+        let mut current_attr: Option<(String, Vec<String>)> = None;
+
+        while ix < lines.len() {
+            let cont = lines[ix];
+            if !cont.starts_with(' ') && !cont.starts_with('\t') {
+                break;
+            }
+            let cont_trimmed = cont.trim();
+            if let Some(rest) = cont_trimmed.strip_prefix('.')
+                && let Some((a_name, a_rhs)) = rest.split_once('=')
+            {
+                if let Some((prev_name, prev_lines)) = current_attr.take() {
+                    slice.attributes.insert(prev_name, prev_lines.join("\n"));
+                }
+                let mut a_lines = Vec::new();
+                let ar = a_rhs.trim();
+                if !ar.is_empty() {
+                    a_lines.push(ar.to_string());
+                }
+                current_attr = Some((a_name.trim().to_string(), a_lines));
+            } else {
+                let stripped = cont
+                    .strip_prefix("    ")
+                    .unwrap_or_else(|| cont.trim_start());
+                if let Some((_, ref mut a_lines)) = current_attr {
+                    a_lines.push(stripped.to_string());
+                } else {
+                    val_lines.push(stripped.to_string());
+                }
+            }
+            ix += 1;
+        }
+
+        if let Some((prev_name, prev_lines)) = current_attr.take() {
+            slice.attributes.insert(prev_name, prev_lines.join("\n"));
+        }
+        slice.body = val_lines.join("\n");
+
+        if is_term {
+            out.terms.insert(id, slice);
+        } else {
+            out.messages.insert(id, slice);
+        }
+    }
+    out
+}
+
+fn upsert_source_file_row(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+    file: &PendingDiskFile,
+    bundle: &ParsedDiskBundle,
+) -> Result<i64, PolyglotError> {
+    let rc_json = serde_json::to_string(&bundle.resource_comments)?;
+    let order_json = serde_json::to_string(&bundle.entry_order)?;
+    let now = now_epoch_ms();
+    conn.execute(
+        "INSERT INTO source_files (
+            project_id, locale, rel_path, is_flat_file,
+            resource_comments_json, entry_order_json,
+            disk_hash, disk_mtime_ms, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(project_id, locale, rel_path) DO UPDATE SET
+            is_flat_file = excluded.is_flat_file,
+            resource_comments_json = excluded.resource_comments_json,
+            entry_order_json = excluded.entry_order_json,
+            disk_hash = excluded.disk_hash,
+            disk_mtime_ms = excluded.disk_mtime_ms,
+            updated_at = excluded.updated_at",
+        params![
+            project_id,
+            locale,
+            file.rel_path,
+            i64::from(file.is_flat),
+            rc_json,
+            order_json,
+            file.content_hash,
+            file.mtime_ms,
+            now
+        ],
+    )?;
+    let id: i64 = conn.query_row(
+        "SELECT id FROM source_files WHERE project_id = ?1 AND locale = ?2 AND rel_path = ?3",
+        params![project_id, locale, file.rel_path],
+        |row| row.get(0),
+    )?;
+    Ok(id)
+}
+
+fn sync_resource_comment_search(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+    file_id: i64,
+    resource_comments: &[String],
+) -> Result<(), PolyglotError> {
+    let combined = resource_comments.join("\n");
+    upsert_search_doc(
+        conn,
+        project_id,
+        locale,
+        SearchDocType::ResourceComment,
+        "",
+        &format!("file_rc:{file_id}"),
+        &combined,
+    )
+}
+
+fn apply_file_entries_to_doc(
+    doc: &mut LocaleDoc,
+    rel_path: &str,
+    bundle: &ParsedDiskBundle,
+) -> Result<(), PolyglotError> {
+    let new_msg_keys: HashSet<&str> = bundle
+        .entries
+        .iter()
+        .filter(|e| e.kind == "message")
+        .map(|e| e.key.as_str())
+        .collect();
+    let new_term_keys: HashSet<&str> = bundle
+        .entries
+        .iter()
+        .filter(|e| e.kind == "term")
+        .map(|e| e.key.as_str())
+        .collect();
+
+    for (existing_key, val) in doc.read_messages()? {
+        if val.file == rel_path && !new_msg_keys.contains(existing_key.as_str()) {
+            doc.delete_message(&existing_key)?;
+        }
+    }
+    for (existing_key, val) in doc.read_terms()? {
+        if val.file == rel_path && !new_term_keys.contains(existing_key.as_str()) {
+            doc.delete_term(&existing_key)?;
+        }
+    }
+
+    for entry in &bundle.entries {
+        let doc_val = EntryDocValue {
+            file: rel_path.to_string(),
+            body: entry.raw_body.clone(),
+            attributes: entry.attributes.clone(),
+            comment: entry.comment.clone(),
+        };
+        if entry.kind == "term" {
+            doc.upsert_term(&entry.key, &doc_val)?;
+        } else {
+            doc.upsert_message(&entry.key, &doc_val)?;
+        }
+    }
+    Ok(())
+}
+
+fn remove_deleted_file_entries(
+    conn: &Connection,
+    doc: &mut LocaleDoc,
+    project_id: i64,
+    file_id: i64,
+) -> Result<(), PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, entry_kind, entry_key FROM entries WHERE project_id = ?1 AND file_id = ?2",
+    )?;
+    let rows = stmt.query_map(params![project_id, file_id], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (entry_id, kind, key) = row?;
+        if kind == "term" {
+            doc.delete_term(&key)?;
+        } else {
+            doc.delete_message(&key)?;
+        }
+        delete_entry_search_docs(conn, project_id, entry_id)?;
+    }
+    conn.execute("DELETE FROM entries WHERE file_id = ?1", params![file_id])?;
+    delete_search_doc(
+        conn,
+        project_id,
+        SearchDocType::ResourceComment,
+        &format!("file_rc:{file_id}"),
+    )?;
+    conn.execute("DELETE FROM source_files WHERE id = ?1", params![file_id])?;
+    Ok(())
+}
+
+fn upsert_parsed_entries_sql(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+    file_id: i64,
+    bundle: &ParsedDiskBundle,
+    change_hash: Option<&[u8]>,
+) -> Result<usize, PolyglotError> {
+    let kept_keys: HashSet<(&str, &str)> = bundle
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.key.as_str()))
+        .collect();
+
+    // Remove entries previously in this file that were deleted on disk
+    let mut prev_stmt = conn.prepare(
+        "SELECT id, entry_kind, entry_key FROM entries WHERE project_id = ?1 AND file_id = ?2",
+    )?;
+    let prev_rows: Vec<(i64, String, String)> = prev_stmt
+        .query_map(params![project_id, file_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for (old_id, old_kind, old_key) in prev_rows {
+        if !kept_keys.contains(&(old_kind.as_str(), old_key.as_str())) {
+            delete_entry_search_docs(conn, project_id, old_id)?;
+            conn.execute("DELETE FROM entries WHERE id = ?1", params![old_id])?;
+        }
+    }
+
+    let now = now_epoch_ms();
+    let mut count = 0usize;
+    for entry in &bundle.entries {
+        let attrs_json = serde_json::to_string(&entry.attributes)?;
+        let diags_json = serde_json::to_string(&entry.diagnostics)?;
+        conn.execute(
+            "INSERT INTO entries (
+                project_id, locale, entry_kind, entry_key, file_id,
+                raw_body, attributes_json, comment, semantic_hash, preview,
+                is_empty, ir_postcard, diagnostics_json, last_change_hash, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT(project_id, locale, entry_kind, entry_key) DO UPDATE SET
+                file_id = excluded.file_id,
+                raw_body = excluded.raw_body,
+                attributes_json = excluded.attributes_json,
+                comment = excluded.comment,
+                semantic_hash = excluded.semantic_hash,
+                preview = excluded.preview,
+                is_empty = excluded.is_empty,
+                ir_postcard = excluded.ir_postcard,
+                diagnostics_json = excluded.diagnostics_json,
+                last_change_hash = excluded.last_change_hash,
+                updated_at = excluded.updated_at",
+            params![
+                project_id,
+                locale,
+                entry.kind,
+                entry.key,
+                file_id,
+                entry.raw_body,
+                attrs_json,
+                entry.comment,
+                entry.semantic_hash,
+                entry.preview,
+                i64::from(entry.is_empty),
+                entry.ir_postcard,
+                diags_json,
+                change_hash,
+                now
+            ],
+        )?;
+        let entry_id: i64 = conn.query_row(
+            "SELECT id FROM entries
+             WHERE project_id = ?1 AND locale = ?2 AND entry_kind = ?3 AND entry_key = ?4",
+            params![project_id, locale, entry.kind, entry.key],
+            |row| row.get(0),
+        )?;
+        index_entry_for_search(conn, project_id, locale, entry_id, entry)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn index_entry_for_search(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+    entry_id: i64,
+    entry: &ParsedEntryRecord,
+) -> Result<(), PolyglotError> {
+    let doc_type = if entry.kind == "term" {
+        SearchDocType::Term
+    } else {
+        SearchDocType::Message
+    };
+    upsert_search_doc(
+        conn,
+        project_id,
+        locale,
+        doc_type,
+        &entry.key,
+        &format!("entry:{entry_id}"),
+        &entry.raw_body,
+    )?;
+
+    let comment_ref = format!("comment:{entry_id}");
+    if let Some(comment) = &entry.comment {
+        upsert_search_doc(
+            conn,
+            project_id,
+            locale,
+            SearchDocType::Comment,
+            &entry.key,
+            &comment_ref,
+            comment,
+        )?;
+    } else {
+        delete_search_doc(conn, project_id, SearchDocType::Comment, &comment_ref)?;
+    }
+
+    for (attr_name, attr_val) in &entry.attributes {
+        let flat_key = format!("{}.{attr_name}", entry.key);
+        upsert_search_doc(
+            conn,
+            project_id,
+            locale,
+            SearchDocType::Attribute,
+            &flat_key,
+            &format!("attr:{entry_id}:{attr_name}"),
+            attr_val,
+        )?;
+    }
+    Ok(())
+}
+
+fn delete_entry_search_docs(
+    conn: &Connection,
+    project_id: i64,
+    entry_id: i64,
+) -> Result<(), PolyglotError> {
+    let entry_ref = format!("entry:{entry_id}");
+    delete_search_doc(conn, project_id, SearchDocType::Message, &entry_ref)?;
+    delete_search_doc(conn, project_id, SearchDocType::Term, &entry_ref)?;
+    delete_search_doc(
+        conn,
+        project_id,
+        SearchDocType::Comment,
+        &format!("comment:{entry_id}"),
+    )?;
+    conn.execute(
+        "DELETE FROM search_documents
+         WHERE project_id = ?1 AND doc_type = 'attribute' AND source_ref LIKE ?2",
+        params![project_id, format!("attr:{entry_id}:%")],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn refresh_translation_states(
+    conn: &Connection,
+    project: &ProjectRecord,
+    target_locales_filter: Option<&HashSet<String>>,
+) -> Result<usize, PolyglotError> {
+    let source_entries = load_locale_entry_hashes(conn, project.id, &project.source_locale)?;
+    let target_locales = list_project_target_locales(conn, project.id, &project.source_locale)?;
+    let now = now_epoch_ms();
+    let format_tag = source_format_tag(project.source_format);
+    let mut marked_stale = 0usize;
+
+    for locale in target_locales {
+        if let Some(filter) = target_locales_filter
+            && !filter.contains(&locale)
+        {
+            continue;
+        }
+        let target_entries = load_locale_entry_hashes(conn, project.id, &locale)?;
+        for (key, src) in &source_entries {
+            let Some(tgt) = target_entries.get(key) else {
+                conn.execute(
+                    "DELETE FROM translation_state
+                     WHERE project_id = ?1 AND locale = ?2 AND entry_key = ?3",
+                    params![project.id, locale, key],
+                )?;
+                continue;
+            };
+
+            let prev: Option<PrevTranslationStateRow> = conn
+                .query_row(
+                    "SELECT state, source_hash_at_translation, source_body_at_translation, target_hash
+                     FROM translation_state
+                     WHERE project_id = ?1 AND locale = ?2 AND entry_key = ?3",
+                    params![project.id, locale, key],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()?;
+
+            let (new_state, recorded_src_hash, recorded_src_body) =
+                classify_translation_state(src, tgt, prev.as_ref());
+            if new_state == "stale" {
+                marked_stale += 1;
+            }
+
+            conn.execute(
+                "INSERT INTO translation_state (
+                    project_id, locale, entry_key, state, origin,
+                    source_hash_at_translation, source_body_at_translation,
+                    target_hash, source_change_hash, target_change_hash, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, 'import', ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(project_id, locale, entry_key) DO UPDATE SET
+                    state = excluded.state,
+                    source_hash_at_translation = excluded.source_hash_at_translation,
+                    source_body_at_translation = excluded.source_body_at_translation,
+                    target_hash = excluded.target_hash,
+                    source_change_hash = excluded.source_change_hash,
+                    target_change_hash = excluded.target_change_hash,
+                    updated_at = excluded.updated_at",
+                params![
+                    project.id,
+                    locale,
+                    key,
+                    new_state,
+                    recorded_src_hash,
+                    recorded_src_body,
+                    tgt.semantic_hash,
+                    src.last_change_hash,
+                    tgt.last_change_hash,
+                    now
+                ],
+            )?;
+
+            if new_state == "translated" && !src.raw_body.trim().is_empty() {
+                conn.execute(
+                    "INSERT INTO tm_segments (
+                        source_locale, target_locale, source_format, source_hash,
+                        source_text, target_text, origin, project_id, usage_count, last_used_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'import', ?7, 1, ?8)
+                     ON CONFLICT(source_locale, target_locale, source_format, source_hash, target_text)
+                     DO UPDATE SET usage_count = usage_count + 1, last_used_at = excluded.last_used_at",
+                    params![
+                        project.source_locale,
+                        locale,
+                        format_tag,
+                        src.semantic_hash,
+                        src.raw_body,
+                        tgt.raw_body,
+                        project.id,
+                        now
+                    ],
+                )?;
+            }
+        }
+    }
+    Ok(marked_stale)
+}
+
+struct EntryHashRow {
+    raw_body: String,
+    semantic_hash: i64,
+    is_empty: bool,
+    last_change_hash: Option<Vec<u8>>,
+}
+
+fn load_locale_entry_hashes(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+) -> Result<HashMap<String, EntryHashRow>, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT entry_key, raw_body, semantic_hash, is_empty, last_change_hash
+         FROM entries WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message'",
+    )?;
+    let rows = stmt.query_map(params![project_id, locale], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            EntryHashRow {
+                raw_body: row.get(1)?,
+                semantic_hash: row.get(2)?,
+                is_empty: row.get::<_, i64>(3)? != 0,
+                last_change_hash: row.get(4)?,
+            },
+        ))
+    })?;
+    let mut out = HashMap::new();
+    for r in rows {
+        let (k, v) = r?;
+        out.insert(k, v);
+    }
+    Ok(out)
+}
+
+fn list_project_target_locales(
+    conn: &Connection,
+    project_id: i64,
+    source_locale: &str,
+) -> Result<Vec<String>, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT locale FROM entries
+         WHERE project_id = ?1 AND locale != ?2 ORDER BY locale ASC",
+    )?;
+    let rows = stmt.query_map(params![project_id, source_locale], |row| row.get(0))?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+type PrevTranslationStateRow = (String, Option<i64>, Option<String>, Option<i64>);
+
+struct RenderedEntryRow {
+    body: String,
+    attributes: IndexMap<String, String>,
+    comment: Option<String>,
+}
+
+fn classify_translation_state(
+    src: &EntryHashRow,
+    tgt: &EntryHashRow,
+    prev: Option<&PrevTranslationStateRow>,
+) -> (&'static str, Option<i64>, Option<String>) {
+    if tgt.is_empty || tgt.semantic_hash == src.semantic_hash {
+        return (
+            "untranslated",
+            Some(src.semantic_hash),
+            Some(src.raw_body.clone()),
+        );
+    }
+    if let Some((_prev_state, prev_src_hash, prev_src_body, prev_tgt_hash)) = prev {
+        let target_changed = *prev_tgt_hash != Some(tgt.semantic_hash);
+        if !target_changed && *prev_src_hash != Some(src.semantic_hash) {
+            return ("stale", *prev_src_hash, prev_src_body.clone());
+        }
+    }
+    (
+        "translated",
+        Some(src.semantic_hash),
+        Some(src.raw_body.clone()),
+    )
+}
+
+fn hydrate_locale_resource(
+    conn: &Connection,
+    project_id: i64,
+    locale: &unic_langid::LanguageIdentifier,
+    locale_str: &str,
+    source_format: SourceFormat,
+    source_root: &Path,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) -> Result<LocaleResource, PolyglotError> {
+    let mut resource = LocaleResource::new(locale.clone(), source_format);
+    let files = load_all_source_files(conn, project_id, Some(locale_str))?;
+    let mut file_paths: HashMap<i64, PathBuf> = HashMap::new();
+
+    for sf in &files {
+        let abs = resolve_disk_path(source_root, locale_str, &sf.rel_path, sf.is_flat_file);
+        resource.files.push(abs.clone());
+        resource
+            .resource_comments
+            .extend(sf.resource_comments.iter().cloned());
+        file_paths.insert(sf.id, abs);
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT entry_kind, entry_key, file_id, ir_postcard, diagnostics_json
+         FROM entries WHERE project_id = ?1 AND locale = ?2 ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map(params![project_id, locale_str], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<i64>>(2)?,
+            row.get::<_, Option<Vec<u8>>>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    })?;
+
+    for row in rows {
+        let (kind, key, file_id, ir_bytes, diags_json) = row?;
+        if let Ok(entry_diags) = serde_json::from_str::<Vec<CompilerDiagnostic>>(&diags_json) {
+            diagnostics.extend(entry_diags);
+        }
+        let Some(bytes) = ir_bytes else {
+            continue;
+        };
+        let fallback_file = file_id.and_then(|fid| file_paths.get(&fid).cloned());
+        if kind == "term" {
+            if let Ok(mut term) = postcard::from_bytes::<TermEntry>(&bytes) {
+                if term.span.file.is_none() {
+                    term.span.file = fallback_file;
+                }
+                resource.terms.insert(key, term);
+            }
+        } else if let Ok(mut msg) = postcard::from_bytes::<MessageEntry>(&bytes) {
+            if msg.span.file.is_none() {
+                msg.span.file = fallback_file;
+            }
+            resource.messages.insert(key, msg);
+        }
+    }
+
+    Ok(resource)
+}
+
+fn load_all_source_files(
+    conn: &Connection,
+    project_id: i64,
+    locale_filter: Option<&str>,
+) -> Result<Vec<StoredSourceFile>, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, locale, rel_path, is_flat_file, resource_comments_json, entry_order_json
+         FROM source_files
+         WHERE project_id = ?1 AND (?2 IS NULL OR locale = ?2)
+         ORDER BY locale ASC, rel_path ASC",
+    )?;
+    let rows = stmt.query_map(params![project_id, locale_filter], |row| {
+        let rc_json: String = row.get(4)?;
+        let order_json: String = row.get(5)?;
+        Ok(StoredSourceFile {
+            id: row.get(0)?,
+            locale: row.get(1)?,
+            rel_path: row.get(2)?,
+            is_flat_file: row.get::<_, i64>(3)? != 0,
+            resource_comments: serde_json::from_str(&rc_json).unwrap_or_default(),
+            entry_order: serde_json::from_str(&order_json).unwrap_or_default(),
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+fn render_source_file(
+    conn: &Connection,
+    project: &ProjectRecord,
+    sf: &StoredSourceFile,
+) -> Result<String, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT entry_kind, entry_key, raw_body, attributes_json, comment
+         FROM entries WHERE project_id = ?1 AND file_id = ?2 ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map(params![project.id, sf.id], |row| {
+        let attrs_json: String = row.get(3)?;
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            serde_json::from_str::<IndexMap<String, String>>(&attrs_json).unwrap_or_default(),
+            row.get::<_, Option<String>>(4)?,
+        ))
+    })?;
+
+    let mut by_order_key: IndexMap<String, RenderedEntryRow> = IndexMap::new();
+    for row in rows {
+        let (kind, key, body, attrs, comment) = row?;
+        let order_key = if kind == "term" {
+            format!("-{key}")
+        } else {
+            key
+        };
+        by_order_key.insert(
+            order_key,
+            RenderedEntryRow {
+                body,
+                attributes: attrs,
+                comment,
+            },
+        );
+    }
+
+    let mut ordered_keys = Vec::with_capacity(by_order_key.len());
+    let mut emitted = HashSet::new();
+    for k in &sf.entry_order {
+        if by_order_key.contains_key(k) {
+            ordered_keys.push(k.clone());
+            emitted.insert(k.clone());
+        }
+    }
+    for k in by_order_key.keys() {
+        if !emitted.contains(k) {
+            ordered_keys.push(k.clone());
+        }
+    }
+
+    let mut out = String::new();
+    for rc in &sf.resource_comments {
+        for line in rc.lines() {
+            if line.trim().is_empty() {
+                out.push_str("###\n");
+            } else {
+                out.push_str(&format!("### {line}\n"));
+            }
+        }
+        out.push('\n');
+    }
+
+    for (ix, order_key) in ordered_keys.iter().enumerate() {
+        let Some(entry) = by_order_key.get(order_key) else {
+            continue;
+        };
+        if ix > 0 {
+            out.push('\n');
+        }
+        if let Some(c) = &entry.comment
+            && !c.trim().is_empty()
+        {
+            for line in c.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    out.push_str("#\n");
+                } else {
+                    out.push_str(&format!("# {trimmed}\n"));
+                }
+            }
+        }
+        write_rendered_entry(
+            &mut out,
+            project.source_format,
+            order_key,
+            &entry.body,
+            &entry.attributes,
+        );
+    }
+
+    Ok(out)
+}
+
+fn write_rendered_entry(
+    out: &mut String,
+    format: SourceFormat,
+    order_key: &str,
+    body: &str,
+    attrs: &IndexMap<String, String>,
+) {
+    if body.contains('\n') {
+        out.push_str(order_key);
+        out.push_str(" =\n");
+        for line in body.lines() {
+            out.push_str("    ");
+            out.push_str(line);
+            out.push('\n');
+        }
+    } else if body.is_empty() {
+        out.push_str(order_key);
+        match format {
+            SourceFormat::IcuV2 => out.push_str(" = {{}}\n"),
+            SourceFormat::Fluent => out.push_str(" =\n"),
+        }
+    } else {
+        out.push_str(order_key);
+        out.push_str(" = ");
+        out.push_str(body);
+        out.push('\n');
+    }
+
+    if format == SourceFormat::Fluent {
+        for (attr_name, attr_body) in attrs {
+            if attr_body.contains('\n') {
+                out.push_str(&format!("    .{attr_name} =\n"));
+                for line in attr_body.lines() {
+                    out.push_str("        ");
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            } else {
+                out.push_str(&format!("    .{attr_name} = {attr_body}\n"));
+            }
+        }
+    }
+}
+
+fn count_locale_states(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+    total_source: usize,
+) -> Result<(usize, usize, usize, usize), PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT state, COUNT(*) FROM translation_state
+         WHERE project_id = ?1 AND locale = ?2 GROUP BY state",
+    )?;
+    let rows = stmt.query_map(params![project_id, locale], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
+    })?;
+    let mut translated = 0usize;
+    let mut untranslated = 0usize;
+    let mut stale = 0usize;
+    let mut tracked = 0usize;
+    for r in rows {
+        let (st, count) = r?;
+        tracked += count;
+        match st.as_str() {
+            "translated" | "approved" | "needs_review" | "draft" => translated += count,
+            "untranslated" => untranslated += count,
+            "stale" => stale += count,
+            _ => {}
+        }
+    }
+    let missing = total_source.saturating_sub(tracked);
+    Ok((translated, untranslated, stale, missing))
+}
+
+#[allow(dead_code)]
+fn _ensure_langid_imported(raw: &str) -> Result<unic_langid::LanguageIdentifier, PolyglotError> {
+    parse_langid(raw)
+}
+
+#[allow(dead_code)]
+fn _default_span() -> SpanInfo {
+    SpanInfo::default()
+}

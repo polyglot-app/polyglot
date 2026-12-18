@@ -3,8 +3,8 @@ use anyhow::{Context, Result, bail};
 use polyglot_core::{
     BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, PolyglotConfigDraft,
     PolyglotManifest, ProjectBuildLock, ProjectConfig, ProjectStatusSummary, SourceFormat,
-    TargetCompileResult, TargetFormat, compile_project_async, discover_source_files,
-    resolve_config_path, scaffold_empty_project, write_build_outputs_async,
+    TargetCompileResult, TargetFormat, TranslationStore, compile_project_async,
+    discover_source_files, resolve_config_path, scaffold_empty_project, write_build_outputs_async,
 };
 #[cfg(test)]
 use polyglot_core::{TargetConfig, scaffold_sample_project};
@@ -920,14 +920,37 @@ impl WorkspaceModel {
             .collect()
     }
 
-    /// Saves text to `path` immediately on edit.
+    /// Saves text to `path` immediately on edit and synchronizes the SQLite + Automerge
+    /// translation store (`projects` table on `polyglot.toml` edits, or per-locale Automerge
+    /// documents + read-model on `.mf2`/`.ftl` edits).
     pub fn save_file(&self, path: &Path, content: &str) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(path, content)
             .with_context(|| format!("failed to save {}", path.display()))?;
+        self.sync_saved_path_to_store(path);
         Ok(())
+    }
+
+    fn sync_saved_path_to_store(&self, path: &Path) {
+        let Some(proj) = self
+            .projects
+            .iter()
+            .find(|p| p.is_configured && (p.config_path == path || path.starts_with(&p.root_dir)))
+        else {
+            return;
+        };
+        let Ok(mut store) = TranslationStore::open_default() else {
+            return;
+        };
+        if path == proj.config_path {
+            if let Ok(updated_cfg) = PolyglotConfig::load(&proj.config_path) {
+                let _ = store.sync_project_config(&proj.root_dir, &updated_cfg);
+            }
+        } else {
+            let _ = store.sync_project_from_disk(&proj.root_dir, &proj.config);
+        }
     }
 
     /// Returns the primary source file extension (`"mf2"` or `"ftl"`) for `project_ix`.
@@ -1197,6 +1220,9 @@ impl WorkspaceModel {
             proj.last_compile_error = None;
         } else {
             proj.last_compile_error = None;
+            if let Ok(mut store) = TranslationStore::open_default() {
+                let _ = store.sync_project_from_disk(&proj.root_dir, &proj.config);
+            }
         }
         Ok(())
     }

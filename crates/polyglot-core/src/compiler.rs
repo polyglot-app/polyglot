@@ -356,7 +356,21 @@ pub fn compile_catalog(
     })
 }
 
-/// Loads `polyglot.toml`, discovers `.ftl` files, and compiles targets synchronously.
+/// Loads `polyglot.toml`, hydrates the catalog from the provided [`crate::storage::TranslationStore`]
+/// (fast zero-parse `ir_postcard` cache when on-disk files are unchanged) and compiles targets.
+pub fn compile_project_with_store(
+    store: &mut crate::storage::TranslationStore,
+    input_path: &Path,
+    target_filter: Option<&str>,
+) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
+    let (project_root, config_path) = resolve_config_path(input_path);
+    let config = PolyglotConfig::load(&config_path)?;
+    let catalog = store.load_catalog_from_store(&project_root, &config)?;
+    let report = compile_catalog(&config, &catalog, target_filter)?;
+    Ok((project_root, config, report))
+}
+
+/// Loads `polyglot.toml`, discovers source files, and compiles targets synchronously.
 pub fn compile_project(
     input_path: &Path,
     target_filter: Option<&str>,

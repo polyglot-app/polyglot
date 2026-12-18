@@ -4,7 +4,8 @@ use crate::i18n::{keys, t, tf};
 use crate::workspace_model::compile_and_write_without_lock_async;
 use genai::chat::{Tool, ToolCall};
 use polyglot_core::{
-    BuildReport, PolyglotConfig, Severity, SourceFormat, discover_source_files,
+    BuildReport, EntryUpsert, PolyglotConfig, SearchDocType, Severity, SourceFormat,
+    TranslationOrigin, TranslationStateKind, TranslationStore, discover_source_files,
     find_supported_locale, parse_and_canonicalize_bcp47, search_supported_locales,
 };
 use serde_json::{Value, json};
@@ -207,6 +208,135 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
                 "properties": {},
                 "additionalProperties": false
             })),
+        Tool::new("get_translation_diff")
+            .with_description(
+                "Return only the keys in a target locale that need translation attention \
+                 (missing, untranslated or stale) along with old vs. new source text, current \
+                 target text, translator comments, unresolved annotations and Translation Memory \
+                 suggestions. Prefer this over read_source_file for token efficiency.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "locale": {
+                        "type": "string",
+                        "description": "Target BCP 47 locale tag (e.g. 'fr', 'id')."
+                    },
+                    "states": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["missing", "untranslated", "stale", "draft", "needs_review"]
+                        },
+                        "description": "Optional filter of translation states (defaults to missing, untranslated and stale)."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of diff items to return (default 50)."
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "Pagination offset (default 0)."
+                    }
+                },
+                "required": ["locale"],
+                "additionalProperties": false
+            })),
+        Tool::new("upsert_translations")
+            .with_description(
+                "Update or insert specific translation keys in a target locale directly in the \
+                 Automerge + SQLite translation store and materialize the affected on-disk files. \
+                 Prefer this over write_source_file to avoid rewriting entire files. Always follow \
+                 up with compile_project to verify zero errors.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "locale": {
+                        "type": "string",
+                        "description": "Target BCP 47 locale tag."
+                    },
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "key": { "type": "string" },
+                                "body": { "type": "string" },
+                                "comment": { "type": "string" },
+                                "file": { "type": "string" }
+                            },
+                            "required": ["key", "body"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["locale", "entries"],
+                "additionalProperties": false
+            })),
+        Tool::new("search_translation_memory")
+            .with_description(
+                "Search the cross-project Translation Memory (exact and fuzzy FTS5) for existing \
+                 translations from the project's source locale into a target locale.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "locale": { "type": "string" },
+                    "query": { "type": "string" },
+                    "limit": { "type": "integer" }
+                },
+                "required": ["locale", "query"],
+                "additionalProperties": false
+            })),
+        Tool::new("search_project")
+            .with_description(
+                "Fuzzy-search across all project messages, terms, attributes, comments and \
+                 annotations with optional locale and type filtering.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "locale": { "type": "string" },
+                    "doc_type": {
+                        "type": "string",
+                        "enum": ["message", "term", "attribute", "comment", "resource_comment", "annotation"]
+                    },
+                    "limit": { "type": "integer" }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            })),
+        Tool::new("list_annotations")
+            .with_description(
+                "List review comments and translator annotations for the project, optionally \
+                 filtered by key, locale or unresolved status.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "key": { "type": "string" },
+                    "locale": { "type": "string" },
+                    "only_unresolved": { "type": "boolean" }
+                },
+                "additionalProperties": false
+            })),
+        Tool::new("add_annotation")
+            .with_description(
+                "Attach a review comment or note to a message key (recorded in Automerge and \
+                 indexed for search).",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "key": { "type": "string" },
+                    "locale": { "type": "string" },
+                    "body": { "type": "string" }
+                },
+                "required": ["key", "body"],
+                "additionalProperties": false
+            })),
     ]
 }
 
@@ -373,6 +503,18 @@ pub fn describe_tool_call(name: &str, args: &Value) -> String {
             tf(keys::AI_CHAT_TOOL_WROTE, &[("path", path.into())])
         }
         "compile_project" => t(keys::AI_CHAT_TOOL_COMPILING),
+        "get_translation_diff" => {
+            let loc = args.get("locale").and_then(Value::as_str).unwrap_or("…");
+            format!("Computed translation diff ({loc})")
+        }
+        "upsert_translations" => {
+            let loc = args.get("locale").and_then(Value::as_str).unwrap_or("…");
+            format!("Updated translations ({loc})")
+        }
+        "search_translation_memory" => "Searched translation memory".to_string(),
+        "search_project" => "Searched project index".to_string(),
+        "list_annotations" => "Listed annotations".to_string(),
+        "add_annotation" => "Added annotation".to_string(),
         other => format!("Tool `{other}`"),
     };
     if let Some(proj) = args
@@ -444,6 +586,12 @@ pub async fn execute_tool(handle: &ProjectHandle, call: &ToolCall) -> ToolOutcom
         "read_source_file" => tool_read_source_file(handle, &call.fn_arguments),
         "write_source_file" => tool_write_source_file(handle, &call.fn_arguments),
         "compile_project" => tool_compile_project(handle).await,
+        "get_translation_diff" => tool_get_translation_diff(handle, &call.fn_arguments),
+        "upsert_translations" => tool_upsert_translations(handle, &call.fn_arguments),
+        "search_translation_memory" => tool_search_tm(handle, &call.fn_arguments),
+        "search_project" => tool_search_project(handle, &call.fn_arguments),
+        "list_annotations" => tool_list_annotations(handle, &call.fn_arguments),
+        "add_annotation" => tool_add_annotation(handle, &call.fn_arguments),
         other => error_outcome(
             format!("Unknown tool `{other}`"),
             format!("Unknown tool '{other}'"),
@@ -839,6 +987,12 @@ fn tool_write_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         return error_outcome(summary, format!("Failed to write '{raw_path}': {err}"));
     }
 
+    if let Ok(config) = PolyglotConfig::load(&handle.config_path)
+        && let Ok(mut store) = TranslationStore::open_default()
+    {
+        let _ = store.sync_project_from_disk(&handle.root_dir, &config);
+    }
+
     let payload = json!({
         "ok": true,
         "path": raw_path,
@@ -943,6 +1097,237 @@ async fn tool_compile_project(handle: &ProjectHandle) -> ToolOutcome {
             t(keys::AI_CHAT_TOOL_COMPILING),
             format!("Compilation failed: {err}"),
         ),
+    }
+}
+
+fn open_synced_store(
+    handle: &ProjectHandle,
+) -> Result<(PolyglotConfig, TranslationStore, i64), String> {
+    let config = PolyglotConfig::load(&handle.config_path)
+        .map_err(|e| format!("Failed to load polyglot.toml: {e}"))?;
+    let mut store = TranslationStore::open_default()
+        .map_err(|e| format!("Failed to open translation database: {e}"))?;
+    let sync = store
+        .sync_project_from_disk(&handle.root_dir, &config)
+        .map_err(|e| format!("Failed to sync project to database: {e}"))?;
+    Ok((config, store, sync.project_id))
+}
+
+fn tool_get_translation_diff(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let Some(locale) = args.get("locale").and_then(Value::as_str).map(str::trim) else {
+        return error_outcome("Translation diff", "Missing required parameter `locale`");
+    };
+    let summary = format!("Computed translation diff ({locale})");
+    let (_, store, project_id) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    let states: Option<Vec<TranslationStateKind>> =
+        args.get("states").and_then(Value::as_array).map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().and_then(TranslationStateKind::parse))
+                .collect()
+        });
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or(50);
+    let offset = args
+        .get("offset")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or(0);
+
+    match store.compute_semantic_diff(project_id, locale, states.as_deref(), limit, offset) {
+        Ok(report) => ToolOutcome {
+            content: serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string()),
+            ok: true,
+            summary,
+            detail: Some(format!(
+                "{} missing, {} untranslated, {} stale",
+                report.missing_count, report.untranslated_count, report.stale_count
+            )),
+            ui_effect: None,
+        },
+        Err(err) => error_outcome(summary, format!("Failed to compute diff: {err}")),
+    }
+}
+
+fn tool_upsert_translations(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let Some(locale) = args.get("locale").and_then(Value::as_str).map(str::trim) else {
+        return error_outcome("Upsert translations", "Missing required parameter `locale`");
+    };
+    let summary = format!("Updated translations ({locale})");
+    let Some(entries_val) = args.get("entries") else {
+        return error_outcome(summary, "Missing required parameter `entries`");
+    };
+    let updates: Vec<EntryUpsert> = match serde_json::from_value(entries_val.clone()) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, format!("Invalid `entries` payload: {err}")),
+    };
+    let (config, mut store, _) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+
+    match store.upsert_entries(
+        &handle.root_dir,
+        &config,
+        locale,
+        &updates,
+        TranslationOrigin::Ai,
+        Some("ai-assistant"),
+        Some(&format!("AI updated {} key(s) in {locale}", updates.len())),
+    ) {
+        Ok(written) => {
+            let modified_path = written.first().cloned();
+            let rel_paths: Vec<String> = written
+                .iter()
+                .map(|p| display_rel_path(p.strip_prefix(&handle.root_dir).unwrap_or(p)))
+                .collect();
+            let payload = json!({
+                "ok": true,
+                "locale": locale,
+                "updated_count": updates.len(),
+                "materialized_files": rel_paths,
+            });
+            ToolOutcome {
+                content: payload.to_string(),
+                ok: true,
+                summary,
+                detail: Some(format!("{} key(s) saved", updates.len())),
+                ui_effect: Some(ToolUiEffect::ProjectFilesChanged {
+                    config_path: handle.config_path.clone(),
+                    modified_path,
+                }),
+            }
+        }
+        Err(err) => error_outcome(summary, format!("Failed to upsert translations: {err}")),
+    }
+}
+
+fn tool_search_tm(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = "Searched translation memory".to_string();
+    let Some(locale) = args.get("locale").and_then(Value::as_str).map(str::trim) else {
+        return error_outcome(summary, "Missing required parameter `locale`");
+    };
+    let Some(query) = args.get("query").and_then(Value::as_str) else {
+        return error_outcome(summary, "Missing required parameter `query`");
+    };
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or(10);
+    let (config, store, _) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    match store.lookup_tm_fuzzy(
+        &config.project.source_locale,
+        locale,
+        config.project.source_format,
+        query,
+        limit,
+    ) {
+        Ok(matches) => ToolOutcome {
+            content: json!({ "matches": matches }).to_string(),
+            ok: true,
+            summary,
+            detail: None,
+            ui_effect: None,
+        },
+        Err(err) => error_outcome(summary, format!("TM search failed: {err}")),
+    }
+}
+
+fn tool_search_project(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = "Searched project index".to_string();
+    let Some(query) = args.get("query").and_then(Value::as_str) else {
+        return error_outcome(summary, "Missing required parameter `query`");
+    };
+    let locale = args.get("locale").and_then(Value::as_str);
+    let doc_type = args
+        .get("doc_type")
+        .and_then(Value::as_str)
+        .and_then(SearchDocType::parse);
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or(25);
+    let (_, store, project_id) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    match store.search_project(project_id, query, locale, doc_type, limit) {
+        Ok(hits) => ToolOutcome {
+            content: json!({ "hits": hits }).to_string(),
+            ok: true,
+            summary,
+            detail: None,
+            ui_effect: None,
+        },
+        Err(err) => error_outcome(summary, format!("Search failed: {err}")),
+    }
+}
+
+fn tool_list_annotations(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = "Listed annotations".to_string();
+    let key = args.get("key").and_then(Value::as_str);
+    let locale = args.get("locale").and_then(Value::as_str);
+    let only_unresolved = args
+        .get("only_unresolved")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let (_, store, project_id) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    match store.list_annotations(project_id, key, locale, only_unresolved) {
+        Ok(annotations) => ToolOutcome {
+            content: json!({ "annotations": annotations }).to_string(),
+            ok: true,
+            summary,
+            detail: None,
+            ui_effect: None,
+        },
+        Err(err) => error_outcome(summary, format!("Failed to list annotations: {err}")),
+    }
+}
+
+fn tool_add_annotation(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = "Added annotation".to_string();
+    let Some(key) = args.get("key").and_then(Value::as_str) else {
+        return error_outcome(summary, "Missing required parameter `key`");
+    };
+    let Some(body) = args.get("body").and_then(Value::as_str) else {
+        return error_outcome(summary, "Missing required parameter `body`");
+    };
+    let locale = args.get("locale").and_then(Value::as_str);
+    let (config, mut store, project_id) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    match store.add_annotation(
+        project_id,
+        config.project.source_format,
+        &config.project.source_locale,
+        locale,
+        key,
+        None,
+        Some("ai-assistant"),
+        body,
+    ) {
+        Ok(ann) => ToolOutcome {
+            content: serde_json::to_string(&ann).unwrap_or_else(|_| "{}".to_string()),
+            ok: true,
+            summary,
+            detail: None,
+            ui_effect: None,
+        },
+        Err(err) => error_outcome(summary, format!("Failed to add annotation: {err}")),
     }
 }
 

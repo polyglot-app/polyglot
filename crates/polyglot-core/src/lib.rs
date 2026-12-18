@@ -14,12 +14,13 @@ pub mod preview;
 pub mod resolver;
 pub mod runtime;
 pub mod status;
+pub mod storage;
 
 pub use compiler::{
     BuildReport, build_catalog_from_sources, compile_catalog, compile_project,
-    compile_project_async, discover_source_files, load_catalog, load_catalog_async,
-    resolve_output_file_path, scaffold_sample_project, seed_target_locale_from_source,
-    write_build_outputs, write_build_outputs_async,
+    compile_project_async, compile_project_with_store, discover_source_files, load_catalog,
+    load_catalog_async, resolve_output_file_path, scaffold_sample_project,
+    seed_target_locale_from_source, write_build_outputs, write_build_outputs_async,
 };
 pub use config::{
     AndroidPluralStyle, PolyglotConfig, PolyglotConfigDraft, PolyglotManifest, ProjectConfig,
@@ -57,4 +58,12 @@ pub use runtime::{FluentLocalizer, MessageArg};
 pub use status::{
     ExtraKeyEntry, LocaleItemState, LocaleItemStatus, LocaleStatusSummary, MessageStatusEntry,
     ProjectStatusSummary, compute_project_status, hash_pattern, preview_pattern,
+};
+pub use storage::{
+    AnnotationRecord, ChangeSummary, DATA_DIR_ENV, DbLocaleSummary, DbProjectStatus, EntryDocValue,
+    EntryUpsert, FileDocMeta, LocaleDoc, MaterializeReport, PersonRecord, ProjectRecord,
+    SearchDocType, SearchHit, SemanticDiffItem, SemanticDiffReport, SyncReport, TeamMemberRecord,
+    TeamRecord, TeamRole, TmSuggestion, TranslationOrigin, TranslationStateKind, TranslationStore,
+    canonicalize_project_root, default_db_path, detect_os_display_name, resolve_storage_dir,
+    storage_app_identifier,
 };

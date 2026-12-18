@@ -1,0 +1,519 @@
+//! Per-locale Automerge document wrapper implementing Polyglot's canonical hybrid document
+//! structure (structured maps keyed by entry ID with native `.mf2`/`.ftl` source text bodies).
+
+use crate::config::SourceFormat;
+use crate::error::PolyglotError;
+use automerge::transaction::Transactable;
+use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+
+/// Canonical Automerge document schema version.
+pub const DOC_SCHEMA_VERSION: u64 = 1;
+
+/// Number of incremental changes before compacting into `automerge_docs.doc_snapshot`.
+pub const COMPACTION_THRESHOLD: i64 = 64;
+
+/// File-level metadata stored under `files.<rel_path>` in a locale Automerge document.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileDocMeta {
+    pub is_flat_file: bool,
+    pub resource_comments: Vec<String>,
+    pub entry_order: Vec<String>,
+}
+
+/// Entry payload stored under `messages.<id>` or `terms.<id>` in a locale Automerge document.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EntryDocValue {
+    pub file: String,
+    pub body: String,
+    pub attributes: IndexMap<String, String>,
+    pub comment: Option<String>,
+}
+
+/// Annotation payload stored under `annotations.<id>` in a locale Automerge document.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AnnotationDocValue {
+    pub id: String,
+    pub entry_key: String,
+    pub parent_id: Option<String>,
+    pub author_person_id: Option<String>,
+    pub author_label: String,
+    pub body: String,
+    pub resolved: bool,
+    pub created_at: i64,
+}
+
+/// Summary of an Automerge change stored in `automerge_changes`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChangeSummary {
+    pub locale: String,
+    pub change_hash_hex: String,
+    pub actor_id: String,
+    pub author_person_id: Option<String>,
+    pub author_label: Option<String>,
+    pub message: Option<String>,
+    pub created_at: i64,
+}
+
+/// Result of committing pending edits in a [`LocaleDoc`].
+#[derive(Debug, Clone)]
+pub struct IncrementalCommit {
+    pub change_hash: Vec<u8>,
+    pub change_bytes: Vec<u8>,
+    pub heads: Vec<u8>,
+    pub actor_id: String,
+}
+
+/// Typed wrapper around `automerge::AutoCommit` for one `(project, locale)` document.
+pub struct LocaleDoc {
+    doc: AutoCommit,
+}
+
+impl LocaleDoc {
+    /// Creates a new empty per-locale Automerge document initialized with the canonical root maps.
+    pub fn new(source_format: SourceFormat) -> Result<Self, PolyglotError> {
+        let mut doc = AutoCommit::new();
+        doc.put(ROOT, "schema_version", DOC_SCHEMA_VERSION)
+            .map_err(am_err)?;
+        doc.put(ROOT, "source_format", source_format_tag(source_format))
+            .map_err(am_err)?;
+        doc.put_object(ROOT, "files", ObjType::Map)
+            .map_err(am_err)?;
+        doc.put_object(ROOT, "messages", ObjType::Map)
+            .map_err(am_err)?;
+        doc.put_object(ROOT, "terms", ObjType::Map)
+            .map_err(am_err)?;
+        doc.put_object(ROOT, "annotations", ObjType::Map)
+            .map_err(am_err)?;
+        Ok(Self { doc })
+    }
+
+    /// Hydrates a [`LocaleDoc`] from a compacted snapshot plus any incremental change blobs.
+    pub fn load_from_parts(
+        snapshot: &[u8],
+        incremental_changes: &[Vec<u8>],
+    ) -> Result<Self, PolyglotError> {
+        let mut doc = AutoCommit::load(snapshot).map_err(am_err)?;
+        for bytes in incremental_changes {
+            doc.load_incremental(bytes).map_err(am_err)?;
+        }
+        Ok(Self { doc })
+    }
+
+    /// Upserts metadata for an on-disk source file (`files.<rel_path>`).
+    pub fn upsert_file_meta(
+        &mut self,
+        rel_path: &str,
+        meta: &FileDocMeta,
+    ) -> Result<(), PolyglotError> {
+        let files_id = self.ensure_root_map("files")?;
+        let file_obj = self.ensure_child_map(&files_id, rel_path)?;
+        self.doc
+            .put(&file_obj, "is_flat_file", meta.is_flat_file)
+            .map_err(am_err)?;
+        self.replace_text_list(&file_obj, "resource_comments", &meta.resource_comments)?;
+        self.replace_string_list(&file_obj, "entry_order", &meta.entry_order)?;
+        Ok(())
+    }
+
+    /// Upserts a message entry under `messages.<id>`.
+    pub fn upsert_message(&mut self, id: &str, entry: &EntryDocValue) -> Result<(), PolyglotError> {
+        self.upsert_entry("messages", id, entry)
+    }
+
+    /// Removes a message entry from `messages`.
+    pub fn delete_message(&mut self, id: &str) -> Result<(), PolyglotError> {
+        let map_id = self.ensure_root_map("messages")?;
+        self.doc.delete(&map_id, id).map_err(am_err)?;
+        Ok(())
+    }
+
+    /// Upserts a Fluent term entry under `terms.<id>`.
+    pub fn upsert_term(&mut self, id: &str, entry: &EntryDocValue) -> Result<(), PolyglotError> {
+        self.upsert_entry("terms", id, entry)
+    }
+
+    /// Removes a Fluent term entry from `terms`.
+    pub fn delete_term(&mut self, id: &str) -> Result<(), PolyglotError> {
+        let map_id = self.ensure_root_map("terms")?;
+        self.doc.delete(&map_id, id).map_err(am_err)?;
+        Ok(())
+    }
+
+    /// Upserts a review annotation under `annotations.<id>`.
+    pub fn upsert_annotation(&mut self, ann: &AnnotationDocValue) -> Result<(), PolyglotError> {
+        let anns_id = self.ensure_root_map("annotations")?;
+        let obj = self.ensure_child_map(&anns_id, &ann.id)?;
+        self.doc
+            .put(&obj, "entry_key", ann.entry_key.as_str())
+            .map_err(am_err)?;
+        match &ann.parent_id {
+            Some(pid) => self
+                .doc
+                .put(&obj, "parent_id", pid.as_str())
+                .map_err(am_err)?,
+            None => self.doc.put(&obj, "parent_id", ()).map_err(am_err)?,
+        }
+        match &ann.author_person_id {
+            Some(aid) => self
+                .doc
+                .put(&obj, "author_person_id", aid.as_str())
+                .map_err(am_err)?,
+            None => self.doc.put(&obj, "author_person_id", ()).map_err(am_err)?,
+        }
+        self.doc
+            .put(&obj, "author_label", ann.author_label.as_str())
+            .map_err(am_err)?;
+        self.put_or_update_text(&obj, "body", &ann.body)?;
+        self.doc
+            .put(&obj, "resolved", ann.resolved)
+            .map_err(am_err)?;
+        self.doc
+            .put(&obj, "created_at", ann.created_at)
+            .map_err(am_err)?;
+        Ok(())
+    }
+
+    /// Updates only the `resolved` flag of an existing annotation.
+    pub fn set_annotation_resolved(
+        &mut self,
+        id: &str,
+        resolved: bool,
+    ) -> Result<(), PolyglotError> {
+        let anns_id = self.ensure_root_map("annotations")?;
+        if let Some((Value::Object(ObjType::Map), obj)) =
+            self.doc.get(&anns_id, id).map_err(am_err)?
+        {
+            self.doc.put(&obj, "resolved", resolved).map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    /// Commits pending mutations and returns incremental change bytes if any change occurred.
+    pub fn commit_incremental(
+        &mut self,
+        message: Option<&str>,
+    ) -> Result<Option<IncrementalCommit>, PolyglotError> {
+        let hash: Option<ChangeHash> = match message {
+            Some(msg) => self
+                .doc
+                .commit_with(automerge::transaction::CommitOptions::default().with_message(msg)),
+            None => self.doc.commit(),
+        };
+        let Some(change_hash) = hash else {
+            return Ok(None);
+        };
+        let change_bytes = self.doc.save_incremental();
+        let heads = encode_heads(&self.doc.get_heads());
+        let actor_id = self.doc.get_actor().to_hex_string();
+        Ok(Some(IncrementalCommit {
+            change_hash: change_hash.as_ref().to_vec(),
+            change_bytes,
+            heads,
+            actor_id,
+        }))
+    }
+
+    /// Saves a compacted full snapshot and encoded heads.
+    pub fn save_snapshot(&mut self) -> (Vec<u8>, Vec<u8>) {
+        let bytes = self.doc.save();
+        let heads = encode_heads(&self.doc.get_heads());
+        (bytes, heads)
+    }
+
+    /// Reads all message entries currently stored in the Automerge document.
+    pub fn read_messages(&self) -> Result<IndexMap<String, EntryDocValue>, PolyglotError> {
+        self.read_entry_map("messages")
+    }
+
+    /// Reads all term entries currently stored in the Automerge document.
+    pub fn read_terms(&self) -> Result<IndexMap<String, EntryDocValue>, PolyglotError> {
+        self.read_entry_map("terms")
+    }
+
+    fn upsert_entry(
+        &mut self,
+        section: &str,
+        id: &str,
+        entry: &EntryDocValue,
+    ) -> Result<(), PolyglotError> {
+        let section_id = self.ensure_root_map(section)?;
+        let entry_obj = self.ensure_child_map(&section_id, id)?;
+
+        if read_string(&self.doc, &entry_obj, "file").as_deref() != Some(entry.file.as_str()) {
+            self.doc
+                .put(&entry_obj, "file", entry.file.as_str())
+                .map_err(am_err)?;
+        }
+        self.put_or_update_text(&entry_obj, "body", &entry.body)?;
+        self.sync_attributes(&entry_obj, &entry.attributes)?;
+        self.sync_optional_text(&entry_obj, "comment", entry.comment.as_deref())?;
+        Ok(())
+    }
+
+    fn sync_attributes(
+        &mut self,
+        entry_obj: &ObjId,
+        attrs: &IndexMap<String, String>,
+    ) -> Result<(), PolyglotError> {
+        let attrs_obj = self.ensure_child_map(entry_obj, "attributes")?;
+        let existing_keys: Vec<String> = self.doc.keys(&attrs_obj).collect();
+        for old_key in existing_keys {
+            if !attrs.contains_key(&old_key) {
+                self.doc.delete(&attrs_obj, old_key).map_err(am_err)?;
+            }
+        }
+        for (k, v) in attrs {
+            self.put_or_update_text(&attrs_obj, k, v)?;
+        }
+        Ok(())
+    }
+
+    fn sync_optional_text(
+        &mut self,
+        obj: &ObjId,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<(), PolyglotError> {
+        match value {
+            Some(text) => self.put_or_update_text(obj, key, text),
+            None => {
+                let is_already_null = matches!(
+                    self.doc.get(obj, key).map_err(am_err)?,
+                    Some((Value::Scalar(s), _)) if matches!(s.as_ref(), ScalarValue::Null)
+                );
+                if !is_already_null {
+                    self.doc.put(obj, key, ()).map_err(am_err)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn put_or_update_text(
+        &mut self,
+        obj: &ObjId,
+        key: &str,
+        new_text: &str,
+    ) -> Result<(), PolyglotError> {
+        let existing = self.doc.get(obj, key).map_err(am_err)?;
+        let text_id = match existing {
+            Some((Value::Object(ObjType::Text), id)) => id,
+            _ => self
+                .doc
+                .put_object(obj, key, ObjType::Text)
+                .map_err(am_err)?,
+        };
+        let current = self.doc.text(&text_id).map_err(am_err)?;
+        if current != new_text {
+            self.doc.update_text(&text_id, new_text).map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    fn replace_text_list(
+        &mut self,
+        obj: &ObjId,
+        key: &str,
+        items: &[String],
+    ) -> Result<(), PolyglotError> {
+        let existing = self.read_text_list(obj, key)?;
+        if existing == items {
+            return Ok(());
+        }
+        let list_id = self
+            .doc
+            .put_object(obj, key, ObjType::List)
+            .map_err(am_err)?;
+        for (ix, item) in items.iter().enumerate() {
+            let text_id = self
+                .doc
+                .insert_object(&list_id, ix, ObjType::Text)
+                .map_err(am_err)?;
+            self.doc.update_text(&text_id, item).map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    fn replace_string_list(
+        &mut self,
+        obj: &ObjId,
+        key: &str,
+        items: &[String],
+    ) -> Result<(), PolyglotError> {
+        let existing = self.read_string_list(obj, key)?;
+        if existing == items {
+            return Ok(());
+        }
+        let list_id = self
+            .doc
+            .put_object(obj, key, ObjType::List)
+            .map_err(am_err)?;
+        for (ix, item) in items.iter().enumerate() {
+            self.doc
+                .insert(&list_id, ix, item.as_str())
+                .map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    fn read_text_list(&self, obj: &ObjId, key: &str) -> Result<Vec<String>, PolyglotError> {
+        let Some((Value::Object(ObjType::List), list_id)) =
+            self.doc.get(obj, key).map_err(am_err)?
+        else {
+            return Ok(Vec::new());
+        };
+        let len = self.doc.length(&list_id);
+        let mut out = Vec::with_capacity(len);
+        for ix in 0..len {
+            if let Some((Value::Object(ObjType::Text), text_id)) =
+                self.doc.get(&list_id, ix).map_err(am_err)?
+            {
+                out.push(self.doc.text(&text_id).map_err(am_err)?);
+            }
+        }
+        Ok(out)
+    }
+
+    fn read_string_list(&self, obj: &ObjId, key: &str) -> Result<Vec<String>, PolyglotError> {
+        let Some((Value::Object(ObjType::List), list_id)) =
+            self.doc.get(obj, key).map_err(am_err)?
+        else {
+            return Ok(Vec::new());
+        };
+        let len = self.doc.length(&list_id);
+        let mut out = Vec::with_capacity(len);
+        for ix in 0..len {
+            if let Some((Value::Scalar(s), _)) = self.doc.get(&list_id, ix).map_err(am_err)?
+                && let ScalarValue::Str(text) = s.as_ref()
+            {
+                out.push(text.to_string());
+            }
+        }
+        Ok(out)
+    }
+
+    fn ensure_root_map(&mut self, key: &str) -> Result<ObjId, PolyglotError> {
+        self.ensure_child_map(&ROOT, key)
+    }
+
+    fn ensure_child_map(&mut self, parent: &ObjId, key: &str) -> Result<ObjId, PolyglotError> {
+        if let Some((Value::Object(ObjType::Map), id)) =
+            self.doc.get(parent, key).map_err(am_err)?
+        {
+            return Ok(id);
+        }
+        self.doc
+            .put_object(parent, key, ObjType::Map)
+            .map_err(am_err)
+    }
+
+    fn read_entry_map(
+        &self,
+        section: &str,
+    ) -> Result<IndexMap<String, EntryDocValue>, PolyglotError> {
+        let mut out = IndexMap::new();
+        let Some((Value::Object(ObjType::Map), section_id)) =
+            self.doc.get(ROOT, section).map_err(am_err)?
+        else {
+            return Ok(out);
+        };
+        let keys: Vec<String> = self.doc.keys(&section_id).collect();
+        for key in keys {
+            if let Some((Value::Object(ObjType::Map), entry_id)) =
+                self.doc.get(&section_id, key.as_str()).map_err(am_err)?
+            {
+                let file = read_string(&self.doc, &entry_id, "file").unwrap_or_default();
+                let body = read_text(&self.doc, &entry_id, "body")?.unwrap_or_default();
+                let comment = read_text(&self.doc, &entry_id, "comment")?;
+                let attributes = read_attributes(&self.doc, &entry_id)?;
+                out.insert(
+                    key,
+                    EntryDocValue {
+                        file,
+                        body,
+                        attributes,
+                        comment,
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn read_string(doc: &AutoCommit, obj: &ObjId, key: &str) -> Option<String> {
+    match doc.get(obj, key).ok()? {
+        Some((Value::Scalar(s), _)) => match s.as_ref() {
+            ScalarValue::Str(text) => Some(text.to_string()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn read_text(doc: &AutoCommit, obj: &ObjId, key: &str) -> Result<Option<String>, PolyglotError> {
+    match doc.get(obj, key).map_err(am_err)? {
+        Some((Value::Object(ObjType::Text), id)) => Ok(Some(doc.text(&id).map_err(am_err)?)),
+        Some((Value::Scalar(s), _)) => match s.as_ref() {
+            ScalarValue::Str(text) => Ok(Some(text.to_string())),
+            _ => Ok(None),
+        },
+        _ => Ok(None),
+    }
+}
+
+fn read_attributes(
+    doc: &AutoCommit,
+    entry_id: &ObjId,
+) -> Result<IndexMap<String, String>, PolyglotError> {
+    let mut attrs = IndexMap::new();
+    let Some((Value::Object(ObjType::Map), attrs_id)) =
+        doc.get(entry_id, "attributes").map_err(am_err)?
+    else {
+        return Ok(attrs);
+    };
+    let keys: Vec<String> = doc.keys(&attrs_id).collect();
+    for k in keys {
+        if let Some(val) = read_text(doc, &attrs_id, &k)? {
+            attrs.insert(k, val);
+        }
+    }
+    Ok(attrs)
+}
+
+pub(crate) fn source_format_tag(format: SourceFormat) -> &'static str {
+    match format {
+        SourceFormat::IcuV2 => "icu_v2",
+        SourceFormat::Fluent => "fluent",
+    }
+}
+
+pub(crate) fn parse_source_format_tag(tag: &str) -> SourceFormat {
+    match tag {
+        "fluent" => SourceFormat::Fluent,
+        _ => SourceFormat::IcuV2,
+    }
+}
+
+pub(crate) fn encode_heads(heads: &[ChangeHash]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(heads.len() * 32);
+    for h in heads {
+        out.extend_from_slice(h.as_ref());
+    }
+    out
+}
+
+pub(crate) fn bytes_to_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn am_err(err: automerge::AutomergeError) -> PolyglotError {
+    PolyglotError::Storage(format!("automerge error: {err}"))
+}

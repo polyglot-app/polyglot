@@ -1,0 +1,256 @@
+-- V1__initial_schema.sql
+-- Initial Polyglot SQLite schema: people/teams, projects, per-locale Automerge docs,
+-- materialized IR read-model, translation state, translation memory, annotations
+-- and unified trigram FTS5 search index.
+
+-- People identified by stable UUIDv4 (device-level P2P peer IDs will link here in a follow-up)
+CREATE TABLE people (
+    id            TEXT    PRIMARY KEY,
+    display_name  TEXT    NOT NULL,
+    email         TEXT,
+    is_local      INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX idx_people_single_local
+    ON people (is_local) WHERE is_local = 1;
+
+-- Teams and memberships (UUIDv4 IDs)
+CREATE TABLE teams (
+    id           TEXT    PRIMARY KEY,
+    name         TEXT    NOT NULL,
+    description  TEXT,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+
+CREATE TABLE team_members (
+    team_id    TEXT    NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    person_id  TEXT    NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    role       TEXT    NOT NULL DEFAULT 'translator' CHECK (
+        role IN ('owner', 'maintainer', 'translator', 'reviewer')
+    ),
+    joined_at  INTEGER NOT NULL,
+    PRIMARY KEY (team_id, person_id)
+);
+
+-- Registered Polyglot projects (kept in sync with polyglot.toml; workspaces not modeled)
+CREATE TABLE projects (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    canonical_root     TEXT    NOT NULL UNIQUE,
+    name               TEXT    NOT NULL,
+    source_format      TEXT    NOT NULL CHECK (source_format IN ('icu_v2', 'fluent')),
+    source_locale      TEXT    NOT NULL,
+    source_dir         TEXT    NOT NULL,
+    strict             INTEGER NOT NULL DEFAULT 0,
+    ir_schema_version  INTEGER NOT NULL DEFAULT 1,
+    created_at         INTEGER NOT NULL,
+    updated_at         INTEGER NOT NULL
+);
+
+CREATE TABLE project_teams (
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    team_id     TEXT    NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    added_at    INTEGER NOT NULL,
+    PRIMARY KEY (project_id, team_id)
+);
+
+-- Canonical Automerge document snapshot per (project, locale)
+CREATE TABLE automerge_docs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id    INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    locale        TEXT    NOT NULL,
+    doc_snapshot  BLOB    NOT NULL,
+    heads         BLOB    NOT NULL,
+    change_count  INTEGER NOT NULL DEFAULT 0,
+    updated_at    INTEGER NOT NULL,
+    UNIQUE (project_id, locale)
+);
+
+-- Incremental Automerge change log for fast writes and edit history
+CREATE TABLE automerge_changes (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id            INTEGER NOT NULL REFERENCES automerge_docs(id) ON DELETE CASCADE,
+    change_hash       BLOB    NOT NULL,
+    change_bytes      BLOB    NOT NULL,
+    actor_id          TEXT    NOT NULL,
+    author_person_id  TEXT    REFERENCES people(id) ON DELETE SET NULL,
+    author_label      TEXT,
+    message           TEXT,
+    created_at        INTEGER NOT NULL,
+    UNIQUE (doc_id, change_hash)
+);
+
+CREATE INDEX idx_automerge_changes_doc_created
+    ON automerge_changes (doc_id, created_at DESC);
+
+-- On-disk source file layout and sync fingerprints
+CREATE TABLE source_files (
+    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id              INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    locale                  TEXT    NOT NULL,
+    rel_path                TEXT    NOT NULL,
+    is_flat_file            INTEGER NOT NULL DEFAULT 0,
+    resource_comments_json  TEXT    NOT NULL DEFAULT '[]',
+    entry_order_json        TEXT    NOT NULL DEFAULT '[]',
+    disk_hash               INTEGER,
+    disk_mtime_ms           INTEGER,
+    updated_at              INTEGER NOT NULL,
+    UNIQUE (project_id, locale, rel_path)
+);
+
+CREATE INDEX idx_source_files_project_locale
+    ON source_files (project_id, locale);
+
+-- Materialized read-model + postcard IR cache for fast compilation
+CREATE TABLE entries (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id        INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    locale            TEXT    NOT NULL,
+    entry_kind        TEXT    NOT NULL CHECK (entry_kind IN ('message', 'term')),
+    entry_key         TEXT    NOT NULL,
+    file_id           INTEGER REFERENCES source_files(id) ON DELETE SET NULL,
+    raw_body          TEXT    NOT NULL,
+    attributes_json   TEXT    NOT NULL DEFAULT '{}',
+    comment           TEXT,
+    semantic_hash     INTEGER NOT NULL,
+    preview           TEXT    NOT NULL,
+    is_empty          INTEGER NOT NULL DEFAULT 0,
+    ir_postcard       BLOB,
+    diagnostics_json  TEXT    NOT NULL DEFAULT '[]',
+    last_change_hash  BLOB,
+    updated_at        INTEGER NOT NULL,
+    UNIQUE (project_id, locale, entry_kind, entry_key)
+);
+
+CREATE INDEX idx_entries_project_locale
+    ON entries (project_id, locale);
+
+CREATE INDEX idx_entries_project_key
+    ON entries (project_id, entry_key);
+
+-- Per-key translation tracking for semantic diffs and stale detection
+CREATE TABLE translation_state (
+    project_id                  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    locale                      TEXT    NOT NULL,
+    entry_key                   TEXT    NOT NULL,
+    state                       TEXT    NOT NULL CHECK (
+        state IN ('untranslated', 'draft', 'translated', 'stale', 'needs_review', 'approved')
+    ),
+    origin                      TEXT    NOT NULL DEFAULT 'import' CHECK (
+        origin IN ('human', 'ai', 'import', 'seed')
+    ),
+    source_hash_at_translation  INTEGER,
+    source_body_at_translation  TEXT,
+    target_hash                 INTEGER,
+    source_change_hash          BLOB,
+    target_change_hash          BLOB,
+    updated_at                  INTEGER NOT NULL,
+    PRIMARY KEY (project_id, locale, entry_key)
+);
+
+CREATE INDEX idx_translation_state_lookup
+    ON translation_state (project_id, locale, state);
+
+-- Reusable Translation Memory across projects (exact + FTS5 trigram fuzzy lookup)
+CREATE TABLE tm_segments (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_locale  TEXT    NOT NULL,
+    target_locale  TEXT    NOT NULL,
+    source_format  TEXT    NOT NULL CHECK (source_format IN ('icu_v2', 'fluent')),
+    source_hash    INTEGER NOT NULL,
+    source_text    TEXT    NOT NULL,
+    target_text    TEXT    NOT NULL,
+    origin         TEXT    NOT NULL DEFAULT 'human' CHECK (origin IN ('human', 'ai', 'import')),
+    project_id     INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    usage_count    INTEGER NOT NULL DEFAULT 1,
+    last_used_at   INTEGER NOT NULL,
+    UNIQUE (source_locale, target_locale, source_format, source_hash, target_text)
+);
+
+CREATE INDEX idx_tm_exact
+    ON tm_segments (source_locale, target_locale, source_format, source_hash);
+
+CREATE VIRTUAL TABLE tm_segments_fts USING fts5(
+    source_text,
+    content='tm_segments',
+    content_rowid='id',
+    tokenize='trigram'
+);
+
+CREATE TRIGGER tm_segments_ai AFTER INSERT ON tm_segments BEGIN
+    INSERT INTO tm_segments_fts(rowid, source_text) VALUES (new.id, new.source_text);
+END;
+
+CREATE TRIGGER tm_segments_ad AFTER DELETE ON tm_segments BEGIN
+    INSERT INTO tm_segments_fts(tm_segments_fts, rowid, source_text)
+    VALUES ('delete', old.id, old.source_text);
+END;
+
+CREATE TRIGGER tm_segments_au AFTER UPDATE OF source_text ON tm_segments BEGIN
+    INSERT INTO tm_segments_fts(tm_segments_fts, rowid, source_text)
+    VALUES ('delete', old.id, old.source_text);
+    INSERT INTO tm_segments_fts(rowid, source_text) VALUES (new.id, new.source_text);
+END;
+
+-- Review comments and discussion threads (projected from Automerge)
+CREATE TABLE annotations (
+    id                TEXT    PRIMARY KEY,
+    project_id        INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    locale            TEXT,
+    entry_key         TEXT    NOT NULL,
+    parent_id         TEXT    REFERENCES annotations(id) ON DELETE CASCADE,
+    author_person_id  TEXT    REFERENCES people(id) ON DELETE SET NULL,
+    author_label      TEXT    NOT NULL,
+    body              TEXT    NOT NULL,
+    resolved          INTEGER NOT NULL DEFAULT 0,
+    created_at        INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL
+);
+
+CREATE INDEX idx_annotations_project_key
+    ON annotations (project_id, entry_key, locale);
+
+-- Unified fuzzy search backing table & trigram FTS5 index across all messages, comments & annotations
+CREATE TABLE search_documents (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    locale      TEXT    NOT NULL DEFAULT '',
+    doc_type    TEXT    NOT NULL CHECK (
+        doc_type IN ('message', 'term', 'attribute', 'comment', 'resource_comment', 'annotation')
+    ),
+    entry_key   TEXT    NOT NULL DEFAULT '',
+    source_ref  TEXT    NOT NULL,
+    content     TEXT    NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    UNIQUE (project_id, doc_type, source_ref)
+);
+
+CREATE INDEX idx_search_documents_filter
+    ON search_documents (project_id, locale, doc_type);
+
+CREATE VIRTUAL TABLE search_index_fts USING fts5(
+    entry_key,
+    content,
+    content='search_documents',
+    content_rowid='id',
+    tokenize='trigram'
+);
+
+CREATE TRIGGER search_documents_ai AFTER INSERT ON search_documents BEGIN
+    INSERT INTO search_index_fts(rowid, entry_key, content)
+    VALUES (new.id, new.entry_key, new.content);
+END;
+
+CREATE TRIGGER search_documents_ad AFTER DELETE ON search_documents BEGIN
+    INSERT INTO search_index_fts(search_index_fts, rowid, entry_key, content)
+    VALUES ('delete', old.id, old.entry_key, old.content);
+END;
+
+CREATE TRIGGER search_documents_au AFTER UPDATE OF entry_key, content ON search_documents BEGIN
+    INSERT INTO search_index_fts(search_index_fts, rowid, entry_key, content)
+    VALUES ('delete', old.id, old.entry_key, old.content);
+    INSERT INTO search_index_fts(rowid, entry_key, content)
+    VALUES (new.id, new.entry_key, new.content);
+END;

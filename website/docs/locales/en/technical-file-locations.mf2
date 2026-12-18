@@ -1,0 +1,25 @@
+### Technical > File locations (STE)
+
+# Page metadata
+docs.file_locations.title = File locations
+docs.file_locations.description = Where Polyglot stores its SQLite translation database, configuration and project files on each OS.
+docs.file_locations.intro = Polyglot stores its WAL-enabled SQLite translation database (`polyglot.db`) in the standard OS application data directory using the `app.polyglot` identifier for release builds and `app.polyglot.debug` for debug builds.
+
+# Database locations
+docs.file_locations.db.heading = Translation database locations
+docs.file_locations.db.body = Polyglot resolves the database directory automatically for your OS. One database holds all projects so Translation Memory works across projects without adding hidden files to git repositories.
+docs.file_locations.db.col.os = Operating system
+docs.file_locations.db.col.release = Release build (`app.polyglot`)
+docs.file_locations.db.col.debug = Debug build (`app.polyglot.debug`)
+docs.file_locations.db.xdg_note = On Linux, `$XDG_DATA_HOME` defaults to `~/.local/share` when unset. SQLite WAL mode also creates sibling `polyglot.db-wal` and `polyglot.db-shm` files while open.
+
+# Environment override
+docs.file_locations.override.heading = Custom data directory override
+docs.file_locations.override.body = Set the `POLYGLOT_DATA_DIR` environment variable to store `polyglot.db` in a custom directory (useful in CI or isolated test runs).
+
+# Project & GUI files
+docs.file_locations.project_files.heading = Project and GUI files
+docs.file_locations.project_files.body = Project repositories keep clean human-readable source files alongside the local database.
+docs.file_locations.project_files.config = `polyglot.toml` in each project root defines project metadata, locales and build targets.
+docs.file_locations.project_files.sources = `.mf2` or `.ftl` files under `project.source_dir` can initialize the database and be materialized back from it at any time.
+docs.file_locations.project_files.settings = GUI preferences and session layout are stored separately at `$HOME/.config/polyglot/gui_settings.json`.

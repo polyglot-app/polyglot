@@ -146,3 +146,13 @@ cli-import-force-help = Timpa polyglot.toml yang sudah ada di direktori tujuan
 import-no-files = Tidak ditemukan file lokalisasi yang didukung di {$path}
 import-no-source-locale = Tidak dapat menentukan bahasa sumber; berikan --source-locale <TAG>
 import-complete = Mengimpor {$files} ke {$path} (format: {$format}, sumber: {$source})
+
+# Subperintah basis data
+cli-db-about = Kelola basis data terjemahan SQLite + Automerge
+cli-db-init-about = Inisialisasi atau sinkronkan basis data dari file pesan di disk
+cli-db-materialize-about = Materialisasi file pesan ke disk dari basis data terjemahan
+cli-db-status-about = Tampilkan jalur basis data, jumlah entri per bahasa dan status usang
+cli-db-history-about = Tampilkan riwayat perubahan Automerge untuk proyek
+cli-db-config-help = Jalur ke polyglot.toml atau direktori proyek
+cli-db-locale-help = Tag bahasa BCP 47 opsional untuk menyaring
+cli-db-limit-help = Jumlah maksimum entri riwayat yang ditampilkan

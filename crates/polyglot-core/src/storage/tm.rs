@@ -1,0 +1,723 @@
+//! Translation Memory (TM), semantic diffs and atomic entry upserts for token-efficient
+//! AI assistant workflows and incremental GUI edits.
+
+use crate::config::{PolyglotConfig, SourceFormat};
+use crate::error::PolyglotError;
+use crate::parser::parser_for;
+use crate::storage::annotations::AnnotationRecord;
+use crate::storage::automerge_doc::{EntryDocValue, source_format_tag};
+use crate::storage::search::{
+    SearchDocType, delete_search_doc, quote_fts5_literal, upsert_search_doc,
+};
+use crate::storage::sync::{
+    ProjectRecord, compute_entry_metrics, load_or_create_locale_doc, persist_locale_doc_commit,
+    refresh_translation_states,
+};
+use crate::storage::{TranslationStore, now_epoch_ms};
+use indexmap::IndexMap;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+/// Translation lifecycle state stored in `translation_state.state`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslationStateKind {
+    Missing,
+    Untranslated,
+    Draft,
+    Translated,
+    Stale,
+    NeedsReview,
+    Approved,
+}
+
+impl TranslationStateKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Untranslated => "untranslated",
+            Self::Draft => "draft",
+            Self::Translated => "translated",
+            Self::Stale => "stale",
+            Self::NeedsReview => "needs_review",
+            Self::Approved => "approved",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "missing" => Some(Self::Missing),
+            "untranslated" => Some(Self::Untranslated),
+            "draft" => Some(Self::Draft),
+            "translated" => Some(Self::Translated),
+            "stale" => Some(Self::Stale),
+            "needs_review" => Some(Self::NeedsReview),
+            "approved" => Some(Self::Approved),
+            _ => None,
+        }
+    }
+}
+
+/// Origin of a translation update.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslationOrigin {
+    #[default]
+    Human,
+    Ai,
+    Import,
+    Seed,
+}
+
+impl TranslationOrigin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::Ai => "ai",
+            Self::Import => "import",
+            Self::Seed => "seed",
+        }
+    }
+}
+
+/// Suggested translation from `tm_segments`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TmSuggestion {
+    pub source_text: String,
+    pub target_text: String,
+    pub exact_match: bool,
+    pub origin: String,
+    pub usage_count: i64,
+}
+
+/// Single key requiring translation attention in a [`SemanticDiffReport`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SemanticDiffItem {
+    pub key: String,
+    pub state: TranslationStateKind,
+    pub source_body: String,
+    pub previous_source_body: Option<String>,
+    pub current_target_body: Option<String>,
+    pub source_comment: Option<String>,
+    pub target_file: Option<String>,
+    pub annotations: Vec<AnnotationRecord>,
+    pub tm_suggestions: Vec<TmSuggestion>,
+}
+
+/// Token-efficient semantic diff report for one target locale.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SemanticDiffReport {
+    pub project_id: i64,
+    pub source_locale: String,
+    pub target_locale: String,
+    pub total_source_keys: usize,
+    pub total_matching_items: usize,
+    pub missing_count: usize,
+    pub untranslated_count: usize,
+    pub stale_count: usize,
+    pub items: Vec<SemanticDiffItem>,
+}
+
+/// Single entry update passed to [`TranslationStore::upsert_entries`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EntryUpsert {
+    pub key: String,
+    pub body: String,
+    #[serde(default)]
+    pub attributes: IndexMap<String, String>,
+    #[serde(default)]
+    pub comment: Option<String>,
+    /// Optional target file relative path; defaults to the source key's file or primary locale file.
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
+impl TranslationStore {
+    /// Computes a semantic diff for `target_locale` against the project's source locale,
+    /// returning only keys whose state matches `states_filter` (defaults to `missing`,
+    /// `untranslated` and `stale`).
+    pub fn compute_semantic_diff(
+        &self,
+        project_id: i64,
+        target_locale: &str,
+        states_filter: Option<&[TranslationStateKind]>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<SemanticDiffReport, PolyglotError> {
+        let project = load_project_by_id(&self.conn, project_id)?;
+        let allowed: HashSet<TranslationStateKind> = match states_filter {
+            Some(list) if !list.is_empty() => list.iter().copied().collect(),
+            _ => [
+                TranslationStateKind::Missing,
+                TranslationStateKind::Untranslated,
+                TranslationStateKind::Stale,
+            ]
+            .into_iter()
+            .collect(),
+        };
+
+        let mut stmt = self.conn.prepare(
+            "SELECT e.entry_key, e.raw_body, e.semantic_hash, e.comment, sf.rel_path
+             FROM entries e
+             LEFT JOIN source_files sf ON sf.id = e.file_id
+             WHERE e.project_id = ?1 AND e.locale = ?2 AND e.entry_kind = 'message'
+             ORDER BY e.id ASC",
+        )?;
+        struct SourceEntryRow {
+            key: String,
+            body: String,
+            hash: i64,
+            comment: Option<String>,
+            file: Option<String>,
+        }
+        let source_rows: Vec<SourceEntryRow> = stmt
+            .query_map(params![project_id, project.source_locale], |row| {
+                Ok(SourceEntryRow {
+                    key: row.get(0)?,
+                    body: row.get(1)?,
+                    hash: row.get(2)?,
+                    comment: row.get(3)?,
+                    file: row.get(4)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+
+        let total_source_keys = source_rows.len();
+        let mut missing_count = 0usize;
+        let mut untranslated_count = 0usize;
+        let mut stale_count = 0usize;
+        let mut all_matching = Vec::new();
+
+        for SourceEntryRow {
+            key,
+            body: src_body,
+            hash: src_hash,
+            comment: src_comment,
+            file: src_file,
+        } in source_rows
+        {
+            let target_body: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT raw_body FROM entries
+                     WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message' AND entry_key = ?3",
+                    params![project_id, target_locale, key],
+                    |row| row.get(0),
+                )
+                .optional()?;
+
+            let ts_row: Option<(String, Option<String>)> = self
+                .conn
+                .query_row(
+                    "SELECT state, source_body_at_translation FROM translation_state
+                     WHERE project_id = ?1 AND locale = ?2 AND entry_key = ?3",
+                    params![project_id, target_locale, key],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+
+            let (state, prev_src_body) = match (&target_body, ts_row) {
+                (None, _) => (TranslationStateKind::Missing, None),
+                (Some(_), Some((st_str, prev_body))) => {
+                    let st = TranslationStateKind::parse(&st_str)
+                        .unwrap_or(TranslationStateKind::Translated);
+                    let prev = if st == TranslationStateKind::Stale {
+                        prev_body
+                    } else {
+                        None
+                    };
+                    (st, prev)
+                }
+                (Some(tb), None) => {
+                    if tb.trim().is_empty() || tb == &src_body {
+                        (TranslationStateKind::Untranslated, None)
+                    } else {
+                        (TranslationStateKind::Translated, None)
+                    }
+                }
+            };
+
+            match state {
+                TranslationStateKind::Missing => missing_count += 1,
+                TranslationStateKind::Untranslated => untranslated_count += 1,
+                TranslationStateKind::Stale => stale_count += 1,
+                _ => {}
+            }
+
+            if allowed.contains(&state) {
+                all_matching.push((
+                    key,
+                    state,
+                    src_body,
+                    src_hash,
+                    prev_src_body,
+                    target_body,
+                    src_comment,
+                    src_file,
+                ));
+            }
+        }
+
+        let total_matching_items = all_matching.len();
+        let page = all_matching.into_iter().skip(offset).take(limit.max(1));
+        let mut items = Vec::new();
+        for (key, state, src_body, src_hash, prev_src_body, target_body, src_comment, src_file) in
+            page
+        {
+            let annotations =
+                self.list_annotations(project_id, Some(&key), Some(target_locale), true)?;
+            let mut tm_suggestions = self.lookup_tm_exact(
+                &project.source_locale,
+                target_locale,
+                project.source_format,
+                src_hash,
+                3,
+            )?;
+            if tm_suggestions.is_empty() && src_body.chars().count() >= 3 {
+                tm_suggestions = self.lookup_tm_fuzzy(
+                    &project.source_locale,
+                    target_locale,
+                    project.source_format,
+                    &src_body,
+                    3,
+                )?;
+            }
+
+            items.push(SemanticDiffItem {
+                key,
+                state,
+                source_body: src_body,
+                previous_source_body: prev_src_body,
+                current_target_body: target_body,
+                source_comment: src_comment,
+                target_file: src_file,
+                annotations,
+                tm_suggestions,
+            });
+        }
+
+        Ok(SemanticDiffReport {
+            project_id,
+            source_locale: project.source_locale,
+            target_locale: target_locale.to_string(),
+            total_source_keys,
+            total_matching_items,
+            missing_count,
+            untranslated_count,
+            stale_count,
+            items,
+        })
+    }
+
+    /// Looks up exact Translation Memory matches by canonical `source_hash`.
+    pub fn lookup_tm_exact(
+        &self,
+        source_locale: &str,
+        target_locale: &str,
+        source_format: SourceFormat,
+        source_hash: i64,
+        limit: usize,
+    ) -> Result<Vec<TmSuggestion>, PolyglotError> {
+        let fmt = source_format_tag(source_format);
+        let limit_i64 = i64::try_from(limit).unwrap_or(5);
+        let mut stmt = self.conn.prepare(
+            "SELECT source_text, target_text, origin, usage_count
+             FROM tm_segments
+             WHERE source_locale = ?1 AND target_locale = ?2
+               AND source_format = ?3 AND source_hash = ?4
+             ORDER BY usage_count DESC, last_used_at DESC
+             LIMIT ?5",
+        )?;
+        let rows = stmt.query_map(
+            params![source_locale, target_locale, fmt, source_hash, limit_i64],
+            |row| {
+                Ok(TmSuggestion {
+                    source_text: row.get(0)?,
+                    target_text: row.get(1)?,
+                    exact_match: true,
+                    origin: row.get(2)?,
+                    usage_count: row.get(3)?,
+                })
+            },
+        )?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Looks up fuzzy Translation Memory suggestions via `tm_segments_fts` (trigram FTS5).
+    pub fn lookup_tm_fuzzy(
+        &self,
+        source_locale: &str,
+        target_locale: &str,
+        source_format: SourceFormat,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<TmSuggestion>, PolyglotError> {
+        let trimmed = query.trim();
+        if trimmed.chars().count() < 3 || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let fmt = source_format_tag(source_format);
+        let fts_query = quote_fts5_literal(trimmed);
+        let limit_i64 = i64::try_from(limit).unwrap_or(5);
+        let mut stmt = self.conn.prepare(
+            "SELECT t.source_text, t.target_text, t.origin, t.usage_count
+             FROM tm_segments_fts
+             JOIN tm_segments t ON t.id = tm_segments_fts.rowid
+             WHERE tm_segments_fts MATCH ?1
+               AND t.source_locale = ?2
+               AND t.target_locale = ?3
+               AND t.source_format = ?4
+             ORDER BY bm25(tm_segments_fts) ASC, t.usage_count DESC
+             LIMIT ?5",
+        )?;
+        let rows = stmt.query_map(
+            params![fts_query, source_locale, target_locale, fmt, limit_i64],
+            |row| {
+                Ok(TmSuggestion {
+                    source_text: row.get(0)?,
+                    target_text: row.get(1)?,
+                    exact_match: false,
+                    origin: row.get(2)?,
+                    usage_count: row.get(3)?,
+                })
+            },
+        )?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Atomically upserts one or more translation entries into the locale's Automerge document,
+    /// parses each entry incrementally into `entries.ir_postcard`, updates `translation_state`,
+    /// `tm_segments` and `search_documents`, and write-through materializes affected `.mf2`/`.ftl`
+    /// files on disk.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_entries(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        updates: &[EntryUpsert],
+        origin: TranslationOrigin,
+        author_label: Option<&str>,
+        commit_message: Option<&str>,
+    ) -> Result<Vec<PathBuf>, PolyglotError> {
+        if updates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let project = self.sync_project_config(project_root, config)?;
+        let (doc_row_id, mut locale_doc, change_count) =
+            load_or_create_locale_doc(&self.conn, project.id, locale, project.source_format)?;
+
+        let mut prepared = Vec::with_capacity(updates.len());
+        for u in updates {
+            let rel_path = resolve_target_rel_path(&self.conn, &project, locale, u)?;
+            let file_id =
+                ensure_target_source_file(&self.conn, &project, locale, &rel_path, &u.key)?;
+            let doc_val = EntryDocValue {
+                file: rel_path.clone(),
+                body: u.body.clone(),
+                attributes: u.attributes.clone(),
+                comment: u.comment.clone(),
+            };
+            locale_doc.upsert_message(&u.key, &doc_val)?;
+            prepared.push((file_id, rel_path, u));
+        }
+
+        let default_msg = format!("Update {} key(s) in {locale}", updates.len());
+        let msg = commit_message.unwrap_or(&default_msg);
+        let author_person_id = if origin == TranslationOrigin::Human {
+            Some(self.local_person.id.as_str())
+        } else {
+            None
+        };
+        let label = author_label.unwrap_or(self.local_person.display_name.as_str());
+        let change_hash = persist_locale_doc_commit(
+            &self.conn,
+            doc_row_id,
+            &mut locale_doc,
+            change_count,
+            author_person_id,
+            Some(label),
+            Some(msg),
+        )?;
+
+        let now = now_epoch_ms();
+        let parser = parser_for(project.source_format);
+        for (file_id, rel_path, u) in prepared {
+            let synthetic_src = format_single_entry_for_parse(project.source_format, u);
+            let synthetic_path = PathBuf::from(&rel_path);
+            let parsed = parser.parse_file(&synthetic_src, &synthetic_path, locale);
+            let msg_entry = parsed.messages.get(&u.key);
+            let (semantic_hash, preview, is_empty) =
+                compute_entry_metrics(msg_entry.and_then(|m| m.value.as_ref()), &u.body);
+            let ir_postcard = msg_entry.and_then(|m| postcard::to_allocvec(m).ok());
+            let attrs_json = serde_json::to_string(&u.attributes)?;
+            let diags_json = serde_json::to_string(&parsed.diagnostics)?;
+
+            self.conn.execute(
+                "INSERT INTO entries (
+                    project_id, locale, entry_kind, entry_key, file_id,
+                    raw_body, attributes_json, comment, semantic_hash, preview,
+                    is_empty, ir_postcard, diagnostics_json, last_change_hash, updated_at
+                 ) VALUES (?1, ?2, 'message', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 ON CONFLICT(project_id, locale, entry_kind, entry_key) DO UPDATE SET
+                    file_id = excluded.file_id,
+                    raw_body = excluded.raw_body,
+                    attributes_json = excluded.attributes_json,
+                    comment = excluded.comment,
+                    semantic_hash = excluded.semantic_hash,
+                    preview = excluded.preview,
+                    is_empty = excluded.is_empty,
+                    ir_postcard = excluded.ir_postcard,
+                    diagnostics_json = excluded.diagnostics_json,
+                    last_change_hash = excluded.last_change_hash,
+                    updated_at = excluded.updated_at",
+                params![
+                    project.id,
+                    locale,
+                    u.key,
+                    file_id,
+                    u.body,
+                    attrs_json,
+                    u.comment,
+                    semantic_hash,
+                    preview,
+                    i64::from(is_empty),
+                    ir_postcard,
+                    diags_json,
+                    change_hash,
+                    now
+                ],
+            )?;
+
+            let entry_id: i64 = self.conn.query_row(
+                "SELECT id FROM entries
+                 WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message' AND entry_key = ?3",
+                params![project.id, locale, u.key],
+                |row| row.get(0),
+            )?;
+            upsert_search_doc(
+                &self.conn,
+                project.id,
+                locale,
+                SearchDocType::Message,
+                &u.key,
+                &format!("entry:{entry_id}"),
+                &u.body,
+            )?;
+            if let Some(c) = &u.comment {
+                upsert_search_doc(
+                    &self.conn,
+                    project.id,
+                    locale,
+                    SearchDocType::Comment,
+                    &u.key,
+                    &format!("comment:{entry_id}"),
+                    c,
+                )?;
+            } else {
+                delete_search_doc(
+                    &self.conn,
+                    project.id,
+                    SearchDocType::Comment,
+                    &format!("comment:{entry_id}"),
+                )?;
+            }
+        }
+
+        let mut changed = HashSet::new();
+        changed.insert(locale.to_string());
+        let filter = if locale == project.source_locale {
+            None
+        } else {
+            Some(&changed)
+        };
+        refresh_translation_states(&self.conn, &project, filter)?;
+
+        // Update origin on explicitly upserted target keys
+        if locale != project.source_locale {
+            for u in updates {
+                self.conn.execute(
+                    "UPDATE translation_state SET origin = ?1
+                     WHERE project_id = ?2 AND locale = ?3 AND entry_key = ?4",
+                    params![origin.as_str(), project.id, locale, u.key],
+                )?;
+            }
+        }
+
+        // Write-through materialize the modified locale to disk
+        let mat = self.materialize_project_to_disk(project_root, config, Some(locale))?;
+        Ok(mat.files_written)
+    }
+}
+
+fn load_project_by_id(conn: &Connection, project_id: i64) -> Result<ProjectRecord, PolyglotError> {
+    let row = conn.query_row(
+        "SELECT id, canonical_root, name, source_format, source_locale, source_dir,
+                strict, ir_schema_version, created_at, updated_at
+         FROM projects WHERE id = ?1",
+        params![project_id],
+        |row| {
+            let fmt: String = row.get(3)?;
+            Ok(ProjectRecord {
+                id: row.get(0)?,
+                canonical_root: row.get(1)?,
+                name: row.get(2)?,
+                source_format: crate::storage::automerge_doc::parse_source_format_tag(&fmt),
+                source_locale: row.get(4)?,
+                source_dir: row.get(5)?,
+                strict: row.get::<_, i64>(6)? != 0,
+                ir_schema_version: row.get(7)?,
+                created_at: row.get(8)?,
+                updated_at: row.get(9)?,
+            })
+        },
+    )?;
+    Ok(row)
+}
+
+fn resolve_target_rel_path(
+    conn: &Connection,
+    project: &ProjectRecord,
+    locale: &str,
+    u: &EntryUpsert,
+) -> Result<String, PolyglotError> {
+    if let Some(explicit) = &u.file
+        && !explicit.trim().is_empty()
+    {
+        return Ok(explicit.clone());
+    }
+    let existing_in_locale: Option<String> = conn
+        .query_row(
+            "SELECT sf.rel_path FROM entries e
+             JOIN source_files sf ON sf.id = e.file_id
+             WHERE e.project_id = ?1 AND e.locale = ?2 AND e.entry_key = ?3",
+            params![project.id, locale, u.key],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(rel) = existing_in_locale {
+        return Ok(rel);
+    }
+    let from_source: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT sf.rel_path, sf.is_flat_file FROM entries e
+             JOIN source_files sf ON sf.id = e.file_id
+             WHERE e.project_id = ?1 AND e.locale = ?2 AND e.entry_key = ?3",
+            params![project.id, project.source_locale, u.key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((src_rel, is_flat)) = from_source {
+        if is_flat != 0 {
+            let ext = project
+                .source_format
+                .extensions()
+                .first()
+                .copied()
+                .unwrap_or("mf2");
+            return Ok(format!("{locale}.{ext}"));
+        }
+        return Ok(src_rel);
+    }
+    let ext = project
+        .source_format
+        .extensions()
+        .first()
+        .copied()
+        .unwrap_or("mf2");
+    Ok(format!("messages.{ext}"))
+}
+
+fn ensure_target_source_file(
+    conn: &Connection,
+    project: &ProjectRecord,
+    locale: &str,
+    rel_path: &str,
+    entry_key: &str,
+) -> Result<i64, PolyglotError> {
+    let existing: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT id, entry_order_json FROM source_files
+             WHERE project_id = ?1 AND locale = ?2 AND rel_path = ?3",
+            params![project.id, locale, rel_path],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+
+    let now = now_epoch_ms();
+    if let Some((id, order_json)) = existing {
+        let mut order: Vec<String> = serde_json::from_str(&order_json).unwrap_or_default();
+        if !order.iter().any(|k| k == entry_key) {
+            order.push(entry_key.to_string());
+            let updated_json = serde_json::to_string(&order)?;
+            conn.execute(
+                "UPDATE source_files SET entry_order_json = ?1, updated_at = ?2 WHERE id = ?3",
+                params![updated_json, now, id],
+            )?;
+        }
+        return Ok(id);
+    }
+
+    let ext = project
+        .source_format
+        .extensions()
+        .first()
+        .copied()
+        .unwrap_or("mf2");
+    let is_flat = i64::from(rel_path == format!("{locale}.{ext}"));
+    let order_json = serde_json::to_string(&vec![entry_key.to_string()])?;
+    conn.execute(
+        "INSERT INTO source_files (
+            project_id, locale, rel_path, is_flat_file,
+            resource_comments_json, entry_order_json, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, '[]', ?5, ?6)",
+        params![project.id, locale, rel_path, is_flat, order_json, now],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+fn format_single_entry_for_parse(format: SourceFormat, u: &EntryUpsert) -> String {
+    let mut out = String::new();
+    if let Some(c) = &u.comment
+        && !c.trim().is_empty()
+    {
+        for line in c.lines() {
+            out.push_str("# ");
+            out.push_str(line.trim());
+            out.push('\n');
+        }
+    }
+    if u.body.contains('\n') {
+        out.push_str(&u.key);
+        out.push_str(" =\n");
+        for line in u.body.lines() {
+            out.push_str("    ");
+            out.push_str(line);
+            out.push('\n');
+        }
+    } else if u.body.is_empty() && format == SourceFormat::IcuV2 {
+        out.push_str(&u.key);
+        out.push_str(" = {{}}\n");
+    } else {
+        out.push_str(&u.key);
+        out.push_str(" = ");
+        out.push_str(&u.body);
+        out.push('\n');
+    }
+    if format == SourceFormat::Fluent {
+        for (k, v) in &u.attributes {
+            out.push_str(&format!("    .{k} = {v}\n"));
+        }
+    }
+    out
+}

@@ -6,10 +6,10 @@ use i18n::{count, keys, source_format_label, t, target_format_label, tf};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
     BuildReport, DuplicateKeyStrategy, ImportOptions, ImportSelection, PolyglotConfig,
-    PolyglotManifest, ProjectBuildLock, Severity, SourceFormat, compile_project_async,
-    discover_source_files, import_sources, load_catalog_async, resolve_config_path,
-    scaffold_sample_project, scan_directory_for_imports, write_build_outputs_async,
-    write_imported_project,
+    PolyglotManifest, ProjectBuildLock, Severity, SourceFormat, TranslationStore,
+    compile_project_async, discover_source_files, import_sources, load_catalog_async,
+    resolve_config_path, scaffold_sample_project, scan_directory_for_imports,
+    write_build_outputs_async, write_imported_project,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -138,6 +138,41 @@ enum Commands {
         #[arg(long, help = t(keys::CLI_IMPORT_FORCE_HELP))]
         force: bool,
     },
+    #[command(about = t(keys::CLI_DB_ABOUT))]
+    Db {
+        #[command(subcommand)]
+        command: DbCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum DbCommands {
+    #[command(about = t(keys::CLI_DB_INIT_ABOUT))]
+    Init {
+        #[arg(short, long, default_value = "polyglot.toml", help = t(keys::CLI_DB_CONFIG_HELP))]
+        config: PathBuf,
+    },
+    #[command(about = t(keys::CLI_DB_MATERIALIZE_ABOUT))]
+    Materialize {
+        #[arg(short, long, default_value = "polyglot.toml", help = t(keys::CLI_DB_CONFIG_HELP))]
+        config: PathBuf,
+        #[arg(short, long, help = t(keys::CLI_DB_LOCALE_HELP))]
+        locale: Option<String>,
+    },
+    #[command(about = t(keys::CLI_DB_STATUS_ABOUT))]
+    Status {
+        #[arg(short, long, default_value = "polyglot.toml", help = t(keys::CLI_DB_CONFIG_HELP))]
+        config: PathBuf,
+    },
+    #[command(about = t(keys::CLI_DB_HISTORY_ABOUT))]
+    History {
+        #[arg(short, long, default_value = "polyglot.toml", help = t(keys::CLI_DB_CONFIG_HELP))]
+        config: PathBuf,
+        #[arg(short, long, help = t(keys::CLI_DB_LOCALE_HELP))]
+        locale: Option<String>,
+        #[arg(long, default_value_t = 20, help = t(keys::CLI_DB_LIMIT_HELP))]
+        limit: usize,
+    },
 }
 
 #[tokio::main]
@@ -196,6 +231,7 @@ async fn main() -> Result<()> {
             )
             .await
         }
+        Commands::Db { command } => cmd_db(command),
     }
 }
 
@@ -605,4 +641,105 @@ fn print_report(report: &BuildReport) {
             Severity::Warning | Severity::Error => eprintln!("{diag}"),
         }
     }
+}
+
+fn cmd_db(command: DbCommands) -> Result<()> {
+    match command {
+        DbCommands::Init { config } => cmd_db_init(&config),
+        DbCommands::Materialize { config, locale } => {
+            cmd_db_materialize(&config, locale.as_deref())
+        }
+        DbCommands::Status { config } => cmd_db_status(&config),
+        DbCommands::History {
+            config,
+            locale,
+            limit,
+        } => cmd_db_history(&config, locale.as_deref(), limit),
+    }
+}
+
+fn cmd_db_init(config_input: &Path) -> Result<()> {
+    let (project_root, config_path) = resolve_config_path(config_input);
+    let config = PolyglotConfig::load(&config_path)?;
+    let mut store = TranslationStore::open_default()?;
+    let report = store.init_project_from_disk(&project_root, &config)?;
+    let db_path = store
+        .db_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| ":memory:".to_string());
+    println!(
+        "Initialized database for \"{}\" at {db_path} ({} files checked, {} ingested, {} entries upserted, {} stale)",
+        config.project.name,
+        report.files_checked,
+        report.files_ingested,
+        report.entries_upserted,
+        report.entries_marked_stale,
+    );
+    Ok(())
+}
+
+fn cmd_db_materialize(config_input: &Path, locale: Option<&str>) -> Result<()> {
+    let (project_root, config_path) = resolve_config_path(config_input);
+    let config = PolyglotConfig::load(&config_path)?;
+    let store = TranslationStore::open_default()?;
+    let report = store.materialize_project_to_disk(&project_root, &config, locale)?;
+    println!(
+        "Materialized {} file(s) for \"{}\":",
+        report.files_written.len(),
+        config.project.name
+    );
+    for path in report.files_written {
+        println!("  {}", path.display());
+    }
+    Ok(())
+}
+
+fn cmd_db_status(config_input: &Path) -> Result<()> {
+    let (project_root, config_path) = resolve_config_path(config_input);
+    let config = PolyglotConfig::load(&config_path)?;
+    let mut store = TranslationStore::open_default()?;
+    store.sync_project_from_disk(&project_root, &config)?;
+    let status = store.db_project_status(&project_root, &config)?;
+    println!("Database: {}", status.db_path);
+    println!(
+        "Project:  {} (id={}, source_locale={})",
+        status.project.name, status.project.id, status.project.source_locale
+    );
+    println!("Locales:");
+    for loc in status.locales {
+        let role = if loc.is_source { "source" } else { "target" };
+        println!(
+            "  - {} ({role}): {} entries, {} changes, {} translated, {} untranslated, {} stale, {} missing",
+            loc.locale,
+            loc.entry_count,
+            loc.change_count,
+            loc.translated_count,
+            loc.untranslated_count,
+            loc.stale_count,
+            loc.missing_count,
+        );
+    }
+    Ok(())
+}
+
+fn cmd_db_history(config_input: &Path, locale: Option<&str>, limit: usize) -> Result<()> {
+    let (project_root, config_path) = resolve_config_path(config_input);
+    let config = PolyglotConfig::load(&config_path)?;
+    let mut store = TranslationStore::open_default()?;
+    let project = store.sync_project_config(&project_root, &config)?;
+    let history = store.list_history(project.id, locale, limit)?;
+    if history.is_empty() {
+        println!("No history recorded yet for \"{}\".", project.name);
+        return Ok(());
+    }
+    for item in history {
+        let short_hash: String = item.change_hash_hex.chars().take(12).collect();
+        let author = item.author_label.as_deref().unwrap_or("unknown");
+        let msg = item.message.as_deref().unwrap_or("");
+        println!(
+            "{}  [{}]  {}  ({})  {}",
+            short_hash, item.locale, item.created_at, author, msg
+        );
+    }
+    Ok(())
 }

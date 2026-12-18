@@ -153,3 +153,13 @@ cli-import-force-help = Overwrite an existing polyglot.toml in the destination d
 import-no-files = No supported localization files found in {$path}
 import-no-source-locale = Could not determine source language; pass --source-locale <TAG>
 import-complete = Imported {$files} into {$path} (format: {$format}, source: {$source})
+
+# Database Subcommands
+cli-db-about = Manage the SQLite + Automerge translation database
+cli-db-init-about = Initialize or sync the translation database from on-disk message files
+cli-db-materialize-about = Materialize on-disk message files from the translation database
+cli-db-status-about = Show database path, locale entry counts, change counts and stale status
+cli-db-history-about = Show Automerge edit history for a project
+cli-db-config-help = Path to polyglot.toml or project directory
+cli-db-locale-help = Optional BCP 47 locale tag to filter
+cli-db-limit-help = Maximum number of history entries to display
