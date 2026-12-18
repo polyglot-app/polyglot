@@ -4815,8 +4815,14 @@ impl PolyglotStudio {
                         .w_full()
                         .max_h(px(520.))
                         .overflow_y_scrollbar()
-                        .gap_3()
-                        .child(render_project_info_section(&info, true, cx)),
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .min_w_0()
+                                .pr_4()
+                                .gap_3()
+                                .child(render_project_info_section(&info, true, cx)),
+                        ),
                 )
                 .footer(
                     h_flex().w_full().justify_end().child(with_tooltip(
@@ -4848,21 +4854,16 @@ impl PolyglotStudio {
 
         window.open_dialog(cx, move |dialog, _window, cx| {
             let info = info.clone();
-            let mut body = v_flex()
-                .w_full()
-                .max_h(px(520.))
-                .overflow_y_scrollbar()
-                .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(cx.theme().foreground)
-                        .child(info.name.clone()),
-                );
+            let mut content = v_flex().w_full().min_w_0().pr_4().gap_3().child(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(info.name.clone()),
+            );
 
             if info.projects.is_empty() {
-                body = body.child(
+                content = content.child(
                     div()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
@@ -4870,9 +4871,10 @@ impl PolyglotStudio {
                 );
             } else {
                 for project in &info.projects {
-                    body = body.child(
+                    content = content.child(
                         div()
                             .w_full()
+                            .min_w_0()
                             .pt_3()
                             .border_t_1()
                             .border_color(cx.theme().border)
@@ -4881,9 +4883,10 @@ impl PolyglotStudio {
                 }
             }
 
-            body = body.child(
+            content = content.child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .pt_3()
                     .border_t_1()
                     .border_color(cx.theme().border)
@@ -4894,6 +4897,12 @@ impl PolyglotStudio {
                         cx,
                     )),
             );
+
+            let body = v_flex()
+                .w_full()
+                .max_h(px(520.))
+                .overflow_y_scrollbar()
+                .child(content);
 
             dialog
                 .title(t(keys::DIALOG_WORKSPACE_INFO_TITLE))
