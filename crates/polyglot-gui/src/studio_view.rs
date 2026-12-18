@@ -558,6 +558,10 @@ pub struct PolyglotStudio {
     model_load_task: Option<Task<()>>,
     watch_task: Option<Task<()>>,
     _watcher: Option<RecommendedWatcher>,
+    db_path: Option<PathBuf>,
+    db_known_present: bool,
+    db_watch_task: Option<Task<()>>,
+    _db_watcher: Option<RecommendedWatcher>,
     last_self_save: Option<(PathBuf, Instant)>,
     window_id: u64,
     persist_empty_session: bool,
@@ -568,6 +572,7 @@ impl PolyglotStudio {
     pub fn new(initial_paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = GuiSettings::load();
         let mut studio = Self::build_studio(settings, false, window, cx);
+        studio.init_default_database_watcher(window, cx);
         studio.refresh_ai_models(window, cx);
         studio.restore_saved_session(initial_paths, window, cx);
         studio.sync_window_title_and_menus(window, cx);
@@ -580,6 +585,7 @@ impl PolyglotStudio {
         let settings = GuiSettings::load();
         let mut studio = Self::build_studio(settings, false, window, cx);
         studio.persist_empty_session = false;
+        studio.init_default_database_watcher(window, cx);
         studio.refresh_ai_models(window, cx);
         studio.sync_window_title_and_menus(window, cx);
         studio
@@ -2313,6 +2319,10 @@ impl PolyglotStudio {
             model_load_task: None,
             watch_task: None,
             _watcher: None,
+            db_path: None,
+            db_known_present: false,
+            db_watch_task: None,
+            _db_watcher: None,
             last_self_save: None,
             window_id,
             persist_empty_session: true,
@@ -3068,6 +3078,44 @@ impl PolyglotStudio {
             self._watcher = None;
             self.watch_task = None;
         }
+        self.persist_session(cx);
+        self.sync_window_title_and_menus(window, cx);
+        cx.notify();
+    }
+
+    /// Closes all open workspaces and projects and resets project-scoped UI views and tasks.
+    fn close_all_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai_session.streaming {
+            self.finish_ai_session(true, window, cx);
+        }
+        self.compile_tasks.clear();
+        self.build_all_task = None;
+        self.toolbar_search_task = None;
+        self.force_gui_config_paths.clear();
+        self.pending_output_restore.clear();
+        self.tree_expanded_state.clear();
+        self.editing_workspace_config = false;
+        self.command_palette_open = false;
+        self.project_action_modal_open = false;
+        self.message_preview_modal_open = false;
+        self.import_wizard_open = false;
+        self.glossary_wizard_open = false;
+        self.toolbar_search_open = false;
+        self.toolbar_search_rows.clear();
+        self.toolbar_search_selected_ix = None;
+        self.model.close_all();
+        self.last_synced_source_text = None;
+        self.refresh_tree(cx);
+        self.source_editor.update(cx, |editor, cx| {
+            editor.set_value(t(keys::EDITOR_PLACEHOLDER_OPEN), window, cx);
+            editor.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+        });
+        self.output_editor.update(cx, |editor, cx| {
+            editor.set_value(t(keys::EDITOR_PLACEHOLDER_OUTPUT), window, cx);
+            editor.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+        });
+        self._watcher = None;
+        self.watch_task = None;
         self.persist_session(cx);
         self.sync_window_title_and_menus(window, cx);
         cx.notify();
@@ -4497,6 +4545,203 @@ impl PolyglotStudio {
     /// disappeared as missing (pruning tree children, stopping AI/compiles, and updating views).
     pub fn check_missing_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.reconcile_missing_projects(window, cx)
+    }
+
+    fn init_default_database_watcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_persist_disabled() {
+            return;
+        }
+        let Ok(db_path) = polyglot_core::default_db_path() else {
+            return;
+        };
+        if !db_path.is_file()
+            && let Err(err) = TranslationStore::open_at(&db_path)
+        {
+            warn!(
+                error = %err,
+                path = %db_path.display(),
+                "failed to initialize local SQLite database on startup"
+            );
+        }
+        self.watch_database_at(db_path, window, cx);
+    }
+
+    /// Starts watching the SQLite database file and its containing directory for deletion.
+    pub fn watch_database_at(
+        &mut self,
+        db_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.db_known_present = db_path.is_file();
+        self.db_path = Some(db_path);
+        self.rebuild_db_watcher(window, cx);
+    }
+
+    fn rebuild_db_watcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_persist_disabled() {
+            self._db_watcher = None;
+            self.db_watch_task = None;
+            return;
+        }
+        let Some(db_path) = self.db_path.clone() else {
+            self._db_watcher = None;
+            self.db_watch_task = None;
+            return;
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel::<()>();
+        let watched_targets = db_watch_target_set(&db_path);
+
+        let watcher_res = notify::recommended_watcher(move |res: notify::Result<Event>| {
+            forward_db_watched_event(res, &watched_targets, &tx);
+        });
+
+        match watcher_res {
+            Ok(mut watcher) => {
+                register_db_watch_paths(&mut watcher, &db_path);
+                self._db_watcher = Some(watcher);
+            }
+            Err(err) => {
+                warn!(error = %err, "failed to initialize database filesystem watcher");
+                self._db_watcher = None;
+                self.db_watch_task = None;
+                return;
+            }
+        }
+
+        self.db_watch_task = Some(cx.spawn_in(window, async move |this, cx| {
+            while rx.recv().await.is_some() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                while rx.try_recv().is_ok() {}
+
+                let _ = this.update_in(cx, |studio, window, cx| {
+                    studio.reconcile_database_presence(window, cx);
+                });
+            }
+        }));
+    }
+
+    /// Checks whether the watched SQLite database has been deleted since it was last seen.
+    ///
+    /// When deletion is detected, closes all open projects from the UI views and opens a dialog
+    /// offering to re-initialize the database.
+    pub fn check_database_deleted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.reconcile_database_presence(window, cx)
+    }
+
+    fn reconcile_database_presence(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(db_path) = self.db_path.clone() else {
+            return false;
+        };
+        if db_path.is_file() {
+            if !self.db_known_present {
+                self.db_known_present = true;
+                self.rebuild_db_watcher(window, cx);
+            }
+            return false;
+        }
+        if !self.db_known_present {
+            return false;
+        }
+        self.db_known_present = false;
+        warn!(
+            path = %db_path.display(),
+            "local SQLite database was deleted while the app was running"
+        );
+        self.close_all_projects(window, cx);
+        self.rebuild_db_watcher(window, cx);
+        self.open_database_deleted_dialog(db_path, window, cx);
+        true
+    }
+
+    fn open_database_deleted_dialog(
+        &mut self,
+        db_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let studio_entity = cx.entity().downgrade();
+        window.close_dialog(cx);
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_reinit = studio_entity.clone();
+            let db_path_reinit = db_path.clone();
+            dialog
+                .title(t(keys::DIALOG_DB_DELETED_TITLE))
+                .w(px(460.))
+                .child(
+                    div()
+                        .id("dialog-db-deleted-body")
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(t(keys::DIALOG_DB_DELETED_BODY)),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "db-deleted-not-now-tip",
+                            t(keys::TOOLTIP_DIALOG_DB_DELETED_NOT_NOW),
+                            Button::new("db-deleted-not-now-btn")
+                                .accessibility_id("dialog.db-deleted.cancel")
+                                .accessibility_label(t(keys::DIALOG_DB_DELETED_NOT_NOW_BTN))
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_DB_DELETED_NOT_NOW_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "db-deleted-reinit-tip",
+                            t(keys::TOOLTIP_DIALOG_DB_DELETED_REINIT),
+                            Button::new("db-deleted-reinit-btn")
+                                .accessibility_id("dialog.db-deleted.reinit")
+                                .accessibility_label(t(keys::DIALOG_DB_DELETED_REINIT_BTN))
+                                .small()
+                                .primary()
+                                .label(t(keys::DIALOG_DB_DELETED_REINIT_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    let _ = studio_reinit.update(cx, |s, cx| {
+                                        s.reinitialize_database(&db_path_reinit, window, cx);
+                                    });
+                                }),
+                        )),
+                )
+        });
+    }
+
+    fn reinitialize_database(
+        &mut self,
+        db_path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match TranslationStore::open_at(db_path) {
+            Ok(_store) => {
+                self.db_known_present = true;
+                self.rebuild_db_watcher(window, cx);
+                window.push_notification(t(keys::NOTIFICATION_DB_REINITIALIZED), cx);
+                cx.notify();
+            }
+            Err(err) => {
+                warn!(
+                    error = %err,
+                    path = %db_path.display(),
+                    "failed to re-initialize local SQLite database"
+                );
+                Self::open_error_dialog(
+                    t(keys::DIALOG_DB_REINIT_ERROR_TITLE),
+                    err.to_string(),
+                    window,
+                    cx,
+                );
+            }
+        }
     }
 
     fn reconcile_missing_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -11152,6 +11397,75 @@ fn forward_watched_event(
     }
 }
 
+fn canonical_path_best_effort(path: &Path) -> PathBuf {
+    if let Ok(canon) = path.canonicalize() {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        return canonical_config_key(parent).join(name);
+    }
+    path.to_path_buf()
+}
+
+fn db_watch_target_set(db_path: &Path) -> HashSet<PathBuf> {
+    let mut targets = HashSet::new();
+    targets.insert(db_path.to_path_buf());
+    targets.insert(canonical_path_best_effort(db_path));
+    if let Some(db_dir) = db_path.parent() {
+        targets.insert(db_dir.to_path_buf());
+        let canon_dir = canonical_path_best_effort(db_dir);
+        targets.insert(canon_dir.clone());
+        if let Some(file_name) = db_path.file_name() {
+            targets.insert(canon_dir.join(file_name));
+        }
+        if let (Some(parent), Some(dir_name)) = (db_dir.parent(), db_dir.file_name()) {
+            let parent_joined_dir = canonical_config_key(parent).join(dir_name);
+            targets.insert(parent_joined_dir.clone());
+            if let Some(file_name) = db_path.file_name() {
+                targets.insert(parent_joined_dir.join(file_name));
+            }
+        }
+    }
+    targets
+}
+
+fn register_db_watch_paths(watcher: &mut RecommendedWatcher, db_path: &Path) {
+    let mut watched = HashSet::new();
+    if let Some(db_dir) = db_path.parent() {
+        if let Some(parent) = db_dir.parent()
+            && parent.exists()
+            && watched.insert(parent.to_path_buf())
+        {
+            let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+        }
+        if db_dir.exists() && watched.insert(db_dir.to_path_buf()) {
+            let _ = watcher.watch(db_dir, RecursiveMode::NonRecursive);
+        }
+    }
+    if db_path.exists() && watched.insert(db_path.to_path_buf()) {
+        let _ = watcher.watch(db_path, RecursiveMode::NonRecursive);
+    }
+}
+
+fn forward_db_watched_event(
+    res: notify::Result<Event>,
+    watched_targets: &HashSet<PathBuf>,
+    tx: &mpsc::UnboundedSender<()>,
+) {
+    let Ok(event) = res else {
+        return;
+    };
+    if event.kind.is_access() {
+        return;
+    }
+    let relevant = event.paths.iter().any(|p| {
+        watched_targets.contains(p) || watched_targets.contains(&canonical_path_best_effort(p))
+    });
+    if relevant {
+        let _ = tx.send(());
+    }
+}
+
 fn record_tool_finished(
     session: &mut WindowAiSession,
     call_id: String,
@@ -11846,6 +12160,51 @@ members = ["app", "web"]
             vec![target_format_label(TargetFormat::I18next)]
         );
         assert!(web_info.path.ends_with("web"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn db_watcher_filters_db_and_dir_events_only() {
+        let base =
+            std::env::temp_dir().join(format!("polyglot-db-watch-filter-{}", std::process::id()));
+        let db_dir = base.join("app.polyglot.debug");
+        let db_path = db_dir.join("polyglot.db");
+        let _ = std::fs::create_dir_all(&db_dir);
+        let _ = std::fs::write(&db_path, b"");
+
+        let targets = db_watch_target_set(&db_path);
+        let (tx, mut rx) = mpsc::unbounded_channel::<()>();
+
+        // Unrelated sibling directory in Application Support should be ignored.
+        let unrelated = Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
+            .add_path(base.join("other-app").join("state.db"));
+        forward_db_watched_event(Ok(unrelated), &targets, &tx);
+        assert!(rx.try_recv().is_err());
+
+        // WAL/SHM sidecar events should be ignored.
+        let wal = Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
+            .add_path(db_dir.join("polyglot.db-wal"));
+        forward_db_watched_event(Ok(wal), &targets, &tx);
+        assert!(rx.try_recv().is_err());
+
+        // Access events on the DB file itself should be ignored.
+        let access = Event::new(notify::EventKind::Access(notify::event::AccessKind::Read))
+            .add_path(db_path.clone());
+        forward_db_watched_event(Ok(access), &targets, &tx);
+        assert!(rx.try_recv().is_err());
+
+        // Removal of the DB file itself should be forwarded.
+        let remove_db = Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
+            .add_path(db_path.clone());
+        forward_db_watched_event(Ok(remove_db), &targets, &tx);
+        assert!(rx.try_recv().is_ok());
+
+        // Removal of the database directory should also be forwarded.
+        let remove_dir = Event::new(notify::EventKind::Remove(notify::event::RemoveKind::Folder))
+            .add_path(db_dir.clone());
+        forward_db_watched_event(Ok(remove_dir), &targets, &tx);
+        assert!(rx.try_recv().is_ok());
 
         let _ = std::fs::remove_dir_all(&base);
     }

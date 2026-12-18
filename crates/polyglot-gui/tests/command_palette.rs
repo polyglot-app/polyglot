@@ -1352,3 +1352,100 @@ fn moved_project_folder_shows_warning_icon_prunes_tree_and_displays_missing_view
     })
     .expect("missing project check should succeed");
 }
+
+#[gpui_kit::test]
+fn deleting_sqlite_database_closes_projects_and_offers_reinitialize(cx: &mut TestAppContext) {
+    let dir = TempTestDir::new("deleted-sqlite-db");
+    let proj_dir = dir.path().join("my-app");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::write(
+        proj_dir.join("polyglot.toml"),
+        "version = 1\n\n[project]\nname = \"MyApp\"\nsource_format = \"icu_v2\"\nsource_locale = \"en\"\nlocales = [\"en\"]\nsource_dir = \"locales\"\n",
+    )
+    .unwrap();
+    std::fs::write(proj_dir.join("locales/en/messages.mf2"), "hello = Hello\n").unwrap();
+
+    let db_dir = dir.path().join("app-data");
+    let db_path = db_dir.join("polyglot.db");
+    let store = polyglot_core::TranslationStore::open_at(&db_path)
+        .expect("initial SQLite store should open");
+    drop(store);
+    assert!(db_path.is_file(), "initial database file should exist");
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1280.), px(800.)), vec![proj_dir.clone()]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    let mut reinit_btn_center = point(px(0.), px(0.));
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| s.watch_database_at(db_path.clone(), window, cx));
+        window.render_frame(cx);
+        assert_eq!(studio.read(cx).open_project_count(), 1);
+
+        // Delete the SQLite database file while the app is running.
+        std::fs::remove_file(&db_path).unwrap();
+
+        let detected = studio.update(cx, |s, cx| s.check_database_deleted(window, cx));
+        assert!(detected, "deleted database file should be detected");
+        assert_eq!(
+            studio.read(cx).open_project_count(),
+            0,
+            "all open projects should be closed when database is deleted"
+        );
+
+        // Calling again before re-initialization should not re-trigger the dialog.
+        let duplicate = studio.update(cx, |s, cx| s.check_database_deleted(window, cx));
+        assert!(!duplicate, "deletion should not trigger duplicate dialogs");
+
+        window.render_frame(cx);
+        assert!(
+            window.find("empty-open-btn").visible(),
+            "closing all projects should return main view to the empty launch state"
+        );
+        assert!(
+            window.find("db-deleted-not-now-btn").visible(),
+            "Not Now button should be visible"
+        );
+        let reinit_btn = window.find("db-deleted-reinit-btn");
+        assert!(
+            reinit_btn.visible(),
+            "Re-initialize Database button should be visible"
+        );
+        reinit_btn_center = reinit_btn.bounds().center();
+    });
+
+    // Click Re-initialize Database and confirm the SQLite file is recreated.
+    vcx.simulate_click(reinit_btn_center, Modifiers::default());
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            db_path.is_file(),
+            "clicking Re-initialize Database should recreate polyglot.db"
+        );
+        assert!(
+            window.try_find("db-deleted-reinit-btn").is_none(),
+            "database-deleted dialog should close after re-initialization"
+        );
+
+        // Now delete the entire database directory and verify detection + re-initialization again.
+        std::fs::remove_dir_all(&db_dir).unwrap();
+        let detected_dir_removal = studio.update(cx, |s, cx| s.check_database_deleted(window, cx));
+        assert!(
+            detected_dir_removal,
+            "deleting the database folder should be detected after re-initialization"
+        );
+        window.render_frame(cx);
+        let reinit_btn = window.find("db-deleted-reinit-btn");
+        assert!(reinit_btn.visible());
+        reinit_btn_center = reinit_btn.bounds().center();
+    });
+
+    vcx.simulate_click(reinit_btn_center, Modifiers::default());
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            db_path.is_file(),
+            "clicking Re-initialize Database should recreate missing database folder and file"
+        );
+    });
+}

@@ -778,3 +778,13 @@ glossary-wizard-select-all = Pilih Semua
 glossary-wizard-clear-all = Hapus Pilihan
 glossary-wizard-no-candidates = Tidak ada kandidat istilah yang terdeteksi di pesan sumber proyek ini.
 toolbar-search-type-glossary = Glosarium
+
+# Database Deleted Dialog
+dialog-db-deleted-title = Database Dihapus
+dialog-db-deleted-body = Database SQLite lokal Polyglot dihapus saat aplikasi sedang berjalan, sehingga semua proyek yang terbuka telah ditutup. Apakah Anda ingin menginisialisasi ulang database sekarang? Database akan tetap diinisialisasi ulang secara otomatis saat aplikasi dibuka kembali nanti.
+dialog-db-deleted-reinit-btn = Inisialisasi Ulang Database
+dialog-db-deleted-not-now-btn = Nanti Saja
+tooltip-dialog-db-deleted-reinit = Buat database SQLite lokal baru sekarang
+tooltip-dialog-db-deleted-not-now = Tutup dialog ini tanpa menginisialisasi ulang database sekarang
+dialog-db-reinit-error-title = Inisialisasi Database Gagal
+notification-db-reinitialized = Database SQLite lokal telah diinisialisasi ulang.

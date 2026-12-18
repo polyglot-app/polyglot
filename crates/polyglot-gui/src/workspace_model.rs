@@ -758,6 +758,16 @@ impl WorkspaceModel {
         self.active_project_ix
     }
 
+    /// Closes all open workspaces and projects and resets active selection state.
+    pub fn close_all(&mut self) {
+        self.workspaces.clear();
+        self.projects.clear();
+        self.active_project_ix = None;
+        self.active_workspace_summary_ix = None;
+        self.node_lookup.clear();
+        self.status_cache.clear();
+    }
+
     pub fn active_project(&self) -> Option<&LoadedProject> {
         self.active_project_ix.and_then(|ix| self.projects.get(ix))
     }
