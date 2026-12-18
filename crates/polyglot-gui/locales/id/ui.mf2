@@ -785,3 +785,7 @@ dialog-db-deleted-body = Database SQLite lokal Polyglot dihapus saat aplikasi se
 dialog-db-deleted-reinit-btn = Inisialisasi Ulang Database
 tooltip-dialog-db-deleted-reinit = Buat database SQLite lokal baru sekarang
 notification-db-reinitialized = Database SQLite lokal telah diinisialisasi ulang.
+status-db-syncing = Mengindeks DB…
+status-db-syncing-progress = Mengindeks DB ({$completed}/{$total})
+tooltip-toolbar-db-sync = Mengindeks "{$project}" ke dalam database SQLite lokal
+tooltip-toolbar-db-sync-progress = Mengindeks "{$project}" ke dalam database SQLite lokal ({$completed}/{$total})

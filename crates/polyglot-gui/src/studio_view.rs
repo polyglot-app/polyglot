@@ -90,7 +90,7 @@ use polyglot_core::{
     SUPPORTED_LOCALES, SearchDocType, Severity, SpanInfo, TargetConfig, TargetFormat,
     TranslationStore, seed_target_locale_from_source,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -484,6 +484,22 @@ fn manifest_config_keys(path: &Path) -> Vec<PathBuf> {
     }
 }
 
+#[derive(Clone, Debug)]
+struct DbSyncJob {
+    project_key: PathBuf,
+    project_name: String,
+    root_dir: PathBuf,
+    config: polyglot_core::PolyglotConfig,
+}
+
+#[derive(Clone, Debug, Default)]
+struct DbSyncProgress {
+    active: bool,
+    completed: usize,
+    total: usize,
+    current_project: Option<String>,
+}
+
 /// Main Polyglot localization studio window view supporting multiple open project tabs.
 pub struct PolyglotStudio {
     focus_handle: FocusHandle,
@@ -564,6 +580,9 @@ pub struct PolyglotStudio {
     db_reinit_error: Option<String>,
     db_watch_task: Option<Task<()>>,
     _db_watcher: Option<RecommendedWatcher>,
+    db_sync_queue: VecDeque<DbSyncJob>,
+    db_sync_progress: DbSyncProgress,
+    db_sync_task: Option<Task<()>>,
     last_self_save: Option<(PathBuf, Instant)>,
     window_id: u64,
     persist_empty_session: bool,
@@ -670,6 +689,10 @@ impl PolyglotStudio {
     pub fn toolbar_search_scroll_top(&self) -> (usize, f32) {
         let off = self.toolbar_search_list_state.logical_scroll_top();
         (off.item_ix, f32::from(off.offset_in_item))
+    }
+
+    pub fn is_db_syncing(&self) -> bool {
+        self.db_sync_progress.active
     }
 
     pub fn auto_translate_new_language(&self) -> bool {
@@ -2337,6 +2360,9 @@ impl PolyglotStudio {
             db_reinit_error: None,
             db_watch_task: None,
             _db_watcher: None,
+            db_sync_queue: VecDeque::new(),
+            db_sync_progress: DbSyncProgress::default(),
+            db_sync_task: None,
             last_self_save: None,
             window_id,
             persist_empty_session: true,
@@ -2678,6 +2704,7 @@ impl PolyglotStudio {
         }
 
         self.restore_active_chat_draft(window, cx);
+        self.schedule_db_sync(&projects_to_compile, window, cx);
         for proj_ix in projects_to_compile {
             self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
         }
@@ -2891,6 +2918,7 @@ impl PolyglotStudio {
             self.refresh_tree(cx);
         }
         self.persist_session(cx);
+        self.schedule_db_sync(&compile_indices, window, cx);
         for proj_ix in compile_indices {
             if self
                 .model
@@ -3021,6 +3049,7 @@ impl PolyglotStudio {
                 self.finish_ai_session(true, window, cx);
             }
             self.compile_tasks.remove(&key);
+            self.db_sync_queue.retain(|job| job.project_key != key);
             self.force_gui_config_paths.remove(&key);
             self.pending_output_restore.remove(&key);
             self.clear_project_tree_expanded_state(&key);
@@ -3066,6 +3095,7 @@ impl PolyglotStudio {
                     stop_ai = true;
                 }
                 self.compile_tasks.remove(&key);
+                self.db_sync_queue.retain(|job| job.project_key != key);
                 self.force_gui_config_paths.remove(&key);
                 self.pending_output_restore.remove(&key);
                 self.clear_project_tree_expanded_state(&key);
@@ -3105,6 +3135,7 @@ impl PolyglotStudio {
         self.compile_tasks.clear();
         self.build_all_task = None;
         self.toolbar_search_task = None;
+        self.clear_db_sync_state();
         self.force_gui_config_paths.clear();
         self.pending_output_restore.clear();
         self.tree_expanded_state.clear();
@@ -4352,6 +4383,7 @@ impl PolyglotStudio {
                 window,
                 cx,
             );
+            self.schedule_db_sync(&[project_ix], window, cx);
         } else {
             cx.notify();
         }
@@ -4590,6 +4622,109 @@ impl PolyglotStudio {
         self.db_known_present = db_path.is_file();
         self.db_path = Some(db_path);
         self.rebuild_db_watcher(window, cx);
+    }
+
+    fn clear_db_sync_state(&mut self) {
+        self.db_sync_queue.clear();
+        self.db_sync_progress = DbSyncProgress::default();
+        self.db_sync_task = None;
+    }
+
+    /// Schedules asynchronous background synchronization of one or more open projects into the
+    /// local SQLite database so indexing never blocks the main UI thread.
+    pub fn schedule_db_sync(
+        &mut self,
+        project_indices: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.database_missing || (self.is_persist_disabled() && self.db_path.is_none()) {
+            return;
+        }
+        let mut added = 0usize;
+        for &proj_ix in project_indices {
+            let Some(proj) = self.model.projects.get(proj_ix) else {
+                continue;
+            };
+            if !proj.is_configured || proj.is_missing {
+                continue;
+            }
+            let job = DbSyncJob {
+                project_key: canonical_config_key(&proj.config_path),
+                project_name: proj.config.project.name.clone(),
+                root_dir: proj.root_dir.clone(),
+                config: proj.config.clone(),
+            };
+            if let Some(existing) = self
+                .db_sync_queue
+                .iter_mut()
+                .find(|q| q.project_key == job.project_key)
+            {
+                *existing = job;
+            } else {
+                self.db_sync_queue.push_back(job);
+                added += 1;
+            }
+        }
+        if added == 0 {
+            return;
+        }
+        if self.db_sync_progress.active {
+            self.db_sync_progress.total += added;
+            cx.notify();
+        } else {
+            self.db_sync_progress = DbSyncProgress {
+                active: true,
+                completed: 0,
+                total: self.db_sync_queue.len(),
+                current_project: None,
+            };
+            self.pump_db_sync_queue(window, cx);
+        }
+    }
+
+    fn pump_db_sync_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.database_missing {
+            self.clear_db_sync_state();
+            cx.notify();
+            return;
+        }
+        let Some(job) = self.db_sync_queue.pop_front() else {
+            self.db_sync_progress = DbSyncProgress::default();
+            self.db_sync_task = None;
+            self.refresh_tree(cx);
+            cx.notify();
+            return;
+        };
+        self.db_sync_progress.current_project = Some(job.project_name.clone());
+        cx.notify();
+
+        let db_path = self.db_path.clone();
+        self.db_sync_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let root_dir = job.root_dir;
+            let config = job.config;
+            let res = cx
+                .background_spawn(async move {
+                    let mut store = match db_path.as_deref() {
+                        Some(path) => TranslationStore::open_at(path),
+                        None => TranslationStore::open_default(),
+                    }?;
+                    store.sync_project_from_disk(&root_dir, &config)
+                })
+                .await;
+            if let Err(err) = res {
+                warn!(error = %err, "background database sync failed");
+            }
+            let _ = this.update_in(cx, |studio, window, cx| {
+                if studio.database_missing {
+                    studio.clear_db_sync_state();
+                    cx.notify();
+                    return;
+                }
+                studio.db_sync_progress.completed += 1;
+                studio.pump_db_sync_queue(window, cx);
+            });
+        }));
     }
 
     fn rebuild_db_watcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4853,6 +4988,7 @@ impl PolyglotStudio {
             self.activate_project_ui_with_tree(project_ix, false, window, cx);
         }
         self.schedule_compile(project_ix, Duration::from_millis(20), window, cx);
+        self.schedule_db_sync(&[project_ix], window, cx);
     }
 
     fn handle_watched_paths_batch(
@@ -4871,6 +5007,7 @@ impl PolyglotStudio {
                 projects_to_compile.push(proj_ix);
             }
         }
+        self.schedule_db_sync(&projects_to_compile, window, cx);
         for proj_ix in projects_to_compile {
             self.schedule_compile(proj_ix, Duration::from_millis(20), window, cx);
         }
@@ -7967,6 +8104,55 @@ impl PolyglotStudio {
                         .items_center()
                         .gap_1p5()
                         .pl_2()
+                        .when(self.db_sync_progress.active, |row| {
+                            let completed = self.db_sync_progress.completed;
+                            let total = self.db_sync_progress.total.max(1);
+                            let project = self
+                                .db_sync_progress
+                                .current_project
+                                .as_deref()
+                                .unwrap_or("");
+                            let (label, tip) = if total > 1 {
+                                (
+                                    tf(
+                                        keys::STATUS_DB_SYNCING_PROGRESS,
+                                        &[
+                                            ("completed", completed.min(total).into()),
+                                            ("total", total.into()),
+                                        ],
+                                    ),
+                                    tf(
+                                        keys::TOOLTIP_TOOLBAR_DB_SYNC_PROGRESS,
+                                        &[
+                                            ("project", project.into()),
+                                            ("completed", completed.min(total).into()),
+                                            ("total", total.into()),
+                                        ],
+                                    ),
+                                )
+                            } else {
+                                (
+                                    t(keys::STATUS_DB_SYNCING),
+                                    tf(
+                                        keys::TOOLTIP_TOOLBAR_DB_SYNC,
+                                        &[("project", project.into())],
+                                    ),
+                                )
+                            };
+                            row.child(
+                                h_flex()
+                                    .id("toolbar-db-sync")
+                                    .test_support()
+                                    .accessibility_id("toolbar.db-sync")
+                                    .aria_label(tip.clone())
+                                    .tooltip(text_tooltip(tip))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                    .items_center()
+                                    .gap_1()
+                                    .child(Spinner::new().xsmall().color(cx.theme().primary))
+                                    .child(Tag::secondary().small().outline().child(label)),
+                            )
+                        })
                         .when(is_ai_locked, |row| {
                             row.child(
                                 h_flex()

@@ -1564,3 +1564,67 @@ fn scrolling_toolbar_search_results_does_not_scroll_underlying_ai_chat(cx: &mut 
         );
     });
 }
+
+#[gpui_kit::test]
+fn opening_project_syncs_database_asynchronously_with_progress_indicator(cx: &mut TestAppContext) {
+    let dir = TempTestDir::new("async-db-sync");
+    let proj_dir = dir.path().join("my-app");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::write(
+        proj_dir.join("polyglot.toml"),
+        "version = 1\n\n[project]\nname = \"MyApp\"\nsource_format = \"icu_v2\"\nsource_locale = \"en\"\nlocales = [\"en\"]\nsource_dir = \"locales\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        proj_dir.join("locales/en/messages.mf2"),
+        "hello = Hello async DB\n",
+    )
+    .unwrap();
+
+    let db_path = dir.path().join("app-data").join("polyglot.db");
+    let (handle, studio) = common::open_studio_window(cx, size(px(1280.), px(800.)), Vec::new());
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+            s.open_project_path(&proj_dir, window, cx)
+                .expect("project should open immediately without blocking");
+        });
+        assert!(
+            studio.read(cx).is_db_syncing(),
+            "opening a project should start background DB indexing immediately"
+        );
+        window.render_frame(cx);
+        assert!(
+            window.find("toolbar-db-sync").visible(),
+            "toolbar DB indexing progress indicator should be visible while syncing"
+        );
+    });
+
+    // Advance background tasks until the async DB sync finishes.
+    vcx.run_until_parked();
+
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio.read(cx).is_db_syncing(),
+            "DB indexing should finish asynchronously"
+        );
+        assert!(
+            window.try_find("toolbar-db-sync").is_none(),
+            "toolbar DB indexing indicator should hide once syncing finishes"
+        );
+    });
+
+    // Verify the project was actually indexed into the SQLite database.
+    let store = polyglot_core::TranslationStore::open_at(&db_path)
+        .expect("temp SQLite store should open after async sync");
+    let proj_record = store
+        .get_project_by_root(&proj_dir)
+        .expect("project lookup should succeed");
+    assert!(
+        proj_record.is_some(),
+        "background sync should have indexed the project into SQLite"
+    );
+}

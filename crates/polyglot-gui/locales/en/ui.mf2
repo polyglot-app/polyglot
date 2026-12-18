@@ -791,3 +791,7 @@ dialog-db-deleted-body = Polyglot's local SQLite database was deleted while the 
 dialog-db-deleted-reinit-btn = Re-initialize Database
 tooltip-dialog-db-deleted-reinit = Create a fresh local SQLite database now
 notification-db-reinitialized = Local SQLite database re-initialized.
+status-db-syncing = Indexing DB…
+status-db-syncing-progress = Indexing DB ({$completed}/{$total})
+tooltip-toolbar-db-sync = Indexing "{$project}" into the local SQLite database
+tooltip-toolbar-db-sync-progress = Indexing "{$project}" into the local SQLite database ({$completed}/{$total})
