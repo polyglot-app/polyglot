@@ -717,7 +717,7 @@ dialog-about-title = À propos de Polyglot
 dialog-about-version = Version {$version}
 dialog-about-build-debug = Version de débogage
 dialog-about-build-release = Version finale
-dialog-about-tagline = Studio de localisation pour ICU MessageFormat 2 et Project Fluent
+dialog-about-tagline = Studio de traduction moderne assisté par IA
 
 # Recherche dans la barre d'outils
 menu-find-in-projects = Rechercher dans les projets…
