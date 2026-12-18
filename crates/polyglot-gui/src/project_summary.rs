@@ -46,6 +46,13 @@ pub enum ProjectSummaryEvent {
         project_ix: Option<usize>,
         key: String,
     },
+    /// Add the message's source text to the project's Protected Terms glossary,
+    /// creating the glossary if it does not exist yet.
+    DoNotTranslate {
+        project_ix: Option<usize>,
+        key: String,
+        source_preview: String,
+    },
     /// Delete a message key (including multiline declarations) across all language files in the
     /// project and re-compile outputs.
     DeleteMessage {
@@ -671,6 +678,7 @@ impl ProjectSummaryView {
 
         let row_source_span = source_span.clone();
         let menu_key = item.key.clone();
+        let menu_source_preview = item.source_preview.clone();
         let summary_view = cx.entity().clone();
 
         h_flex()
@@ -890,6 +898,9 @@ impl ProjectSummaryView {
             .context_menu(move |menu, _window, _cx| {
                 let view_preview = summary_view.clone();
                 let key_preview = menu_key.clone();
+                let view_dnt = summary_view.clone();
+                let key_dnt = menu_key.clone();
+                let preview_dnt = menu_source_preview.clone();
                 let view_delete = summary_view.clone();
                 let key_delete = menu_key.clone();
                 menu.item(
@@ -900,6 +911,19 @@ impl ProjectSummaryView {
                                 cx.emit(ProjectSummaryEvent::PreviewMessage {
                                     project_ix,
                                     key: key_preview.clone(),
+                                });
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(t(keys::SUMMARY_CTX_DO_NOT_TRANSLATE))
+                        .icon(IconName::Lock)
+                        .on_click(move |_, _window, cx| {
+                            view_dnt.update(cx, |_, cx| {
+                                cx.emit(ProjectSummaryEvent::DoNotTranslate {
+                                    project_ix,
+                                    key: key_dnt.clone(),
+                                    source_preview: preview_dnt.clone(),
                                 });
                             });
                         }),

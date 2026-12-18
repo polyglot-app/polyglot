@@ -85,8 +85,9 @@ use gpui_kit::{
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    AndroidPluralStyle, GlossaryExchangeFormat, SUPPORTED_LOCALES, SearchDocType, Severity,
-    SpanInfo, TargetConfig, TargetFormat, TranslationStore, seed_target_locale_from_source,
+    AndroidPluralStyle, GlossaryExchangeFormat, GlossaryKind, GlossaryTermUpsert,
+    SUPPORTED_LOCALES, SearchDocType, Severity, SpanInfo, TargetConfig, TargetFormat,
+    TranslationStore, seed_target_locale_from_source,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -946,6 +947,88 @@ impl PolyglotStudio {
         self.source_editor.update(cx, |ed, cx| {
             ed.focus(window, cx);
         });
+        cx.notify();
+    }
+
+    fn add_message_to_protected_glossary(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        source_preview: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let proj = project_ix
+            .and_then(|ix| self.model.projects.get(ix))
+            .or_else(|| self.model.active_project());
+        let Some(proj) = proj else {
+            return;
+        };
+        let term = if !source_preview.trim().is_empty() {
+            source_preview.trim()
+        } else {
+            key.trim()
+        };
+        if term.is_empty() {
+            return;
+        }
+        let Ok(mut store) = TranslationStore::open_default() else {
+            return;
+        };
+        let Ok(project_record) = store.sync_project_config(&proj.root_dir, &proj.config) else {
+            return;
+        };
+        let glossaries = store
+            .list_glossaries_for_project(project_record.id)
+            .unwrap_or_default();
+        let existing = glossaries
+            .iter()
+            .find(|g| g.kind == GlossaryKind::Protected && !g.is_global)
+            .or_else(|| {
+                glossaries
+                    .iter()
+                    .find(|g| g.kind == GlossaryKind::Protected)
+            })
+            .cloned();
+        let glossary = match existing {
+            Some(g) => g,
+            None => match store.create_glossary(
+                &t(keys::GLOSSARY_KIND_PROTECTED),
+                GlossaryKind::Protected,
+                &proj.config.project.source_locale,
+                None,
+                false,
+                Some(project_record.id),
+            ) {
+                Ok(g) => g,
+                Err(err) => {
+                    warn!(error = %err, "failed to create Protected Terms glossary");
+                    return;
+                }
+            },
+        };
+        let upsert = GlossaryTermUpsert {
+            term: term.to_string(),
+            case_sensitive: true,
+            exact_match: true,
+            notes: Some(format!("Source message: {key}")),
+            ..GlossaryTermUpsert::default()
+        };
+        if let Err(err) = store.upsert_glossary_terms(&glossary.id, &[upsert], None) {
+            warn!(error = %err, term, "failed to add term to Protected Terms glossary");
+            return;
+        }
+        self.refresh_tree(cx);
+        window.push_notification(
+            Notification::success(tf(
+                keys::NOTIFICATION_GLOSSARY_TERM_ADDED,
+                &[
+                    ("term", term.into()),
+                    ("glossary", glossary.name.as_str().into()),
+                ],
+            )),
+            cx,
+        );
         cx.notify();
     }
 
@@ -3112,6 +3195,19 @@ impl PolyglotStudio {
             }
             ProjectSummaryEvent::PreviewMessage { project_ix, key } => {
                 self.open_message_preview(*project_ix, key, window, cx);
+            }
+            ProjectSummaryEvent::DoNotTranslate {
+                project_ix,
+                key,
+                source_preview,
+            } => {
+                self.add_message_to_protected_glossary(
+                    *project_ix,
+                    key,
+                    source_preview,
+                    window,
+                    cx,
+                );
             }
             ProjectSummaryEvent::DeleteMessage { project_ix, key } => {
                 self.open_delete_message_dialog(*project_ix, key.clone(), window, cx);
