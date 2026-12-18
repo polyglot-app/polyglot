@@ -1,18 +1,28 @@
-import releaseVersionToml from '../../release-version.toml?raw';
+import rootCargoToml from '../../../Cargo.toml?raw';
 
 export const GITHUB_REPO = 'https://github.com/polyglot-app/polyglot';
 
-function parseReleaseVersion(raw: string): string {
-  const match = raw.match(/^\s*version\s*=\s*"([^"]+)"/m);
-  if (match?.[1]) {
-    return match[1].trim().replace(/^v/, '');
+function parseWorkspaceVersion(raw: string): string {
+  let inWorkspacePackage = false;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('[')) {
+      inWorkspacePackage = trimmed === '[workspace.package]';
+      continue;
+    }
+    if (inWorkspacePackage) {
+      const match = trimmed.match(/^version\s*=\s*"([^"]+)"/);
+      if (match?.[1]) {
+        return match[1].trim().replace(/^v/, '');
+      }
+    }
   }
 
-  throw new Error('Could not read version from website/release-version.toml');
+  throw new Error('Could not read [workspace.package].version from root Cargo.toml');
 }
 
 const envReleaseVersion = (import.meta.env.PUBLIC_RELEASE_VERSION || '').trim().replace(/^v/, '');
-export const VERSION_NUM = envReleaseVersion || parseReleaseVersion(releaseVersionToml);
+export const VERSION_NUM = envReleaseVersion || parseWorkspaceVersion(rootCargoToml);
 export const RELEASE_VERSION = `v${VERSION_NUM}`;
 
 const DOWNLOAD_BASE = (import.meta.env.PUBLIC_DOWNLOAD_BASE_URL || '/downloads').replace(/\/+$/, '');

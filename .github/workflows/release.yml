@@ -84,7 +84,7 @@ jobs:
             export APPLE_API_KEY="$KEY_PATH"
           fi
           VERSION="${RELEASE_TAG#v}"
-          VERSION="${VERSION:-0.1.0}"
+          VERSION="${VERSION:-$(./scripts/workspace-version.sh)}"
           export VERSION
           ./scripts/packaging/macos/package-macos.sh
 
@@ -124,8 +124,11 @@ jobs:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
         run: |
           $ver = "$env:RELEASE_TAG".TrimStart('v')
-          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.1.0" }
-          .\scripts\packaging\windows\package-windows.ps1 -Version $ver
+          if ([string]::IsNullOrWhiteSpace($ver)) {
+            .\scripts\packaging\windows\package-windows.ps1
+          } else {
+            .\scripts\packaging\windows\package-windows.ps1 -Version $ver
+          }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -159,7 +162,7 @@ jobs:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
         run: |
           VERSION="${RELEASE_TAG#v}"
-          VERSION="${VERSION:-0.1.0}"
+          VERSION="${VERSION:-$(./scripts/workspace-version.sh)}"
           export VERSION
           ./scripts/packaging/linux/package-linux.sh
 
@@ -236,14 +239,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: website/pnpm-lock.yaml
 
-      - name: Override release-version.toml with release tag
-        env:
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
-        run: |
-          VERSION="${RELEASE_TAG#v}"
-          printf 'version = "%s"\n' "$VERSION" > website/release-version.toml
-          cat website/release-version.toml
-
       - name: Download captured website screenshots
         uses: actions/download-artifact@v4
         with:
@@ -259,7 +254,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: just build
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          RELEASE_VERSION="$VERSION" PUBLIC_RELEASE_VERSION="$VERSION" just build
 
       - name: Archive static website
         env:

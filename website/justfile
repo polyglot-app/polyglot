@@ -44,7 +44,7 @@ check *args: docs-check
 screenshots *args:
     just --justfile ../justfile --working-directory .. capture-website-screenshots {{args}}
 
-# Download GitHub Release assets for the version in release-version.toml into public/downloads (pass --force to re-download)
+# Download GitHub Release assets for the workspace version in root Cargo.toml into public/downloads (pass --force to re-download)
 fetch-download *args:
     ./scripts/fetch-downloads.sh {{args}}
 

@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "",
     [string]$OutDir = "dist\windows"
 )
 
@@ -7,6 +7,24 @@ $ErrorActionPreference = "Stop"
 
 $RootDir = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 Set-Location $RootDir
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $inSection = $false
+    foreach ($line in Get-Content (Join-Path $RootDir "Cargo.toml")) {
+        $trimmed = $line.Trim()
+        if ($trimmed.StartsWith("[")) {
+            $inSection = ($trimmed -eq "[workspace.package]")
+            continue
+        }
+        if ($inSection -and $trimmed -match '^version\s*=\s*"([^"]+)"') {
+            $Version = $Matches[1].Trim().TrimStart("v")
+            break
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($Version)) {
+        throw "Could not read [workspace.package].version from root Cargo.toml"
+    }
+}
 
 Write-Host "==> Compiling i18n catalogs (GUI & CLI)"
 cargo run --locked -p polyglot-cli -- build --config crates/polyglot-gui/polyglot.toml
