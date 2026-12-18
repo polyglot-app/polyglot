@@ -2,73 +2,44 @@
 
 # Métadonnées de page
 docs.install.title = Installation
-
 docs.install.description = Installez l'application de bureau et la CLI Polyglot sur macOS, Linux et Windows.
-
 docs.install.intro = Téléchargez les versions précompilées de l'application de bureau et de la CLI pour macOS, Linux et Windows dans la section Téléchargements de Polyglot. Remplacez `<version>` dans les commandes ci-dessous par le numéro de version publié (par exemple `0.1.0`).
-
 docs.install.downloads_link = Accéder aux téléchargements
 
 # macOS
 docs.install.macos.heading = macOS
-
 docs.install.macos.body = Les paquets macOS précompilés ciblent Apple Silicon (`aarch64-apple-darwin`) sous macOS 11.0 ou version ultérieure.
-
 docs.install.macos.dmg.heading = Application de bureau (.dmg)
-
 docs.install.macos.dmg.step1 = Téléchargez `Polyglot-<version>-aarch64-apple-darwin-ce.dmg`.
-
 docs.install.macos.dmg.step2 = Ouvrez l'image disque et déplacez `Polyglot.app` dans le dossier `Applications`.
-
 docs.install.macos.dmg.step3 = Lancez Polyglot depuis `Applications`.
-
 docs.install.macos.zip.body = Vous pouvez également télécharger `Polyglot-<version>-aarch64-apple-darwin-ce.app.zip`, extraire l'archive et déplacer `Polyglot.app` dans `/Applications`.
-
 docs.install.macos.cli.heading = CLI (.tar.gz)
-
 docs.install.macos.cli.body = Téléchargez `polyglot-cli-<version>-aarch64-apple-darwin-ce.tar.gz`, extrayez le binaire et déplacez-le dans un dossier de votre `PATH`.
 
 # Linux
 docs.install.linux.heading = Linux
-
 docs.install.linux.body = Les paquets Linux précompilés ciblent les systèmes `x86_64`. Choisissez le format de paquet adapté à votre distribution.
-
 docs.install.linux.deb.heading = Debian et Ubuntu (.deb)
-
 docs.install.linux.deb.body = Téléchargez `polyglot_<version>_amd64-ce.deb` et installez-le avec `apt` pour que les dépendances soient résolues automatiquement.
-
 docs.install.linux.deb.dpkg = Vous pouvez également installer le paquet directement avec `dpkg` et réparer les dépendances manquantes avec `apt-get`.
-
 docs.install.linux.rpm.heading = Fedora, RHEL et openSUSE (.rpm)
-
 docs.install.linux.rpm.body = Téléchargez `polyglot-gui-<version>-1.x86_64-ce.rpm` (application de bureau) et `polyglot-cli-<version>-1.x86_64-ce.rpm` (CLI). Installez l'un des paquets ou les deux avec `dnf` sur Fedora et RHEL.
-
 docs.install.linux.rpm.rpm = Sur les distributions sans `dnf`, utilisez `rpm` directement ou `zypper` sur openSUSE.
-
 docs.install.linux.arch.heading = Arch Linux (.pkg.tar.zst)
-
 docs.install.linux.arch.body = Téléchargez `polyglot-<version>-1-x86_64-ce.pkg.tar.zst` et installez-le avec `pacman`.
-
 docs.install.linux.tarball.heading = Archive tar et binaires autonomes
-
 docs.install.linux.tarball.body = Téléchargez `polyglot-<version>-linux-x86_64-ce.tar.gz` pour installer sans gestionnaire de paquets système, ou téléchargez les binaires autonomes `polyglot-gui-<version>-linux-x86_64-ce` et `polyglot-cli-<version>-linux-x86_64-ce` et rendez-les exécutables avec `chmod +x`.
 
 # Windows
 docs.install.windows.heading = Windows
-
 docs.install.windows.body = Les archives Windows précompilées ciblent les systèmes x86 64 bits (`x86_64-pc-windows-msvc`).
-
 docs.install.windows.zip.step1 = Téléchargez `polyglot-<version>-x86_64-pc-windows-msvc-ce.zip` et extrayez-le dans un dossier tel que `C:\\Program Files\\Polyglot`.
-
 docs.install.windows.zip.step2 = Exécutez `polyglot-gui.exe` pour ouvrir l'application de bureau.
-
 docs.install.windows.zip.step3 = Ajoutez le dossier extrait à votre `PATH` utilisateur ou système pour exécuter `polyglot.exe` depuis PowerShell ou l'invite de commandes.
-
 docs.install.windows.exe.body = Les exécutables autonomes `polyglot-gui-<version>-x86_64-pc-windows-msvc-ce.exe` et `polyglot-cli-<version>-x86_64-pc-windows-msvc-ce.exe` sont également disponibles pour chaque version publiée.
 
 # Vérification
 docs.install.verify.heading = Vérifier votre installation
-
 docs.install.verify.checksums = Chaque version publiée fournit un fichier `SHA256SUMS.txt`. Vérifiez les fichiers téléchargés avant l'installation.
-
 docs.install.verify.cli = Exécutez la commande ci-dessous pour confirmer que la CLI se trouve dans votre `PATH`.

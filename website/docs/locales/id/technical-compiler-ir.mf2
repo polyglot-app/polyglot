@@ -2,115 +2,68 @@
 
 # Metadata halaman
 docs.ir.title = IR Kompilator
-
 docs.ir.description = Model data representasi antara, normalisasi, dan pipeline resolusi di Polyglot.
-
 docs.ir.intro = Polyglot menurunkan setiap format sumber yang didukung (`.mf2` dan `.ftl`) menjadi satu Representasi Antara (IR) bersama yang didefinisikan di `crates/polyglot-core/src/ir.rs`. Emitter target membaca IR, bukan sintaks sumber mentah.
 
 # Ikhtisar pipeline
 docs.ir.pipeline.heading = Pipeline kompilasi
-
 docs.ir.pipeline.body = Kompilasi berjalan dalam empat tahap. Setiap tahap beroperasi pada struktur IR yang tidak dapat diubah atau sudah tervalidasi dan mengumpulkan diagnostik beserta rentang sumbernya.
-
 docs.ir.pipeline.step1 = Parser front-end (`IcuMf2SourceParser` atau `FluentSourceParser`) mengurai file sumber menjadi pesan, istilah, komentar, dan diagnostik sintaks.
-
 docs.ir.pipeline.step2 = Kompilator mengagregasi file hasil parse per locale menjadi `ProjectCatalog` dan mencatat kunci duplikat di dalam satu file maupun antar file.
-
 docs.ir.pipeline.step3 = Resolver (`resolve_pattern_for_target`) menyisipkan referensi pesan dan istilah secara inline dan memeriksa kompatibilitas target sebelum emisi.
-
 docs.ir.pipeline.step4 = Setiap emitter target mengompilasi IR yang sudah diresolusi menjadi file khusus platform dan menghasilkan peringatan untuk konstruksi lossy atau tidak didukung.
 
 # Hierarki tingkat atas
 docs.ir.hierarchy.heading = Struktur katalog dan locale
-
 docs.ir.hierarchy.body = Tiga struct membentuk puncak pohon IR dan mempertahankan urutan penyisipan dengan `IndexMap`.
-
 docs.ir.hierarchy.col.type = Tipe
-
 docs.ir.hierarchy.col.fields = Bidang utama
-
 docs.ir.hierarchy.col.role = Peran
-
 docs.ir.hierarchy.catalog.fields = `source_format`, `source_locale`, `locales`, `diagnostics`
-
 docs.ir.hierarchy.catalog.role = Wadah akar untuk semua locale yang ditemukan dan diagnostik tingkat katalog.
-
 docs.ir.hierarchy.locale.fields = `locale`, `files`, `raw_sources`, `messages`, `terms`, `resource_comments`, `duplicate_keys`
-
 docs.ir.hierarchy.locale.role = Entri teragregasi, file sumber, dan rekaman kunci duplikat untuk satu `LanguageIdentifier`.
-
 docs.ir.hierarchy.span.fields = `file`, `line`, `column`
-
 docs.ir.hierarchy.span.role = Lokasi sumber berbasis 1 opsional yang dilampirkan pada setiap pesan, istilah, dan rekaman duplikat.
 
 # Entri
 docs.ir.entries.heading = Pesan dan istilah
-
 docs.ir.entries.body = Setiap `LocaleResource` menyimpan pesan publik dan istilah privat dalam peta terurut yang terpisah.
-
 docs.ir.entries.message = `MessageEntry` menyimpan `id`, `comment` opsional, `value` opsional (`Pattern`), `attributes` (`IndexMap<String, Pattern>`), dan `span`.
-
 docs.ir.entries.term = `TermEntry` menyimpan `id` (tanpa `-` di awal), `comment` opsional, `value` wajib (`Pattern`), `attributes`, dan `span`. Hanya sumber Fluent yang mengisi `terms`.
 
 # Pola dan PatternElement
 docs.ir.patterns.heading = Pola dan elemen
-
 docs.ir.patterns.body = Sebuah `Pattern` adalah urutan terurut dari node `PatternElement`. Parser front-end memetakan sintaks khusus format ke varian-varian ini.
-
 docs.ir.patterns.col.variant = Varian
-
 docs.ir.patterns.col.sources = Dihasilkan oleh
-
 docs.ir.patterns.col.desc = Deskripsi
-
 docs.ir.patterns.src.both = MF2, Fluent
-
 docs.ir.patterns.src.fluent = Fluent
-
 docs.ir.patterns.src.mf2 = MF2
-
 docs.ir.patterns.text.desc = Segmen teks literal.
-
 docs.ir.patterns.variable.desc = Referensi variabel runtime (`$name`).
-
 docs.ir.patterns.string_literal.desc = Literal string eksplisit di dalam placeholder.
-
 docs.ir.patterns.number_literal.desc = Literal numerik eksplisit di dalam placeholder.
-
 docs.ir.patterns.function_call.desc = Pemanggilan fungsi yang dikanonikalisasi dengan argumen `InlineExpr` posisional dan bernama.
-
 docs.ir.patterns.message_ref.desc = Referensi ke pesan lain atau atribut pesan.
-
 docs.ir.patterns.term_ref.desc = Referensi ke istilah Fluent privat, atribut opsional, dan argumen bernama.
-
 docs.ir.patterns.select.desc = Tabel cabang selektor tunggal (`selector` + `Vec<SelectVariant>`).
-
 docs.ir.patterns.multi_select.desc = Tabel cabang multi-selektor (`Vec<InlineExpr>` + `Vec<MatchVariant>`) dari blok `.match` MF2 dengan dua selektor atau lebih.
-
 docs.ir.patterns.markup.desc = Placeholder markup MF2 inline dengan `name`, `MarkupKind` (`Open`, `Standalone`, `Close`), dan `options`.
 
 # InlineExpr dan varian pilihan
 docs.ir.expressions.heading = Ekspresi inline dan varian
-
 docs.ir.expressions.body = Ekspresi di dalam selektor, argumen fungsi, opsi markup, dan parameter istilah menggunakan `InlineExpr`.
-
 docs.ir.expressions.inline = `InlineExpr` mendukung `Variable`, `StringLiteral`, `NumberLiteral`, `FunctionCall`, `MessageRef`, dan `TermRef`.
-
 docs.ir.expressions.select_variant = `SelectVariant` memasangkan satu `VariantKey`, flag `is_default`, dan `Pattern` cabang.
-
 docs.ir.expressions.match_variant = `MatchVariant` memasangkan sebuah `Vec<VariantKey>` (satu kunci per selektor), flag `is_default`, dan `Pattern` cabang.
-
 docs.ir.expressions.variant_key = `VariantKey` adalah `Identifier(String)` (kata kunci plural CLDR `zero`, `one`, `two`, `few`, `many`, `other`, atau kunci string) atau `Number(String)` (kunci numerik persis seperti `0` atau `1`).
 
 # Normalisasi dan resolusi target
 docs.ir.resolution.heading = Normalisasi dan resolusi target
-
 docs.ir.resolution.body = Sebelum emitter memformat string keluaran, Polyglot menormalisasi konstruksi bersama dan menyelesaikan batasan khusus target.
-
 docs.ir.resolution.functions = Nama fungsi kanonik: `canonical_function_name()` memetakan `:number`, `:integer`, dan `NUMBER` ke `NUMBER`, serta memetakan `:datetime`, `:date`, `:time`, dan `DATETIME` ke `DATETIME`. Nama fungsi kustom diteruskan tanpa diubah.
-
 docs.ir.resolution.refs = Penyisipan referensi: untuk target non-Fluent, `resolve_pattern_for_target()` secara rekursif menyisipkan node `MessageRef` dan `TermRef` secara inline dan menghasilkan peringatan untuk referensi siklik atau tak terselesaikan.
-
 docs.ir.resolution.bidi = Isolasi BiDi: untuk target non-Fluent, karakter kontrol isolasi BiDi Unicode eksplisit (`U+2066`–`U+2069`) dihapus dengan peringatan `UnsupportedBidiIsolation`.
-
 docs.ir.resolution.fallbacks = Konstruksi tidak didukung: saat target tidak dapat merepresentasikan markup inline, multi-selektor, atau selektor bersarang, Polyglot menghasilkan peringatan kompilator yang eksplisit dan beralih ke varian default atau teks biasa.

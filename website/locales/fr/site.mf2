@@ -124,42 +124,34 @@ targets.tsv = TSV (.tsv)
 features.eyebrow = Dans le studio
 features.heading = Un espace de travail sobre, conçu pour la localisation
 features.subtitle = La vitesse d'une application de bureau native sur macOS, Windows et Linux, sans la lourdeur d'un navigateur, avec des formats de traduction de pointe : ICU MessageFormat v2 ou Fluent.
-
 features.summary.label = Vue d'ensemble de l'état du projet
 features.summary.title = Suivez la progression des traductions et la couverture en un coup d'œil
 features.summary.body = Ouvrez n'importe quel projet pour voir le nombre de messages, la couverture de traduction globale et les barres de progression par langue. Polyglot calcule une empreinte de chaque valeur de message afin que les copies non traduites ressortent à côté des clés manquantes, en double ou superflues ; cliquez sur un élément pour accéder directement à sa définition.
 features.summary.image_alt = Vue d'ensemble de l'état du projet Polyglot affichant les statistiques de couverture de traduction, les barres de progression par langue, les messages source filtrables et les badges d'état.
-
 features.editor.label = Éditeur en direct et diagnostics
 features.editor.title = Modifiez les fichiers source et voyez les avertissements immédiatement
 features.editor.body = Travaillez sur vos fichiers .mf2 ou .ftl avec la coloration syntaxique, des onglets multi-projets et une recompilation automatique pendant la saisie. Si une règle de pluriel, un terme ou une option de formatage ne peut pas être converti proprement pour l'une de vos cibles, le panneau de diagnostics pointe directement la ligne concernée.
 features.editor.image_alt = Éditeur du studio Polyglot affichant du code source ICU MessageFormat v2 avec coloration syntaxique et les avertissements du compilateur en direct dans le panneau de diagnostics.
-
 features.search.label = Recherche instantanée
 features.search.title = Accédez à n'importe quel message, commentaire ou traduction en quelques millisecondes
 features.search.body = Appuyez sur ⌘K ou Ctrl+K pour lancer une recherche plein texte floue dans tous vos projets et toutes vos locales ouverts. Les résultats regroupent les clés correspondantes par langue, commentaire et terme de glossaire afin que vous puissiez parcourir les correspondances au clavier et sauter directement à la définition.
 features.search.image_alt = Menu déroulant de recherche de la barre d'outils de Polyglot affichant des résultats instantanés regroupés pour une requête sur plusieurs locales, clés de message et commentaires.
-
 features.glossary.label = Glossaires et terminologie
 features.glossary.title = Gardez vos noms de marque et votre terminologie cohérents dans chaque langue
 features.glossary.body = Définissez des termes protégés à ne jamais traduire, une terminologie multilingue approuvée et des mots interdits avec leurs remplacements préférés. Partagez vos glossaires au niveau d'un projet, d'un espace de travail ou globalement, importez et exportez en TBX ou CSV et laissez l'assistant IA respecter automatiquement votre terminologie.
 features.glossary.image_alt = Éditeur de glossaire Polyglot affichant un glossaire Commerce Terminology à l'échelle de l'espace de travail avec les traductions approuvées en allemand, espagnol et français, le sélecteur de portée et l'ajout rapide de termes.
-
 features.config.label = Espaces de travail et configuration visuelle
 features.config.title = Gérez les espaces de travail, les locales et les cibles de sortie
 features.config.body = Regroupez plusieurs applications dans un même espace de travail pour les ouvrir et les compiler ensemble. Configurez les langues source, ajoutez des locales depuis le catalogue BCP 47 et gérez les cibles de sortie depuis l'éditeur visuel ou l'arborescence de la barre latérale.
 features.config.image_alt = Éditeur visuel de configuration de projet Polyglot affichant le sélecteur de format source, les badges de locale BCP 47 et les cibles de sortie configurées.
-
 features.import.label = Assistant d'import multi-format
 features.import.title = Migrez des projets existants depuis n'importe quel format pris en charge
 features.import.body = Pointez l'assistant d'import sur une base de code existante pour analyser et détecter les fichiers de localisation Apple, Android, web, Java, Go, Qt, gettext, XLIFF et bien d'autres. Examinez les fichiers détectés, résolvez les clés en double et convertissez le tout en sources ICU MessageFormat v2 ou Project Fluent propres, avec les cibles correspondantes configurées automatiquement.
 features.import.image_alt = Assistant d'import de Polyglot affichant les fichiers de localisation détectés dans plusieurs formats, les locales détectées, les badges de format et les contrôles de sélection.
-
 features.ai.label = Assistant IA intégré
 features.ai.title = Rédigez des traductions avec vos propres clés ou des modèles locaux
 features.ai.body = Connectez Anthropic, OpenAI, Gemini, OpenRouter ou un serveur Ollama local. Les clés d'API restent dans le trousseau de votre système d'exploitation et ne sont jamais écrites sur le disque. Demandez à l'assistant de traduire les clés manquantes ou de revoir la formulation pendant que Polyglot garde vos fichiers synchronisés.
 features.ai.image_alt = Barre latérale de traduction IA de Polyglot avec sélecteur de modèle, résumé de traduction en flux et pastilles d'état des appels d'outils.
-
 features.themes.label = Bureau natif et thèmes
 features.themes.title = Rapide, natif et agréable à regarder
 features.themes.body = Performances natives avec démarrage instantané, menus natifs et raccourcis clavier. Passez de l'apparence claire à sombre ou au thème du système, avec onze palettes de couleurs dont Polyglot, Tokyo Night, Catppuccin, Nord et Everforest.
@@ -181,7 +173,7 @@ footer.github = GitHub
 footer.releases = Versions
 footer.license = AGPL-3.0-or-later
 footer.built_with = Chaînes compilées avec Polyglot
-footer.language_label = Langue
+footer.language_label = Language
 
 # Fenêtre modale d'aperçu des captures d'écran
 lightbox.title = Aperçu de la capture d'écran

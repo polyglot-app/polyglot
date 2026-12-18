@@ -124,42 +124,34 @@ targets.tsv = TSV (.tsv)
 features.eyebrow = Di dalam studio
 features.heading = Ruang kerja tenang yang dibangun untuk lokalisasi
 features.subtitle = Kecepatan desktop native di macOS, Windows, dan Linux tanpa beban browser, menggunakan format terjemahan mutakhir: ICU MessageFormat v2 atau Fluent.
-
 features.summary.label = Ringkasan status proyek
 features.summary.title = Pantau kemajuan dan cakupan terjemahan secara sekilas
 features.summary.body = Buka proyek apa pun untuk melihat jumlah pesan, cakupan terjemahan keseluruhan, dan bilah kemajuan per bahasa. Polyglot menghitung hash setiap nilai pesan sehingga salinan yang belum diterjemahkan menonjol di samping kunci yang hilang, duplikat, dan ekstra—klik item mana pun untuk langsung menuju definisinya.
 features.summary.image_alt = Ringkasan status proyek Polyglot yang menampilkan statistik cakupan terjemahan, bilah kemajuan per bahasa, pesan sumber yang dapat difilter, dan lencana status.
-
 features.editor.label = Editor langsung & diagnostik
 features.editor.title = Edit file sumber dan lihat peringatan segera
 features.editor.body = Kerjakan file .mf2 atau .ftl dengan pewarnaan sintaks, tab multiproyek, dan kompilasi ulang otomatis saat Anda mengetik. Jika aturan plural, istilah, atau opsi pemformatan tidak dapat dipetakan dengan bersih ke salah satu target Anda, panel diagnostik langsung menunjuk ke barisnya.
 features.editor.image_alt = Editor studio Polyglot yang menampilkan kode sumber ICU MessageFormat v2 dengan pewarnaan sintaks dan peringatan kompilator langsung di panel diagnostik.
-
 features.search.label = Pencarian instan
 features.search.title = Lompat ke pesan, komentar, atau terjemahan mana pun dalam milidetik
 features.search.body = Tekan ⌘K atau Ctrl+K untuk menjalankan pencarian teks penuh secara fuzzy di setiap proyek dan locale yang terbuka. Hasil mengelompokkan kunci yang cocok di berbagai bahasa, komentar, dan istilah glosarium sehingga Anda dapat menelusuri hasil dengan papan ketik lalu langsung menuju definisinya.
 features.search.image_alt = Menu tarik-turun pencarian bilah alat studio Polyglot yang menampilkan hasil pencarian instan terkelompok untuk sebuah kueri di berbagai locale, kunci pesan, dan komentar.
-
 features.glossary.label = Glosarium & terminologi
 features.glossary.title = Jaga konsistensi nama merek dan terminologi di setiap bahasa
 features.glossary.body = Tentukan istilah terlindungi yang tidak boleh diterjemahkan, terminologi multibahasa yang disetujui serta kata terlarang beserta pengganti yang disarankan. Bagikan glosarium di tingkat proyek, ruang kerja atau global, impor dan ekspor file TBX atau CSV serta biarkan asisten AI mengikuti terminologi Anda secara otomatis.
 features.glossary.image_alt = Editor glosarium Polyglot yang menampilkan glosarium Commerce Terminology berskala ruang kerja dengan terjemahan Jerman, Spanyol dan Prancis yang disetujui, pemilih cakupan dan entri istilah cepat.
-
 features.config.label = Ruang kerja & konfigurasi visual
 features.config.title = Kelola ruang kerja, locale, dan target keluaran
 features.config.body = Kelompokkan beberapa aplikasi ke dalam satu ruang kerja untuk membuka dan mengompilasinya bersama. Konfigurasikan bahasa sumber, tambahkan locale dari katalog BCP 47, dan kelola target keluaran dari editor visual atau pohon bilah sisi.
 features.config.image_alt = Editor konfigurasi proyek visual Polyglot yang menampilkan pemilih format sumber, lencana locale BCP 47, dan target keluaran yang dikonfigurasi.
-
 features.import.label = Wisaya impor multiformat
 features.import.title = Migrasikan proyek yang ada dari format apa pun yang didukung
 features.import.body = Arahkan Wisaya Impor ke basis kode yang ada untuk memindai dan mendeteksi file lokalisasi di Apple, Android, web, Java, Go, Qt, gettext, XLIFF, dan lainnya. Tinjau file yang ditemukan, selesaikan kunci duplikat, dan konversi semuanya menjadi sumber ICU MessageFormat v2 atau Project Fluent yang bersih dengan target yang cocok dikonfigurasi otomatis.
 features.import.image_alt = Wisaya Impor Polyglot yang menampilkan file lokalisasi yang ditemukan dalam berbagai format, locale yang terdeteksi, lencana format, dan kontrol pemilihan.
-
 features.ai.label = Asisten AI bawaan
 features.ai.title = Susun terjemahan dengan kunci Anda sendiri atau model lokal
 features.ai.body = Hubungkan Anthropic, OpenAI, Gemini, OpenRouter, atau server Ollama lokal. Kunci API tetap tersimpan di keyring sistem operasi Anda dan tidak pernah ditulis ke disk. Minta asisten menerjemahkan kunci yang hilang atau meninjau pilihan kata sementara Polyglot menjaga file Anda tetap sinkron.
 features.ai.image_alt = Bilah sisi terjemahan AI Polyglot dengan pemilih model, ringkasan terjemahan streaming, dan pil status pemanggilan tool.
-
 features.themes.label = Desktop native & tema
 features.themes.title = Cepat, native, dan nyaman dilihat
 features.themes.body = Performa desktop native dengan startup instan, menu native, dan pintasan papan ketik. Beralih antara tampilan terang, gelap, atau sistem di sebelas palet warna termasuk Polyglot, Tokyo Night, Catppuccin, Nord, dan Everforest.
@@ -181,7 +173,7 @@ footer.github = GitHub
 footer.releases = Rilis
 footer.license = AGPL-3.0-or-later
 footer.built_with = String dikompilasi dengan Polyglot
-footer.language_label = Bahasa
+footer.language_label = Language
 
 # Modal Lightbox Tangkapan Layar
 lightbox.title = Pratinjau tangkapan layar

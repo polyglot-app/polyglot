@@ -1,221 +1,117 @@
 ### Technique > Cibles (STE)
 
 # Métadonnées de page
-docs.targets.title = Cibles
-
+docs.targets.title = Targets
 docs.targets.description = Formats de sortie cibles et matrice de compatibilité des fonctionnalités dans Polyglot.
-
 docs.targets.intro = Polyglot compile les catalogues source en fichiers de localisation propres à chaque plateforme. Définissez `format` sur chaque entrée `[[targets]]` de `polyglot.toml` pour sélectionner un format de sortie. Vous pouvez également importer des fichiers dans n'importe quel format de sortie listé sur cette page et les convertir en ICU MessageFormat v2 (`.mf2`) ou en Project Fluent (`.ftl`).
 
 # Matrice de compatibilité
 docs.targets.matrix.heading = Matrice de compatibilité
-
 docs.targets.matrix.body = Le tableau ci-dessous indique les fonctionnalités de localisation prises en charge par chaque émetteur de cible. Lorsqu'une cible ne peut pas représenter une fonctionnalité nativement, Polyglot émet un avertissement de compilateur.
-
 docs.targets.matrix.legend = `Oui` : prise en charge native. `Partielle` : prise en charge limitée ou avec perte (par exemple, nombres avec spécificateur de format, pluriels à 2 formes ou balisage sans options). `Non` : non pris en charge par le format.
-
 docs.targets.matrix.col.format = Format
-
 docs.targets.matrix.col.variables = Variables
-
 docs.targets.matrix.col.plurals = Pluriels
-
-docs.targets.matrix.col.select = Sélection
-
+docs.targets.matrix.col.select = Select
 docs.targets.matrix.col.numbers = Nombres
-
 docs.targets.matrix.col.dates = Dates
-
 docs.targets.matrix.col.markup = Balisage
-
 docs.targets.matrix.col.comments = Commentaires
-
 docs.targets.matrix.support.yes = Oui
-
 docs.targets.matrix.support.partial = Partielle
-
 docs.targets.matrix.support.no = Non
 
 # Section de référence des formats
 docs.targets.formats.heading = Formats de sortie
-
 docs.targets.formats.body = Chaque entrée ci-dessous décrit un format cible et renvoie à sa spécification canonique.
-
 docs.targets.formats.spec_link = Spécification canonique
 
 # Formats individuels
 docs.targets.format.apple_xcstrings.name = Catalogue de chaînes Apple (.xcstrings)
-
 docs.targets.format.apple_xcstrings.desc = Catalogue de chaînes Xcode au format JSON qui stocke toutes les locales, les pluriels et les commentaires de traduction dans un seul fichier pour les plateformes Apple.
-
 docs.targets.format.apple_strings.name = Chaînes Apple (.strings / .stringsdict)
-
 docs.targets.format.apple_strings.desc = Fichiers `.strings` clé-valeur Apple historiques, associés à des fichiers `.stringsdict` XML pour les règles de pluriel CLDR.
-
 docs.targets.format.apple_xcloc.name = Catalogue de localisation Xcode Apple (.xcloc)
-
 docs.targets.format.apple_xcloc.desc = Paquet d'échange de localisation Xcode contenant des fichiers XLIFF par locale et des métadonnées pour les outils de traduction externes.
-
 docs.targets.format.apple_plist.name = Liste de propriétés Apple (.plist)
-
 docs.targets.format.apple_plist.desc = Dictionnaire XML de liste de propriétés pour les ressources de localisation clé-valeur sur les plateformes Apple.
-
 docs.targets.format.android_xml.name = Android XML (strings.xml)
-
 docs.targets.format.android_xml.desc = Ressources XML Android avec des éléments `<string>` et `<plurals>`, ou chaînes ICU MessageFormat lorsque `plural_style = "icu"` est défini.
-
 docs.targets.format.flutter_arb.name = Flutter ARB (.arb)
-
 docs.targets.format.flutter_arb.desc = Fichiers JSON Application Resource Bundle avec la syntaxe ICU MessageFormat et des métadonnées `@key` utilisés par `gen_l10n` de Flutter.
-
 docs.targets.format.fluent.name = Project Fluent (.ftl)
-
 docs.targets.format.fluent.desc = Fichiers de ressources Project Fluent natifs conservant les messages, les attributs, les termes, les sélecteurs et les fonctions intégrées.
-
 docs.targets.format.rust_keys.name = Clés Rust (.rs)
-
 docs.targets.format.rust_keys.desc = Module Rust généré exportant des constantes de clés de chaîne `pub const` et, éventuellement, des commentaires de documentation pour des recherches de messages typées.
-
 docs.targets.format.icu_v2.name = ICU MessageFormat v2 (.json)
-
 docs.targets.format.icu_v2.desc = Catalogues clé-valeur JSON contenant des chaînes Unicode MessageFormat 2, y compris les sélecteurs `.match` et le balisage en ligne.
-
 docs.targets.format.icu_v1.name = ICU MessageFormat v1 (.json)
-
 docs.targets.format.icu_v1.desc = Catalogues clé-valeur JSON contenant des chaînes ICU MessageFormat v1 classiques avec les expressions `plural`, `select`, `number` et `date`.
-
 docs.targets.format.i18next.name = i18next (.json)
-
 docs.targets.format.i18next.desc = Fichiers de traduction JSON utilisant les suffixes de pluriel i18next v4 (`_one`, `_other`) et l'interpolation `\{\{variable\}\}`.
-
 docs.targets.format.next_intl.name = next-intl (.json)
-
 docs.targets.format.next_intl.desc = Catalogues JSON imbriqués utilisant la syntaxe ICU MessageFormat v1 et le balisage de texte enrichi `<tag>` pour les applications Next.js et React.
-
 docs.targets.format.gettext_po.name = GNU gettext (.po)
-
 docs.targets.format.gettext_po.desc = Fichiers de traduction Portable Object avec `msgid`, `msgstr`, les formes plurielles `msgid_plural` et les commentaires de traduction.
-
 docs.targets.format.xliff_v1.name = XLIFF 1.2 (.xlf)
-
 docs.targets.format.xliff_v1.desc = Format d'échange de localisation XML OASIS 1.2 avec les éléments `<trans-unit>`, les espaces réservés `<ph>` et les commentaires `<note>`.
-
 docs.targets.format.xliff_v2.name = XLIFF 2.0 (.xlf)
-
 docs.targets.format.xliff_v2.desc = Format d'échange de localisation XML OASIS 2.0 avec les éléments `<unit>`, `<segment>`, les espaces réservés `<ph>` et les métadonnées `<notes>`.
-
 docs.targets.format.qt_ts_id.name = Qt Linguist basé sur les ID (.ts)
-
 docs.targets.format.qt_ts_id.desc = Fichiers source de traduction XML Qt Linguist indexés par identificateur de message (attribut `id`) pour les recherches `qtTrId()`.
-
 docs.targets.format.qt_ts_context.name = Qt Linguist basé sur le contexte (.ts)
-
 docs.targets.format.qt_ts_context.desc = Fichiers source de traduction XML Qt Linguist regroupés par `<context>` et `<source>` pour les recherches `tr()`.
-
 docs.targets.format.windows_resjson.name = Windows RESJSON (.resjson)
-
 docs.targets.format.windows_resjson.desc = Fichiers de ressources JSON plats avec des entrées `_key.comment` utilisés par les applications web Windows et UWP.
-
 docs.targets.format.windows_rc.name = Windows RC (.rc)
-
 docs.targets.format.windows_rc.desc = Fichiers de script du compilateur de ressources Win32 contenant des entrées `STRINGTABLE` et un en-tête C associé.
-
 docs.targets.format.wix_wxl.name = Localisation WiX (.wxl)
-
 docs.targets.format.wix_wxl.desc = Fichiers de localisation XML contenant des entrées `<String Id="...">` pour les programmes d'installation Windows WiX Toolset.
-
 docs.targets.format.wpf_xaml.name = WPF XAML (.xaml)
-
 docs.targets.format.wpf_xaml.desc = Fichiers XAML `ResourceDictionary` Windows Presentation Foundation définissant des entrées `<sys:String>`.
-
 docs.targets.format.mozilla_dtd.name = Mozilla DTD (.dtd)
-
 docs.targets.format.mozilla_dtd.desc = Fichiers XML Document Type Definition déclarant des définitions de chaînes `<!ENTITY>` pour les applications Mozilla historiques.
-
 docs.targets.format.go_i18n_json.name = Go go-i18n (.json)
-
 docs.targets.format.go_i18n_json.desc = Catalogues de messages JSON mis en forme pour `go-i18n` avec des variables de modèle Go et des champs de pluriel CLDR.
-
 docs.targets.format.go_i18n_toml.name = Go go-i18n (.toml)
-
 docs.targets.format.go_i18n_toml.desc = Catalogues de messages TOML mis en forme pour `go-i18n` avec des variables de modèle Go et des champs de pluriel CLDR.
-
 docs.targets.format.compose_resources.name = Ressources Compose (.xml)
-
 docs.targets.format.compose_resources.desc = Fichiers XML Kotlin Multiplatform Compose Resources (`values/strings.xml`) avec des entrées `<string>` et `<plurals>`.
-
 docs.targets.format.vue_i18n_json.name = Vue I18n (.json)
-
 docs.targets.format.vue_i18n_json.desc = Catalogues de messages JSON imbriqués utilisant l'interpolation `\{variable\}` de Vue I18n et la pluralisation séparée par des barres verticales.
-
 docs.targets.format.vue_i18n_yaml.name = Vue I18n (.yaml)
-
 docs.targets.format.vue_i18n_yaml.desc = Catalogues de messages YAML imbriqués utilisant l'interpolation `\{variable\}` de Vue I18n, la pluralisation séparée par des barres verticales et les commentaires YAML.
-
 docs.targets.format.csv.name = CSV (.csv)
-
 docs.targets.format.csv.desc = Export tabulaire séparé par des virgules, avec une ligne par clé, une colonne par locale et une colonne de commentaires facultative.
-
 docs.targets.format.tsv.name = TSV (.tsv)
-
 docs.targets.format.tsv.desc = Export tabulaire séparé par des tabulations, avec une ligne par clé, une colonne par locale et une colonne de commentaires facultative.
-
 docs.targets.format.java_properties.name = Java Properties (.properties)
-
 docs.targets.format.java_properties.desc = Fichiers de ressources Java `.properties` encodés en UTF-8 (`messages_<locale>.properties`) utilisant des chaînes ICU MessageFormat v1 et des commentaires de traduction `#` pour `ResourceBundle` de Java et `MessageSource` de Spring.
-
 docs.targets.format.yaml.name = YAML (.yaml/.yml)
-
 docs.targets.format.yaml.desc = Catalogues de messages YAML 1.2 imbriqués (`<locale>.yaml`) avec des espaces réservés `\{variable\}`, des tables de pluriel CLDR et des commentaires de traduction `#` pour Symfony, Rails et la localisation générique.
-
 docs.targets.format.ruby_i18n.name = Ruby i18n (.yml)
-
 docs.targets.format.ruby_i18n.desc = Catalogues YAML Ruby on Rails (`<locale>.yml`) regroupés sous une clé de locale de premier niveau, avec l'interpolation `%\{variable\}`, des tables de pluriel CLDR et des commentaires `#`.
-
 docs.targets.format.php_array.name = Tableaux PHP (.php)
-
 docs.targets.format.php_array.desc = Tableaux de traduction PHP imbriqués `return [ ... ];` (`<locale>/messages.php`) avec des espaces réservés `:variable`, la pluralisation par barres verticales et des commentaires de traduction `//` pour Laravel, Symfony et PHP générique.
-
 docs.targets.format.laravel_json.name = Laravel JSON (.json)
-
 docs.targets.format.laravel_json.desc = Fichiers de traduction JSON Laravel plats (`<locale>.json`) utilisant des espaces réservés `:variable` et la pluralisation par barres verticales.
-
 docs.targets.format.gettext_pot.name = Modèle GNU gettext (.pot)
-
 docs.targets.format.gettext_pot.desc = Catalogue source Portable Object Template (`messages.pot`) généré à partir de la langue source avec `msgctxt`, `msgid`, `msgid_plural`, des entrées `msgstr` vides et des commentaires de traduction `#.`.
-
 docs.targets.format.dotnet_resx.name = {{.NET RESX (.resx)}}
-
 docs.targets.format.dotnet_resx.desc = Fichiers de ressources XML (`Strings.<locale>.resx`) avec des entrées `<data>`, des chaînes `<value>` et des notes `<comment>` pour .NET, ASP.NET, WinForms et MAUI.
-
 docs.targets.format.windows_resw.name = Windows RESW (.resw)
-
 docs.targets.format.windows_resw.desc = Fichiers de ressources XML UWP et WinUI 3 (`Strings/<locale>/Resources.resw`) utilisant les éléments `<data>`, `<value>` et `<comment>`.
-
 docs.targets.format.xliff_v21.name = XLIFF 2.1 (.xlf)
-
 docs.targets.format.xliff_v21.desc = Fichiers d'échange XML OASIS XLIFF 2.1 (`<locale>.xlf`) avec les éléments `<unit>`, `<segment>`, `<source>`, `<target>` et `<notes>` pour les outils CAT et les systèmes de gestion de traduction.
-
 docs.targets.format.xliff_v22.name = XLIFF 2.2 (.xlf)
-
 docs.targets.format.xliff_v22.desc = Fichiers d'échange XML OASIS XLIFF 2.2 (`<locale>.xlf`) avec les éléments `<unit>`, `<segment>`, `<source>`, `<target>` et `<notes>`.
-
 docs.targets.format.toml.name = TOML (.toml)
-
 docs.targets.format.toml.desc = Catalogues de traduction TOML clé-valeur génériques (`<locale>.toml`) avec des espaces réservés `\{variable\}` et des commentaires de traduction `#`.
-
 docs.targets.format.chrome_json.name = JSON d'extension Chrome (messages.json)
-
 docs.targets.format.chrome_json.desc = Catalogues WebExtension pour Chrome, Firefox et Edge (`_locales/<locale>/messages.json`) avec des entrées `message`, `description` et `$PLACEHOLDER$`.
-
 docs.targets.format.react_intl_json.name = React Intl JSON (.json)
-
 docs.targets.format.react_intl_json.desc = Catalogues JSON de descripteurs FormatJS / React Intl (`<locale>.json`) avec des chaînes ICU MessageFormat v1 `defaultMessage` et des notes de traduction `description`.
-
 docs.targets.format.angular_translate_json.name = Angular Translate JSON (.json)
-
 docs.targets.format.angular_translate_json.desc = Catalogues JSON imbriqués (`<locale>.json`) utilisant l'interpolation Mustache `\{\{variable\}\}` pour `ngx-translate` et Angular Translate.
-
 docs.targets.format.nette_neon.name = Nette NEON (.neon)
-
 docs.targets.format.nette_neon.desc = Fichiers de traduction NEON Nette Framework (`<locale>.neon`) avec des espaces réservés `\{variable\}`, des tables de pluriel CLDR et des commentaires de traduction `#`.

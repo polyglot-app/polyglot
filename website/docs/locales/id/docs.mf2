@@ -11,10 +11,10 @@ nav.brand = Polyglot
 nav.installation = Instalasi
 nav.glossaries = Glosarium
 nav.technical = Teknis
-nav.configuration = Konfigurasi
+nav.configuration = Configuration
 nav.sources = Sumber
 nav.compiler_ir = IR Kompilator
-nav.targets = Target
+nav.targets = Targets
 
 # Halaman indeks
 docs.index.title = Dokumentasi
@@ -65,12 +65,12 @@ ui.theme.dark = Gelap
 ui.theme.system = Sistem
 
 # Pengalih bahasa
-ui.language.label = Bahasa
+ui.language.label = Language
 ui.language.choose = Pilih bahasa
 
 # Tindakan salin & halaman
 ui.actions.ask_ai = Tanya AI
-ui.actions.open = Buka
+ui.actions.open = Open
 ui.actions.copy_markdown = Salin Markdown
 ui.actions.copied_markdown = Markdown Disalin
 ui.actions.view_markdown = Lihat sebagai Markdown

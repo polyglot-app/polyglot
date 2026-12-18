@@ -2,103 +2,68 @@
 
 # Metadata halaman
 docs.sources.fluent.title = Project Fluent
-
 docs.sources.fluent.description = Referensi sintaks untuk file sumber `.ftl` di Polyglot.
 
 # Pengantar & konfigurasi
 docs.sources.fluent.intro = Polyglot membaca pesan dan istilah Project Fluent dari file `.ftl`. Parser menggunakan `fluent-syntax` dan memvalidasi setiap locale dengan `fluent-bundle`.
-
-docs.sources.fluent.config.heading = Konfigurasi
-
+docs.sources.fluent.config.heading = Configuration
 docs.sources.fluent.config.body = Tetapkan `source_format = "fluent"` di `polyglot.toml` untuk mengurai file `.ftl`.
 
 # Pesan & pengenal
 docs.sources.fluent.messages.heading = Pesan dan pengenal
-
 docs.sources.fluent.messages.body = Definisikan pesan sebagai `identifier = pattern`. Pengenal dimulai dengan huruf ASCII (`A-Z`, `a-z`) dan dilanjutkan dengan huruf ASCII, digit (`0-9`), `_`, atau `-`.
-
 docs.sources.fluent.messages.multiline = Indentasi baris lanjutan untuk menulis pola multibaris. Fluent menghapus indentasi awal yang sama dari baris lanjutan.
-
 docs.sources.fluent.messages.duplicate = Jaga agar pengenal pesan unik di dalam setiap locale. Pengenal pesan duplikat dalam file yang sama atau antar file menyebabkan kesalahan kompilator.
 
 # Komentar
 docs.sources.fluent.comments.heading = Komentar
-
 docs.sources.fluent.comments.body = Awali baris komentar dengan `#`, `##`, atau `###`.
-
 docs.sources.fluent.comments.col.prefix = Prefiks
-
 docs.sources.fluent.comments.col.scope = Cakupan
-
 docs.sources.fluent.comments.col.behavior = Perilaku
-
 docs.sources.fluent.comments.resource.scope = Komentar resource
-
 docs.sources.fluent.comments.resource.behavior = Melekat pada file.
-
 docs.sources.fluent.comments.group.scope = Komentar grup
-
 docs.sources.fluent.comments.group.behavior = Mengatur entri terkait di dalam file.
-
 docs.sources.fluent.comments.entry.scope = Komentar pesan atau istilah
-
 docs.sources.fluent.comments.entry.behavior = Melekat pada pesan atau istilah yang mengikutinya.
 
 # Placeable & literal
 docs.sources.fluent.placeables.heading = Placeable dan literal
-
 docs.sources.fluent.placeables.body = Apit ekspresi dinamis dalam kurung kurawal `\{ ... \}`.
-
 docs.sources.fluent.placeables.variable = Referensi variabel: `\{ $name \}` menyisipkan argumen eksternal yang diberikan saat runtime.
-
 docs.sources.fluent.placeables.string = Literal string: `\{ "text" \}` menyisipkan teks literal. Gunakan literal string untuk meng-escape karakter khusus seperti `\{ "\{" \}` atau spasi di awal.
-
 docs.sources.fluent.placeables.number = Literal angka: `\{ 42 \}` menyisipkan literal numerik.
 
 # Atribut
 docs.sources.fluent.attributes.heading = Atribut
-
 docs.sources.fluent.attributes.body = Lampirkan string terkait ke pesan atau istilah dengan baris `.attribute-name = pattern` yang diindentasi. Sebuah pesan dapat mendefinisikan nilai, atribut, atau keduanya.
-
 docs.sources.fluent.attributes.reference = Rujuk atribut pesan dengan `\{ message-id.attribute-name \}`.
 
 # Istilah
-docs.sources.fluent.terms.heading = Istilah
-
+docs.sources.fluent.terms.heading = Terms
 docs.sources.fluent.terms.body = Awali entri privat yang dapat digunakan kembali dengan `-`, seperti `-brand-name = Polyglot`. Istilah bersifat internal untuk locale dan tidak diekspos sebagai pesan tingkat atas.
-
 docs.sources.fluent.terms.params = Istilah dapat mendefinisikan atribut dan menerima parameter bernama saat dirujuk, seperti `\{ -brand-name(case: "genitive") \}`.
 
 # Referensi
 docs.sources.fluent.references.heading = Referensi pesan dan istilah
-
 docs.sources.fluent.references.body = Gunakan kembali entri yang sudah ada di dalam pola lain dengan referensi pesan atau istilah.
-
 docs.sources.fluent.references.message = Referensi pesan: `\{ other-message \}` atau `\{ other-message.attr \}`.
-
 docs.sources.fluent.references.term = Referensi istilah: `\{ -term-id \}` atau `\{ -term-id.attr \}`.
 
 # Fungsi bawaan
 docs.sources.fluent.functions.heading = Fungsi bawaan
-
 docs.sources.fluent.functions.body = Panggil fungsi di dalam placeable menggunakan nama huruf besar, argumen posisional, dan opsi bernama `key: value`.
-
 docs.sources.fluent.functions.number = `NUMBER($value, ...)` memformat angka dengan opsi seperti `minimumFractionDigits` atau `style`.
-
 docs.sources.fluent.functions.datetime = `DATETIME($value, ...)` memformat tanggal dan waktu dengan opsi seperti `month`, `day`, atau `dateStyle`.
 
 # Ekspresi select
 docs.sources.fluent.select.heading = Ekspresi select
-
 docs.sources.fluent.select.body = Gunakan `\{ $selector -> ... \}` untuk memilih varian dari variabel, pemanggilan fungsi, atau atribut istilah.
-
 docs.sources.fluent.select.keys = Tulis setiap kunci varian dalam kurung siku (`[key]`). Kunci menerima kategori plural CLDR (`zero`, `one`, `two`, `few`, `many`, `other`), angka persis (`[0]`, `[1]`), dan pengenal string.
-
 docs.sources.fluent.select.default = Tandai satu varian sebagai fallback default dengan tanda bintang (`*[other]`). Setiap ekspresi select memerlukan varian default.
 
 # Validasi & kompatibilitas target
 docs.sources.fluent.validation.heading = Validasi dan kompatibilitas target
-
 docs.sources.fluent.validation.body = Polyglot mengurai setiap file `.ftl` dengan `fluent-syntax` dan memvalidasi setiap locale teragregasi dengan `fluent-bundle`. Kesalahan sintaks serta definisi pesan atau istilah duplikat menggagalkan validasi.
-
 docs.sources.fluent.validation.warnings = Saat format target tidak mendukung fitur Fluent seperti istilah, atribut, atau selektor kompleks, Polyglot menghasilkan peringatan kompilator yang eksplisit.
