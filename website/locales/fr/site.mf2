@@ -135,6 +135,11 @@ features.editor.title = Modifiez les fichiers source et voyez les avertissements
 features.editor.body = Travaillez sur vos fichiers .mf2 ou .ftl avec la coloration syntaxique, des onglets multi-projets et une recompilation automatique pendant la saisie. Si une règle de pluriel, un terme ou une option de formatage ne peut pas être converti proprement pour l'une de vos cibles, le panneau de diagnostics pointe directement la ligne concernée.
 features.editor.image_alt = Éditeur du studio Polyglot affichant du code source ICU MessageFormat v2 avec coloration syntaxique et les avertissements du compilateur en direct dans le panneau de diagnostics.
 
+features.search.label = Recherche instantanée
+features.search.title = Accédez à n'importe quel message, commentaire ou traduction en quelques millisecondes
+features.search.body = Appuyez sur ⌘K ou Ctrl+K pour lancer une recherche plein texte floue dans tous vos projets et toutes vos locales ouverts. Les résultats regroupent les clés correspondantes par langue, commentaire et terme de glossaire afin que vous puissiez parcourir les correspondances au clavier et sauter directement à la définition.
+features.search.image_alt = Menu déroulant de recherche de la barre d'outils de Polyglot affichant des résultats instantanés regroupés pour une requête sur plusieurs locales, clés de message et commentaires.
+
 features.config.label = Espaces de travail et configuration visuelle
 features.config.title = Gérez les espaces de travail, les locales et les cibles de sortie
 features.config.body = Regroupez plusieurs applications dans un même espace de travail pour les ouvrir et les compiler ensemble. Configurez les langues source, ajoutez des locales depuis le catalogue BCP 47 et gérez les cibles de sortie depuis l'éditeur visuel ou l'arborescence de la barre latérale.

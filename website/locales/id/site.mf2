@@ -135,6 +135,11 @@ features.editor.title = Edit file sumber dan lihat peringatan segera
 features.editor.body = Kerjakan file .mf2 atau .ftl dengan pewarnaan sintaks, tab multiproyek, dan kompilasi ulang otomatis saat Anda mengetik. Jika aturan plural, istilah, atau opsi pemformatan tidak dapat dipetakan dengan bersih ke salah satu target Anda, panel diagnostik langsung menunjuk ke barisnya.
 features.editor.image_alt = Editor studio Polyglot yang menampilkan kode sumber ICU MessageFormat v2 dengan pewarnaan sintaks dan peringatan kompilator langsung di panel diagnostik.
 
+features.search.label = Pencarian instan
+features.search.title = Lompat ke pesan, komentar, atau terjemahan mana pun dalam milidetik
+features.search.body = Tekan ⌘K atau Ctrl+K untuk menjalankan pencarian teks penuh secara fuzzy di setiap proyek dan locale yang terbuka. Hasil mengelompokkan kunci yang cocok di berbagai bahasa, komentar, dan istilah glosarium sehingga Anda dapat menelusuri hasil dengan papan ketik lalu langsung menuju definisinya.
+features.search.image_alt = Menu tarik-turun pencarian bilah alat studio Polyglot yang menampilkan hasil pencarian instan terkelompok untuk sebuah kueri di berbagai locale, kunci pesan, dan komentar.
+
 features.config.label = Ruang kerja & konfigurasi visual
 features.config.title = Kelola ruang kerja, locale, dan target keluaran
 features.config.body = Kelompokkan beberapa aplikasi ke dalam satu ruang kerja untuk membuka dan mengompilasinya bersama. Konfigurasikan bahasa sumber, tambahkan locale dari katalog BCP 47, dan kelola target keluaran dari editor visual atau pohon bilah sisi.

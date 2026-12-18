@@ -8,7 +8,7 @@
 //!   --theme <both|dark|light>  Appearance mode(s) to capture (default: both)
 //!   --palette <slug>           Color palette slug (default: polyglot)
 //!   --out-dir <path>           Output directory (default: website/public/screenshots)
-//!   --scene <name>             Capture only one scene: overview|summary|editor|config|import|ai|themes
+//!   --scene <name>             Capture only one scene: overview|summary|editor|search|config|import|ai|themes
 //!   --scale <1|2>              Backing scale factor (default: 2)
 //!   -h, --help                 Show this help message
 
@@ -54,6 +54,7 @@ mod headless {
         Overview,
         Summary,
         Editor,
+        Search,
         Config,
         Import,
         Ai,
@@ -61,10 +62,11 @@ mod headless {
     }
 
     impl Scene {
-        const ALL: [Self; 7] = [
+        const ALL: [Self; 8] = [
             Self::Overview,
             Self::Summary,
             Self::Editor,
+            Self::Search,
             Self::Config,
             Self::Import,
             Self::Ai,
@@ -76,6 +78,7 @@ mod headless {
                 "overview" | "studio-overview" => Some(Self::Overview),
                 "summary" | "feature-summary" => Some(Self::Summary),
                 "editor" | "feature-editor" => Some(Self::Editor),
+                "search" | "feature-search" => Some(Self::Search),
                 "config" | "feature-config" => Some(Self::Config),
                 "import" | "feature-import" => Some(Self::Import),
                 "ai" | "feature-ai" => Some(Self::Ai),
@@ -89,6 +92,7 @@ mod headless {
                 Self::Overview => "overview",
                 Self::Summary => "summary",
                 Self::Editor => "editor",
+                Self::Search => "search",
                 Self::Config => "config",
                 Self::Import => "import",
                 Self::Ai => "ai",
@@ -101,6 +105,7 @@ mod headless {
                 Self::Overview => "studio-overview",
                 Self::Summary => "feature-summary",
                 Self::Editor => "feature-editor",
+                Self::Search => "feature-search",
                 Self::Config => "feature-config",
                 Self::Import => "feature-import",
                 Self::Ai => "feature-ai",
@@ -113,6 +118,7 @@ mod headless {
                 Self::Overview => size(px(1280.), px(780.)),
                 Self::Summary
                 | Self::Editor
+                | Self::Search
                 | Self::Config
                 | Self::Import
                 | Self::Ai
@@ -146,7 +152,7 @@ mod headless {
                     settings.layout.left_sidebar_width = Some(228.0);
                     settings.layout.diagnostics_height = Some(250.0);
                 }
-                Self::Config | Self::Import => {
+                Self::Search | Self::Config | Self::Import => {
                     settings.layout.show_diagnostics = false;
                     settings.layout.show_ai_chat = false;
                     settings.layout.left_sidebar_width = Some(232.0);
@@ -242,7 +248,7 @@ mod headless {
                          --theme <both|dark|light>  Appearance mode(s) to capture (default: both)\n  \
                          --palette <slug>           Color palette slug (default: polyglot)\n  \
                          --out-dir <path>           Output directory (default: website/public/screenshots)\n  \
-                         --scene <name>             Capture one scene: overview|summary|editor|config|import|ai|themes\n  \
+                         --scene <name>             Capture one scene: overview|summary|editor|search|config|import|ai|themes\n  \
                          --scale <1|2>              Backing scale factor (default: 2)"
                     );
                     return Ok(None);
@@ -370,12 +376,20 @@ mod headless {
                     Scene::Config => {
                         studio.open_editor_file(&shop_config, window, cx);
                     }
-                    Scene::Overview | Scene::Editor | Scene::Import | Scene::Ai | Scene::Themes => {
+                    Scene::Overview
+                    | Scene::Editor
+                    | Scene::Search
+                    | Scene::Import
+                    | Scene::Ai
+                    | Scene::Themes => {
                         studio.open_editor_file(&checkout_mf2, window, cx);
                     }
                 }
                 if let Some(state) = ai_state {
                     studio.load_ai_chat_state(state, window, cx);
+                }
+                if scene == Scene::Search {
+                    studio.open_toolbar_search_with_query("cart", window, cx);
                 }
                 if scene == Scene::Import {
                     let import_dir = shop_root.join("build");

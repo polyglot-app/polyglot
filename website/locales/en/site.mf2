@@ -135,6 +135,11 @@ features.editor.title = Edit source files and see warnings right away
 features.editor.body = Work on .mf2 or .ftl files with syntax highlighting, multi-project tabs and automatic recompilation as you type. If a plural rule, term or formatting option cannot map cleanly to one of your targets, the diagnostics panel points straight to the line.
 features.editor.image_alt = Polyglot studio editor showing syntax-highlighted ICU MessageFormat v2 source code and live compiler warnings in the diagnostics panel.
 
+features.search.label = Instant search
+features.search.title = Jump to any message, comment or translation in milliseconds
+features.search.body = Press ⌘K or Ctrl+K to run fuzzy full-text search across every open project and locale. Results group matching keys across languages, comments and glossary terms so you can step through hits with the keyboard and jump straight to any definition.
+features.search.image_alt = Polyglot studio toolbar search dropdown showing grouped instant search results for a query across multiple locales, message keys and comments.
+
 features.config.label = Workspaces & visual config
 features.config.title = Manage workspaces, locales and output targets
 features.config.body = Group multiple apps into a single workspace to open and compile them together. Configure source languages, add locales from the BCP 47 catalog and manage output targets from the visual editor or sidebar tree.

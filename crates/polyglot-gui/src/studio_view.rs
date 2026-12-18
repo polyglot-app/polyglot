@@ -709,6 +709,65 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Synchronously indexes the open projects in an in-memory FTS5 store, populates the
+    /// toolbar search query and opens the floating results dropdown.
+    ///
+    /// Intended for headless screenshot capture and deterministic UI tests where the user's
+    /// default SQLite store should not be touched.
+    pub fn open_toolbar_search_with_query(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let trimmed = query.trim().to_string();
+        self.toolbar_search_input.update(cx, |input, cx| {
+            input.set_value(&trimmed, window, cx);
+        });
+        self.toolbar_search_query = trimmed.clone();
+        self.toolbar_search_focused = true;
+        self.toolbar_search_open = !trimmed.is_empty();
+        // Cancel any debounced search task scheduled by `InputEvent::Change`.
+        self.toolbar_search_task = None;
+
+        let mut all_hits = Vec::new();
+        if !trimmed.is_empty()
+            && let Ok(mut store) = TranslationStore::open_in_memory()
+        {
+            for (project_ix, project) in self.model.projects.iter().enumerate() {
+                if !project.is_configured || project.is_missing {
+                    continue;
+                }
+                let Ok(report) = store.sync_project_from_disk(&project.root_dir, &project.config)
+                else {
+                    continue;
+                };
+                let Ok(hits) = store.search_project(report.project_id, &trimmed, None, None, 40)
+                else {
+                    continue;
+                };
+                let project_name = &project.config.project.name;
+                all_hits.extend(hits.into_iter().map(|hit| ScopedSearchHit {
+                    project_ix,
+                    project_name: project_name.clone(),
+                    hit,
+                }));
+            }
+        }
+        all_hits.sort_by(|a, b| {
+            a.hit
+                .rank
+                .partial_cmp(&b.hit.rank)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.hit.entry_key.cmp(&b.hit.entry_key))
+        });
+        all_hits.truncate(60);
+        let rows = group_search_hits(all_hits);
+        self.toolbar_search_selected_ix = first_selectable_index(&rows);
+        self.toolbar_search_rows = rows;
+        cx.notify();
+    }
+
     fn close_toolbar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toolbar_search_open = false;
         self.toolbar_search_focused = false;
