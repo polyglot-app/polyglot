@@ -245,3 +245,58 @@ fn fluent_round_trip_preserves_terms_and_attributes() -> TestResult {
     assert!(regenerated.contains(".aria-label = Sign in to { -brand }"));
     Ok(())
 }
+
+#[test]
+fn upsert_entries_preserves_existing_comments_and_compact_materialization()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let project_dir = dir.path().join("compact-mf2");
+    std::fs::create_dir_all(project_dir.join("locales/en"))?;
+    std::fs::create_dir_all(project_dir.join("locales/fr"))?;
+
+    let config = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "CompactMF2".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: PathBuf::from("locales"),
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    std::fs::write(project_dir.join("polyglot.toml"), config.to_toml_string()?)?;
+
+    let en_src = "# General\ngreeting = Hello\nfarewell = Goodbye\n\n# Suggestions\nsuggest-title = Suggestions\nsuggest-empty = None\n";
+    let fr_src = "# General\ngreeting = Bonjour\nfarewell = Au revoir\n\n# Suggestions\nsuggest-title = Suggestions\nsuggest-empty = Aucun\n";
+    std::fs::write(project_dir.join("locales/en/ui.mf2"), en_src)?;
+    std::fs::write(project_dir.join("locales/fr/ui.mf2"), fr_src)?;
+
+    let mut store = TranslationStore::open_in_memory()?;
+    store.init_project_from_disk(&project_dir, &config)?;
+
+    // Upsert without passing a comment: existing `# Suggestions` comment must be preserved,
+    // and compact spacing between adjacent single-line entries must stay intact.
+    store.upsert_entries(
+        &project_dir,
+        &config,
+        "fr",
+        &[EntryUpsert {
+            key: "suggest-title".to_string(),
+            body: "Propositions".to_string(),
+            file: None,
+            attributes: Default::default(),
+            comment: None,
+        }],
+        TranslationOrigin::Ai,
+        Some("ai-assistant"),
+        Some("Update suggest-title"),
+    )?;
+
+    let updated_fr = std::fs::read_to_string(project_dir.join("locales/fr/ui.mf2"))?;
+    let expected_fr = "# General\ngreeting = Bonjour\nfarewell = Au revoir\n\n# Suggestions\nsuggest-title = Propositions\nsuggest-empty = Aucun\n";
+    assert_eq!(updated_fr, expected_fr);
+    Ok(())
+}

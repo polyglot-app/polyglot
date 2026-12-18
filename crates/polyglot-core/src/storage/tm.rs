@@ -422,14 +422,28 @@ impl TranslationStore {
             let rel_path = resolve_target_rel_path(&self.conn, &project, locale, u)?;
             let file_id =
                 ensure_target_source_file(&self.conn, &project, locale, &rel_path, &u.key)?;
+            let effective_comment = match &u.comment {
+                Some(c) if c.trim().is_empty() => None,
+                Some(c) => Some(c.clone()),
+                None => self
+                    .conn
+                    .query_row(
+                        "SELECT comment FROM entries
+                         WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message' AND entry_key = ?3",
+                        params![project.id, locale, u.key],
+                        |row| row.get::<_, Option<String>>(0),
+                    )
+                    .optional()?
+                    .flatten(),
+            };
             let doc_val = EntryDocValue {
                 file: rel_path.clone(),
                 body: u.body.clone(),
                 attributes: u.attributes.clone(),
-                comment: u.comment.clone(),
+                comment: effective_comment.clone(),
             };
             locale_doc.upsert_message(&u.key, &doc_val)?;
-            prepared.push((file_id, rel_path, u));
+            prepared.push((file_id, rel_path, u, effective_comment));
         }
 
         let default_msg = format!("Update {} key(s) in {locale}", updates.len());
@@ -452,7 +466,7 @@ impl TranslationStore {
 
         let now = now_epoch_ms();
         let parser = parser_for(project.source_format);
-        for (file_id, rel_path, u) in prepared {
+        for (file_id, rel_path, u, effective_comment) in prepared {
             let synthetic_src = format_single_entry_for_parse(project.source_format, u);
             let synthetic_path = PathBuf::from(&rel_path);
             let parsed = parser.parse_file(&synthetic_src, &synthetic_path, locale);
@@ -488,7 +502,7 @@ impl TranslationStore {
                     file_id,
                     u.body,
                     attrs_json,
-                    u.comment,
+                    effective_comment,
                     semantic_hash,
                     preview,
                     i64::from(is_empty),
@@ -514,7 +528,7 @@ impl TranslationStore {
                 &format!("entry:{entry_id}"),
                 &u.body,
             )?;
-            if let Some(c) = &u.comment {
+            if let Some(c) = &effective_comment {
                 upsert_search_doc(
                     &self.conn,
                     project.id,

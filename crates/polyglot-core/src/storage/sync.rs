@@ -1643,11 +1643,18 @@ fn render_source_file(
         out.push('\n');
     }
 
+    let mut prev_was_multiline = false;
     for (ix, order_key) in ordered_keys.iter().enumerate() {
         let Some(entry) = by_order_key.get(order_key) else {
             continue;
         };
-        if ix > 0 {
+        let has_comment = entry
+            .comment
+            .as_deref()
+            .is_some_and(|c| !c.trim().is_empty());
+        let is_multiline = entry.body.contains('\n')
+            || (project.source_format == SourceFormat::Fluent && !entry.attributes.is_empty());
+        if ix > 0 && (has_comment || is_multiline || prev_was_multiline) {
             out.push('\n');
         }
         if let Some(c) = &entry.comment
@@ -1669,6 +1676,7 @@ fn render_source_file(
             &entry.body,
             &entry.attributes,
         );
+        prev_was_multiline = is_multiline;
     }
 
     Ok(out)
