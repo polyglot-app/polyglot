@@ -16,7 +16,8 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, list, px,
 };
 use polyglot_core::{
-    EnforceableProtectedStats, SUPPORTED_LOCALES, SupportedLocale, SyncKeysStats, TargetFormat,
+    EnforceableProtectedStats, SUPPORTED_LOCALES, StaleKeysStats, SupportedLocale, SyncKeysStats,
+    TargetFormat,
 };
 use std::collections::HashSet;
 
@@ -156,6 +157,7 @@ pub enum ProjectActionKind {
     AddTarget,
     EnforceProtectedTerms,
     SyncMissingKeys,
+    RemoveStaleKeys,
 }
 
 /// Snapshot of an open project (or workspace scope) presented in [`ProjectActionModal`].
@@ -174,7 +176,8 @@ pub struct ProjectOption {
     pub used_locales: HashSet<String>,
     pub enforceable_protected: EnforceableProtectedStats,
     pub sync_keys: SyncKeysStats,
-    /// Up to a few sample extraneous target-only key names that would be deleted by Sync Missing Keys.
+    pub stale_keys: StaleKeysStats,
+    /// Up to a few sample stale target-only key names that would be deleted.
     pub extra_key_samples: Vec<String>,
 }
 
@@ -188,6 +191,7 @@ impl ProjectOption {
             && match kind {
                 ProjectActionKind::EnforceProtectedTerms => !self.enforceable_protected.is_empty(),
                 ProjectActionKind::SyncMissingKeys => !self.sync_keys.is_empty(),
+                ProjectActionKind::RemoveStaleKeys => !self.stale_keys.is_empty(),
                 ProjectActionKind::NewSourceFile
                 | ProjectActionKind::AddLanguage
                 | ProjectActionKind::AddTarget => true,
@@ -220,6 +224,10 @@ pub enum ProjectActionModalEvent {
         workspace_ix: Option<usize>,
     },
     ConfirmSyncMissingKeys {
+        project_ix: usize,
+        workspace_ix: Option<usize>,
+    },
+    ConfirmRemoveStaleKeys {
         project_ix: usize,
         workspace_ix: Option<usize>,
     },
@@ -440,7 +448,9 @@ impl ProjectActionModal {
                     input.focus(window, cx);
                 });
             }
-            ProjectActionKind::EnforceProtectedTerms | ProjectActionKind::SyncMissingKeys => {
+            ProjectActionKind::EnforceProtectedTerms
+            | ProjectActionKind::SyncMissingKeys
+            | ProjectActionKind::RemoveStaleKeys => {
                 self.focus_handle.focus(window, cx);
             }
         }
@@ -586,7 +596,8 @@ impl ProjectActionModal {
             }
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile)
             | (ModalStep::Action(_), ProjectActionKind::EnforceProtectedTerms)
-            | (ModalStep::Action(_), ProjectActionKind::SyncMissingKeys) => {}
+            | (ModalStep::Action(_), ProjectActionKind::SyncMissingKeys)
+            | (ModalStep::Action(_), ProjectActionKind::RemoveStaleKeys) => {}
         }
     }
 
@@ -694,6 +705,9 @@ impl ProjectActionModal {
             (ModalStep::SelectProject, ProjectActionKind::SyncMissingKeys) => {
                 t(keys::MODAL_SELECT_PROJECT_SYNC_KEYS)
             }
+            (ModalStep::SelectProject, ProjectActionKind::RemoveStaleKeys) => {
+                t(keys::MODAL_SELECT_PROJECT_REMOVE_STALE)
+            }
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {
                 let locale = self
                     .current_project()
@@ -734,6 +748,16 @@ impl ProjectActionModal {
                     .map(|p| p.display_name.as_str())
                     .unwrap_or_default();
                 tf(keys::MODAL_SYNC_KEYS_TITLE, &[("project", project.into())])
+            }
+            (ModalStep::Action(_), ProjectActionKind::RemoveStaleKeys) => {
+                let project = self
+                    .current_project()
+                    .map(|p| p.display_name.as_str())
+                    .unwrap_or_default();
+                tf(
+                    keys::MODAL_REMOVE_STALE_TITLE,
+                    &[("project", project.into())],
+                )
             }
         }
     }
@@ -866,9 +890,11 @@ impl ProjectActionModal {
         let is_workspace = proj.workspace_ix.is_some();
         let is_enforce = self.kind == ProjectActionKind::EnforceProtectedTerms;
         let is_sync_keys = self.kind == ProjectActionKind::SyncMissingKeys;
+        let is_remove_stale = self.kind == ProjectActionKind::RemoveStaleKeys;
         let enforce_count = proj.enforceable_protected.translations;
         let sync_missing = proj.sync_keys.missing_keys;
         let sync_extra = proj.sync_keys.extra_keys;
+        let stale_count = proj.stale_keys.stale_keys;
         let row_id = SharedString::from(format!("project-action-project-{pos}"));
         let a11y_id = if let Some(ws_ix) = proj.workspace_ix {
             format!("project-action-modal.workspace.{ws_ix}")
@@ -988,8 +1014,28 @@ impl ProjectActionModal {
                             )
                         },
                     )
+                    .when(!unconfigured && is_remove_stale && stale_count > 0, |row| {
+                        row.child(Tag::danger().small().outline().child(tf(
+                            keys::MODAL_REMOVE_STALE_TAG,
+                            &[("count", (stale_count as i64).into())],
+                        )))
+                    })
                     .when(
-                        !unconfigured && !is_enforce && !is_sync_keys && !locale_tag.is_empty(),
+                        !unconfigured && is_remove_stale && stale_count == 0,
+                        |row| {
+                            row.child(
+                                Tag::secondary()
+                                    .small()
+                                    .child(t(keys::MODAL_REMOVE_STALE_NONE)),
+                            )
+                        },
+                    )
+                    .when(
+                        !unconfigured
+                            && !is_enforce
+                            && !is_sync_keys
+                            && !is_remove_stale
+                            && !locale_tag.is_empty(),
                         |row| row.child(Tag::secondary().small().child(locale_tag)),
                     ),
             )
@@ -1466,6 +1512,87 @@ impl ProjectActionModal {
             )
             .into_any_element()
     }
+    fn confirm_remove_stale_keys(&mut self, cx: &mut Context<Self>) {
+        let Some(proj) = self.current_project().cloned() else {
+            return;
+        };
+        cx.emit(ProjectActionModalEvent::ConfirmRemoveStaleKeys {
+            project_ix: proj.project_ix,
+            workspace_ix: proj.workspace_ix,
+        });
+    }
+
+    fn render_remove_stale_keys_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(proj) = self.current_project() else {
+            return div().into_any_element();
+        };
+        let stats = proj.stale_keys;
+        let body = tf(
+            keys::MODAL_REMOVE_STALE_CONFIRM_BODY,
+            &[
+                ("stale", (stats.stale_keys as i64).into()),
+                ("locales", (stats.locales as i64).into()),
+                ("project", proj.display_name.as_str().into()),
+            ],
+        );
+        let delete_sample = format_extra_key_sample(&proj.extra_key_samples, stats.stale_keys);
+
+        v_flex()
+            .id("project-action-remove-stale-step")
+            .accessibility_id("project-action-modal.remove-stale.step")
+            .p_4()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(body),
+            )
+            .child(render_sync_keys_delete_warning(
+                stats.stale_keys,
+                delete_sample,
+                cx,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::MODAL_REMOVE_STALE_CONFIRM_NOTE)),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap_2()
+                    .pt_2()
+                    .child(with_tooltip(
+                        "remove-stale-cancel-tip",
+                        t(keys::TOOLTIP_DIALOG_CANCEL),
+                        Button::new("remove-stale-cancel-btn")
+                            .accessibility_id("project-action-modal.remove-stale.cancel")
+                            .small()
+                            .outline()
+                            .label(t(keys::DIALOG_CANCEL_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cancel(cx);
+                            })),
+                    ))
+                    .child(with_tooltip(
+                        "remove-stale-confirm-tip",
+                        t(keys::TOOLTIP_MODAL_REMOVE_STALE_CONFIRM),
+                        Button::new("remove-stale-confirm-btn")
+                            .accessibility_id("project-action-modal.remove-stale.confirm")
+                            .small()
+                            .danger()
+                            .icon(IconName::Trash)
+                            .label(t(keys::MODAL_REMOVE_STALE_CONFIRM_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_remove_stale_keys(cx);
+                            })),
+                    )),
+            )
+            .into_any_element()
+    }
 }
 
 fn format_sync_keys_confirm_body(stats: SyncKeysStats, project_name: &str) -> String {
@@ -1584,6 +1711,9 @@ impl Render for ProjectActionModal {
             }
             (ModalStep::Action(_), ProjectActionKind::SyncMissingKeys) => {
                 self.render_sync_missing_keys_step(cx)
+            }
+            (ModalStep::Action(_), ProjectActionKind::RemoveStaleKeys) => {
+                self.render_remove_stale_keys_step(cx)
             }
         };
 

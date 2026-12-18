@@ -729,19 +729,15 @@ impl PolyglotStudio {
             self.message_preview_modal_open = false;
             self.import_wizard_open = false;
             self.command_palette_open = true;
-            let ai_available = self.is_ai_assistant_available();
-            let can_enforce_protected = self.has_enforceable_protected_terms();
-            let can_sync_keys = self.has_syncable_keys();
-            let can_format_files = self.has_formattable_projects();
+            let palette_ctx = crate::command_palette::CommandPaletteContext {
+                ai_available: self.is_ai_assistant_available(),
+                can_enforce_protected: self.has_enforceable_protected_terms(),
+                can_sync_keys: self.has_syncable_keys(),
+                can_remove_stale_keys: self.has_stale_keys(),
+                can_format_files: self.has_formattable_projects(),
+            };
             self.command_palette.update(cx, |palette, cx| {
-                palette.open(
-                    ai_available,
-                    can_enforce_protected,
-                    can_sync_keys,
-                    can_format_files,
-                    window,
-                    cx,
-                );
+                palette.open(palette_ctx, window, cx);
             });
             cx.notify();
         }
@@ -749,6 +745,18 @@ impl PolyglotStudio {
 
     fn is_ai_assistant_available(&self) -> bool {
         self.ai_has_models && self.selected_model.is_some()
+    }
+
+    fn has_stale_keys(&self) -> bool {
+        self.model.projects.iter().any(|proj| {
+            proj.is_configured
+                && !proj.is_missing
+                && !self.is_project_ai_running(&proj.config_path)
+                && proj
+                    .status_summary
+                    .as_ref()
+                    .is_some_and(|s| !s.stale_keys_stats().is_empty())
+        })
     }
 
     fn has_formattable_projects(&self) -> bool {
@@ -1668,6 +1676,11 @@ impl PolyglotStudio {
                 .as_ref()
                 .map(polyglot_core::ProjectStatusSummary::sync_keys_stats)
                 .unwrap_or_default(),
+            stale_keys: proj
+                .status_summary
+                .as_ref()
+                .map(polyglot_core::ProjectStatusSummary::stale_keys_stats)
+                .unwrap_or_default(),
             extra_key_samples: proj
                 .status_summary
                 .as_ref()
@@ -1721,6 +1734,9 @@ impl PolyglotStudio {
                 member_summaries.iter().copied(),
             ),
             sync_keys: polyglot_core::sync_keys_stats_for_summaries(
+                member_summaries.iter().copied(),
+            ),
+            stale_keys: polyglot_core::stale_keys_stats_for_summaries(
                 member_summaries.iter().copied(),
             ),
             extra_key_samples: collect_extra_key_samples(member_summaries, 5),
@@ -1783,6 +1799,7 @@ impl PolyglotStudio {
             ProjectActionKind::AddLanguage
                 | ProjectActionKind::EnforceProtectedTerms
                 | ProjectActionKind::SyncMissingKeys
+                | ProjectActionKind::RemoveStaleKeys
         );
         let options: Vec<ProjectOption> = if supports_workspace {
             self.build_add_language_tree_options()
@@ -2234,6 +2251,80 @@ impl PolyglotStudio {
             } => {
                 self.close_project_action_modal(window, cx);
                 self.sync_missing_keys_for_scope(*project_ix, *workspace_ix, window, cx);
+            }
+            ProjectActionModalEvent::ConfirmRemoveStaleKeys {
+                project_ix,
+                workspace_ix,
+            } => {
+                self.close_project_action_modal(window, cx);
+                self.remove_stale_keys_for_scope(*project_ix, *workspace_ix, window, cx);
+            }
+        }
+    }
+
+    fn remove_stale_keys_for_scope(
+        &mut self,
+        project_ix: usize,
+        workspace_ix: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = self.collect_scope_targets(project_ix, workspace_ix);
+        if targets.is_empty() {
+            return;
+        }
+
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move { remove_stale_keys_batch(targets) })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_remove_stale_keys(outcome, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_remove_stale_keys(
+        &mut self,
+        outcome: Result<RemoveStaleKeysBatchOutcome, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(batch) => {
+                self.reload_active_editor_if_modified(&batch.written_files, window, cx);
+                self.apply_refreshed_statuses(batch.updated_statuses, window, cx);
+                for key in &batch.modified_project_keys {
+                    if let Some(proj_ix) = self.project_index_by_key(key) {
+                        self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
+                    }
+                }
+                let note = if batch.deleted_keys > 0 {
+                    Notification::success(tf(
+                        keys::NOTIFICATION_REMOVE_STALE_SUCCESS,
+                        &[
+                            ("deleted", (batch.deleted_keys as i64).into()),
+                            ("locales", (batch.affected_locales.len() as i64).into()),
+                        ],
+                    ))
+                    .title(t(keys::NOTIFICATION_REMOVE_STALE_TITLE))
+                } else {
+                    Notification::info(t(keys::NOTIFICATION_REMOVE_STALE_NOOP))
+                        .title(t(keys::NOTIFICATION_REMOVE_STALE_TITLE))
+                };
+                window.push_notification(note, cx);
+            }
+            Err(err) => {
+                window.push_notification(
+                    Notification::error(tf(
+                        keys::NOTIFICATION_REMOVE_STALE_FAILED,
+                        &[("error", err.into())],
+                    ))
+                    .title(t(keys::NOTIFICATION_REMOVE_STALE_TITLE)),
+                    cx,
+                );
             }
         }
     }
@@ -2733,6 +2824,9 @@ impl PolyglotStudio {
             }
             "sync-missing-keys" => {
                 self.open_project_action_modal(ProjectActionKind::SyncMissingKeys, window, cx);
+            }
+            "remove-stale-keys" => {
+                self.open_project_action_modal(ProjectActionKind::RemoveStaleKeys, window, cx);
             }
             "new-project" => {
                 self.on_new_project_click(window, cx);
@@ -13114,6 +13208,48 @@ fn collect_extra_key_samples<'a>(
         }
     }
     samples
+}
+
+struct RemoveStaleKeysBatchOutcome {
+    deleted_keys: usize,
+    affected_locales: HashSet<String>,
+    written_files: HashSet<PathBuf>,
+    modified_project_keys: Vec<PathBuf>,
+    updated_statuses: Vec<(PathBuf, polyglot_core::ProjectStatusSummary)>,
+}
+
+fn remove_stale_keys_batch(
+    targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)>,
+) -> Result<RemoveStaleKeysBatchOutcome, String> {
+    let mut store = TranslationStore::open_default().map_err(|e| e.to_string())?;
+    let mut outcome = RemoveStaleKeysBatchOutcome {
+        deleted_keys: 0,
+        affected_locales: HashSet::new(),
+        written_files: HashSet::new(),
+        modified_project_keys: Vec::new(),
+        updated_statuses: Vec::with_capacity(targets.len()),
+    };
+
+    for (key, root_dir, config) in targets {
+        let report = store
+            .remove_stale_keys(&root_dir, &config)
+            .map_err(|e| e.to_string())?;
+        if report.deleted_keys > 0 {
+            outcome.deleted_keys += report.deleted_keys;
+            outcome.affected_locales.extend(report.affected_locales);
+            outcome.written_files.extend(report.written_files);
+            outcome.modified_project_keys.push(key.clone());
+        }
+        let protected = store
+            .protected_term_matcher_for_project(&root_dir)
+            .unwrap_or_default();
+        if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
+            let status = polyglot_core::compute_project_status_with_protected(&catalog, &protected);
+            outcome.updated_statuses.push((key, status));
+        }
+    }
+
+    Ok(outcome)
 }
 
 struct SyncKeysBatchOutcome {

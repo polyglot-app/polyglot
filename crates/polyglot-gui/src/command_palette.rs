@@ -149,10 +149,28 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             group: CommandGroup::Translate,
             label_key: keys::COMMAND_SYNC_MISSING_KEYS,
             keywords: &[
-                "sync", "missing", "keys", "extra", "delete", "locale", "target", "source",
+                "sync", "missing", "keys", "stale", "extra", "delete", "locale", "target", "source",
             ],
             shortcut: primary_shortcut!("alt-shift-s"),
             icon: IconName::RefreshCw,
+        },
+        CommandSpec {
+            id: "remove-stale-keys",
+            group: CommandGroup::Translate,
+            label_key: keys::COMMAND_REMOVE_STALE_KEYS,
+            keywords: &[
+                "stale",
+                "extraneous",
+                "extra",
+                "remove",
+                "delete",
+                "prune",
+                "clean",
+                "keys",
+                "orphan",
+            ],
+            shortcut: primary_shortcut!("alt-shift-r"),
+            icon: IconName::Trash,
         },
         // AI Assistant
         CommandSpec {
@@ -411,6 +429,16 @@ fn build_palette_rows(commands: &[CommandSpec], filtered_indices: &[usize]) -> V
 }
 
 /// Centered modal floating panel displaying a filterable list of mocked commands.
+/// Snapshot of enabled/disabled command availability passed when opening [`CommandPaletteView`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommandPaletteContext {
+    pub ai_available: bool,
+    pub can_enforce_protected: bool,
+    pub can_sync_keys: bool,
+    pub can_remove_stale_keys: bool,
+    pub can_format_files: bool,
+}
+
 pub struct CommandPaletteView {
     focus_handle: FocusHandle,
     filter_input: Entity<InputState>,
@@ -418,10 +446,7 @@ pub struct CommandPaletteView {
     filtered_indices: Vec<usize>,
     visual_rows: Vec<PaletteRow>,
     selected_ix: usize,
-    ai_available: bool,
-    can_enforce_protected: bool,
-    can_sync_keys: bool,
-    can_format_files: bool,
+    ctx: CommandPaletteContext,
     list_state: ListState,
     last_selected_command_id: Option<&'static str>,
     _subscriptions: Vec<Subscription>,
@@ -454,10 +479,7 @@ impl CommandPaletteView {
             filtered_indices,
             visual_rows,
             selected_ix: 0,
-            ai_available: false,
-            can_enforce_protected: false,
-            can_sync_keys: false,
-            can_format_files: false,
+            ctx: CommandPaletteContext::default(),
             list_state,
             last_selected_command_id: None,
             _subscriptions: vec![input_sub],
@@ -467,17 +489,11 @@ impl CommandPaletteView {
     /// Resets the filter query and selection and focuses the filter input.
     pub fn open(
         &mut self,
-        ai_available: bool,
-        can_enforce_protected: bool,
-        can_sync_keys: bool,
-        can_format_files: bool,
+        ctx: CommandPaletteContext,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ai_available = ai_available;
-        self.can_enforce_protected = can_enforce_protected;
-        self.can_sync_keys = can_sync_keys;
-        self.can_format_files = can_format_files;
+        self.ctx = ctx;
         self.filter_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -490,10 +506,11 @@ impl CommandPaletteView {
     }
 
     fn is_command_disabled(&self, cmd: &CommandSpec) -> bool {
-        (cmd.group == CommandGroup::AiAssistant && !self.ai_available)
-            || (cmd.id == "enforce-protected-terms" && !self.can_enforce_protected)
-            || (cmd.id == "sync-missing-keys" && !self.can_sync_keys)
-            || (cmd.id == "format-files" && !self.can_format_files)
+        (cmd.group == CommandGroup::AiAssistant && !self.ctx.ai_available)
+            || (cmd.id == "enforce-protected-terms" && !self.ctx.can_enforce_protected)
+            || (cmd.id == "sync-missing-keys" && !self.ctx.can_sync_keys)
+            || (cmd.id == "remove-stale-keys" && !self.ctx.can_remove_stale_keys)
+            || (cmd.id == "format-files" && !self.ctx.can_format_files)
     }
 
     fn is_filtered_ix_disabled(&self, filtered_ix: usize) -> bool {

@@ -151,6 +151,17 @@ pub struct EnforceProtectedReport {
     pub written_files: Vec<PathBuf>,
 }
 
+/// Summary of removing stale (target-only) keys that do not exist in the source locale.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoveStaleKeysReport {
+    /// Number of stale target-only keys (message values and attributes) deleted across target locales.
+    pub deleted_keys: usize,
+    /// Target locales that were updated on disk.
+    pub affected_locales: Vec<String>,
+    /// Files written to disk during materialization.
+    pub written_files: Vec<PathBuf>,
+}
+
 /// Summary of synchronizing target locale keys with the source locale.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncTargetKeysReport {
@@ -741,7 +752,7 @@ impl TranslationStore {
 
         for locale in target_locales {
             let target_entries = collect_target_sync_entries(&self.conn, project.id, &locale)?;
-            let plan = plan_locale_key_sync(&source_entries, &source_map, &target_entries);
+            let plan = plan_locale_key_sync(&source_entries, &source_map, &target_entries, true);
             if plan.upserts.is_empty() && plan.deletes.is_empty() {
                 continue;
             }
@@ -773,6 +784,66 @@ impl TranslationStore {
             };
 
             report.added_keys += plan.added_keys;
+            report.deleted_keys += plan.deleted_keys;
+            report.affected_locales.push(locale);
+            report.written_files.extend(written);
+        }
+
+        Ok(report)
+    }
+
+    /// Removes stale target-only keys (and attributes) that do not exist in the source locale,
+    /// leaving missing keys untouched.
+    pub fn remove_stale_keys(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+    ) -> Result<RemoveStaleKeysReport, PolyglotError> {
+        self.sync_project_from_disk(project_root, config)?;
+        let project = self.sync_project_config(project_root, config)?;
+
+        let source_entries =
+            collect_source_sync_entries(&self.conn, project.id, &project.source_locale)?;
+        let source_map: HashMap<&str, &SourceSyncEntry> =
+            source_entries.iter().map(|e| (e.key.as_str(), e)).collect();
+
+        let target_locales =
+            list_project_target_locales(&self.conn, project.id, &project.source_locale)?;
+        let mut report = RemoveStaleKeysReport::default();
+
+        for locale in target_locales {
+            let target_entries = collect_target_sync_entries(&self.conn, project.id, &locale)?;
+            let plan = plan_locale_key_sync(&source_entries, &source_map, &target_entries, false);
+            if plan.upserts.is_empty() && plan.deletes.is_empty() {
+                continue;
+            }
+
+            if !plan.deletes.is_empty() {
+                delete_locale_messages(
+                    &self.conn,
+                    &project,
+                    &locale,
+                    &plan.deletes,
+                    &self.local_person.id,
+                    &self.local_person.display_name,
+                )?;
+            }
+
+            let written = if !plan.upserts.is_empty() {
+                self.upsert_entries(
+                    project_root,
+                    config,
+                    &locale,
+                    &plan.upserts,
+                    TranslationOrigin::Human,
+                    None,
+                    Some("Remove stale keys"),
+                )?
+            } else {
+                self.materialize_project_to_disk(project_root, config, Some(&locale))?
+                    .files_written
+            };
+
             report.deleted_keys += plan.deleted_keys;
             report.affected_locales.push(locale);
             report.written_files.extend(written);
@@ -1226,6 +1297,7 @@ fn plan_locale_key_sync(
     source_entries: &[SourceSyncEntry],
     source_map: &HashMap<&str, &SourceSyncEntry>,
     target_entries: &[TargetSyncEntry],
+    include_missing: bool,
 ) -> LocaleKeySyncPlan {
     let target_map: HashMap<&str, &TargetSyncEntry> =
         target_entries.iter().map(|e| (e.key.as_str(), e)).collect();
@@ -1236,32 +1308,14 @@ fn plan_locale_key_sync(
 
     for src in source_entries {
         if let Some(trg) = target_map.get(src.key.as_str()) {
-            let mut new_attrs = trg.attributes.clone();
-            let mut changed = false;
-            for (attr_name, src_attr_val) in &src.attributes {
-                if !new_attrs.contains_key(attr_name) {
-                    new_attrs.insert(attr_name.clone(), src_attr_val.clone());
-                    added_keys += 1;
-                    changed = true;
-                }
+            if let Some((upsert, added, deleted)) =
+                sync_existing_entry_attributes(src, trg, include_missing)
+            {
+                upserts.push(upsert);
+                added_keys += added;
+                deleted_keys += deleted;
             }
-            let before_len = new_attrs.len();
-            new_attrs.retain(|attr_name, _| src.attributes.contains_key(attr_name));
-            let removed_attrs = before_len - new_attrs.len();
-            if removed_attrs > 0 {
-                deleted_keys += removed_attrs;
-                changed = true;
-            }
-            if changed {
-                upserts.push(EntryUpsert {
-                    key: trg.key.clone(),
-                    body: trg.raw_body.clone(),
-                    attributes: new_attrs,
-                    comment: None,
-                    file: trg.rel_path.clone(),
-                });
-            }
-        } else {
+        } else if include_missing {
             added_keys += usize::from(src.has_value) + src.attributes.len();
             upserts.push(EntryUpsert {
                 key: src.key.clone(),
@@ -1287,6 +1341,44 @@ fn plan_locale_key_sync(
         added_keys,
         deleted_keys,
     }
+}
+
+fn sync_existing_entry_attributes(
+    src: &SourceSyncEntry,
+    trg: &TargetSyncEntry,
+    include_missing: bool,
+) -> Option<(EntryUpsert, usize, usize)> {
+    let mut new_attrs = trg.attributes.clone();
+    let mut added = 0usize;
+
+    if include_missing {
+        for (attr_name, src_attr_val) in &src.attributes {
+            if !new_attrs.contains_key(attr_name) {
+                new_attrs.insert(attr_name.clone(), src_attr_val.clone());
+                added += 1;
+            }
+        }
+    }
+
+    let before_len = new_attrs.len();
+    new_attrs.retain(|attr_name, _| src.attributes.contains_key(attr_name));
+    let deleted = before_len - new_attrs.len();
+
+    if added == 0 && deleted == 0 {
+        return None;
+    }
+
+    Some((
+        EntryUpsert {
+            key: trg.key.clone(),
+            body: trg.raw_body.clone(),
+            attributes: new_attrs,
+            comment: None,
+            file: trg.rel_path.clone(),
+        },
+        added,
+        deleted,
+    ))
 }
 
 fn delete_locale_messages(

@@ -62,9 +62,9 @@ pub use runtime::{FluentLocalizer, MessageArg};
 pub use status::{
     EnforceableProtectedStats, ExtraKeyEntry, LocaleItemState, LocaleItemStatus,
     LocaleStatusSummary, MessageStatusEntry, ProjectStatusSummary, ProtectedTermMatcher,
-    SyncKeysStats, compute_project_status, compute_project_status_with_protected,
+    StaleKeysStats, SyncKeysStats, compute_project_status, compute_project_status_with_protected,
     enforceable_protected_stats_for_summaries, hash_pattern, preview_pattern,
-    sync_keys_stats_for_summaries,
+    stale_keys_stats_for_summaries, sync_keys_stats_for_summaries,
 };
 pub use storage::{
     AnnotationRecord, ChangeSummary, DATA_DIR_ENV, DbLocaleSummary, DbProjectStatus,
@@ -72,9 +72,9 @@ pub use storage::{
     GlossaryExchangeFormat, GlossaryImportPreview, GlossaryKind, GlossaryPromptSummary,
     GlossaryRecord, GlossaryScope, GlossaryTermRecord, GlossaryTermUpsert,
     GlossaryTranslationRecord, LocaleDoc, MaterializeReport, PersonRecord, ProjectRecord,
-    SearchDocType, SearchHit, SemanticDiffItem, SemanticDiffReport, SyncReport,
-    SyncTargetKeysReport, TeamMemberRecord, TeamRecord, TeamRole, TmSuggestion, TranslationOrigin,
-    TranslationStateKind, TranslationStore, canonicalize_project_root, default_db_path,
-    detect_os_display_name, export_glossary_to_string, parse_glossary_file, parse_glossary_str,
-    resolve_storage_dir, storage_app_identifier,
+    RemoveStaleKeysReport, SearchDocType, SearchHit, SemanticDiffItem, SemanticDiffReport,
+    SyncReport, SyncTargetKeysReport, TeamMemberRecord, TeamRecord, TeamRole, TmSuggestion,
+    TranslationOrigin, TranslationStateKind, TranslationStore, canonicalize_project_root,
+    default_db_path, detect_os_display_name, export_glossary_to_string, parse_glossary_file,
+    parse_glossary_str, resolve_storage_dir, storage_app_identifier,
 };

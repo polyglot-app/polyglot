@@ -371,3 +371,60 @@ fn sync_target_keys_adds_missing_and_removes_extra_keys() -> TestResult {
     assert!(second.affected_locales.is_empty());
     Ok(())
 }
+
+#[test]
+fn remove_stale_keys_deletes_only_target_only_keys_and_leaves_missing_untouched() -> TestResult {
+    let dir = TempDir::new()?;
+    let project_dir = dir.path().join("remove-stale");
+    std::fs::create_dir_all(project_dir.join("locales/en"))?;
+    std::fs::create_dir_all(project_dir.join("locales/fr"))?;
+
+    let config = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "RemoveStale".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: PathBuf::from("locales"),
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    std::fs::write(project_dir.join("polyglot.toml"), config.to_toml_string()?)?;
+    std::fs::write(
+        project_dir.join("locales/en/ui.mf2"),
+        "greeting = Hello\nfarewell = Goodbye\n",
+    )?;
+    std::fs::write(
+        project_dir.join("locales/fr/ui.mf2"),
+        "greeting = Bonjour\nobsolete = Ancien\nlegacy = Vieux\n",
+    )?;
+
+    let before_catalog = polyglot_core::load_catalog(&project_dir, &config)?;
+    let before_status = polyglot_core::compute_project_status(&before_catalog);
+    let stats = before_status.stale_keys_stats();
+    assert_eq!(stats.stale_keys, 2);
+    assert_eq!(stats.locales, 1);
+
+    let mut store = TranslationStore::open_in_memory()?;
+    store.init_project_from_disk(&project_dir, &config)?;
+
+    let report = store.remove_stale_keys(&project_dir, &config)?;
+    assert_eq!(report.deleted_keys, 2);
+    assert_eq!(report.affected_locales, vec!["fr".to_string()]);
+
+    let fr_disk = std::fs::read_to_string(project_dir.join("locales/fr/ui.mf2"))?;
+    assert!(fr_disk.contains("greeting = Bonjour"));
+    assert!(!fr_disk.contains("obsolete"));
+    assert!(!fr_disk.contains("legacy"));
+    // Missing key `farewell` must NOT have been added.
+    assert!(!fr_disk.contains("farewell"));
+
+    let after_catalog = polyglot_core::load_catalog(&project_dir, &config)?;
+    let after_status = polyglot_core::compute_project_status(&after_catalog);
+    assert!(after_status.stale_keys_stats().is_empty());
+    assert_eq!(after_status.total_missing_keys, 1);
+    Ok(())
+}

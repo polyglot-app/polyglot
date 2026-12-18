@@ -319,6 +319,45 @@ pub fn sync_keys_stats_for_summaries<'a>(
     }
 }
 
+/// Counts stale (target-only) keys that do not exist in the source locale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StaleKeysStats {
+    pub stale_keys: usize,
+    pub locales: usize,
+}
+
+impl StaleKeysStats {
+    pub fn is_empty(self) -> bool {
+        self.stale_keys == 0
+    }
+}
+
+/// Aggregates [`StaleKeysStats`] across one or more [`ProjectStatusSummary`] values,
+/// deduplicating locale tags across projects.
+pub fn stale_keys_stats_for_summaries<'a>(
+    summaries: impl IntoIterator<Item = &'a ProjectStatusSummary>,
+) -> StaleKeysStats {
+    let mut stale_keys = 0usize;
+    let mut locales: HashSet<&'a str> = HashSet::new();
+
+    for summary in summaries {
+        for loc in &summary.locales {
+            if loc.is_source {
+                continue;
+            }
+            if loc.extra_count > 0 {
+                stale_keys += loc.extra_count;
+                locales.insert(loc.locale.as_str());
+            }
+        }
+    }
+
+    StaleKeysStats {
+        stale_keys,
+        locales: locales.len(),
+    }
+}
+
 impl ProjectStatusSummary {
     /// Overall translation completion percentage across all target locales (`None` if no target locales or no source keys).
     pub fn overall_completion_percent(&self) -> Option<u8> {
@@ -335,9 +374,14 @@ impl ProjectStatusSummary {
         enforceable_protected_stats_for_summaries(std::iter::once(self))
     }
 
-    /// Counts missing and extraneous target locale keys relative to the source locale.
+    /// Counts missing and stale target locale keys relative to the source locale.
     pub fn sync_keys_stats(&self) -> SyncKeysStats {
         sync_keys_stats_for_summaries(std::iter::once(self))
+    }
+
+    /// Counts stale (target-only) keys that do not exist in the source locale.
+    pub fn stale_keys_stats(&self) -> StaleKeysStats {
+        stale_keys_stats_for_summaries(std::iter::once(self))
     }
 }
 
