@@ -801,7 +801,7 @@ dialog-about-title = About Polyglot
 dialog-about-version = Version {$version}
 dialog-about-build-debug = Debug build
 dialog-about-build-release = Release build
-dialog-about-tagline = Localization studio for ICU MessageFormat 2 and Project Fluent
+dialog-about-tagline = Modern AI-assisted translation studio
 
 # Toolbar Search
 menu-find-in-projects = Find in Projects…

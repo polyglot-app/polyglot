@@ -6776,25 +6776,24 @@ impl PolyglotStudio {
             keys::DIALOG_ABOUT_VERSION,
             &[("version", env!("CARGO_PKG_VERSION").into())],
         );
-        let is_debug = cfg!(debug_assertions);
-        let build_label = if is_debug {
+        let build_label = if cfg!(debug_assertions) {
             t(keys::DIALOG_ABOUT_BUILD_DEBUG)
         } else {
             t(keys::DIALOG_ABOUT_BUILD_RELEASE)
         };
 
         window.open_dialog(cx, move |dialog, _window, cx| {
-            let build_tag = if is_debug {
-                Tag::warning().child(build_label.clone())
-            } else {
-                Tag::success().child(build_label.clone())
-            };
+            let build_tag = Tag::secondary()
+                .xsmall()
+                .outline()
+                .child(build_label.clone());
 
             let body = v_flex()
                 .w_full()
                 .items_center()
                 .gap_3()
-                .py_2()
+                .pt_2()
+                .pb_4()
                 .child(img(app_icon.clone()).w(px(72.)).h(px(72.)).rounded(px(16.)))
                 .child(
                     div()
@@ -6827,21 +6826,6 @@ impl PolyglotStudio {
                 .title(t(keys::DIALOG_ABOUT_TITLE))
                 .w(px(360.))
                 .child(body)
-                .footer(
-                    h_flex().w_full().justify_end().child(with_tooltip(
-                        "about-dialog-close-tip",
-                        t(keys::TOOLTIP_DIALOG_CLOSE),
-                        Button::new("about-dialog-close-btn")
-                            .accessibility_id("dialog.about.close")
-                            .accessibility_label(t(keys::DIALOG_CLOSE_BTN))
-                            .small()
-                            .primary()
-                            .label(t(keys::DIALOG_CLOSE_BTN))
-                            .on_click(|_, window, cx| {
-                                window.close_dialog(cx);
-                            }),
-                    )),
-                )
         });
     }
 

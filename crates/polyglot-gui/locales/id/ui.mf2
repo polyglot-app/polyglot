@@ -723,7 +723,7 @@ dialog-about-title = Tentang Polyglot
 dialog-about-version = Versi {$version}
 dialog-about-build-debug = Build debug
 dialog-about-build-release = Build rilis
-dialog-about-tagline = Studio pelokalan untuk ICU MessageFormat 2 dan Project Fluent
+dialog-about-tagline = Studio penerjemahan modern berbantuan AI
 
 # Pencarian bilah alat
 menu-find-in-projects = Cari di Proyek…
