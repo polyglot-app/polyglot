@@ -769,6 +769,8 @@ impl PolyglotStudio {
         let rows = group_search_hits(all_hits);
         self.toolbar_search_selected_ix = first_selectable_index(&rows);
         self.toolbar_search_rows = rows;
+        self.toolbar_search_list_state
+            .reset(self.toolbar_search_rows.len());
         cx.notify();
     }
 
