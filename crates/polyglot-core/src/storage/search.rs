@@ -2,9 +2,11 @@
 //! comments, resource comments and review annotations.
 
 use crate::error::PolyglotError;
+use crate::ir::{MessageEntry, TermEntry};
 use crate::storage::{TranslationStore, now_epoch_ms};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 /// Kind of indexed content stored in `search_documents` and `search_index_fts`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -52,6 +54,12 @@ pub struct SearchHit {
     pub source_ref: String,
     pub content: String,
     pub rank: f64,
+    /// Resolved absolute path to the source file containing this definition, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<PathBuf>,
+    /// 1-based line number of the definition inside `file_path`, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
 }
 
 /// Upserts a document into `search_documents` (triggers keep `search_index_fts` in sync).
@@ -134,11 +142,13 @@ impl TranslationStore {
         let doc_type_str = doc_type_filter.map(SearchDocType::as_str);
         let limit_i64 = i64::try_from(limit).unwrap_or(100);
 
-        if trimmed.chars().count() >= 3 {
-            self.search_via_trigram(project_id, trimmed, locale_filter, doc_type_str, limit_i64)
+        let mut hits = if trimmed.chars().count() >= 3 {
+            self.search_via_trigram(project_id, trimmed, locale_filter, doc_type_str, limit_i64)?
         } else {
-            self.search_via_like(project_id, trimmed, locale_filter, doc_type_str, limit_i64)
-        }
+            self.search_via_like(project_id, trimmed, locale_filter, doc_type_str, limit_i64)?
+        };
+        enrich_search_hit_locations(&self.conn, project_id, &mut hits)?;
+        Ok(hits)
     }
 
     fn search_via_trigram(
@@ -206,6 +216,8 @@ fn map_search_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchHit> {
         source_ref: row.get(3)?,
         content: row.get(4)?,
         rank: row.get(5)?,
+        file_path: None,
+        line: None,
     })
 }
 
@@ -217,4 +229,165 @@ fn collect_search_hits(
         out.push(row?);
     }
     Ok(out)
+}
+
+fn enrich_search_hit_locations(
+    conn: &Connection,
+    project_id: i64,
+    hits: &mut [SearchHit],
+) -> Result<(), PolyglotError> {
+    if hits.is_empty() {
+        return Ok(());
+    }
+    let Some((canonical_root, source_dir, source_locale)): Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT canonical_root, source_dir, source_locale FROM projects WHERE id = ?1",
+            params![project_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+    else {
+        return Ok(());
+    };
+    let source_root = Path::new(&canonical_root).join(&source_dir);
+
+    for hit in hits {
+        if let Some((path, line)) =
+            resolve_hit_location(conn, project_id, &source_root, &source_locale, hit)?
+        {
+            hit.file_path = Some(path);
+            hit.line = line;
+        }
+    }
+    Ok(())
+}
+
+fn resolve_hit_location(
+    conn: &Connection,
+    project_id: i64,
+    source_root: &Path,
+    source_locale: &str,
+    hit: &SearchHit,
+) -> Result<Option<(PathBuf, Option<usize>)>, PolyglotError> {
+    if let Some(entry_id) = parse_entry_id_from_ref(&hit.source_ref) {
+        return lookup_entry_location_by_id(conn, source_root, entry_id);
+    }
+    if let Some(file_id_str) = hit.source_ref.strip_prefix("file_rc:")
+        && let Ok(file_id) = file_id_str.parse::<i64>()
+    {
+        let row: Option<(String, String, i64)> = conn
+            .query_row(
+                "SELECT locale, rel_path, is_flat_file FROM source_files WHERE id = ?1",
+                params![file_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        return Ok(row.map(|(loc, rel, flat)| {
+            (
+                build_source_file_path(source_root, &loc, &rel, flat != 0),
+                Some(1),
+            )
+        }));
+    }
+    if hit.source_ref.starts_with("annotation:") {
+        let target_locale = if hit.locale.is_empty() {
+            source_locale
+        } else {
+            hit.locale.as_str()
+        };
+        let entry_id: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM entries
+                 WHERE project_id = ?1 AND locale = ?2 AND entry_key = ?3
+                 LIMIT 1",
+                params![project_id, target_locale, hit.entry_key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(eid) = entry_id {
+            return lookup_entry_location_by_id(conn, source_root, eid);
+        }
+    }
+    Ok(None)
+}
+
+fn parse_entry_id_from_ref(source_ref: &str) -> Option<i64> {
+    if let Some(rest) = source_ref.strip_prefix("entry:") {
+        return rest.parse::<i64>().ok();
+    }
+    if let Some(rest) = source_ref.strip_prefix("comment:") {
+        return rest.parse::<i64>().ok();
+    }
+    if let Some(rest) = source_ref.strip_prefix("attr:") {
+        return rest.split(':').next()?.parse::<i64>().ok();
+    }
+    None
+}
+
+fn lookup_entry_location_by_id(
+    conn: &Connection,
+    source_root: &Path,
+    entry_id: i64,
+) -> Result<Option<(PathBuf, Option<usize>)>, PolyglotError> {
+    struct EntryLocationRow {
+        locale: String,
+        kind: String,
+        rel_path: Option<String>,
+        is_flat: Option<i64>,
+        ir_bytes: Option<Vec<u8>>,
+    }
+    let row: Option<EntryLocationRow> = conn
+        .query_row(
+            "SELECT e.locale, e.entry_kind, sf.rel_path, sf.is_flat_file, e.ir_postcard
+             FROM entries e
+             LEFT JOIN source_files sf ON sf.id = e.file_id
+             WHERE e.id = ?1",
+            params![entry_id],
+            |r| {
+                Ok(EntryLocationRow {
+                    locale: r.get(0)?,
+                    kind: r.get(1)?,
+                    rel_path: r.get(2)?,
+                    is_flat: r.get(3)?,
+                    ir_bytes: r.get(4)?,
+                })
+            },
+        )
+        .optional()?;
+    let Some(EntryLocationRow {
+        locale,
+        kind,
+        rel_path: Some(rel_path),
+        is_flat,
+        ir_bytes,
+    }) = row
+    else {
+        return Ok(None);
+    };
+    let path = build_source_file_path(source_root, &locale, &rel_path, is_flat.unwrap_or(0) != 0);
+    let line = ir_bytes.and_then(|bytes| {
+        if kind == "term" {
+            postcard::from_bytes::<TermEntry>(&bytes)
+                .ok()
+                .and_then(|t| t.span.line)
+        } else {
+            postcard::from_bytes::<MessageEntry>(&bytes)
+                .ok()
+                .and_then(|m| m.span.line)
+        }
+    });
+    Ok(Some((path, line)))
+}
+
+fn build_source_file_path(
+    source_root: &Path,
+    locale: &str,
+    rel_path: &str,
+    is_flat: bool,
+) -> PathBuf {
+    if is_flat {
+        source_root.join(rel_path)
+    } else {
+        source_root.join(locale).join(rel_path)
+    }
 }

@@ -718,3 +718,16 @@ dialog-about-version = Version {$version}
 dialog-about-build-debug = Debug build
 dialog-about-build-release = Release build
 dialog-about-tagline = Localization studio for ICU MessageFormat 2 and Project Fluent
+
+# Toolbar Search
+menu-find-in-projects = Find in Projects…
+toolbar-search-placeholder = Search…
+toolbar-search-aria-label = Search translations, comments and annotations
+toolbar-search-tooltip = Search across open projects
+toolbar-search-clear-tooltip = Clear search
+toolbar-search-no-results = No matching messages or comments
+toolbar-search-no-projects = Open a project to search translations
+toolbar-search-type-comment = Comment
+toolbar-search-type-annotation = Annotation
+toolbar-search-type-term = Term
+toolbar-search-type-resource-comment = File comment

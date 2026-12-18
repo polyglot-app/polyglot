@@ -1,6 +1,6 @@
 use crate::command_palette::{
     ADD_LANGUAGE_SHORTCUT, ADD_TARGET_SHORTCUT, BUILD_PROJECT_SHORTCUT, CLOSE_PROJECT_TAB_SHORTCUT,
-    COMMAND_PALETTE_SHORTCUT, IMPORT_PROJECT_SHORTCUT, NEW_PROJECT_SHORTCUT,
+    COMMAND_PALETTE_SHORTCUT, FOCUS_SEARCH_SHORTCUT, IMPORT_PROJECT_SHORTCUT, NEW_PROJECT_SHORTCUT,
     NEW_SOURCE_FILE_SHORTCUT, NEW_WINDOW_SHORTCUT, NEXT_PROJECT_TAB_SHORTCUT,
     OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT, PREV_PROJECT_TAB_SHORTCUT,
     SHOW_PROJECT_SHORTCUT, SWITCH_WINDOW_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT,
@@ -29,6 +29,7 @@ gpui_kit::actions!(
         AddTarget,
         OpenAbout,
         OpenSettings,
+        FocusSearch,
         ToggleCommandPalette,
         ToggleDiagnosticsPanel,
         ToggleAiChatPanel,
@@ -77,6 +78,7 @@ pub fn init_app_menu(
         KeyBinding::new(NEW_SOURCE_FILE_SHORTCUT, NewSourceFile, None),
         KeyBinding::new(ADD_LANGUAGE_SHORTCUT, AddLanguage, None),
         KeyBinding::new(ADD_TARGET_SHORTCUT, AddTarget, None),
+        KeyBinding::new(FOCUS_SEARCH_SHORTCUT, FocusSearch, None),
         KeyBinding::new(COMMAND_PALETTE_SHORTCUT, ToggleCommandPalette, None),
         KeyBinding::new(TOGGLE_DIAGNOSTICS_SHORTCUT, ToggleDiagnosticsPanel, None),
         KeyBinding::new(TOGGLE_AI_ASSISTANT_SHORTCUT, ToggleAiChatPanel, None),
@@ -159,6 +161,8 @@ pub fn set_app_menus(
             MenuItem::os_action(t(keys::MENU_COPY), Copy, OsAction::Copy),
             MenuItem::os_action(t(keys::MENU_PASTE), Paste, OsAction::Paste),
             MenuItem::os_action(t(keys::MENU_SELECT_ALL), SelectAll, OsAction::SelectAll),
+            MenuItem::separator(),
+            MenuItem::action(t(keys::MENU_FIND_IN_PROJECTS), FocusSearch),
         ]),
         Menu::new(t(keys::MENU_PROJECT)).items([
             MenuItem::action(t(keys::MENU_BUILD_ALL_TARGETS), BuildProject),

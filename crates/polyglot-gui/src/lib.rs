@@ -11,6 +11,7 @@ mod project_summary;
 pub mod settings;
 pub mod studio_view;
 pub mod themes;
+pub mod toolbar_search;
 mod workspace_config_editor;
 mod workspace_model;
 

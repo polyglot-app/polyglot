@@ -72,6 +72,7 @@ pub const NEW_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-n");
 pub const IMPORT_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-i");
 pub const CLOSE_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("w");
 pub const BUILD_PROJECT_SHORTCUT: &str = primary_shortcut!("b");
+pub const FOCUS_SEARCH_SHORTCUT: &str = primary_shortcut!("k");
 pub const COMMAND_PALETTE_SHORTCUT: &str = primary_shortcut!("shift-p");
 pub const ADD_LANGUAGE_SHORTCUT: &str = primary_shortcut!("alt-l");
 pub const SHOW_PROJECT_SHORTCUT: &str = primary_shortcut!("alt-p");

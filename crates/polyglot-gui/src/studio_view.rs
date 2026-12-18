@@ -13,13 +13,14 @@ use crate::ai::providers::{
 };
 use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
 use crate::app_menu::{
-    AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, ImportProject,
-    MinimizeWindow, NewProject, NewSourceFile, NextProjectTab, OpenAbout, OpenProject,
-    OpenRecentProject, OpenSettings, PrevProjectTab, ShowProject, ToggleAiChatPanel,
+    AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, FocusSearch,
+    ImportProject, MinimizeWindow, NewProject, NewSourceFile, NextProjectTab, OpenAbout,
+    OpenProject, OpenRecentProject, OpenSettings, PrevProjectTab, ShowProject, ToggleAiChatPanel,
     ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
 };
 use crate::command_palette::{
-    COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, kbd_for_shortcut,
+    COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, FOCUS_SEARCH_SHORTCUT,
+    kbd_for_shortcut,
 };
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
@@ -36,6 +37,10 @@ use crate::settings::{
     ThemePreference,
 };
 use crate::themes::ThemePalette;
+use crate::toolbar_search::{
+    FlatSearchRow, ScopedSearchHit, first_selectable_index, format_search_snippet,
+    group_search_hits, icon_for_doc_type, step_selectable_index,
+};
 use crate::workspace_config_editor::{WorkspaceConfigEditorEvent, WorkspaceConfigEditorView};
 use crate::workspace_model::{
     ActiveDocument, CompileStatus, OpenPathResult, TreeDescriptor, TreeNodeKind, WorkspaceModel,
@@ -71,14 +76,15 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla, Image,
-    ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, deferred, div, img, px, rgb,
+    ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, PathPromptOptions, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, deferred, div, img,
+    px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    AndroidPluralStyle, SUPPORTED_LOCALES, Severity, SpanInfo, TargetConfig, TargetFormat,
-    seed_target_locale_from_source,
+    AndroidPluralStyle, SUPPORTED_LOCALES, SearchDocType, Severity, SpanInfo, TargetConfig,
+    TargetFormat, TranslationStore, seed_target_locale_from_source,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -500,6 +506,13 @@ pub struct PolyglotStudio {
     message_preview_modal_open: bool,
     import_wizard: Entity<ImportWizardModal>,
     import_wizard_open: bool,
+    toolbar_search_input: Entity<InputState>,
+    toolbar_search_focused: bool,
+    toolbar_search_open: bool,
+    toolbar_search_query: String,
+    toolbar_search_rows: Vec<FlatSearchRow>,
+    toolbar_search_selected_ix: Option<usize>,
+    toolbar_search_task: Option<Task<()>>,
     last_synced_source_text: Option<(PathBuf, String)>,
     force_gui_config_paths: HashSet<PathBuf>,
     show_diagnostics: bool,
@@ -676,6 +689,194 @@ impl PolyglotStudio {
         }
         self.command_palette_open = false;
         self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn focus_toolbar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toolbar_search_focused = true;
+        if !self.toolbar_search_query.trim().is_empty() {
+            self.toolbar_search_open = true;
+            self.schedule_toolbar_search(cx);
+        }
+        self.toolbar_search_input.update(cx, |input, cx| {
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn close_toolbar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toolbar_search_open = false;
+        self.toolbar_search_focused = false;
+        self.toolbar_search_task = None;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn clear_toolbar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toolbar_search_query.clear();
+        self.toolbar_search_rows.clear();
+        self.toolbar_search_selected_ix = None;
+        self.toolbar_search_open = false;
+        self.toolbar_search_task = None;
+        self.toolbar_search_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        cx.notify();
+    }
+
+    fn on_toolbar_search_input_event(
+        &mut self,
+        state: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Focus => {
+                self.toolbar_search_focused = true;
+                if !self.toolbar_search_query.trim().is_empty() {
+                    self.toolbar_search_open = true;
+                    self.schedule_toolbar_search(cx);
+                }
+                cx.notify();
+            }
+            InputEvent::Blur => {
+                self.toolbar_search_focused = false;
+                self.toolbar_search_open = false;
+                cx.notify();
+            }
+            InputEvent::Change => {
+                let query = state.read(cx).value().to_string();
+                self.toolbar_search_query = query.clone();
+                if query.trim().is_empty() {
+                    self.toolbar_search_open = false;
+                    self.toolbar_search_rows.clear();
+                    self.toolbar_search_selected_ix = None;
+                    self.toolbar_search_task = None;
+                } else {
+                    self.toolbar_search_open = true;
+                    self.schedule_toolbar_search(cx);
+                }
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => {
+                self.activate_selected_toolbar_search_hit(window, cx);
+            }
+        }
+    }
+
+    fn on_toolbar_search_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.keystroke.key.as_str() {
+            "down" => {
+                if self.toolbar_search_open && !self.toolbar_search_rows.is_empty() {
+                    self.toolbar_search_selected_ix = step_selectable_index(
+                        &self.toolbar_search_rows,
+                        self.toolbar_search_selected_ix,
+                        1,
+                    );
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }
+            "up" => {
+                if self.toolbar_search_open && !self.toolbar_search_rows.is_empty() {
+                    self.toolbar_search_selected_ix = step_selectable_index(
+                        &self.toolbar_search_rows,
+                        self.toolbar_search_selected_ix,
+                        -1,
+                    );
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }
+            "escape" => {
+                self.close_toolbar_search(window, cx);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    fn schedule_toolbar_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.toolbar_search_query.trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        let targets: Vec<(usize, String, PathBuf)> = self
+            .model
+            .projects
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.is_configured && !p.is_missing)
+            .map(|(ix, p)| (ix, p.config.project.name.clone(), p.root_dir.clone()))
+            .collect();
+
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(70))
+                .await;
+            let q = query.clone();
+            let rows = cx
+                .background_executor()
+                .spawn(async move { run_toolbar_fts_search(&q, &targets) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.toolbar_search_query.trim() != query {
+                    return;
+                }
+                this.toolbar_search_selected_ix = first_selectable_index(&rows);
+                this.toolbar_search_rows = rows;
+                cx.notify();
+            });
+        });
+        self.toolbar_search_task = Some(task);
+    }
+
+    fn activate_selected_toolbar_search_hit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = self
+            .toolbar_search_selected_ix
+            .and_then(|ix| self.toolbar_search_rows.get(ix))
+            .and_then(|row| match row {
+                FlatSearchRow::Hit { item, .. } => Some(item.clone()),
+                FlatSearchRow::GroupHeader { .. } => None,
+            });
+        if let Some(hit) = selected {
+            self.jump_to_search_hit(&hit, window, cx);
+        }
+    }
+
+    fn jump_to_search_hit(
+        &mut self,
+        scoped: &ScopedSearchHit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toolbar_search_open = false;
+        self.toolbar_search_focused = false;
+        self.toolbar_search_task = None;
+
+        if self.model.active_project_ix != Some(scoped.project_ix) {
+            self.activate_project_ui(scoped.project_ix, window, cx);
+        }
+
+        let span = SpanInfo {
+            file: scoped.hit.file_path.clone(),
+            line: scoped.hit.line,
+            column: Some(1),
+        };
+        self.jump_to_span(&span, window, cx);
+        self.source_editor.update(cx, |ed, cx| {
+            ed.focus(window, cx);
+        });
         cx.notify();
     }
 
@@ -1603,6 +1804,13 @@ impl PolyglotStudio {
         let import_wizard = cx.new(|cx| ImportWizardModal::new(window, cx));
         let import_wizard_sub =
             cx.subscribe_in(&import_wizard, window, Self::on_import_wizard_event);
+        let toolbar_search_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(t(keys::TOOLBAR_SEARCH_PLACEHOLDER)));
+        let toolbar_search_sub = cx.subscribe_in(
+            &toolbar_search_input,
+            window,
+            Self::on_toolbar_search_input_event,
+        );
 
         Self {
             focus_handle,
@@ -1629,6 +1837,13 @@ impl PolyglotStudio {
             message_preview_modal_open: false,
             import_wizard,
             import_wizard_open: false,
+            toolbar_search_input,
+            toolbar_search_focused: false,
+            toolbar_search_open: false,
+            toolbar_search_query: String::new(),
+            toolbar_search_rows: Vec::new(),
+            toolbar_search_selected_ix: None,
+            toolbar_search_task: None,
             last_synced_source_text: None,
             force_gui_config_paths: HashSet::new(),
             show_diagnostics,
@@ -1685,6 +1900,7 @@ impl PolyglotStudio {
                 project_action_modal_sub,
                 message_preview_modal_sub,
                 import_wizard_sub,
+                toolbar_search_sub,
             ],
         }
     }
@@ -6942,9 +7158,239 @@ impl PolyglotStudio {
                                 .gap_1p5()
                                 .child(status_icon)
                                 .child(status_tag),
-                        ),
+                        )
+                        .child(self.render_toolbar_search_input(cx)),
                 ),
         )
+    }
+
+    fn render_toolbar_search_input(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let expanded = self.toolbar_search_focused
+            || self.toolbar_search_open
+            || !self.toolbar_search_query.is_empty();
+        let width = if expanded { px(300.) } else { px(165.) };
+        let has_query = !self.toolbar_search_query.is_empty();
+
+        let suffix: AnyElement = if has_query {
+            with_tooltip(
+                "toolbar-search-clear-tip",
+                t(keys::TOOLBAR_SEARCH_CLEAR_TOOLTIP),
+                Button::new("toolbar-search-clear-btn")
+                    .accessibility_id("toolbar.search.clear")
+                    .accessibility_label(t(keys::TOOLBAR_SEARCH_CLEAR_TOOLTIP))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.clear_toolbar_search(window, cx);
+                    })),
+            )
+            .into_any_element()
+        } else {
+            kbd_for_shortcut(FOCUS_SEARCH_SHORTCUT).into_any_element()
+        };
+
+        div()
+            .id("toolbar-search-box")
+            .aria_label(t(keys::TOOLBAR_SEARCH_ARIA_LABEL))
+            .w(width)
+            .pl_1()
+            .on_key_down(cx.listener(Self::on_toolbar_search_key_down))
+            .child(with_tooltip(
+                "toolbar-search-tip",
+                t(keys::TOOLBAR_SEARCH_TOOLTIP),
+                Input::new(&self.toolbar_search_input)
+                    .accessibility_id("toolbar.search.input")
+                    .xsmall()
+                    .w_full()
+                    .prefix(
+                        Icon::new(IconName::Search)
+                            .xsmall()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .suffix(suffix),
+            ))
+    }
+
+    fn render_toolbar_search_dropdown(&self, cx: &mut Context<Self>) -> AnyElement {
+        let multi_project = self.model.projects.len() > 1;
+        let has_projects = self
+            .model
+            .projects
+            .iter()
+            .any(|p| p.is_configured && !p.is_missing);
+
+        let list_content: AnyElement = if !has_projects {
+            div()
+                .px_3()
+                .py_4()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(keys::TOOLBAR_SEARCH_NO_PROJECTS))
+                .into_any_element()
+        } else if self.toolbar_search_rows.is_empty() {
+            div()
+                .px_3()
+                .py_4()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(keys::TOOLBAR_SEARCH_NO_RESULTS))
+                .into_any_element()
+        } else {
+            let mut list = v_flex()
+                .id("toolbar-search-results-list")
+                .w_full()
+                .max_h(px(400.))
+                .overflow_y_scrollbar()
+                .py_1();
+            for (ix, row) in self.toolbar_search_rows.iter().enumerate() {
+                list = list.child(self.render_toolbar_search_row(ix, row, multi_project, cx));
+            }
+            list.into_any_element()
+        };
+
+        div()
+            .id("toolbar-search-overlay")
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.close_toolbar_search(window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .id("toolbar-search-dropdown")
+                    .accessibility_id("toolbar.search.dropdown")
+                    .aria_label(t(keys::TOOLBAR_SEARCH_ARIA_LABEL))
+                    .absolute()
+                    .top(px(38.))
+                    .right_3()
+                    .w(px(460.))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .rounded(px(8.))
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(list_content),
+            )
+            .into_any_element()
+    }
+
+    fn render_toolbar_search_row(
+        &self,
+        ix: usize,
+        row: &FlatSearchRow,
+        multi_project: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match row {
+            FlatSearchRow::GroupHeader {
+                project_name,
+                entry_key,
+                hit_count,
+                ..
+            } => h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .px_3()
+                .pt_2()
+                .pb_0p5()
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_color(cx.theme().foreground)
+                                .truncate()
+                                .child(entry_key.clone()),
+                        )
+                        .when(multi_project, |el| {
+                            el.child(Tag::secondary().xsmall().child(project_name.clone()))
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(hit_count.to_string()),
+                )
+                .into_any_element(),
+            FlatSearchRow::Hit { item, indented } => {
+                let is_selected = self.toolbar_search_selected_ix == Some(ix);
+                let hit_clone = item.clone();
+                let icon_name = icon_for_doc_type(item.hit.doc_type);
+                let icon_color = search_doc_type_color(item.hit.doc_type, cx);
+                let type_badge = search_doc_type_badge_label(item.hit.doc_type);
+                let snippet = format_search_snippet(&item.hit.content, 80);
+                let aria = format!("{} ({}) {}", item.hit.entry_key, item.hit.locale, snippet);
+
+                h_flex()
+                    .id(("toolbar-search-hit", ix))
+                    .accessibility_id(format!("toolbar.search.result.{ix}"))
+                    .aria_label(aria)
+                    .w_full()
+                    .items_center()
+                    .gap_2()
+                    .py_1p5()
+                    .pr_3()
+                    .when(*indented, |el| el.pl_6())
+                    .when(!*indented, |el| el.pl_3())
+                    .cursor_pointer()
+                    .when(is_selected, |el| el.bg(cx.theme().list_active))
+                    .hover(|s| s.bg(cx.theme().list_hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.jump_to_search_hit(&hit_clone, window, cx);
+                        }),
+                    )
+                    .child(Icon::new(icon_name).xsmall().text_color(icon_color))
+                    .when(!*indented && !item.hit.entry_key.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_color(cx.theme().foreground)
+                                .flex_shrink_0()
+                                .child(item.hit.entry_key.clone()),
+                        )
+                    })
+                    .when(!item.hit.locale.is_empty(), |el| {
+                        el.child(Tag::secondary().xsmall().child(item.hit.locale.clone()))
+                    })
+                    .when_some(type_badge, |el, badge| {
+                        el.child(Tag::primary().xsmall().outline().child(badge))
+                    })
+                    .when(!*indented && multi_project, |el| {
+                        el.child(Tag::secondary().xsmall().child(item.project_name.clone()))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(snippet),
+                    )
+                    .into_any_element()
+            }
+        }
     }
 
     fn render_project_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -9298,6 +9744,9 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.on_open_settings_click(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.focus_toolbar_search(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
                 this.toggle_command_palette(window, cx);
             }))
@@ -9350,6 +9799,9 @@ impl Render for PolyglotStudio {
                                 .child(self.render_ai_chat_panel(cx)),
                         ),
                 )
+            })
+            .when(self.toolbar_search_open, |root| {
+                root.child(deferred(self.render_toolbar_search_dropdown(cx)).with_priority(9))
             })
             .when(self.command_palette_open, |root| {
                 root.child(
@@ -10381,6 +10833,55 @@ fn render_project_info_section(
             true,
             cx,
         ))
+}
+
+fn run_toolbar_fts_search(query: &str, targets: &[(usize, String, PathBuf)]) -> Vec<FlatSearchRow> {
+    let Ok(store) = TranslationStore::open_default() else {
+        return Vec::new();
+    };
+    let mut all_hits = Vec::new();
+    for (project_ix, project_name, root_dir) in targets {
+        let Ok(Some(proj)) = store.get_project_by_root(root_dir) else {
+            continue;
+        };
+        if let Ok(hits) = store.search_project(proj.id, query, None, None, 40) {
+            for hit in hits {
+                all_hits.push(ScopedSearchHit {
+                    project_ix: *project_ix,
+                    project_name: project_name.clone(),
+                    hit,
+                });
+            }
+        }
+    }
+    all_hits.sort_by(|a, b| {
+        a.hit
+            .rank
+            .partial_cmp(&b.hit.rank)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.hit.entry_key.cmp(&b.hit.entry_key))
+    });
+    all_hits.truncate(60);
+    group_search_hits(all_hits)
+}
+
+fn search_doc_type_color(doc_type: SearchDocType, cx: &App) -> Hsla {
+    match doc_type {
+        SearchDocType::Message | SearchDocType::Attribute => cx.theme().primary,
+        SearchDocType::Term => cx.theme().info,
+        SearchDocType::Comment | SearchDocType::ResourceComment => cx.theme().muted_foreground,
+        SearchDocType::Annotation => cx.theme().warning,
+    }
+}
+
+fn search_doc_type_badge_label(doc_type: SearchDocType) -> Option<String> {
+    match doc_type {
+        SearchDocType::Message | SearchDocType::Attribute => None,
+        SearchDocType::Term => Some(t(keys::TOOLBAR_SEARCH_TYPE_TERM)),
+        SearchDocType::Comment => Some(t(keys::TOOLBAR_SEARCH_TYPE_COMMENT)),
+        SearchDocType::ResourceComment => Some(t(keys::TOOLBAR_SEARCH_TYPE_RESOURCE_COMMENT)),
+        SearchDocType::Annotation => Some(t(keys::TOOLBAR_SEARCH_TYPE_ANNOTATION)),
+    }
 }
 
 #[cfg(test)]

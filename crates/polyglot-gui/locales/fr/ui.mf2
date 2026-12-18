@@ -700,3 +700,16 @@ dialog-about-version = Version {$version}
 dialog-about-build-debug = Version de débogage
 dialog-about-build-release = Version finale
 dialog-about-tagline = Studio de localisation pour ICU MessageFormat 2 et Project Fluent
+
+# Recherche dans la barre d'outils
+menu-find-in-projects = Rechercher dans les projets…
+toolbar-search-placeholder = Rechercher…
+toolbar-search-aria-label = Rechercher dans les traductions, commentaires et annotations
+toolbar-search-tooltip = Rechercher dans les projets ouverts
+toolbar-search-clear-tooltip = Effacer la recherche
+toolbar-search-no-results = Aucun message ou commentaire correspondant
+toolbar-search-no-projects = Ouvrez un projet pour rechercher des traductions
+toolbar-search-type-comment = Commentaire
+toolbar-search-type-annotation = Annotation
+toolbar-search-type-term = Terme
+toolbar-search-type-resource-comment = Commentaire de fichier
