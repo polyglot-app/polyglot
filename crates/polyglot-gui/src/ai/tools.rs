@@ -4,9 +4,10 @@ use crate::i18n::{keys, t, tf};
 use crate::workspace_model::compile_and_write_without_lock_async;
 use genai::chat::{Tool, ToolCall};
 use polyglot_core::{
-    BuildReport, EntryUpsert, PolyglotConfig, SearchDocType, Severity, SourceFormat,
-    TranslationOrigin, TranslationStateKind, TranslationStore, discover_source_files,
-    find_supported_locale, parse_and_canonicalize_bcp47, search_supported_locales,
+    BuildReport, EntryUpsert, GlossaryKind, GlossaryTermUpsert, PolyglotConfig, SearchDocType,
+    Severity, SourceFormat, TranslationOrigin, TranslationStateKind, TranslationStore,
+    discover_source_files, find_supported_locale, parse_and_canonicalize_bcp47,
+    search_supported_locales,
 };
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
@@ -337,6 +338,104 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
                 "required": ["key", "body"],
                 "additionalProperties": false
             })),
+        Tool::new("list_glossaries")
+            .with_description(
+                "List all active CAT glossaries for this project (Protected Terms, Terminology \
+                 and Forbidden Terms, both project-scoped and global).",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            })),
+        Tool::new("get_glossary_terms")
+            .with_description(
+                "Read terms and translations from a glossary by `glossary_id`, optionally filtered \
+                 by substring `query`.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "glossary_id": { "type": "string" },
+                    "query": { "type": "string" }
+                },
+                "required": ["glossary_id"],
+                "additionalProperties": false
+            })),
+        Tool::new("suggest_protected_terms")
+            .with_description(
+                "Scan the project's source-locale messages and suggest candidate Protected Terms \
+                 (brand/product names, acronyms, Fluent terms, CLI/code tokens and repeated proper \
+                 nouns) that should be exempted from translation.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "description": "Maximum candidates to return (default 40)." }
+                },
+                "additionalProperties": false
+            })),
+        Tool::new("create_glossary")
+            .with_description(
+                "Create a new CAT glossary (`protected`, `terminology` or `forbidden`) backed by \
+                 Automerge + SQLite and attach it to this project.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["protected", "terminology", "forbidden"] },
+                    "description": { "type": "string" },
+                    "is_global": { "type": "boolean" }
+                },
+                "required": ["name", "kind"],
+                "additionalProperties": false
+            })),
+        Tool::new("upsert_glossary_terms")
+            .with_description(
+                "Add or update terms (and optional per-locale translations, definitions or \
+                 replacements) in a glossary.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "glossary_id": { "type": "string" },
+                    "terms": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "term": { "type": "string" },
+                                "case_sensitive": { "type": "boolean" },
+                                "exact_match": { "type": "boolean" },
+                                "part_of_speech": { "type": "string" },
+                                "definition": { "type": "string" },
+                                "notes": { "type": "string" },
+                                "replacement": { "type": "string" },
+                                "translations": {
+                                    "type": "object",
+                                    "additionalProperties": { "type": "string" }
+                                }
+                            },
+                            "required": ["term"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["glossary_id", "terms"],
+                "additionalProperties": false
+            })),
+        Tool::new("delete_glossary_terms")
+            .with_description("Delete one or more terms by exact term text from a glossary.")
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "glossary_id": { "type": "string" },
+                    "terms": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["glossary_id", "terms"],
+                "additionalProperties": false
+            })),
     ]
 }
 
@@ -515,6 +614,12 @@ pub fn describe_tool_call(name: &str, args: &Value) -> String {
         "search_project" => "Searched project index".to_string(),
         "list_annotations" => "Listed annotations".to_string(),
         "add_annotation" => "Added annotation".to_string(),
+        "list_glossaries" => "Listed glossaries".to_string(),
+        "get_glossary_terms" => "Loaded glossary terms".to_string(),
+        "suggest_protected_terms" => "Scanned protected term candidates".to_string(),
+        "create_glossary" => "Created glossary".to_string(),
+        "upsert_glossary_terms" => "Updated glossary terms".to_string(),
+        "delete_glossary_terms" => "Removed glossary terms".to_string(),
         other => format!("Tool `{other}`"),
     };
     if let Some(proj) = args
@@ -592,6 +697,12 @@ pub async fn execute_tool(handle: &ProjectHandle, call: &ToolCall) -> ToolOutcom
         "search_project" => tool_search_project(handle, &call.fn_arguments),
         "list_annotations" => tool_list_annotations(handle, &call.fn_arguments),
         "add_annotation" => tool_add_annotation(handle, &call.fn_arguments),
+        "list_glossaries" => tool_list_glossaries(handle),
+        "get_glossary_terms" => tool_get_glossary_terms(handle, &call.fn_arguments),
+        "suggest_protected_terms" => tool_suggest_protected_terms(handle, &call.fn_arguments),
+        "create_glossary" => tool_create_glossary(handle, &call.fn_arguments),
+        "upsert_glossary_terms" => tool_upsert_glossary_terms(handle, &call.fn_arguments),
+        "delete_glossary_terms" => tool_delete_glossary_terms(handle, &call.fn_arguments),
         other => error_outcome(
             format!("Unknown tool `{other}`"),
             format!("Unknown tool '{other}'"),
@@ -1328,6 +1439,177 @@ fn tool_add_annotation(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
             ui_effect: None,
         },
         Err(err) => error_outcome(summary, format!("Failed to add annotation: {err}")),
+    }
+}
+
+fn tool_list_glossaries(handle: &ProjectHandle) -> ToolOutcome {
+    let summary = "Listed glossaries".to_string();
+    let (_, store, project_id) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    match store.list_glossaries_for_project(project_id) {
+        Ok(glossaries) => ToolOutcome {
+            content: json!({ "glossaries": glossaries }).to_string(),
+            ok: true,
+            summary,
+            detail: Some(format!("{} glossaries", glossaries.len())),
+            ui_effect: None,
+        },
+        Err(err) => error_outcome(summary, format!("Failed to list glossaries: {err}")),
+    }
+}
+
+fn tool_get_glossary_terms(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = "Loaded glossary terms".to_string();
+    let Some(glossary_id) = args.get("glossary_id").and_then(Value::as_str) else {
+        return error_outcome(summary, "Missing required parameter `glossary_id`");
+    };
+    let query = args.get("query").and_then(Value::as_str);
+    let (_, store, _) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    match store.list_glossary_terms(glossary_id, query) {
+        Ok(terms) => ToolOutcome {
+            content: json!({ "glossary_id": glossary_id, "terms": terms }).to_string(),
+            ok: true,
+            summary,
+            detail: Some(format!("{} terms", terms.len())),
+            ui_effect: None,
+        },
+        Err(err) => error_outcome(summary, format!("Failed to load glossary terms: {err}")),
+    }
+}
+
+fn tool_suggest_protected_terms(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = "Scanned protected term candidates".to_string();
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or(40);
+    let (_, store, project_id) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    match store.suggest_protected_terms(project_id, limit) {
+        Ok(candidates) => ToolOutcome {
+            content: json!({ "candidates": candidates }).to_string(),
+            ok: true,
+            summary,
+            detail: Some(format!("{} candidates", candidates.len())),
+            ui_effect: None,
+        },
+        Err(err) => error_outcome(summary, format!("Failed to scan candidates: {err}")),
+    }
+}
+
+fn tool_create_glossary(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = "Created glossary".to_string();
+    let Some(name) = args.get("name").and_then(Value::as_str) else {
+        return error_outcome(summary, "Missing required parameter `name`");
+    };
+    let kind_raw = args
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("protected");
+    let Some(kind) = GlossaryKind::parse(kind_raw) else {
+        return error_outcome(summary, format!("Invalid glossary kind '{kind_raw}'"));
+    };
+    let description = args.get("description").and_then(Value::as_str);
+    let is_global = args
+        .get("is_global")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let (config, mut store, project_id) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    match store.create_glossary(
+        name,
+        kind,
+        &config.project.source_locale,
+        description,
+        is_global,
+        Some(project_id),
+    ) {
+        Ok(glossary) => ToolOutcome {
+            content: serde_json::to_string(&glossary).unwrap_or_else(|_| "{}".to_string()),
+            ok: true,
+            summary,
+            detail: Some(glossary.name),
+            ui_effect: Some(ToolUiEffect::ProjectFilesChanged {
+                config_path: handle.config_path.clone(),
+                modified_path: None,
+            }),
+        },
+        Err(err) => error_outcome(summary, format!("Failed to create glossary: {err}")),
+    }
+}
+
+fn tool_upsert_glossary_terms(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = "Updated glossary terms".to_string();
+    let Some(glossary_id) = args.get("glossary_id").and_then(Value::as_str) else {
+        return error_outcome(summary, "Missing required parameter `glossary_id`");
+    };
+    let Some(terms_val) = args.get("terms") else {
+        return error_outcome(summary, "Missing required parameter `terms`");
+    };
+    let upserts: Vec<GlossaryTermUpsert> = match serde_json::from_value(terms_val.clone()) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, format!("Invalid `terms` payload: {err}")),
+    };
+    let (_, mut store, _) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    match store.upsert_glossary_terms(glossary_id, &upserts, Some("ai-assistant")) {
+        Ok(saved) => ToolOutcome {
+            content: json!({ "ok": true, "glossary_id": glossary_id, "saved_count": saved.len() })
+                .to_string(),
+            ok: true,
+            summary,
+            detail: Some(format!("{} term(s) saved", saved.len())),
+            ui_effect: Some(ToolUiEffect::ProjectFilesChanged {
+                config_path: handle.config_path.clone(),
+                modified_path: None,
+            }),
+        },
+        Err(err) => error_outcome(summary, format!("Failed to save glossary terms: {err}")),
+    }
+}
+
+fn tool_delete_glossary_terms(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = "Removed glossary terms".to_string();
+    let Some(glossary_id) = args.get("glossary_id").and_then(Value::as_str) else {
+        return error_outcome(summary, "Missing required parameter `glossary_id`");
+    };
+    let terms: Vec<String> = args
+        .get("terms")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let (_, mut store, _) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
+    match store.delete_glossary_terms(glossary_id, &terms, Some("ai-assistant")) {
+        Ok(deleted) => ToolOutcome {
+            content: json!({ "ok": true, "deleted_count": deleted }).to_string(),
+            ok: true,
+            summary,
+            detail: Some(format!("{deleted} removed")),
+            ui_effect: Some(ToolUiEffect::ProjectFilesChanged {
+                config_path: handle.config_path.clone(),
+                modified_path: None,
+            }),
+        },
+        Err(err) => error_outcome(summary, format!("Failed to delete glossary terms: {err}")),
     }
 }
 

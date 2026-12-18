@@ -163,3 +163,10 @@ cli-db-history-about = Afficher l'historique Automerge d'un projet
 cli-db-config-help = Chemin vers polyglot.toml ou le repertoire du projet
 cli-db-locale-help = Balise de langue BCP 47 facultative pour filtrer
 cli-db-limit-help = Nombre maximal d'entrees d'historique a afficher
+
+# Sous-commandes de glossaires
+cli-glossary-about = Gerer les glossaires TAO (Termes proteges, Terminologie et Termes interdits)
+cli-glossary-list-about = Lister les glossaires actifs pour un projet ou espace de travail
+cli-glossary-suggest-about = Suggerer des candidats de termes proteges depuis les messages source
+cli-glossary-import-about = Importer un glossaire depuis un fichier TBX, CSV, TSV ou JSON
+cli-glossary-export-about = Exporter un glossaire vers TBX, CSV, TSV ou JSON

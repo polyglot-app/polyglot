@@ -69,6 +69,13 @@ pub enum TreeNodeKind {
         locale: String,
         path: PathBuf,
     },
+    GlossariesRoot {
+        project_ix: usize,
+    },
+    GlossaryItem {
+        project_ix: usize,
+        glossary_id: String,
+    },
     OutputRoot {
         project_ix: usize,
     },
@@ -96,6 +103,8 @@ pub enum ActiveDocument {
     },
     /// Read-only compiled output asset from the latest build report.
     Output { target_ix: usize, file_ix: usize },
+    /// Interactive CAT glossary editor view.
+    Glossary { glossary_id: String },
 }
 
 /// Groups target output formats under concise headings in the left Output tree.
@@ -799,14 +808,18 @@ impl WorkspaceModel {
     pub fn active_file(&self) -> Option<&PathBuf> {
         match self.active_doc()? {
             ActiveDocument::Source { path, .. } => Some(path),
-            ActiveDocument::ProjectSummary | ActiveDocument::Output { .. } => None,
+            ActiveDocument::ProjectSummary
+            | ActiveDocument::Output { .. }
+            | ActiveDocument::Glossary { .. } => None,
         }
     }
 
     pub fn active_file_locale(&self) -> Option<&str> {
         match self.active_doc()? {
             ActiveDocument::Source { locale, .. } => locale.as_deref(),
-            ActiveDocument::ProjectSummary | ActiveDocument::Output { .. } => None,
+            ActiveDocument::ProjectSummary
+            | ActiveDocument::Output { .. }
+            | ActiveDocument::Glossary { .. } => None,
         }
     }
 
@@ -1511,6 +1524,42 @@ impl WorkspaceModel {
                         .then_with(|| a.label.cmp(&b.label))
                 });
             }
+        }
+
+        if proj.is_configured {
+            let mut glossary_nodes = Vec::new();
+            if let Ok(store) = TranslationStore::open_default()
+                && let Ok(Some(db_proj)) = store.get_project_by_root(&proj.root_dir)
+                && let Ok(glossaries) = store.list_glossaries_for_project(db_proj.id)
+            {
+                for g in glossaries {
+                    let g_node_id = format!("glossary:{project_ix}:{}", g.id);
+                    self.node_lookup.insert(
+                        g_node_id.clone(),
+                        TreeNodeKind::GlossaryItem {
+                            project_ix,
+                            glossary_id: g.id.clone(),
+                        },
+                    );
+                    glossary_nodes.push(TreeDescriptor {
+                        id: g_node_id,
+                        label: g.name,
+                        expanded: false,
+                        children: Vec::new(),
+                    });
+                }
+            }
+            let gloss_root_id = format!("glossaries-root:{project_ix}");
+            self.node_lookup.insert(
+                gloss_root_id.clone(),
+                TreeNodeKind::GlossariesRoot { project_ix },
+            );
+            children.push(TreeDescriptor {
+                id: gloss_root_id,
+                label: t(keys::TREE_GLOSSARIES_ROOT),
+                expanded: !glossary_nodes.is_empty(),
+                children: glossary_nodes,
+            });
         }
 
         if proj.is_configured || !group_nodes.is_empty() {

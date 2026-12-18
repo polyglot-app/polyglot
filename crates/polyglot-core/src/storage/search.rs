@@ -18,6 +18,7 @@ pub enum SearchDocType {
     Comment,
     ResourceComment,
     Annotation,
+    GlossaryTerm,
 }
 
 impl SearchDocType {
@@ -29,6 +30,7 @@ impl SearchDocType {
             Self::Comment => "comment",
             Self::ResourceComment => "resource_comment",
             Self::Annotation => "annotation",
+            Self::GlossaryTerm => "glossary_term",
         }
     }
 
@@ -40,6 +42,7 @@ impl SearchDocType {
             "comment" => Some(Self::Comment),
             "resource_comment" => Some(Self::ResourceComment),
             "annotation" => Some(Self::Annotation),
+            "glossary_term" => Some(Self::GlossaryTerm),
             _ => None,
         }
     }
@@ -60,6 +63,9 @@ pub struct SearchHit {
     /// 1-based line number of the definition inside `file_path`, if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
+    /// Glossary UUID when `doc_type == SearchDocType::GlossaryTerm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glossary_id: Option<String>,
 }
 
 /// Upserts a document into `search_documents` (triggers keep `search_index_fts` in sync).
@@ -78,15 +84,17 @@ pub(crate) fn upsert_search_doc(
         return Ok(());
     }
     let now = now_epoch_ms();
+    let scope_key = project_id.to_string();
     conn.execute(
-        "INSERT INTO search_documents (project_id, locale, doc_type, entry_key, source_ref, content, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(project_id, doc_type, source_ref) DO UPDATE SET
+        "INSERT INTO search_documents (scope_key, project_id, locale, doc_type, entry_key, source_ref, content, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(scope_key, doc_type, source_ref) DO UPDATE SET
              locale = excluded.locale,
              entry_key = excluded.entry_key,
              content = excluded.content,
              updated_at = excluded.updated_at",
         params![
+            scope_key,
             project_id,
             locale,
             doc_type.as_str(),
@@ -99,6 +107,63 @@ pub(crate) fn upsert_search_doc(
     Ok(())
 }
 
+/// Upserts a glossary term document into `search_documents` (`scope_key = 'glossary'`).
+pub(crate) fn upsert_glossary_search_doc(
+    conn: &Connection,
+    glossary_id: &str,
+    term_id: &str,
+    locale: &str,
+    term: &str,
+    searchable_content: &str,
+) -> Result<(), PolyglotError> {
+    let source_ref = format!("glossary:{glossary_id}:{term_id}");
+    let trimmed = searchable_content.trim();
+    if trimmed.is_empty() {
+        delete_glossary_search_doc(conn, glossary_id, term_id)?;
+        return Ok(());
+    }
+    let now = now_epoch_ms();
+    conn.execute(
+        "INSERT INTO search_documents (scope_key, project_id, locale, doc_type, entry_key, source_ref, content, updated_at)
+         VALUES ('glossary', NULL, ?1, 'glossary_term', ?2, ?3, ?4, ?5)
+         ON CONFLICT(scope_key, doc_type, source_ref) DO UPDATE SET
+             locale = excluded.locale,
+             entry_key = excluded.entry_key,
+             content = excluded.content,
+             updated_at = excluded.updated_at",
+        params![locale, term, source_ref, trimmed, now],
+    )?;
+    Ok(())
+}
+
+/// Removes a glossary term document from `search_documents`.
+pub(crate) fn delete_glossary_search_doc(
+    conn: &Connection,
+    glossary_id: &str,
+    term_id: &str,
+) -> Result<(), PolyglotError> {
+    let source_ref = format!("glossary:{glossary_id}:{term_id}");
+    conn.execute(
+        "DELETE FROM search_documents
+         WHERE scope_key = 'glossary' AND doc_type = 'glossary_term' AND source_ref = ?1",
+        params![source_ref],
+    )?;
+    Ok(())
+}
+
+/// Removes all search documents belonging to a deleted glossary.
+pub(crate) fn delete_all_glossary_search_docs(
+    conn: &Connection,
+    glossary_id: &str,
+) -> Result<(), PolyglotError> {
+    conn.execute(
+        "DELETE FROM search_documents
+         WHERE scope_key = 'glossary' AND doc_type = 'glossary_term' AND source_ref LIKE ?1",
+        params![format!("glossary:{glossary_id}:%")],
+    )?;
+    Ok(())
+}
+
 /// Deletes a single document from `search_documents` (trigger removes it from `search_index_fts`).
 pub(crate) fn delete_search_doc(
     conn: &Connection,
@@ -106,10 +171,11 @@ pub(crate) fn delete_search_doc(
     doc_type: SearchDocType,
     source_ref: &str,
 ) -> Result<(), PolyglotError> {
+    let scope_key = project_id.to_string();
     conn.execute(
         "DELETE FROM search_documents
-         WHERE project_id = ?1 AND doc_type = ?2 AND source_ref = ?3",
-        params![project_id, doc_type.as_str(), source_ref],
+         WHERE scope_key = ?1 AND doc_type = ?2 AND source_ref = ?3",
+        params![scope_key, doc_type.as_str(), source_ref],
     )?;
     Ok(())
 }
@@ -166,8 +232,20 @@ impl TranslationStore {
              FROM search_index_fts
              JOIN search_documents d ON d.id = search_index_fts.rowid
              WHERE search_index_fts MATCH ?1
-               AND d.project_id = ?2
-               AND (?3 IS NULL OR d.locale = ?3)
+               AND (
+                   d.project_id = ?2
+                   OR (
+                       d.doc_type = 'glossary_term'
+                       AND EXISTS (
+                           SELECT 1 FROM glossaries g
+                           LEFT JOIN project_glossaries pg
+                             ON pg.glossary_id = g.id AND pg.project_id = ?2 AND pg.enabled = 1
+                           WHERE d.source_ref LIKE ('glossary:' || g.id || ':%')
+                             AND (g.is_global = 1 OR pg.project_id IS NOT NULL)
+                       )
+                   )
+               )
+               AND (?3 IS NULL OR d.locale = ?3 OR d.doc_type = 'glossary_term')
                AND (?4 IS NULL OR d.doc_type = ?4)
              ORDER BY rank ASC, d.entry_key ASC
              LIMIT ?5",
@@ -189,13 +267,25 @@ impl TranslationStore {
     ) -> Result<Vec<SearchHit>, PolyglotError> {
         let pattern = format!("%{}%", query.replace('%', "\\%").replace('_', "\\_"));
         let mut stmt = self.conn.prepare(
-            "SELECT doc_type, locale, entry_key, source_ref, content, 0.0 AS rank
-             FROM search_documents
-             WHERE project_id = ?1
-               AND (entry_key LIKE ?2 ESCAPE '\\' OR content LIKE ?2 ESCAPE '\\')
-               AND (?3 IS NULL OR locale = ?3)
-               AND (?4 IS NULL OR doc_type = ?4)
-             ORDER BY entry_key ASC
+            "SELECT d.doc_type, d.locale, d.entry_key, d.source_ref, d.content, 0.0 AS rank
+             FROM search_documents d
+             WHERE (
+                   d.project_id = ?1
+                   OR (
+                       d.doc_type = 'glossary_term'
+                       AND EXISTS (
+                           SELECT 1 FROM glossaries g
+                           LEFT JOIN project_glossaries pg
+                             ON pg.glossary_id = g.id AND pg.project_id = ?1 AND pg.enabled = 1
+                           WHERE d.source_ref LIKE ('glossary:' || g.id || ':%')
+                             AND (g.is_global = 1 OR pg.project_id IS NOT NULL)
+                       )
+                   )
+               )
+               AND (d.entry_key LIKE ?2 ESCAPE '\\' OR d.content LIKE ?2 ESCAPE '\\')
+               AND (?3 IS NULL OR d.locale = ?3 OR d.doc_type = 'glossary_term')
+               AND (?4 IS NULL OR d.doc_type = ?4)
+             ORDER BY d.entry_key ASC
              LIMIT ?5",
         )?;
         let rows = stmt.query_map(
@@ -209,15 +299,25 @@ impl TranslationStore {
 fn map_search_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchHit> {
     let type_str: String = row.get(0)?;
     let doc_type = SearchDocType::parse(&type_str).unwrap_or(SearchDocType::Message);
+    let source_ref: String = row.get(3)?;
+    let glossary_id = if doc_type == SearchDocType::GlossaryTerm {
+        source_ref
+            .strip_prefix("glossary:")
+            .and_then(|rest| rest.split(':').next())
+            .map(str::to_string)
+    } else {
+        None
+    };
     Ok(SearchHit {
         doc_type,
         locale: row.get(1)?,
         entry_key: row.get(2)?,
-        source_ref: row.get(3)?,
+        source_ref,
         content: row.get(4)?,
         rank: row.get(5)?,
         file_path: None,
         line: None,
+        glossary_id,
     })
 }
 

@@ -1,0 +1,76 @@
+### Glosarium
+
+# Metadata halaman ringkasan
+docs.glossaries.title = Glosarium
+docs.glossaries.description = Kelola Istilah Dilindungi, Terminologi dan Istilah Terlarang di seluruh proyek, Asisten AI dan CLI.
+docs.glossaries.intro = Glosarium menjaga konsistensi terminologi di seluruh terjemahan. Polyglot menyimpan setiap glosarium di SQLite sebagai dokumen Automerge CRDT agar riwayat suntingan tetap terjaga dan siap disinkronkan.
+
+# Jenis
+docs.glossaries.kinds.heading = Jenis glosarium
+docs.glossaries.kinds.body = Polyglot mendukung tiga jenis glosarium CAT.
+docs.glossaries.kinds.col.kind = Jenis
+docs.glossaries.kinds.col.key = Kunci
+docs.glossaries.kinds.col.purpose = Tujuan
+docs.glossaries.kinds.protected.name = Istilah Dilindungi
+docs.glossaries.kinds.protected.desc = Mencantumkan nama merek, nama produk, akronim dan token kode yang tidak boleh diterjemahkan oleh penerjemah maupun Asisten AI (daftar DNT).
+docs.glossaries.kinds.terminology.name = Terminologi
+docs.glossaries.kinds.terminology.desc = Memetakan istilah sumber ke terjemahan bahasa target yang disetujui beserta definisi, kelas kata dan catatan konteks.
+docs.glossaries.kinds.forbidden.name = Istilah Terlarang
+docs.glossaries.kinds.forbidden.desc = Menandai kata yang usang atau dilarang serta dapat menentukan istilah pengganti yang disetujui.
+
+# Cakupan
+docs.glossaries.scope.heading = Cakupan proyek dan global
+docs.glossaries.scope.body = Lampirkan glosarium ke satu proyek atau tandai sebagai global untuk semua proyek.
+docs.glossaries.scope.project = Glosarium proyek berlaku pada proyek yang terhubung dengannya di SQLite.
+docs.glossaries.scope.global = Glosarium global berlaku otomatis pada setiap proyek yang terbuka.
+
+# Saran kandidat
+docs.glossaries.suggestions.heading = Saran kandidat Istilah Dilindungi
+docs.glossaries.suggestions.body = Polyglot memindai pesan bahasa sumber untuk menyarankan kandidat Istilah Dilindungi sebelum Anda membuat glosarium.
+docs.glossaries.suggestions.point1 = Definisi istilah Fluent (seperti `-brand-name`) dan pengenal terinterpolasi.
+docs.glossaries.suggestions.point2 = Token merek atau produk dalam format PascalCase dan camelCase.
+docs.glossaries.suggestions.point3 = Akronim huruf kapital (seperti API, CLI atau FTS5) serta token CLI atau kode.
+docs.glossaries.suggestions.point4 = Kata benda khusus berhuruf kapital yang berulang di tengah kalimat.
+
+# Asisten AI
+docs.glossaries.ai.heading = Integrasi Asisten AI
+docs.glossaries.ai.body = Asisten AI membaca glosarium terlampir dan global secara otomatis pada setiap giliran.
+docs.glossaries.ai.point1 = Istilah Dilindungi dimasukkan sebagai aturan tetap di prompt sistem. Model wajib mempertahankan ejaan dan kapitalisasi aslinya.
+docs.glossaries.ai.point2 = Terminologi dan Istilah Terlarang mengarahkan pilihan kata serta mencegah frasa terlarang.
+docs.glossaries.ai.point3 = Gunakan prompt cepat atau wizard Glosarium Baru untuk mengisi glosarium Istilah Dilindungi dari proyek Anda.
+
+# CLI
+docs.glossaries.cli.heading = Perintah CLI
+docs.glossaries.cli.body = Lihat, sarankan, impor dan ekspor glosarium dari baris perintah.
+
+# Pencarian
+docs.glossaries.search.heading = Pencarian terpadu
+docs.glossaries.search.body = Setiap istilah glosarium diindeks dalam indeks trigram SQLite FTS5. Tekan Cmd+K di GUI untuk mencari pesan, komentar dan istilah glosarium sekaligus lalu langsung melompat ke glosarium terkait.
+
+# Metadata halaman format
+docs.glossaries.formats.title = Format impor dan ekspor
+docs.glossaries.formats.description = Format pertukaran glosarium CAT yang didukung di Polyglot: TBX v3, CSV, TSV dan Polyglot JSON.
+docs.glossaries.formats.intro = Polyglot mengimpor dan mengekspor glosarium dalam format pertukaran CAT standar tanpa kehilangan data.
+
+# Tabel format
+docs.glossaries.formats.table.heading = Format yang didukung
+docs.glossaries.formats.table.body = Pilih format yang sesuai dengan alur kerja lokalisasi Anda.
+docs.glossaries.formats.col.format = Format
+docs.glossaries.formats.col.extensions = Ekstensi
+docs.glossaries.formats.col.best_for = Paling cocok untuk
+docs.glossaries.formats.tbx.desc = Pertukaran terminologi XML standar dengan alat CAT seperti Trados, memoQ, Phrase dan Crowdin.
+docs.glossaries.formats.csv.desc = Spreadsheet, skrip ringan dan peninjauan manual cepat.
+docs.glossaries.formats.tsv.desc = Tabel berpemisah tab ketika istilah atau definisi mengandung koma.
+docs.glossaries.formats.json.desc = Pencadangan penuh, kontrol versi dan otomatisasi dengan seluruh metadata Polyglot.
+
+# TBX
+docs.glossaries.formats.tbx.heading = TBX v3 (ISO 30042)
+docs.glossaries.formats.tbx.body = Polyglot membaca dan menulis dokumen TBX v3 dengan elemen `<conceptEntry>`, `<langSec>`, `<termSec>`, `<descrip>` dan `<termNote>`.
+
+# CSV dan TSV
+docs.glossaries.formats.tabular.heading = CSV dan TSV
+docs.glossaries.formats.tabular.body = File tabular menggunakan baris header. Kolom metadata standar diikuti satu kolom untuk setiap tag BCP 47 bahasa target.
+
+# JSON
+docs.glossaries.formats.json.heading = Polyglot JSON
+docs.glossaries.formats.json.body = Polyglot JSON mempertahankan jenis glosarium, bahasa sumber, opsi pencocokan, definisi, catatan konteks, pengganti dan seluruh terjemahan bahasa.

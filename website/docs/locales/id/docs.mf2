@@ -9,6 +9,7 @@ meta.not_found = Tidak Ditemukan
 # Navigasi
 nav.brand = Polyglot
 nav.installation = Instalasi
+nav.glossaries = Glosarium
 nav.technical = Teknis
 nav.configuration = Konfigurasi
 nav.sources = Sumber

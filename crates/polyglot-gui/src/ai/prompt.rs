@@ -1,6 +1,6 @@
 //! Source-format-aware system prompt generation for the AI localization assistant.
 
-use polyglot_core::{SourceFormat, TargetFormat};
+use polyglot_core::{GlossaryPromptSummary, SourceFormat, TargetFormat};
 
 /// Snapshot of the currently focused Polyglot project used to construct the LLM system prompt.
 #[derive(Debug, Clone)]
@@ -13,6 +13,7 @@ pub struct ProjectContext {
     pub targets: Vec<(String, TargetFormat)>,
     pub active_file: Option<String>,
     pub active_locale: Option<String>,
+    pub glossary_summary: GlossaryPromptSummary,
 }
 
 /// Snapshot of a workspace and its configured member projects used to construct a workspace-wide
@@ -200,6 +201,8 @@ pub fn system_prompt(ctx: Option<&ProjectContext>) -> String {
         _ => "none".to_string(),
     };
 
+    let glossary_section = format_glossary_invariant_section(&ctx.glossary_summary);
+
     format!(
         "You are an expert in software translation and localization. You create and refine \
 translations for the Polyglot project \"{project_name}\", whose source of truth is {format_name} \
@@ -213,6 +216,7 @@ source files.\n\n\
 - Source directory: {source_dir}\n\
 - Configured build targets: {targets}\n\
 - Currently focused file: {active}\n\n\
+{glossary_section}\
 ## Tools & Localization Workflow\n\
 1. Prefer semantic diffs over full file reads: call `get_translation_diff` for a target locale to \
 inspect only missing, untranslated and stale keys (with old vs. new source text, annotations and \
@@ -240,7 +244,59 @@ remaining target-compatibility warnings, and do not paste entire files unless as
         source_dir = ctx.source_dir,
         targets = targets_str,
         active = active_str,
+        glossary_section = glossary_section,
     )
+}
+
+fn format_glossary_invariant_section(summary: &GlossaryPromptSummary) -> String {
+    let mut out = String::from(
+        "## Glossary Invariants (MANDATORY)\n\
+- **Protected Terms (Non-Translatables)**: NEVER translate, transliterate, inflect or alter any \
+word or phrase listed in an active Protected Terms glossary. Keep every protected term verbatim.\n\
+- **Terminology Glossaries**: ALWAYS use the approved target translation from active Terminology \
+glossaries whenever a matching source term appears. Call `list_glossaries` / `get_glossary_terms` \
+to inspect them.\n\
+- **Forbidden Terms**: NEVER output any word or phrase from an active Forbidden Terms glossary; \
+use its preferred replacement if provided.\n\
+- When asked to create a Protected Terms glossary, call `suggest_protected_terms` first, filter out \
+ordinary translatable words, and persist the curated list with `create_glossary` and \
+`upsert_glossary_terms`.\n",
+    );
+    if !summary.protected_terms.is_empty() {
+        let joined = summary
+            .protected_terms
+            .iter()
+            .map(|t| format!("`{t}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("- Active Protected Terms: {joined}\n"));
+        if summary.total_protected_count > summary.protected_terms.len() {
+            out.push_str(&format!(
+                "- ({} additional protected terms exist — call `get_glossary_terms` to inspect all.)\n",
+                summary.total_protected_count - summary.protected_terms.len()
+            ));
+        }
+    }
+    if !summary.forbidden_terms.is_empty() {
+        let joined = summary
+            .forbidden_terms
+            .iter()
+            .map(|(term, repl)| match repl {
+                Some(r) => format!("`{term}` (use `{r}`)"),
+                None => format!("`{term}`"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("- Active Forbidden Terms: {joined}\n"));
+    }
+    if summary.terminology_term_count > 0 {
+        out.push_str(&format!(
+            "- Active Terminology Glossaries: {} ({} terms — call `get_glossary_terms` before translating)\n",
+            summary.terminology_glossary_count, summary.terminology_term_count
+        ));
+    }
+    out.push('\n');
+    out
 }
 
 const MF2_SYNTAX_GUIDE: &str = "\
@@ -294,6 +350,11 @@ mod tests {
             ],
             active_file: Some("locales/en/app.mf2".to_string()),
             active_locale: Some("en".to_string()),
+            glossary_summary: GlossaryPromptSummary {
+                protected_terms: vec!["Polyglot".to_string()],
+                total_protected_count: 1,
+                ..GlossaryPromptSummary::default()
+            },
         }
     }
 
@@ -305,6 +366,8 @@ mod tests {
         assert!(mf2.contains("Demo App"));
         assert!(mf2.contains("en, es"));
         assert!(mf2.contains("locales/en/app.mf2"));
+        assert!(mf2.contains("Glossary Invariants"));
+        assert!(mf2.contains("`Polyglot`"));
         assert!(!mf2.contains("Project Fluent (.ftl) Syntax Guide"));
 
         let mut flt_ctx = sample_ctx(SourceFormat::Fluent);

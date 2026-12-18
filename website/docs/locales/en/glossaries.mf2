@@ -1,0 +1,76 @@
+### Glossaries (STE)
+
+# Overview page metadata
+docs.glossaries.title = Glossaries
+docs.glossaries.description = Manage Protected Terms, Terminology and Forbidden Terms across projects, the AI Assistant and the CLI.
+docs.glossaries.intro = Glossaries enforce consistent terminology across translations. Polyglot stores every glossary in SQLite as an Automerge CRDT document so edits preserve history and sync cleanly across devices.
+
+# Kinds
+docs.glossaries.kinds.heading = Glossary kinds
+docs.glossaries.kinds.body = Polyglot supports three CAT glossary kinds.
+docs.glossaries.kinds.col.kind = Kind
+docs.glossaries.kinds.col.key = Key
+docs.glossaries.kinds.col.purpose = Purpose
+docs.glossaries.kinds.protected.name = Protected Terms
+docs.glossaries.kinds.protected.desc = Lists brand names, product names, acronyms and code tokens that translators and the AI Assistant must never translate (also known as DNT lists).
+docs.glossaries.kinds.terminology.name = Terminology
+docs.glossaries.kinds.terminology.desc = Maps source terms to approved target-locale translations with optional definitions, parts of speech and context notes.
+docs.glossaries.kinds.forbidden.name = Forbidden Terms
+docs.glossaries.kinds.forbidden.desc = Flags deprecated or prohibited words and can specify an approved replacement term.
+
+# Scope
+docs.glossaries.scope.heading = Project and global scope
+docs.glossaries.scope.body = Attach a glossary to one project or mark it as global for all projects.
+docs.glossaries.scope.project = Project glossaries apply to the projects they are attached to in SQLite.
+docs.glossaries.scope.global = Global glossaries apply to every open project automatically.
+
+# Candidate suggestions
+docs.glossaries.suggestions.heading = Protected Terms candidate suggestions
+docs.glossaries.suggestions.body = Polyglot scans source-locale messages to suggest Protected Terms candidates before you create a glossary.
+docs.glossaries.suggestions.point1 = Fluent term definitions (such as `-brand-name`) and interpolated identifiers.
+docs.glossaries.suggestions.point2 = PascalCase and camelCase product or brand tokens.
+docs.glossaries.suggestions.point3 = Uppercase acronyms (such as API, CLI or FTS5) and CLI or code tokens.
+docs.glossaries.suggestions.point4 = Repeated mid-sentence capitalized proper nouns.
+
+# AI Assistant
+docs.glossaries.ai.heading = AI Assistant integration
+docs.glossaries.ai.body = The AI Assistant reads attached and global glossaries automatically on every turn.
+docs.glossaries.ai.point1 = Protected Terms are injected as a hard system-prompt invariant. The model must preserve their exact spelling and casing.
+docs.glossaries.ai.point2 = Terminology and Forbidden Terms guide word choice and prevent prohibited phrasing.
+docs.glossaries.ai.point3 = Use the quick prompt "Make me a glossary of keywords to ignore from translation" or the New Glossary wizard to seed a Protected Terms glossary from your project.
+
+# CLI
+docs.glossaries.cli.heading = CLI commands
+docs.glossaries.cli.body = Inspect, suggest, import and export glossaries from the command line.
+
+# Search
+docs.glossaries.search.heading = Unified search
+docs.glossaries.search.body = Every glossary term is indexed in the SQLite FTS5 trigram index. Press Cmd+K in the GUI to search messages, comments and glossary terms together and jump straight to the matching glossary.
+
+# Formats page metadata
+docs.glossaries.formats.title = Import and export formats
+docs.glossaries.formats.description = Supported CAT glossary interchange formats in Polyglot: TBX v3, CSV, TSV and Polyglot JSON.
+docs.glossaries.formats.intro = Polyglot imports and exports glossaries in standard CAT interchange formats without data loss.
+
+# Format table
+docs.glossaries.formats.table.heading = Supported formats
+docs.glossaries.formats.table.body = Choose the format that matches your localization toolchain.
+docs.glossaries.formats.col.format = Format
+docs.glossaries.formats.col.extensions = Extensions
+docs.glossaries.formats.col.best_for = Best for
+docs.glossaries.formats.tbx.desc = Standard XML terminology exchange with CAT tools such as Trados, memoQ, Phrase and Crowdin.
+docs.glossaries.formats.csv.desc = Spreadsheets, lightweight scripts and quick human review.
+docs.glossaries.formats.tsv.desc = Tab-delimited tables when terms or definitions contain commas.
+docs.glossaries.formats.json.desc = Full-fidelity backup, version control and automation with all Polyglot metadata.
+
+# TBX
+docs.glossaries.formats.tbx.heading = TBX v3 (ISO 30042)
+docs.glossaries.formats.tbx.body = Polyglot reads and writes TBX v3 documents with `<conceptEntry>`, `<langSec>`, `<termSec>`, `<descrip>` and `<termNote>` elements.
+
+# CSV and TSV
+docs.glossaries.formats.tabular.heading = CSV and TSV
+docs.glossaries.formats.tabular.body = Tabular files use a header row. Standard metadata columns are followed by one column per target locale BCP 47 tag.
+
+# JSON
+docs.glossaries.formats.json.heading = Polyglot JSON
+docs.glossaries.formats.json.body = Polyglot JSON preserves glossary kind, source locale, matching flags, definitions, context notes, replacements and all locale translations.

@@ -5,10 +5,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use i18n::{count, keys, source_format_label, t, target_format_label, tf};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
-    BuildReport, DuplicateKeyStrategy, ImportOptions, ImportSelection, PolyglotConfig,
-    PolyglotManifest, ProjectBuildLock, Severity, SourceFormat, TranslationStore,
-    compile_project_async, discover_source_files, import_sources, load_catalog_async,
-    resolve_config_path, scaffold_sample_project, scan_directory_for_imports,
+    BuildReport, DuplicateKeyStrategy, GlossaryExchangeFormat, GlossaryKind, ImportOptions,
+    ImportSelection, PolyglotConfig, PolyglotManifest, ProjectBuildLock, Severity, SourceFormat,
+    TranslationStore, compile_project_async, discover_source_files, import_sources,
+    load_catalog_async, resolve_config_path, scaffold_sample_project, scan_directory_for_imports,
     write_build_outputs_async, write_imported_project,
 };
 use std::path::{Path, PathBuf};
@@ -143,6 +143,45 @@ enum Commands {
         #[command(subcommand)]
         command: DbCommands,
     },
+    #[command(about = t(keys::CLI_GLOSSARY_ABOUT))]
+    Glossary {
+        #[command(subcommand)]
+        command: GlossaryCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum GlossaryCommands {
+    #[command(about = t(keys::CLI_GLOSSARY_LIST_ABOUT))]
+    List {
+        #[arg(short, long, default_value = "polyglot.toml")]
+        config: PathBuf,
+    },
+    #[command(about = t(keys::CLI_GLOSSARY_SUGGEST_ABOUT))]
+    Suggest {
+        #[arg(short, long, default_value = "polyglot.toml")]
+        config: PathBuf,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+    #[command(about = t(keys::CLI_GLOSSARY_IMPORT_ABOUT))]
+    Import {
+        file: PathBuf,
+        #[arg(short, long, default_value = "polyglot.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        global: bool,
+    },
+    #[command(about = t(keys::CLI_GLOSSARY_EXPORT_ABOUT))]
+    Export {
+        glossary_id: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -232,6 +271,7 @@ async fn main() -> Result<()> {
             .await
         }
         Commands::Db { command } => cmd_db(command),
+        Commands::Glossary { command } => cmd_glossary(command),
     }
 }
 
@@ -776,5 +816,137 @@ fn cmd_db_history(config_input: &Path, locale: Option<&str>, limit: usize) -> Re
             );
         }
     }
+    Ok(())
+}
+
+fn cmd_glossary(command: GlossaryCommands) -> Result<()> {
+    match command {
+        GlossaryCommands::List { config } => cmd_glossary_list(&config),
+        GlossaryCommands::Suggest { config, limit } => cmd_glossary_suggest(&config, limit),
+        GlossaryCommands::Import {
+            file,
+            config,
+            name,
+            kind,
+            global,
+        } => cmd_glossary_import(&file, &config, name.as_deref(), kind.as_deref(), global),
+        GlossaryCommands::Export {
+            glossary_id,
+            output,
+        } => cmd_glossary_export(&glossary_id, &output),
+    }
+}
+
+fn cmd_glossary_list(config_input: &Path) -> Result<()> {
+    let configs = resolve_db_project_configs(config_input)?;
+    let mut store = TranslationStore::open_default()?;
+    for cfg_path in configs {
+        let (project_root, config_path) = resolve_config_path(&cfg_path);
+        let config = PolyglotConfig::load(&config_path)?;
+        let project = store.sync_project_config(&project_root, &config)?;
+        let glossaries = store.list_glossaries_for_project(project.id)?;
+        println!(
+            "Project: {} ({} glossaries)",
+            project.name,
+            glossaries.len()
+        );
+        for g in glossaries {
+            let scope = if g.is_global { "global" } else { "project" };
+            println!(
+                "  - {} [{}] ({scope}, {} terms)  id={}",
+                g.name,
+                g.kind.as_str(),
+                g.term_count,
+                g.id
+            );
+        }
+    }
+    Ok(())
+}
+
+fn cmd_glossary_suggest(config_input: &Path, limit: usize) -> Result<()> {
+    let configs = resolve_db_project_configs(config_input)?;
+    let mut store = TranslationStore::open_default()?;
+    for cfg_path in configs {
+        let (project_root, config_path) = resolve_config_path(&cfg_path);
+        let config = PolyglotConfig::load(&config_path)?;
+        let sync = store.sync_project_from_disk(&project_root, &config)?;
+        let suggestions = store.suggest_protected_terms(sync.project_id, limit)?;
+        println!(
+            "Project: {} ({} protected term candidates)",
+            config.project.name,
+            suggestions.len()
+        );
+        for c in suggestions {
+            let mark = if c.already_protected {
+                " [already protected]"
+            } else {
+                ""
+            };
+            println!(
+                "  - {} ({:?}, {}x){mark}  keys: {}",
+                c.term,
+                c.category,
+                c.occurrences,
+                c.sample_keys.join(", ")
+            );
+        }
+    }
+    Ok(())
+}
+
+fn cmd_glossary_import(
+    file: &Path,
+    config_input: &Path,
+    name: Option<&str>,
+    kind_raw: Option<&str>,
+    global: bool,
+) -> Result<()> {
+    let (project_root, config_path) = resolve_config_path(config_input);
+    let config = PolyglotConfig::load(&config_path)?;
+    let mut store = TranslationStore::open_default()?;
+    let project = store.sync_project_config(&project_root, &config)?;
+    let kind_override = match kind_raw {
+        Some(raw) => Some(GlossaryKind::parse(raw).ok_or_else(|| {
+            anyhow::anyhow!(
+                "unknown glossary kind '{raw}' (use protected, terminology or forbidden)"
+            )
+        })?),
+        None => None,
+    };
+    let (glossary, count) = store.import_glossary_file(
+        file,
+        Some(project.id),
+        &config.project.source_locale,
+        kind_override,
+        name,
+        global,
+    )?;
+    println!(
+        "Imported glossary \"{}\" [{}] with {} term(s) (id={})",
+        glossary.name,
+        glossary.kind.as_str(),
+        count,
+        glossary.id
+    );
+    Ok(())
+}
+
+fn cmd_glossary_export(glossary_id: &str, output: &Path) -> Result<()> {
+    let format = GlossaryExchangeFormat::from_path(output).ok_or_else(|| {
+        anyhow::anyhow!(
+            "unsupported export extension for {} (use .tbx, .csv, .tsv or .json)",
+            output.display()
+        )
+    })?;
+    let store = TranslationStore::open_default()?;
+    let content = store.export_glossary(glossary_id, format)?;
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(output, content)?;
+    println!("Exported glossary {glossary_id} to {}", output.display());
     Ok(())
 }

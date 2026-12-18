@@ -352,3 +352,87 @@ fn cli_db_supports_workspace_manifest() {
         .stdout(predicate::str::contains("Project:  AppMember"))
         .stdout(predicate::str::contains("Project:  WebMember"));
 }
+
+#[test]
+fn cli_glossary_import_list_suggest_and_export_workflow() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("proj");
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["init", dir.to_str().unwrap(), "--name", "GlossaryCliApp"])
+        .assert()
+        .success();
+
+    let csv_in = tmp.path().join("brands.csv");
+    fs::write(
+        &csv_in,
+        "term,definition\nPolyglot,Brand name\nCLI,Command line\n",
+    )
+    .unwrap();
+
+    let import_out = Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args([
+            "glossary",
+            "import",
+            csv_in.to_str().unwrap(),
+            "--config",
+            dir.to_str().unwrap(),
+            "--kind",
+            "protected",
+            "--name",
+            "Brand Terms",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let import_str = String::from_utf8_lossy(&import_out);
+    assert!(import_str.contains("Imported glossary \"Brand Terms\" [protected] with 2 term(s)"));
+    let glossary_id = import_str
+        .split("id=")
+        .nth(1)
+        .unwrap()
+        .trim()
+        .trim_end_matches(')');
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["glossary", "list", "--config", dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Brand Terms [protected]"));
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["glossary", "suggest", "--config", dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("GlossaryCliApp"));
+
+    let tbx_out = tmp.path().join("exported.tbx");
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args([
+            "glossary",
+            "export",
+            glossary_id,
+            "--output",
+            tbx_out.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let tbx_text = fs::read_to_string(&tbx_out).unwrap();
+    assert!(tbx_text.contains("<tbx"));
+    assert!(tbx_text.contains("Polyglot"));
+}

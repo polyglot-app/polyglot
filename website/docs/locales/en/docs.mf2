@@ -9,6 +9,7 @@ meta.not_found = Not Found
 # Navigation
 nav.brand = Polyglot
 nav.installation = Installation
+nav.glossaries = Glossaries
 nav.technical = Technical
 nav.configuration = Configuration
 nav.sources = Sources

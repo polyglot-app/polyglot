@@ -1,0 +1,76 @@
+### Glossaires
+
+# Metadonnees de la page d'apercu
+docs.glossaries.title = Glossaires
+docs.glossaries.description = Gerez les termes proteges, la terminologie et les termes interdits dans vos projets, l'assistant IA et la CLI.
+docs.glossaries.intro = Les glossaires garantissent une terminologie coherente dans toutes vos traductions. Polyglot stocke chaque glossaire dans SQLite sous forme de document Automerge CRDT afin de conserver l'historique et de preparer la synchronisation.
+
+# Types
+docs.glossaries.kinds.heading = Types de glossaires
+docs.glossaries.kinds.body = Polyglot prend en charge trois types de glossaires TAO.
+docs.glossaries.kinds.col.kind = Type
+docs.glossaries.kinds.col.key = Cle
+docs.glossaries.kinds.col.purpose = Role
+docs.glossaries.kinds.protected.name = Termes proteges
+docs.glossaries.kinds.protected.desc = Liste les noms de marque, noms de produit, acronymes et jetons techniques que les traducteurs et l'assistant IA ne doivent jamais traduire (listes DNT).
+docs.glossaries.kinds.terminology.name = Terminologie
+docs.glossaries.kinds.terminology.desc = Associe des termes source a des traductions approuvees par langue cible avec definitions, categories grammaticales et notes de contexte.
+docs.glossaries.kinds.forbidden.name = Termes interdits
+docs.glossaries.kinds.forbidden.desc = Signale les termes obsoletes ou prohibes et permet de definir un terme de remplacement.
+
+# Portee
+docs.glossaries.scope.heading = Portee projet et globale
+docs.glossaries.scope.body = Attachez un glossaire a un projet ou marquez-le comme global pour tous les projets.
+docs.glossaries.scope.project = Les glossaires de projet s'appliquent aux projets auxquels ils sont attaches dans SQLite.
+docs.glossaries.scope.global = Les glossaires globaux s'appliquent automatiquement a chaque projet ouvert.
+
+# Suggestions
+docs.glossaries.suggestions.heading = Suggestions de termes proteges
+docs.glossaries.suggestions.body = Polyglot analyse les messages de la langue source pour proposer des candidats de termes proteges.
+docs.glossaries.suggestions.point1 = Definitions de termes Fluent (comme `-brand-name`) et identifiants interpoles.
+docs.glossaries.suggestions.point2 = Jetons de marque ou de produit en PascalCase et camelCase.
+docs.glossaries.suggestions.point3 = Acronymes en majuscules (comme API, CLI ou FTS5) et commandes techniques.
+docs.glossaries.suggestions.point4 = Noms propres capitalises repetes en milieu de phrase.
+
+# Assistant IA
+docs.glossaries.ai.heading = Integration a l'assistant IA
+docs.glossaries.ai.body = L'assistant IA lit automatiquement les glossaires attaches et globaux a chaque tour.
+docs.glossaries.ai.point1 = Les termes proteges sont injectes comme invariant strict dans l'invite systeme. Le modele doit preserver leur orthographe et leur casse exactes.
+docs.glossaries.ai.point2 = La terminologie et les termes interdits guident le choix lexical et evitent les formulations proscrites.
+docs.glossaries.ai.point3 = Utilisez l'invite rapide ou l'assistant de creation de glossaire pour initialiser un glossaire de termes proteges depuis votre projet.
+
+# CLI
+docs.glossaries.cli.heading = Commandes CLI
+docs.glossaries.cli.body = Inspectez, suggerez, importez et exportez des glossaires depuis la ligne de commande.
+
+# Recherche
+docs.glossaries.search.heading = Recherche unifiee
+docs.glossaries.search.body = Chaque terme de glossaire est indexe dans l'index trigramme SQLite FTS5. Appuyez sur Cmd+K dans l'interface graphique pour rechercher ensemble messages, commentaires et termes de glossaire.
+
+# Metadonnees de la page formats
+docs.glossaries.formats.title = Formats d'import et d'export
+docs.glossaries.formats.description = Formats d'echange de glossaires TAO pris en charge dans Polyglot : TBX v3, CSV, TSV et Polyglot JSON.
+docs.glossaries.formats.intro = Polyglot importe et exporte les glossaires dans les formats d'echange TAO standard sans perte de donnees.
+
+# Tableau des formats
+docs.glossaries.formats.table.heading = Formats pris en charge
+docs.glossaries.formats.table.body = Choisissez le format adapte a votre chaine de localisation.
+docs.glossaries.formats.col.format = Format
+docs.glossaries.formats.col.extensions = Extensions
+docs.glossaries.formats.col.best_for = Ideal pour
+docs.glossaries.formats.tbx.desc = Echange terminologique XML standard avec des outils TAO comme Trados, memoQ, Phrase et Crowdin.
+docs.glossaries.formats.csv.desc = Tableurs, scripts legers et relecture humaine rapide.
+docs.glossaries.formats.tsv.desc = Tableaux separes par tabulations lorsque les termes ou definitions contiennent des virgules.
+docs.glossaries.formats.json.desc = Sauvegarde complete, gestion de versions et automatisation avec toutes les metadonnees Polyglot.
+
+# TBX
+docs.glossaries.formats.tbx.heading = TBX v3 (ISO 30042)
+docs.glossaries.formats.tbx.body = Polyglot lit et ecrit des documents TBX v3 avec les elements `<conceptEntry>`, `<langSec>`, `<termSec>`, `<descrip>` et `<termNote>`.
+
+# CSV et TSV
+docs.glossaries.formats.tabular.heading = CSV et TSV
+docs.glossaries.formats.tabular.body = Les fichiers tabulaires utilisent une ligne d'en-tete. Les colonnes de metadonnees standard sont suivies d'une colonne par etiquette BCP 47 cible.
+
+# JSON
+docs.glossaries.formats.json.heading = Polyglot JSON
+docs.glossaries.formats.json.body = Polyglot JSON preserve le type de glossaire, la langue source, les options de correspondance, les definitions, les notes, les remplacements et toutes les traductions.

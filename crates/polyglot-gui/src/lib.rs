@@ -2,6 +2,8 @@ mod ai;
 pub mod app_menu;
 pub mod command_palette;
 mod config_editor;
+pub mod glossary_view;
+pub mod glossary_wizard_modal;
 mod highlighter;
 mod i18n;
 pub mod import_wizard_modal;

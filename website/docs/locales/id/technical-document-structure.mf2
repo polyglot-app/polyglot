@@ -29,9 +29,13 @@ docs.doc_structure.fields.messages = Peta ID pesan ke file target, teks `body`, 
 docs.doc_structure.fields.terms = Peta ID istilah Fluent (tanpa `-`) ke file target, teks `body`, atribut dan komentar.
 docs.doc_structure.fields.annotations = Peta ID anotasi tinjauan UUIDv4 ke `entry_key`, `parent_id`, `author_person_id`, `author_label`, `body`, status `resolved` dan stempel waktu.
 
+# Dokumen glosarium
+docs.doc_structure.glossary.heading = Pohon dokumen per glosarium
+docs.doc_structure.glossary.body = Polyglot juga menyimpan setiap glosarium CAT dalam dokumen Automerge tersendiri (`glossary_automerge_docs` dan `glossary_automerge_changes`) agar riwayat terminologi terjaga dan tergabung bersih antar perangkat.
+
 # Model baca SQLite
 docs.doc_structure.sqlite.heading = Model baca SQLite dan cache IR
 docs.doc_structure.sqlite.body = SQLite menyimpan cuplikan Automerge ringkas, log perubahan inkremental dan tabel turunan untuk kompilasi serta pencarian cepat.
 docs.doc_structure.sqlite.point1 = Tabel `entries` menyimpan cache IR kompilator berformat `postcard` agar kompilasi ulang tidak mem-parsing ulang teks sumber.
 docs.doc_structure.sqlite.point2 = Tabel `translation_state` dan `tm_segments` melacak hash sumber saat terjemahan dibuat untuk mendeteksi kunci usang dan menyediakan saran TM.
-docs.doc_structure.sqlite.point3 = Tabel `search_documents` mengisi indeks FTS5 trigram pada pesan, istilah, atribut, komentar dan anotasi.
+docs.doc_structure.sqlite.point3 = Tabel `search_documents` mengisi indeks FTS5 trigram pada pesan, istilah, atribut, komentar, anotasi dan istilah glosarium.

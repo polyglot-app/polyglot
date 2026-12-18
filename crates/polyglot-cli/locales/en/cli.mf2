@@ -163,3 +163,10 @@ cli-db-history-about = Show Automerge edit history for a project
 cli-db-config-help = Path to polyglot.toml or project directory
 cli-db-locale-help = Optional BCP 47 locale tag to filter
 cli-db-limit-help = Maximum number of history entries to display
+
+# Glossary Subcommands
+cli-glossary-about = Manage CAT glossaries (Protected Terms, Terminology and Forbidden Terms)
+cli-glossary-list-about = List active glossaries for a project or workspace
+cli-glossary-suggest-about = Suggest Protected Terms candidates from source messages
+cli-glossary-import-about = Import a glossary from a TBX, CSV, TSV or JSON file
+cli-glossary-export-about = Export a glossary to TBX, CSV, TSV or JSON

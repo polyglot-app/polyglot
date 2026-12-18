@@ -29,9 +29,13 @@ docs.doc_structure.fields.messages = Carte des identifiants de messages vers le 
 docs.doc_structure.fields.terms = Carte des identifiants de termes Fluent (sans `-`) vers le fichier cible, le texte `body`, les attributs et le commentaire.
 docs.doc_structure.fields.annotations = Carte des identifiants UUIDv4 d'annotations vers `entry_key`, `parent_id`, `author_person_id`, `author_label`, `body`, `resolved` et l'horodatage.
 
+# Document de glossaire
+docs.doc_structure.glossary.heading = Arbre de document par glossaire
+docs.doc_structure.glossary.body = Polyglot stocke egalement chaque glossaire TAO dans son propre document Automerge (`glossary_automerge_docs` et `glossary_automerge_changes`) afin de conserver l'historique terminologique et de fusionner proprement entre pairs.
+
 # Modele de lecture SQLite
 docs.doc_structure.sqlite.heading = Modele de lecture SQLite et cache IR
 docs.doc_structure.sqlite.body = SQLite stocke les instantanes Automerge compactes, les journaux de changements incrementaux et les tables derivees pour la compilation et la recherche rapides.
 docs.doc_structure.sqlite.point1 = La table `entries` met en cache l'IR serialise en `postcard` afin que les compilations chaudes evitent le re-parsing.
 docs.doc_structure.sqlite.point2 = Les tables `translation_state` et `tm_segments` suivent les empreintes source pour detecter les cles obsoletes et proposer des suggestions TM.
-docs.doc_structure.sqlite.point3 = La table `search_documents` alimente un index FTS5 trigramme sur les messages, termes, attributs, commentaires et annotations.
+docs.doc_structure.sqlite.point3 = La table `search_documents` alimente un index FTS5 trigramme sur les messages, termes, attributs, commentaires, annotations et termes de glossaire.

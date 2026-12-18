@@ -29,9 +29,13 @@ docs.doc_structure.fields.messages = Map of message IDs to target file, native `
 docs.doc_structure.fields.terms = Map of Fluent term IDs (without leading `-`) to target file, `body` Text, `attributes` and `comment`.
 docs.doc_structure.fields.annotations = Map of UUIDv4 review annotation IDs to `entry_key`, optional `parent_id`, `author_person_id`, `author_label`, `body`, `resolved` flag and timestamp.
 
+# Glossary document
+docs.doc_structure.glossary.heading = Per-glossary document tree
+docs.doc_structure.glossary.body = Polyglot also stores each CAT glossary in its own Automerge document (`glossary_automerge_docs` and `glossary_automerge_changes`) so terminology edits preserve history and merge cleanly across peers.
+
 # SQLite read-model
 docs.doc_structure.sqlite.heading = SQLite read-model and IR cache
 docs.doc_structure.sqlite.body = SQLite stores compacted Automerge snapshots, incremental change logs and derived tables for fast compilation and search.
 docs.doc_structure.sqlite.point1 = The `entries` table caches `postcard`-serialized compiler IR blobs so warm builds load without re-parsing source text.
 docs.doc_structure.sqlite.point2 = The `translation_state` and `tm_segments` tables track source hashes at translation time to detect stale keys and supply TM suggestions.
-docs.doc_structure.sqlite.point3 = The `search_documents` table feeds an FTS5 trigram index across messages, terms, attributes, comments and annotations.
+docs.doc_structure.sqlite.point3 = The `search_documents` table feeds an FTS5 trigram index across messages, terms, attributes, comments, annotations and glossary terms.

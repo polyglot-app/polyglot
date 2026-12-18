@@ -112,6 +112,7 @@ fn doc_type_sort_order(doc_type: SearchDocType) -> u8 {
         SearchDocType::Comment => 3,
         SearchDocType::ResourceComment => 4,
         SearchDocType::Annotation => 5,
+        SearchDocType::GlossaryTerm => 6,
     }
 }
 
@@ -156,6 +157,7 @@ pub fn icon_for_doc_type(doc_type: SearchDocType) -> IconName {
         SearchDocType::Term => IconName::FileCode,
         SearchDocType::Comment | SearchDocType::ResourceComment => IconName::Info,
         SearchDocType::Annotation => IconName::Pencil,
+        SearchDocType::GlossaryTerm => IconName::Lock,
     }
 }
 
@@ -194,6 +196,7 @@ mod tests {
                 rank: -1.0,
                 file_path: None,
                 line: None,
+                glossary_id: None,
             },
         }
     }

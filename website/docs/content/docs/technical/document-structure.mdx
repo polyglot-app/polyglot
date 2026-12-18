@@ -60,6 +60,31 @@ Root Map
 | `terms` | `Map` | <T id="docs.doc_structure.fields.terms" /> |
 | `annotations` | `Map` | <T id="docs.doc_structure.fields.annotations" /> |
 
+## {t('docs.doc_structure.glossary.heading')} [#glossary-document]
+
+<P id="docs.doc_structure.glossary.body" />
+
+```text
+Root Map
+├── schema_version: u64 (1)
+├── name: Text
+├── kind: "protected" | "terminology" | "forbidden"
+├── source_locale: String
+├── description: Text | Null
+├── is_global: bool
+└── terms: Map<term_uuid, Map>
+    ├── term: Text
+    ├── case_sensitive: bool
+    ├── exact_match: bool
+    ├── part_of_speech: String | Null
+    ├── definition: Text | Null
+    ├── notes: Text | Null
+    ├── replacement: Text | Null
+    └── translations: Map<locale_tag, Map>
+        ├── translation: Text
+        └── notes: Text | Null
+```
+
 ## {t('docs.doc_structure.sqlite.heading')} [#sqlite-read-model]
 
 <P id="docs.doc_structure.sqlite.body" />

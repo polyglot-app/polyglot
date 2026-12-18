@@ -212,19 +212,95 @@ CREATE TABLE annotations (
 CREATE INDEX idx_annotations_project_key
     ON annotations (project_id, entry_key, locale);
 
--- Unified fuzzy search backing table & trigram FTS5 index across all messages, comments & annotations
+-- Glossaries (CAT Protected Terms, Terminology and Forbidden Terms)
+CREATE TABLE glossaries (
+    id             TEXT    PRIMARY KEY,
+    name           TEXT    NOT NULL,
+    kind           TEXT    NOT NULL CHECK (kind IN ('protected', 'terminology', 'forbidden')),
+    source_locale  TEXT    NOT NULL,
+    description    TEXT,
+    is_global      INTEGER NOT NULL DEFAULT 0,
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL
+);
+
+-- Per-glossary Automerge CRDT snapshots and incremental change logs (for history & future P2P sync)
+CREATE TABLE glossary_automerge_docs (
+    glossary_id   TEXT    PRIMARY KEY REFERENCES glossaries(id) ON DELETE CASCADE,
+    doc_snapshot  BLOB    NOT NULL,
+    heads         BLOB    NOT NULL,
+    change_count  INTEGER NOT NULL DEFAULT 0,
+    updated_at    INTEGER NOT NULL
+);
+
+CREATE TABLE glossary_automerge_changes (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    glossary_id       TEXT    NOT NULL REFERENCES glossaries(id) ON DELETE CASCADE,
+    change_hash       BLOB    NOT NULL,
+    change_bytes      BLOB    NOT NULL,
+    actor_id          TEXT    NOT NULL,
+    author_person_id  TEXT    REFERENCES people(id) ON DELETE SET NULL,
+    author_label      TEXT,
+    message           TEXT,
+    created_at        INTEGER NOT NULL,
+    UNIQUE (glossary_id, change_hash)
+);
+
+CREATE INDEX idx_glossary_changes_created
+    ON glossary_automerge_changes (glossary_id, created_at DESC);
+
+CREATE TABLE project_glossaries (
+    project_id   INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    glossary_id  TEXT    NOT NULL REFERENCES glossaries(id) ON DELETE CASCADE,
+    enabled      INTEGER NOT NULL DEFAULT 1,
+    attached_at  INTEGER NOT NULL,
+    PRIMARY KEY (project_id, glossary_id)
+);
+
+CREATE TABLE glossary_terms (
+    id              TEXT    PRIMARY KEY,
+    glossary_id     TEXT    NOT NULL REFERENCES glossaries(id) ON DELETE CASCADE,
+    term            TEXT    NOT NULL,
+    case_sensitive  INTEGER NOT NULL DEFAULT 1,
+    exact_match     INTEGER NOT NULL DEFAULT 1,
+    part_of_speech  TEXT,
+    definition      TEXT,
+    notes           TEXT,
+    replacement     TEXT,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    UNIQUE (glossary_id, term)
+);
+
+CREATE INDEX idx_glossary_terms_glossary
+    ON glossary_terms (glossary_id);
+
+CREATE TABLE glossary_translations (
+    term_id      TEXT    NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
+    locale       TEXT    NOT NULL,
+    translation  TEXT    NOT NULL,
+    notes        TEXT,
+    updated_at   INTEGER NOT NULL,
+    PRIMARY KEY (term_id, locale)
+);
+
+-- Unified fuzzy search backing table & trigram FTS5 index across messages, comments, annotations & glossaries
 CREATE TABLE search_documents (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    scope_key   TEXT    NOT NULL,
+    project_id  INTEGER REFERENCES projects(id) ON DELETE CASCADE,
     locale      TEXT    NOT NULL DEFAULT '',
     doc_type    TEXT    NOT NULL CHECK (
-        doc_type IN ('message', 'term', 'attribute', 'comment', 'resource_comment', 'annotation')
+        doc_type IN (
+            'message', 'term', 'attribute', 'comment',
+            'resource_comment', 'annotation', 'glossary_term'
+        )
     ),
     entry_key   TEXT    NOT NULL DEFAULT '',
     source_ref  TEXT    NOT NULL,
     content     TEXT    NOT NULL,
     updated_at  INTEGER NOT NULL,
-    UNIQUE (project_id, doc_type, source_ref)
+    UNIQUE (scope_key, doc_type, source_ref)
 );
 
 CREATE INDEX idx_search_documents_filter
