@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "polyglot-website",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  },
+  "env": {
+    "staging": {
+      "name": "polyglot-website-staging",
+      "routes": [
+        { "pattern": "staging.polyglotstudio.app", "custom_domain": true }
+      ]
+    },
+    "production": {
+      "name": "polyglot-website",
+      "routes": [
+        { "pattern": "polyglotstudio.app", "custom_domain": true },
+        { "pattern": "www.polyglotstudio.app", "custom_domain": true }
+      ]
+    }
+  }
+}

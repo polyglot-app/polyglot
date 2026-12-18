@@ -44,7 +44,7 @@ function serveStaticDocs() {
 }
 
 export default defineConfig({
-  site: 'https://polyglot-app.github.io/polyglot',
+  site: process.env.SITE_URL || 'https://polyglotstudio.app',
   compressHTML: true,
   vite: {
     plugins: [serveStaticDocs()],

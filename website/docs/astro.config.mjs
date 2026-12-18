@@ -6,7 +6,7 @@ import { rehypeCodeDefaultOptions } from 'fumadocs-core/mdx-plugins';
 import { transformerMf2 } from './src/lib/mf2-highlight.ts';
 
 export default defineConfig({
-  site: 'https://polyglot-app.github.io/polyglot',
+  site: process.env.SITE_URL || 'https://polyglotstudio.app',
   base: '/docs',
   compressHTML: true,
   integrations: [

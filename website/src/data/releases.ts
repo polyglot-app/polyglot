@@ -14,7 +14,7 @@ function parseReleaseVersion(raw: string): string {
 export const VERSION_NUM = parseReleaseVersion(releaseVersionToml);
 export const RELEASE_VERSION = `v${VERSION_NUM}`;
 
-const DOWNLOAD_BASE = '/downloads';
+const DOWNLOAD_BASE = (import.meta.env.PUBLIC_DOWNLOAD_BASE_URL || '/downloads').replace(/\/+$/, '');
 
 function localDownload(filename: string): string {
   return `${DOWNLOAD_BASE}/${filename}`;
