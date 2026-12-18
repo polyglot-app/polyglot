@@ -1449,3 +1449,102 @@ fn deleting_sqlite_database_closes_projects_and_offers_reinitialize(cx: &mut Tes
         );
     });
 }
+
+#[gpui_kit::test]
+fn scrolling_toolbar_search_results_does_not_scroll_underlying_ai_chat(cx: &mut TestAppContext) {
+    let dir = TempTestDir::new("search-scroll-isolation");
+    let proj_dir = dir.path().join("my-app");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::write(
+        proj_dir.join("polyglot.toml"),
+        "version = 1\n\n[project]\nname = \"MyApp\"\nsource_format = \"icu_v2\"\nsource_locale = \"en\"\nlocales = [\"en\"]\nsource_dir = \"locales\"\n",
+    )
+    .unwrap();
+    let mut mf2 = String::new();
+    for i in 0..30 {
+        mf2.push_str(&format!(
+            "greeting_{i:02} = Hello world message number {i}\n"
+        ));
+    }
+    std::fs::write(proj_dir.join("locales/en/messages.mf2"), mf2).unwrap();
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1280.), px(800.)), vec![proj_dir]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    let mut dropdown_center = point(px(0.), px(0.));
+    let mut ai_scroll_before = (0usize, 0.0f32);
+    let mut search_scroll_before = (0usize, 0.0f32);
+
+    vcx.update(|window, cx| {
+        let mut entries = Vec::new();
+        for i in 0..25 {
+            entries.push(polyglot_gui::studio_view::AiChatEntryFixture::User {
+                content: format!(
+                    "User question {i} with enough text to make the AI chat scrollable"
+                ),
+            });
+            entries.push(polyglot_gui::studio_view::AiChatEntryFixture::Assistant {
+                provider_label: "Test".to_string(),
+                content: format!(
+                    "Assistant reply {i} with details about translation keys and locales"
+                ),
+            });
+        }
+        studio.update(cx, |s, cx| {
+            s.set_ai_chat_visible(true, cx);
+            s.load_ai_chat_state(
+                polyglot_gui::studio_view::AiChatStateFixture {
+                    groups: Vec::new(),
+                    selected_model: String::new(),
+                    entries,
+                },
+                window,
+                cx,
+            );
+            s.open_toolbar_search_with_query("Hello", window, cx);
+        });
+        window.render_frame(cx);
+
+        let dropdown = window.find("toolbar-search-dropdown");
+        assert!(
+            dropdown.visible(),
+            "toolbar search dropdown should be visible"
+        );
+        dropdown_center = dropdown.bounds().center();
+        ai_scroll_before = studio.read(cx).ai_chat_scroll_top();
+        search_scroll_before = studio.read(cx).toolbar_search_scroll_top();
+    });
+
+    // Scroll down over the search results dropdown (which overlaps the AI chat panel on the right).
+    vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: dropdown_center,
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-180.))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui_kit::TouchPhase::Moved,
+        ..Default::default()
+    });
+
+    // Also scroll up (which would scroll AI chat upward if events leaked through).
+    vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: dropdown_center,
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(60.))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui_kit::TouchPhase::Moved,
+        ..Default::default()
+    });
+
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let ai_scroll_after = studio.read(cx).ai_chat_scroll_top();
+        let search_scroll_after = studio.read(cx).toolbar_search_scroll_top();
+        assert_ne!(
+            search_scroll_after, search_scroll_before,
+            "scrolling over toolbar search dropdown should scroll the search results"
+        );
+        assert_eq!(
+            ai_scroll_after, ai_scroll_before,
+            "scrolling over toolbar search dropdown must not scroll the underlying AI chat view"
+        );
+    });
+}

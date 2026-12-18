@@ -660,6 +660,16 @@ impl PolyglotStudio {
         self.show_ai_chat
     }
 
+    pub fn ai_chat_scroll_top(&self) -> (usize, f32) {
+        let off = self.ai_chat_list_state.logical_scroll_top();
+        (off.item_ix, f32::from(off.offset_in_item))
+    }
+
+    pub fn toolbar_search_scroll_top(&self) -> (usize, f32) {
+        let off = self.toolbar_search_list_state.logical_scroll_top();
+        (off.item_ix, f32::from(off.offset_in_item))
+    }
+
     pub fn auto_translate_new_language(&self) -> bool {
         self.settings.auto_translate_new_language
     }
@@ -8063,12 +8073,14 @@ impl PolyglotStudio {
             .child(
                 div()
                     .id("toolbar-search-dropdown")
+                    .test_support()
                     .accessibility_id("toolbar.search.dropdown")
                     .aria_label(t(keys::TOOLBAR_SEARCH_ARIA_LABEL))
                     .absolute()
                     .top(px(38.))
                     .right_3()
                     .w(px(460.))
+                    .occlude()
                     .bg(cx.theme().popover)
                     .border_1()
                     .border_color(cx.theme().border)
@@ -8076,6 +8088,12 @@ impl PolyglotStudio {
                     .shadow_lg()
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_scroll(|_, _, cx| {
                         cx.stop_propagation();
                     })
                     .child(list_content),
