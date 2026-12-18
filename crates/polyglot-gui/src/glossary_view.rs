@@ -261,41 +261,6 @@ impl GlossaryView {
         }
     }
 
-    fn scan_and_add_candidates(&mut self, cx: &mut Context<Self>) {
-        let (Some(root), Some(glossary)) = (self.project_root.clone(), self.glossary.clone())
-        else {
-            return;
-        };
-        let Ok(mut store) = TranslationStore::open_default() else {
-            return;
-        };
-        let Ok(Some(proj)) = store.get_project_by_root(&root) else {
-            return;
-        };
-        let Ok(candidates) = store.suggest_protected_terms(proj.id, 30) else {
-            return;
-        };
-        let upserts: Vec<GlossaryTermUpsert> = candidates
-            .into_iter()
-            .filter(|c| !c.already_protected)
-            .map(|c| GlossaryTermUpsert {
-                term: c.term,
-                definition: Some(format!("{:?} ({}x in source)", c.category, c.occurrences)),
-                ..GlossaryTermUpsert::default()
-            })
-            .collect();
-        if upserts.is_empty() {
-            self.status_message = Some(t(keys::GLOSSARY_WIZARD_NO_CANDIDATES));
-        } else {
-            let count = upserts.len();
-            let _ = store.upsert_glossary_terms(&glossary.id, &upserts, None);
-            self.status_message = Some(format!("Added {count} candidate term(s)"));
-            self.reload(cx);
-            cx.emit(GlossaryViewEvent::GlossariesChanged);
-        }
-        cx.notify();
-    }
-
     fn confirm_delete_current_glossary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(glossary) = self.glossary.as_ref() else {
             return;
@@ -649,23 +614,6 @@ impl Render for GlossaryView {
                                 h_flex()
                                     .items_center()
                                     .gap_1p5()
-                                    .when(kind == GlossaryKind::Protected, |row| {
-                                        row.child(with_tooltip(
-                                            "glossary-scan-tip",
-                                            t(keys::GLOSSARY_SCAN_CANDIDATES_BTN),
-                                            Button::new("glossary-scan-btn")
-                                                .accessibility_id("glossary.scan-candidates")
-                                                .accessibility_label(t(
-                                                    keys::GLOSSARY_SCAN_CANDIDATES_BTN,
-                                                ))
-                                                .xsmall()
-                                                .icon(IconName::Search)
-                                                .label(t(keys::GLOSSARY_SCAN_CANDIDATES_BTN))
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.scan_and_add_candidates(cx);
-                                                })),
-                                        ))
-                                    })
                                     .child(with_tooltip(
                                         "glossary-import-tip",
                                         t(keys::GLOSSARY_IMPORT_BTN),

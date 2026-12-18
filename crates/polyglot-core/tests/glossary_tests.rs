@@ -1,7 +1,7 @@
 use indexmap::IndexMap;
 use polyglot_core::{
-    CandidateCategory, GlossaryExchangeFormat, GlossaryKind, GlossaryTermUpsert, PolyglotConfig,
-    ProjectConfig, SearchDocType, SourceFormat, TranslationStore, parse_glossary_str,
+    GlossaryExchangeFormat, GlossaryKind, GlossaryTermUpsert, PolyglotConfig, ProjectConfig,
+    SearchDocType, SourceFormat, TranslationStore, parse_glossary_str,
 };
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -117,34 +117,6 @@ fn glossary_crud_automerge_fts5_search_and_prompt_summary() -> TestResult {
         10,
     )?;
     assert!(after.is_empty());
-    Ok(())
-}
-
-#[test]
-fn suggest_protected_terms_extracts_brands_acronyms_and_code_tokens() -> TestResult {
-    let dir = TempDir::new()?;
-    let config = setup_mf2_project(dir.path())?;
-    let mut store = TranslationStore::open_in_memory()?;
-    let sync = store.init_project_from_disk(dir.path(), &config)?;
-
-    let candidates = store.suggest_protected_terms(sync.project_id, 30)?;
-    let terms: Vec<&str> = candidates.iter().map(|c| c.term.as_str()).collect();
-    assert!(terms.contains(&"macOS"));
-    assert!(terms.contains(&"MessageFormat"));
-    assert!(terms.contains(&"CLI"));
-    assert!(terms.contains(&"JSON"));
-    assert!(terms.contains(&"polyglot.toml"));
-    assert!(terms.contains(&"--strict"));
-    assert!(terms.contains(&"Polyglot"));
-    // Placeholders like {$user} must not be suggested
-    assert!(!terms.contains(&"user"));
-    assert!(!terms.contains(&"$user"));
-
-    let cli_cand = candidates
-        .iter()
-        .find(|c| c.term == "CLI")
-        .ok_or("missing CLI candidate")?;
-    assert_eq!(cli_cand.category, CandidateCategory::Acronym);
     Ok(())
 }
 

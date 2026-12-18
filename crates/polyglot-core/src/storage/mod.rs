@@ -9,7 +9,6 @@ pub mod automerge_doc;
 pub mod glossary;
 pub mod glossary_doc;
 pub mod glossary_io;
-pub mod glossary_suggest;
 pub mod identity;
 pub mod search;
 pub mod sync;
@@ -32,7 +31,6 @@ pub use glossary_io::{
     GlossaryExchangeFormat, GlossaryImportPreview, export_glossary_to_string, parse_glossary_file,
     parse_glossary_str,
 };
-pub use glossary_suggest::{CandidateCategory, ProtectedTermCandidate};
 pub use identity::{PersonRecord, TeamMemberRecord, TeamRecord, TeamRole, detect_os_display_name};
 pub use search::{SearchDocType, SearchHit};
 pub use sync::{

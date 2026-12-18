@@ -362,19 +362,6 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
                 "required": ["glossary_id"],
                 "additionalProperties": false
             })),
-        Tool::new("suggest_protected_terms")
-            .with_description(
-                "Scan the project's source-locale messages and suggest candidate Protected Terms \
-                 (brand/product names, acronyms, Fluent terms, CLI/code tokens and repeated proper \
-                 nouns) that should be exempted from translation.",
-            )
-            .with_schema(json!({
-                "type": "object",
-                "properties": {
-                    "limit": { "type": "integer", "description": "Maximum candidates to return (default 40)." }
-                },
-                "additionalProperties": false
-            })),
         Tool::new("create_glossary")
             .with_description(
                 "Create a new CAT glossary (`protected`, `terminology` or `forbidden`) backed by \
@@ -616,7 +603,6 @@ pub fn describe_tool_call(name: &str, args: &Value) -> String {
         "add_annotation" => "Added annotation".to_string(),
         "list_glossaries" => "Listed glossaries".to_string(),
         "get_glossary_terms" => "Loaded glossary terms".to_string(),
-        "suggest_protected_terms" => "Scanned protected term candidates".to_string(),
         "create_glossary" => "Created glossary".to_string(),
         "upsert_glossary_terms" => "Updated glossary terms".to_string(),
         "delete_glossary_terms" => "Removed glossary terms".to_string(),
@@ -699,7 +685,6 @@ pub async fn execute_tool(handle: &ProjectHandle, call: &ToolCall) -> ToolOutcom
         "add_annotation" => tool_add_annotation(handle, &call.fn_arguments),
         "list_glossaries" => tool_list_glossaries(handle),
         "get_glossary_terms" => tool_get_glossary_terms(handle, &call.fn_arguments),
-        "suggest_protected_terms" => tool_suggest_protected_terms(handle, &call.fn_arguments),
         "create_glossary" => tool_create_glossary(handle, &call.fn_arguments),
         "upsert_glossary_terms" => tool_upsert_glossary_terms(handle, &call.fn_arguments),
         "delete_glossary_terms" => tool_delete_glossary_terms(handle, &call.fn_arguments),
@@ -1479,29 +1464,6 @@ fn tool_get_glossary_terms(handle: &ProjectHandle, args: &Value) -> ToolOutcome 
             ui_effect: None,
         },
         Err(err) => error_outcome(summary, format!("Failed to load glossary terms: {err}")),
-    }
-}
-
-fn tool_suggest_protected_terms(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
-    let summary = "Scanned protected term candidates".to_string();
-    let limit = args
-        .get("limit")
-        .and_then(Value::as_u64)
-        .map(|n| n as usize)
-        .unwrap_or(40);
-    let (_, store, project_id) = match open_synced_store(handle) {
-        Ok(v) => v,
-        Err(err) => return error_outcome(summary, err),
-    };
-    match store.suggest_protected_terms(project_id, limit) {
-        Ok(candidates) => ToolOutcome {
-            content: json!({ "candidates": candidates }).to_string(),
-            ok: true,
-            summary,
-            detail: Some(format!("{} candidates", candidates.len())),
-            ui_effect: None,
-        },
-        Err(err) => error_outcome(summary, format!("Failed to scan candidates: {err}")),
     }
 }
 

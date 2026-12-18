@@ -157,13 +157,6 @@ enum GlossaryCommands {
         #[arg(short, long, default_value = "polyglot.toml")]
         config: PathBuf,
     },
-    #[command(about = t(keys::CLI_GLOSSARY_SUGGEST_ABOUT))]
-    Suggest {
-        #[arg(short, long, default_value = "polyglot.toml")]
-        config: PathBuf,
-        #[arg(long, default_value_t = 30)]
-        limit: usize,
-    },
     #[command(about = t(keys::CLI_GLOSSARY_IMPORT_ABOUT))]
     Import {
         file: PathBuf,
@@ -824,7 +817,6 @@ fn cmd_db_history(config_input: &Path, locale: Option<&str>, limit: usize) -> Re
 fn cmd_glossary(command: GlossaryCommands) -> Result<()> {
     match command {
         GlossaryCommands::List { config } => cmd_glossary_list(&config),
-        GlossaryCommands::Suggest { config, limit } => cmd_glossary_suggest(&config, limit),
         GlossaryCommands::Import {
             file,
             config,
@@ -868,37 +860,6 @@ fn cmd_glossary_list(config_input: &Path) -> Result<()> {
                 g.kind.as_str(),
                 g.term_count,
                 g.id
-            );
-        }
-    }
-    Ok(())
-}
-
-fn cmd_glossary_suggest(config_input: &Path, limit: usize) -> Result<()> {
-    let configs = resolve_db_project_configs(config_input)?;
-    let mut store = TranslationStore::open_default()?;
-    for cfg_path in configs {
-        let (project_root, config_path) = resolve_config_path(&cfg_path);
-        let config = PolyglotConfig::load(&config_path)?;
-        let sync = store.sync_project_from_disk(&project_root, &config)?;
-        let suggestions = store.suggest_protected_terms(sync.project_id, limit)?;
-        println!(
-            "Project: {} ({} protected term candidates)",
-            config.project.name,
-            suggestions.len()
-        );
-        for c in suggestions {
-            let mark = if c.already_protected {
-                " [already protected]"
-            } else {
-                ""
-            };
-            println!(
-                "  - {} ({:?}, {}x){mark}  keys: {}",
-                c.term,
-                c.category,
-                c.occurrences,
-                c.sample_keys.join(", ")
             );
         }
     }

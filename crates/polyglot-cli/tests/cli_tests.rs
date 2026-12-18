@@ -354,7 +354,7 @@ fn cli_db_supports_workspace_manifest() {
 }
 
 #[test]
-fn cli_glossary_import_list_suggest_and_export_workflow() {
+fn cli_glossary_import_list_and_export_workflow() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path().join("proj");
     let data_dir = tmp.path().join("data");
@@ -413,14 +413,6 @@ fn cli_glossary_import_list_suggest_and_export_workflow() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Brand Terms [protected]"));
-
-    Command::cargo_bin("polyglot")
-        .unwrap()
-        .env("POLYGLOT_DATA_DIR", &data_dir)
-        .args(["glossary", "suggest", "--config", dir.to_str().unwrap()])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("GlossaryCliApp"));
 
     let tbx_out = tmp.path().join("exported.tbx");
     Command::cargo_bin("polyglot")

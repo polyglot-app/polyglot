@@ -160,6 +160,5 @@ cli-db-limit-help = Jumlah maksimum entri riwayat yang ditampilkan
 # Subperintah glosarium
 cli-glossary-about = Kelola glosarium CAT (Istilah Dilindungi, Terminologi dan Istilah Dilarang)
 cli-glossary-list-about = Daftar glosarium aktif untuk proyek atau ruang kerja
-cli-glossary-suggest-about = Sarankan kandidat Istilah Dilindungi dari pesan sumber
 cli-glossary-import-about = Impor glosarium dari file TBX, CSV, TSV atau JSON
 cli-glossary-export-about = Ekspor glosarium ke TBX, CSV, TSV atau JSON

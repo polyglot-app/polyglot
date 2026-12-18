@@ -60,13 +60,13 @@ pub use status::{
     ProjectStatusSummary, compute_project_status, hash_pattern, preview_pattern,
 };
 pub use storage::{
-    AnnotationRecord, CandidateCategory, ChangeSummary, DATA_DIR_ENV, DbLocaleSummary,
-    DbProjectStatus, EntryDocValue, EntryUpsert, FileDocMeta, GlossaryDoc, GlossaryExchangeFormat,
-    GlossaryImportPreview, GlossaryKind, GlossaryPromptSummary, GlossaryRecord, GlossaryScope,
-    GlossaryTermRecord, GlossaryTermUpsert, GlossaryTranslationRecord, LocaleDoc,
-    MaterializeReport, PersonRecord, ProjectRecord, ProtectedTermCandidate, SearchDocType,
-    SearchHit, SemanticDiffItem, SemanticDiffReport, SyncReport, TeamMemberRecord, TeamRecord,
-    TeamRole, TmSuggestion, TranslationOrigin, TranslationStateKind, TranslationStore,
-    canonicalize_project_root, default_db_path, detect_os_display_name, export_glossary_to_string,
-    parse_glossary_file, parse_glossary_str, resolve_storage_dir, storage_app_identifier,
+    AnnotationRecord, ChangeSummary, DATA_DIR_ENV, DbLocaleSummary, DbProjectStatus, EntryDocValue,
+    EntryUpsert, FileDocMeta, GlossaryDoc, GlossaryExchangeFormat, GlossaryImportPreview,
+    GlossaryKind, GlossaryPromptSummary, GlossaryRecord, GlossaryScope, GlossaryTermRecord,
+    GlossaryTermUpsert, GlossaryTranslationRecord, LocaleDoc, MaterializeReport, PersonRecord,
+    ProjectRecord, SearchDocType, SearchHit, SemanticDiffItem, SemanticDiffReport, SyncReport,
+    TeamMemberRecord, TeamRecord, TeamRole, TmSuggestion, TranslationOrigin, TranslationStateKind,
+    TranslationStore, canonicalize_project_root, default_db_path, detect_os_display_name,
+    export_glossary_to_string, parse_glossary_file, parse_glossary_str, resolve_storage_dir,
+    storage_app_identifier,
 };

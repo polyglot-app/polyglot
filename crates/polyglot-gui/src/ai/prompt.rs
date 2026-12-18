@@ -258,9 +258,10 @@ glossaries whenever a matching source term appears. Call `list_glossaries` / `ge
 to inspect them.\n\
 - **Forbidden Terms**: NEVER output any word or phrase from an active Forbidden Terms glossary; \
 use its preferred replacement if provided.\n\
-- When asked to create a Protected Terms glossary, call `suggest_protected_terms` first, filter out \
-ordinary translatable words, and persist the curated list with `create_glossary` and \
-`upsert_glossary_terms`.\n",
+- When asked to create or populate a Protected Terms glossary, inspect the project's source-locale \
+messages directly, identify genuine non-translatable terms (brand/product names, acronyms, code \
+tokens and technical identifiers) while excluding ordinary translatable words, and persist the \
+curated list with `create_glossary` and `upsert_glossary_terms`.\n",
     );
     if !summary.protected_terms.is_empty() {
         let joined = summary
