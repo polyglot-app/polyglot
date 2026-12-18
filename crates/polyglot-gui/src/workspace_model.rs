@@ -158,6 +158,8 @@ pub struct LoadedProject {
     pub is_configured: bool,
     /// `true` when the project directory or `polyglot.toml` can no longer be found on disk.
     pub is_missing: bool,
+    /// Non-`None` when `polyglot.toml` exists on disk but failed to parse or validate.
+    pub config_error: Option<String>,
     pub files_by_locale: Vec<(String, Vec<PathBuf>)>,
     pub report: Option<BuildReport>,
     pub status_summary: Option<ProjectStatusSummary>,
@@ -179,8 +181,53 @@ impl LoadedProject {
         let abs_input =
             std::path::absolute(input_path).unwrap_or_else(|_| input_path.to_path_buf());
         let (root_dir, config_path) = resolve_config_path(&abs_input);
-        let draft = PolyglotConfigDraft::load(&config_path)
-            .with_context(|| format!("failed to load {}", config_path.display()))?;
+        if !config_path.is_file() {
+            bail!("failed to load {}", config_path.display());
+        }
+        let draft = match PolyglotConfigDraft::load(&config_path) {
+            Ok(draft) => draft,
+            Err(err) => {
+                let raw = std::fs::read_to_string(&config_path).unwrap_or_default();
+                let name = extract_raw_name(&raw, &root_dir);
+                let err_msg = err.to_string();
+                let placeholder_draft = PolyglotConfigDraft::new_blank(name.clone());
+                let placeholder_config = PolyglotConfig {
+                    version: placeholder_draft.version,
+                    project: ProjectConfig {
+                        name,
+                        source_format: SourceFormat::default(),
+                        source_locale: String::new(),
+                        locales: Vec::new(),
+                        source_dir: placeholder_draft.project.source_dir.clone(),
+                        include: placeholder_draft.project.include.clone(),
+                        strict: placeholder_draft.project.strict,
+                    },
+                    targets: Vec::new(),
+                };
+                return Ok(Self {
+                    root_dir,
+                    config_path: config_path.clone(),
+                    config: placeholder_config,
+                    draft: placeholder_draft,
+                    is_configured: false,
+                    is_missing: false,
+                    config_error: Some(err_msg.clone()),
+                    files_by_locale: Vec::new(),
+                    report: None,
+                    status_summary: None,
+                    active_doc: Some(ActiveDocument::Source {
+                        path: config_path.clone(),
+                        locale: None,
+                    }),
+                    active_file: Some(config_path),
+                    active_file_locale: None,
+                    selected_target_ix: 0,
+                    selected_output_file_ix: 0,
+                    status: CompileStatus::Errors(1),
+                    last_compile_error: Some(err_msg),
+                });
+            }
+        };
 
         let (config, is_configured, files_by_locale, status) = match draft.try_into_config() {
             Ok(config) => {
@@ -225,6 +272,7 @@ impl LoadedProject {
             draft,
             is_configured,
             is_missing: false,
+            config_error: None,
             files_by_locale,
             report: None,
             status_summary: None,
@@ -341,6 +389,8 @@ pub struct LoadedWorkspace {
     pub config_path: PathBuf,
     /// Canonicalized `polyglot.toml` paths of member projects in declaration order.
     pub member_config_paths: Vec<PathBuf>,
+    /// Non-`None` when the workspace `polyglot.toml` exists but failed to parse or validate.
+    pub config_error: Option<String>,
 }
 
 /// Result of opening a path (either a single project or a multi-project workspace).
@@ -372,15 +422,23 @@ impl WorkspaceModel {
     }
 
     /// Opens either a single project or a workspace `polyglot.toml` (loading all member projects).
+    ///
+    /// If `polyglot.toml` exists on disk but has TOML parse or validation errors, the workspace
+    /// or project is still opened in a degraded `config_error` state so the user can fix it in
+    /// the editor.
     pub fn open_path(&mut self, input_path: &Path) -> Result<OpenPathResult> {
         let abs_input =
             std::path::absolute(input_path).unwrap_or_else(|_| input_path.to_path_buf());
-        match PolyglotManifest::load(&abs_input)? {
-            PolyglotManifest::Project(_) => {
+        let (root_dir, config_path) = resolve_config_path(&abs_input);
+        if !config_path.is_file() {
+            bail!("failed to load {}", config_path.display());
+        }
+        match PolyglotManifest::load(&abs_input) {
+            Ok(PolyglotManifest::Project(_)) => {
                 let ix = self.open_project(&abs_input)?;
                 Ok(OpenPathResult::Project(ix))
             }
-            PolyglotManifest::Workspace(resolved) => {
+            Ok(PolyglotManifest::Workspace(resolved)) => {
                 let ws_canon = resolved
                     .config_path
                     .canonicalize()
@@ -403,21 +461,10 @@ impl WorkspaceModel {
                     root_dir: resolved.root_dir,
                     config_path: resolved.config_path,
                     member_config_paths: member_canon_paths,
+                    config_error: None,
                 };
 
-                let workspace_ix = if let Some(existing_ix) = self.workspaces.iter().position(|w| {
-                    w.config_path
-                        .canonicalize()
-                        .unwrap_or_else(|_| w.config_path.clone())
-                        == ws_canon
-                }) {
-                    self.workspaces[existing_ix] = loaded_ws;
-                    existing_ix
-                } else {
-                    self.workspaces.push(loaded_ws);
-                    self.workspaces.len() - 1
-                };
-
+                let workspace_ix = self.upsert_workspace(ws_canon, loaded_ws);
                 if let Some(&first_ix) = project_indices.first() {
                     self.active_project_ix = Some(first_ix);
                 }
@@ -427,6 +474,44 @@ impl WorkspaceModel {
                     project_indices,
                 })
             }
+            Err(err) => {
+                let raw = std::fs::read_to_string(&config_path).unwrap_or_default();
+                if raw_toml_looks_like_workspace(&raw) {
+                    let ws_canon = config_path
+                        .canonicalize()
+                        .unwrap_or_else(|_| config_path.clone());
+                    let loaded_ws = LoadedWorkspace {
+                        name: extract_raw_name(&raw, &root_dir),
+                        root_dir,
+                        config_path,
+                        member_config_paths: Vec::new(),
+                        config_error: Some(err.to_string()),
+                    };
+                    let workspace_ix = self.upsert_workspace(ws_canon, loaded_ws);
+                    Ok(OpenPathResult::Workspace {
+                        workspace_ix,
+                        project_indices: Vec::new(),
+                    })
+                } else {
+                    let ix = self.open_project(&abs_input)?;
+                    Ok(OpenPathResult::Project(ix))
+                }
+            }
+        }
+    }
+
+    fn upsert_workspace(&mut self, ws_canon: PathBuf, loaded_ws: LoadedWorkspace) -> usize {
+        if let Some(existing_ix) = self.workspaces.iter().position(|w| {
+            w.config_path
+                .canonicalize()
+                .unwrap_or_else(|_| w.config_path.clone())
+                == ws_canon
+        }) {
+            self.workspaces[existing_ix] = loaded_ws;
+            existing_ix
+        } else {
+            self.workspaces.push(loaded_ws);
+            self.workspaces.len() - 1
         }
     }
 
@@ -461,13 +546,19 @@ impl WorkspaceModel {
         let config_path = ws.config_path.clone();
         let prev_members = ws.member_config_paths.clone();
 
-        let resolved = match PolyglotManifest::load(&config_path)? {
-            PolyglotManifest::Workspace(resolved) => resolved,
-            PolyglotManifest::Project(_) => {
-                bail!(
+        let resolved = match PolyglotManifest::load(&config_path) {
+            Ok(PolyglotManifest::Workspace(resolved)) => resolved,
+            Ok(PolyglotManifest::Project(_)) => {
+                let msg = format!(
                     "{} is a project manifest, expected [workspace]",
                     config_path.display()
                 );
+                self.workspaces[workspace_ix].config_error = Some(msg.clone());
+                bail!("{msg}");
+            }
+            Err(err) => {
+                self.workspaces[workspace_ix].config_error = Some(err.to_string());
+                return Err(err.into());
             }
         };
 
@@ -490,6 +581,7 @@ impl WorkspaceModel {
             root_dir: resolved.root_dir,
             config_path: resolved.config_path,
             member_config_paths: new_member_canon_paths.clone(),
+            config_error: None,
         };
 
         // Close projects removed from this workspace unless another open workspace still owns them.
@@ -632,7 +724,7 @@ impl WorkspaceModel {
             ws.member_config_paths.retain(|p| p != &removed_canon);
         }
         self.workspaces
-            .retain(|ws| !ws.member_config_paths.is_empty());
+            .retain(|ws| !ws.member_config_paths.is_empty() || ws.config_error.is_some());
         if self
             .active_workspace_summary_ix
             .is_some_and(|ws_ix| ws_ix >= self.workspaces.len())
@@ -1088,13 +1180,20 @@ impl WorkspaceModel {
             return Ok(());
         };
         proj.is_missing = false;
+        proj.config_error = reloaded.config_error;
         proj.config = reloaded.config;
         proj.draft = reloaded.draft;
         proj.is_configured = reloaded.is_configured;
         proj.files_by_locale = reloaded.files_by_locale;
-        if !proj.is_configured {
+        if let Some(err) = proj.config_error.clone() {
+            proj.status = CompileStatus::Errors(1);
+            proj.report = None;
+            proj.last_compile_error = Some(err);
+        } else if !proj.is_configured {
             proj.status = CompileStatus::NeedsSetup;
             proj.report = None;
+            proj.last_compile_error = None;
+        } else {
             proj.last_compile_error = None;
         }
         Ok(())
@@ -1179,7 +1278,7 @@ impl WorkspaceModel {
         let mut roots = Vec::new();
         let mut claimed_projects = HashSet::new();
 
-        let ws_entries: Vec<(usize, String, Vec<usize>)> = self
+        let ws_entries: Vec<(usize, String, Vec<usize>, bool)> = self
             .workspaces
             .iter()
             .enumerate()
@@ -1188,17 +1287,18 @@ impl WorkspaceModel {
                     ws_ix,
                     ws.name.clone(),
                     self.workspace_member_project_indices(ws_ix),
+                    ws.config_error.is_some(),
                 )
             })
             .collect();
 
-        for (workspace_ix, ws_name, member_indices) in ws_entries {
+        for (workspace_ix, ws_name, member_indices, has_config_error) in ws_entries {
             let member_nodes: Vec<TreeDescriptor> = member_indices
                 .into_iter()
                 .filter(|&proj_ix| claimed_projects.insert(proj_ix))
                 .map(|proj_ix| self.build_project_tree_node(proj_ix))
                 .collect();
-            if member_nodes.is_empty() {
+            if member_nodes.is_empty() && !has_config_error {
                 continue;
             }
             let ws_id = format!("ws:{workspace_ix}");
@@ -1381,6 +1481,45 @@ impl WorkspaceModel {
             children,
         }
     }
+}
+
+/// Heuristic to classify an unparseable `polyglot.toml` as a workspace manifest when it
+/// contains a `[workspace]` table header.
+fn raw_toml_looks_like_workspace(raw: &str) -> bool {
+    raw.lines().any(|line| {
+        let trimmed = line.trim();
+        trimmed == "[workspace]"
+            || trimmed.starts_with("[workspace ")
+            || trimmed.starts_with("[workspace.")
+            || trimmed.starts_with("[workspace]")
+    })
+}
+
+/// Best-effort display name extraction from a raw (possibly invalid) `polyglot.toml`, falling
+/// back to the parent directory name.
+fn extract_raw_name(raw: &str, root_dir: &Path) -> String {
+    for line in raw.lines() {
+        let Some(rest) = line.trim().strip_prefix("name") else {
+            continue;
+        };
+        let Some(value) = rest.trim_start().strip_prefix('=').map(str::trim) else {
+            continue;
+        };
+        let inner = value
+            .strip_prefix('"')
+            .and_then(|s| s.split('"').next())
+            .or_else(|| value.strip_prefix('\'').and_then(|s| s.split('\'').next()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(name) = inner {
+            return name.to_string();
+        }
+    }
+    root_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Untitled")
+        .to_string()
 }
 
 /// Collects all generated output file paths and output root directories for removed targets.
@@ -1959,5 +2098,78 @@ source_dir = "locales"
         assert_eq!(model.projects[0].config.project.locales, vec!["en"]);
         let saved_toml = std::fs::read_to_string(&cfg_path).unwrap();
         assert!(!saved_toml.contains("\"es\""));
+    }
+
+    #[test]
+    fn opens_and_recovers_workspace_and_project_with_toml_parse_errors() {
+        let dir = TempTestDir::new("bad_toml");
+        let ws_root = dir.0.join("ws");
+        let app_dir = ws_root.join("app");
+        std::fs::create_dir_all(app_dir.join("locales/en")).unwrap();
+        std::fs::write(app_dir.join("locales/en/app.mf2"), "hello = Hello\n").unwrap();
+
+        // Broken project polyglot.toml opens in config_error warn state.
+        let app_toml = app_dir.join("polyglot.toml");
+        std::fs::write(
+            &app_toml,
+            "[project]\nname = \"Broken App\"\nlocales = [\"en\" \"fr\"]\n",
+        )
+        .unwrap();
+
+        let mut model = WorkspaceModel::new();
+        let OpenPathResult::Project(proj_ix) = model.open_path(&app_dir).unwrap() else {
+            panic!("expected project open result");
+        };
+        assert_eq!(model.projects[proj_ix].config.project.name, "Broken App");
+        assert!(model.projects[proj_ix].config_error.is_some());
+        assert_eq!(
+            model.projects[proj_ix].active_file.as_deref(),
+            Some(app_toml.as_path())
+        );
+
+        // Fix project TOML and reload -> config_error clears.
+        std::fs::write(
+            &app_toml,
+            "[project]\nname = \"Fixed App\"\nsource_format = \"icu_v2\"\nsource_dir = \"locales\"\nsource_locale = \"en\"\nlocales = [\"en\"]\n",
+        )
+        .unwrap();
+        model.reload_project(proj_ix).unwrap();
+        assert!(model.projects[proj_ix].config_error.is_none());
+        assert!(model.projects[proj_ix].is_configured);
+
+        // Broken workspace polyglot.toml opens in config_error warn state and stays in tree.
+        let ws_toml = ws_root.join("polyglot.toml");
+        std::fs::write(
+            &ws_toml,
+            "version = 1\n\n[workspace]\nname = \"Broken Suite\"\nmembers = [\n  \"app\"\n  \"web\"\n]\n",
+        )
+        .unwrap();
+
+        let OpenPathResult::Workspace {
+            workspace_ix,
+            project_indices,
+        } = model.open_path(&ws_root).unwrap()
+        else {
+            panic!("expected workspace open result");
+        };
+        assert!(project_indices.is_empty());
+        assert_eq!(model.workspaces[workspace_ix].name, "Broken Suite");
+        assert!(model.workspaces[workspace_ix].config_error.is_some());
+        let tree = model.build_tree_descriptors();
+        assert!(tree.iter().any(|n| n.label == "Broken Suite"));
+
+        // Fix workspace TOML and reload -> config_error clears and member is attached.
+        std::fs::write(
+            &ws_toml,
+            "version = 1\n\n[workspace]\nname = \"Fixed Suite\"\nmembers = [\"app\"]\n",
+        )
+        .unwrap();
+        model.reload_workspace(workspace_ix).unwrap();
+        assert!(model.workspaces[workspace_ix].config_error.is_none());
+        assert_eq!(model.workspaces[workspace_ix].name, "Fixed Suite");
+        assert_eq!(
+            model.workspace_member_project_indices(workspace_ix).len(),
+            1
+        );
     }
 }

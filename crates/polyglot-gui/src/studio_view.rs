@@ -1979,6 +1979,14 @@ impl PolyglotStudio {
             {
                 projects_to_compile.push(active_ix);
             }
+        } else if let Some(ws_ix) = self
+            .model
+            .workspaces
+            .iter()
+            .position(|w| w.config_error.is_some())
+        {
+            self.refresh_tree(cx);
+            self.open_workspace_config_editor(ws_ix, Some(ConfigEditorMode::Toml), window, cx);
         } else {
             self.refresh_tree(cx);
         }
@@ -2157,6 +2165,7 @@ impl PolyglotStudio {
         }
 
         let opened = self.model.open_path(path)?;
+        let mut focus_broken_ws: Option<usize> = None;
         let (focus_ix, compile_indices) = match opened {
             OpenPathResult::Project(proj_ix) => {
                 if let Some(proj) = self.model.projects.get(proj_ix) {
@@ -2172,6 +2181,9 @@ impl PolyglotStudio {
                 if let Some(ws) = self.model.workspaces.get(workspace_ix) {
                     let ws_root = ws.root_dir.clone();
                     self.settings.record_recent_project(&ws_root);
+                    if ws.config_error.is_some() && project_indices.is_empty() {
+                        focus_broken_ws = Some(workspace_ix);
+                    }
                 }
                 (project_indices.first().copied(), project_indices)
             }
@@ -2183,7 +2195,10 @@ impl PolyglotStudio {
         self.sync_window_owned_paths(cx);
         self.sync_app_menus(cx);
 
-        if let Some(proj_ix) = focus_ix {
+        if let Some(ws_ix) = focus_broken_ws {
+            self.refresh_tree(cx);
+            self.open_workspace_config_editor(ws_ix, Some(ConfigEditorMode::Toml), window, cx);
+        } else if let Some(proj_ix) = focus_ix {
             self.activate_project_ui(proj_ix, window, cx);
         } else {
             self.refresh_tree(cx);
@@ -2509,10 +2524,49 @@ impl PolyglotStudio {
         if workspace_ix >= self.model.workspaces.len() {
             return;
         }
+        if self
+            .model
+            .workspaces
+            .get(workspace_ix)
+            .is_some_and(|w| w.config_error.is_some())
+        {
+            self.open_workspace_config_editor(
+                workspace_ix,
+                Some(ConfigEditorMode::Toml),
+                window,
+                cx,
+            );
+            return;
+        }
         let switched = self.model.active_workspace_summary_ix != Some(workspace_ix);
         self.editing_workspace_config = false;
         self.model.set_active_workspace_summary(workspace_ix);
         self.sync_workspace_summary_view(workspace_ix, switched, window, cx);
+        self.sync_tree_selection_to_active_doc(cx);
+        cx.notify();
+    }
+
+    fn open_workspace_config_editor(
+        &mut self,
+        workspace_ix: usize,
+        mode: Option<ConfigEditorMode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cfg_path) = self
+            .model
+            .workspaces
+            .get(workspace_ix)
+            .map(|w| w.config_path.clone())
+        else {
+            return;
+        };
+        let effective_mode = mode.unwrap_or(self.settings.config_editor_mode);
+        self.model.set_active_workspace_summary(workspace_ix);
+        self.workspace_config_editor.update(cx, |editor, cx| {
+            editor.load_workspace(workspace_ix, &cfg_path, effective_mode, window, cx);
+        });
+        self.editing_workspace_config = true;
         self.sync_tree_selection_to_active_doc(cx);
         cx.notify();
     }
@@ -2541,19 +2595,8 @@ impl PolyglotStudio {
                 }
             }
             ProjectSummaryEvent::OpenWorkspaceConfig => {
-                if let Some(ws_ix) = self.model.active_workspace_summary_ix
-                    && let Some(cfg_path) = self
-                        .model
-                        .workspaces
-                        .get(ws_ix)
-                        .map(|w| w.config_path.clone())
-                {
-                    let mode = self.settings.config_editor_mode;
-                    self.workspace_config_editor.update(cx, |editor, cx| {
-                        editor.load_workspace(ws_ix, &cfg_path, mode, window, cx);
-                    });
-                    self.editing_workspace_config = true;
-                    cx.notify();
+                if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+                    self.open_workspace_config_editor(ws_ix, None, window, cx);
                 }
             }
             ProjectSummaryEvent::PreviewMessage { project_ix, key } => {
@@ -2993,6 +3036,7 @@ impl PolyglotStudio {
                 self.workspace_config_editor.update(cx, |ed, cx| {
                     ed.set_validation_error(Some(err.to_string()), cx);
                 });
+                self.refresh_tree(cx);
                 cx.notify();
             }
         }
@@ -7116,6 +7160,7 @@ impl PolyglotStudio {
                                 active_project_ix,
                                 active_workspace_summary_ix,
                                 is_missing_project,
+                                has_config_error,
                             ) = {
                                 let studio = view.read(cx);
                                 let node_kind = studio.node_meta.get(&item_id).cloned();
@@ -7128,11 +7173,25 @@ impl PolyglotStudio {
                                             .get(project_ix)
                                             .is_some_and(|p| p.is_missing)
                                 );
+                                let config_error = match node_kind {
+                                    Some(TreeNodeKind::ProjectRoot { project_ix }) => studio
+                                        .model
+                                        .projects
+                                        .get(project_ix)
+                                        .is_some_and(|p| p.config_error.is_some()),
+                                    Some(TreeNodeKind::WorkspaceRoot { workspace_ix }) => studio
+                                        .model
+                                        .workspaces
+                                        .get(workspace_ix)
+                                        .is_some_and(|w| w.config_error.is_some()),
+                                    _ => false,
+                                };
                                 (
                                     node_kind,
                                     studio.model.active_project_ix,
                                     studio.model.active_workspace_summary_ix,
                                     missing,
+                                    config_error,
                                 )
                             };
                             let kind = kind.as_ref();
@@ -7239,6 +7298,26 @@ impl PolyglotStudio {
                                                     ))
                                                     .tooltip(text_tooltip(t(
                                                         keys::TOOLTIP_TREE_PROJECT_MISSING,
+                                                    )))
+                                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                                    .flex_shrink_0()
+                                                    .child(
+                                                        Icon::new(IconName::TriangleAlert)
+                                                            .size_3p5()
+                                                            .text_color(cx.theme().warning),
+                                                    ),
+                                            )
+                                        })
+                                        .when(!is_missing_project && has_config_error, |row| {
+                                            row.child(
+                                                div()
+                                                    .id(("tree-config-error-warn", ix))
+                                                    .test_support()
+                                                    .accessibility_id(format!(
+                                                        "sidebar.tree.item.{item_id}.config-error"
+                                                    ))
+                                                    .tooltip(text_tooltip(t(
+                                                        keys::TOOLTIP_TREE_CONFIG_ERROR,
                                                     )))
                                                     .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                                     .flex_shrink_0()
@@ -7512,17 +7591,56 @@ impl PolyglotStudio {
                         .child(self.config_editor.clone())
                         .into_any_element()
                 } else if self.model.active_file().is_some() {
-                    div()
-                        .id("editor-source-wrap")
-                        .accessibility_id("editor.source")
+                    let config_err = is_config_file
+                        .then(|| {
+                            self.model
+                                .active_project()
+                                .and_then(|p| p.config_error.clone())
+                        })
+                        .flatten();
+                    v_flex()
                         .flex_1()
                         .min_h_0()
+                        .when_some(config_err, |col, err| {
+                            col.child(
+                                h_flex()
+                                    .w_full()
+                                    .px_3()
+                                    .py_2()
+                                    .gap_2()
+                                    .items_start()
+                                    .border_b_1()
+                                    .border_color(cx.theme().danger.opacity(0.45))
+                                    .bg(cx.theme().danger.opacity(0.10))
+                                    .child(
+                                        Icon::new(IconName::TriangleAlert)
+                                            .size_4()
+                                            .mt(px(1.))
+                                            .text_color(cx.theme().danger),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(cx.theme().danger)
+                                            .child(err),
+                                    ),
+                            )
+                        })
                         .child(
-                            Editor::new(&self.source_editor)
-                                .aria_label(t(keys::TOOLTIP_EDITOR_SOURCE))
-                                .readonly(is_ai_locked)
-                                .bordered(false)
-                                .size_full(),
+                            div()
+                                .id("editor-source-wrap")
+                                .accessibility_id("editor.source")
+                                .flex_1()
+                                .min_h_0()
+                                .child(
+                                    Editor::new(&self.source_editor)
+                                        .aria_label(t(keys::TOOLTIP_EDITOR_SOURCE))
+                                        .readonly(is_ai_locked)
+                                        .bordered(false)
+                                        .size_full(),
+                                ),
                         )
                         .into_any_element()
                 } else {

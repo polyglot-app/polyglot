@@ -689,3 +689,4 @@ tooltip-import-back = Revenir à l'étape précédente
 tooltip-import-next = Passer aux paramètres de sortie
 tooltip-import-submit = Créer le nouveau projet Polyglot et importer les fichiers sélectionnés
 tooltip-empty-import = Importer des localisations existantes depuis Apple, Android, Flutter, Gettext, XLIFF, JSON, YAML et bien d'autres
+tooltip-tree-config-error = Le fichier de configuration contient des erreurs de syntaxe ou de validation

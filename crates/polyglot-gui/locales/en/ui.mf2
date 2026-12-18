@@ -707,3 +707,4 @@ editor-missing-project-body = "{$name}" could not be found at {$path}. The folde
 editor-missing-project-close-btn = Close Project
 tooltip-editor-missing-project-close = Remove this missing project from the window
 tooltip-tree-project-missing = Project folder could no longer be found on disk
+tooltip-tree-config-error = Configuration file has syntax or validation errors
