@@ -5,20 +5,22 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, list, px,
 };
 use polyglot_core::{SUPPORTED_LOCALES, SupportedLocale, TargetFormat};
 use std::collections::HashSet;
 
 const MODAL_WIDTH_PX: f32 = 520.0;
 const LIST_MAX_HEIGHT_PX: f32 = 340.0;
+const LIST_OVERDRAW_PX: f32 = 300.0;
 
 /// Formats a [`SupportedLocale`] for display in the Add Language list.
 pub fn format_locale_menu_label(loc: &SupportedLocale) -> String {
@@ -217,7 +219,7 @@ pub struct ProjectActionModal {
     language_search_input: Entity<InputState>,
     filtered_locales: Vec<&'static SupportedLocale>,
     selected_language_ix: usize,
-    language_scroll: ScrollHandle,
+    language_list_state: ListState,
     target_search_input: Entity<InputState>,
     filtered_targets: Vec<(TargetFormat, String)>,
     selected_target_ix: usize,
@@ -253,6 +255,8 @@ impl ProjectActionModal {
         let target_sub =
             cx.subscribe_in(&target_search_input, window, Self::on_target_search_event);
 
+        let initial_locales = filtered_locales("");
+        let initial_locales_len = initial_locales.len();
         Self {
             focus_handle: cx.focus_handle(),
             kind: ProjectActionKind::NewSourceFile,
@@ -264,9 +268,13 @@ impl ProjectActionModal {
             file_name_input,
             file_error: None,
             language_search_input,
-            filtered_locales: filtered_locales(""),
+            filtered_locales: initial_locales,
             selected_language_ix: 0,
-            language_scroll: ScrollHandle::new(),
+            language_list_state: ListState::new(
+                initial_locales_len,
+                ListAlignment::Top,
+                px(LIST_OVERDRAW_PX),
+            ),
             target_search_input,
             filtered_targets: sorted_filtered_target_formats(""),
             selected_target_ix: 0,
@@ -387,7 +395,7 @@ impl ProjectActionModal {
             ProjectActionKind::AddLanguage => {
                 self.filtered_locales = filtered_locales("");
                 self.selected_language_ix = 0;
-                self.language_scroll.scroll_to_item(0);
+                self.language_list_state.reset(self.filtered_locales.len());
                 self.language_search_input.update(cx, |input, cx| {
                     input.set_value("", window, cx);
                     input.focus(window, cx);
@@ -497,7 +505,7 @@ impl ProjectActionModal {
         let query = state.read(cx).value().to_string();
         self.filtered_locales = filtered_locales(&query);
         self.selected_language_ix = 0;
-        self.language_scroll.scroll_to_item(0);
+        self.language_list_state.reset(self.filtered_locales.len());
         cx.notify();
     }
 
@@ -555,15 +563,15 @@ impl ProjectActionModal {
         match event.keystroke.key.as_str() {
             "down" => {
                 self.selected_language_ix = step_selection(self.selected_language_ix, 1, len);
-                self.language_scroll
-                    .scroll_to_item(self.selected_language_ix);
+                self.language_list_state
+                    .scroll_to_reveal_item(self.selected_language_ix);
                 cx.notify();
                 cx.stop_propagation();
             }
             "up" => {
                 self.selected_language_ix = step_selection(self.selected_language_ix, -1, len);
-                self.language_scroll
-                    .scroll_to_item(self.selected_language_ix);
+                self.language_list_state
+                    .scroll_to_reveal_item(self.selected_language_ix);
                 cx.notify();
                 cx.stop_propagation();
             }
@@ -942,6 +950,27 @@ impl ProjectActionModal {
             .into_any_element()
     }
 
+    fn render_virtual_language_row(
+        &self,
+        ix: usize,
+        used: &HashSet<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(&loc) = self.filtered_locales.get(ix) else {
+            return div().into_any_element();
+        };
+        let is_configured = used.contains(&loc.tag.to_ascii_lowercase());
+        let is_first = ix == 0;
+        let is_last = ix + 1 == self.filtered_locales.len();
+        div()
+            .w_full()
+            .px_1p5()
+            .when(is_first, |el| el.pt_1p5())
+            .pb(if is_last { px(6.) } else { px(2.) })
+            .child(self.render_language_row(ix, loc, is_configured, cx))
+            .into_any_element()
+    }
+
     fn render_language_row(
         &self,
         ix: usize,
@@ -1015,20 +1044,25 @@ impl ProjectActionModal {
                 .child(t(keys::TREE_ADD_LOCALE_SEARCH_EMPTY))
                 .into_any_element()
         } else {
-            let mut rows = Vec::with_capacity(self.filtered_locales.len());
-            for (ix, &loc) in self.filtered_locales.iter().enumerate() {
-                let is_configured = used.contains(&loc.tag.to_ascii_lowercase());
-                rows.push(self.render_language_row(ix, loc, is_configured, cx));
-            }
-            v_flex()
+            let list_h = (self.filtered_locales.len() as f32 * 36.0 + 12.0)
+                .clamp(48.0, LIST_MAX_HEIGHT_PX);
+            let view = cx.entity().clone();
+            div()
                 .id("project-action-language-list")
                 .accessibility_id("project-action-modal.language-list")
-                .max_h(px(LIST_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
-                .track_scroll(&self.language_scroll)
-                .p_1p5()
-                .gap_0p5()
-                .children(rows)
+                .relative()
+                .w_full()
+                .h(px(list_h))
+                .child(
+                    list(self.language_list_state.clone(), move |ix, _window, cx| {
+                        let used = used.clone();
+                        view.update(cx, |this, cx| {
+                            this.render_virtual_language_row(ix, &used, cx)
+                        })
+                    })
+                    .size_full(),
+                )
+                .vertical_scrollbar(&self.language_list_state)
                 .into_any_element()
         };
 

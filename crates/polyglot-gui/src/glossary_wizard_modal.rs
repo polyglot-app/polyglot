@@ -12,14 +12,16 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, list,
+    px,
 };
 use polyglot_core::{GlossaryKind, GlossaryTermUpsert, ProtectedTermCandidate, TranslationStore};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
 const MODAL_WIDTH_PX: f32 = 600.0;
+const LIST_OVERDRAW_PX: f32 = 300.0;
 
 /// Events emitted by [`GlossaryWizardModal`] back to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +50,7 @@ pub struct GlossaryWizardModal {
     name_input: Entity<InputState>,
     desc_input: Entity<InputState>,
     candidates: Vec<ProtectedTermCandidate>,
+    candidates_list_state: ListState,
     selected_terms: HashSet<String>,
     error_message: Option<String>,
 }
@@ -79,6 +82,7 @@ impl GlossaryWizardModal {
             name_input,
             desc_input,
             candidates: Vec::new(),
+            candidates_list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
             selected_terms: HashSet::new(),
             error_message: None,
         }
@@ -97,6 +101,7 @@ impl GlossaryWizardModal {
         self.kind = GlossaryKind::Protected;
         self.is_global = false;
         self.candidates.clear();
+        self.candidates_list_state.reset(0);
         self.selected_terms.clear();
         self.error_message = None;
         self.name_input
@@ -116,6 +121,7 @@ impl GlossaryWizardModal {
         }
         self.error_message = None;
         self.candidates.clear();
+        self.candidates_list_state.reset(0);
         self.selected_terms.clear();
 
         if self.kind == GlossaryKind::Protected
@@ -129,8 +135,9 @@ impl GlossaryWizardModal {
                     self.selected_terms.insert(c.term.clone());
                 }
             }
-            self.candidates = found;
+        self.candidates = found;
         }
+        self.candidates_list_state.reset(self.candidates.len());
         self.step = WizardStep::SeedTerms;
         cx.notify();
     }
@@ -323,6 +330,74 @@ impl GlossaryWizardModal {
             .into_any_element()
     }
 
+    fn render_candidate_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(cand) = self.candidates.get(ix) else {
+            return div().into_any_element();
+        };
+        let checked = self.selected_terms.contains(&cand.term);
+        let term_key = cand.term.clone();
+        h_flex()
+            .id(("glossary-cand-row", ix))
+            .accessibility_id(format!("glossary-wizard.candidate.{ix}"))
+            .aria_label(cand.term.clone())
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .py_1p5()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .cursor_pointer()
+            .when(checked, |el| el.bg(cx.theme().list_active))
+            .hover(|s| s.bg(cx.theme().list_hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.selected_terms.contains(&term_key) {
+                    this.selected_terms.remove(&term_key);
+                } else {
+                    this.selected_terms.insert(term_key.clone());
+                }
+                cx.notify();
+            }))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Icon::new(if checked {
+                            IconName::CircleCheck
+                        } else {
+                            IconName::Circle
+                        })
+                        .xsmall()
+                        .text_color(if checked {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().muted_foreground
+                        }),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(cx.theme().foreground)
+                            .child(cand.term.clone()),
+                    )
+                    .child(
+                        Tag::secondary()
+                            .xsmall()
+                            .child(format!("{:?}", cand.category)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("{}x", cand.occurrences)),
+            )
+            .into_any_element()
+    }
+
     fn render_seed_step(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.candidates.is_empty() {
             return div()
@@ -333,80 +408,25 @@ impl GlossaryWizardModal {
                 .into_any_element();
         }
 
-        let mut list = v_flex()
+        let list_h = (self.candidates.len() as f32 * 36.0).clamp(48.0, 280.0);
+        let view = cx.entity().clone();
+        let list = div()
             .id("glossary-wizard-candidates")
+            .accessibility_id("glossary-wizard.candidates")
+            .relative()
             .w_full()
-            .max_h(px(280.))
-            .overflow_y_scrollbar()
+            .h(px(list_h))
             .border_1()
             .border_color(cx.theme().border)
-            .rounded(px(6.));
-
-        for (ix, cand) in self.candidates.iter().enumerate() {
-            let checked = self.selected_terms.contains(&cand.term);
-            let term_key = cand.term.clone();
-            list = list.child(
-                h_flex()
-                    .id(("glossary-cand-row", ix))
-                    .accessibility_id(format!("glossary-wizard.candidate.{ix}"))
-                    .aria_label(cand.term.clone())
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_3()
-                    .py_1p5()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .cursor_pointer()
-                    .when(checked, |el| el.bg(cx.theme().list_active))
-                    .hover(|s| s.bg(cx.theme().list_hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.selected_terms.contains(&term_key) {
-                            this.selected_terms.remove(&term_key);
-                        } else {
-                            this.selected_terms.insert(term_key.clone());
-                        }
-                        cx.notify();
-                    }))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                Icon::new(if checked {
-                                    IconName::CircleCheck
-                                } else {
-                                    IconName::Circle
-                                })
-                                .xsmall()
-                                .text_color(if checked {
-                                    cx.theme().primary
-                                } else {
-                                    cx.theme().muted_foreground
-                                }),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_color(cx.theme().foreground)
-                                    .child(cand.term.clone()),
-                            )
-                            .child(
-                                Tag::secondary()
-                                    .xsmall()
-                                    .child(format!("{:?}", cand.category)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("{}x", cand.occurrences)),
-                    ),
-            );
-        }
+            .rounded(px(6.))
+            .overflow_hidden()
+            .child(
+                list(self.candidates_list_state.clone(), move |ix, _window, cx| {
+                    view.update(cx, |this, cx| this.render_candidate_row(ix, cx))
+                })
+                .size_full(),
+            )
+            .vertical_scrollbar(&self.candidates_list_state);
 
         v_flex()
             .w_full()

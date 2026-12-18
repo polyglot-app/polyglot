@@ -60,7 +60,7 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask, Scrollbar};
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
 use gpui_kit::component::select::{
     Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
 };
@@ -78,10 +78,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla, Image,
-    ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, PathPromptOptions, Render, ScrollHandle, SharedString,
+    ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState,
+    MouseButton, ParentElement as _, PathPromptOptions, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, deferred, div, img,
-    px, rgb,
+    list, px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_core::{
@@ -518,7 +518,9 @@ pub struct PolyglotStudio {
     toolbar_search_query: String,
     toolbar_search_rows: Vec<FlatSearchRow>,
     toolbar_search_selected_ix: Option<usize>,
+    toolbar_search_list_state: ListState,
     toolbar_search_task: Option<Task<()>>,
+    diagnostics_list_state: ListState,
     last_synced_source_text: Option<(PathBuf, String)>,
     force_gui_config_paths: HashSet<PathBuf>,
     show_diagnostics: bool,
@@ -532,7 +534,7 @@ pub struct PolyglotStudio {
     #[cfg(debug_assertions)]
     persist_disabled: bool,
     chat_input: Entity<TextareaState>,
-    ai_chat_scroll: ScrollHandle,
+    ai_chat_list_state: ListState,
     ai_keystore: Arc<KeyStore>,
     ai_client: genai::Client,
     ai_providers: Vec<ProviderInfo>,
@@ -780,6 +782,7 @@ impl PolyglotStudio {
     fn clear_toolbar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toolbar_search_query.clear();
         self.toolbar_search_rows.clear();
+        self.toolbar_search_list_state.reset(0);
         self.toolbar_search_selected_ix = None;
         self.toolbar_search_open = false;
         self.toolbar_search_task = None;
@@ -816,6 +819,7 @@ impl PolyglotStudio {
                 if query.trim().is_empty() {
                     self.toolbar_search_open = false;
                     self.toolbar_search_rows.clear();
+                    self.toolbar_search_list_state.reset(0);
                     self.toolbar_search_selected_ix = None;
                     self.toolbar_search_task = None;
                 } else {
@@ -844,6 +848,9 @@ impl PolyglotStudio {
                         self.toolbar_search_selected_ix,
                         1,
                     );
+                    if let Some(ix) = self.toolbar_search_selected_ix {
+                        self.toolbar_search_list_state.scroll_to_reveal_item(ix);
+                    }
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -855,6 +862,9 @@ impl PolyglotStudio {
                         self.toolbar_search_selected_ix,
                         -1,
                     );
+                    if let Some(ix) = self.toolbar_search_selected_ix {
+                        self.toolbar_search_list_state.scroll_to_reveal_item(ix);
+                    }
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -896,6 +906,8 @@ impl PolyglotStudio {
                 }
                 this.toolbar_search_selected_ix = first_selectable_index(&rows);
                 this.toolbar_search_rows = rows;
+                this.toolbar_search_list_state
+                    .reset(this.toolbar_search_rows.len());
                 cx.notify();
             });
         });
@@ -2204,7 +2216,9 @@ impl PolyglotStudio {
             toolbar_search_query: String::new(),
             toolbar_search_rows: Vec::new(),
             toolbar_search_selected_ix: None,
+            toolbar_search_list_state: ListState::new(0, ListAlignment::Top, px(300.)),
             toolbar_search_task: None,
+            diagnostics_list_state: ListState::new(0, ListAlignment::Top, px(300.)),
             last_synced_source_text: None,
             force_gui_config_paths: HashSet::new(),
             show_diagnostics,
@@ -2218,7 +2232,7 @@ impl PolyglotStudio {
             #[cfg(debug_assertions)]
             persist_disabled,
             chat_input,
-            ai_chat_scroll: ScrollHandle::new(),
+            ai_chat_list_state: ListState::new(0, ListAlignment::Top, px(400.)),
             ai_keystore,
             ai_client,
             ai_providers,
@@ -7160,7 +7174,7 @@ impl PolyglotStudio {
         };
 
         let (tx, mut rx) = mpsc::unbounded_channel::<TurnChannelMsg>();
-        self.ai_chat_scroll.scroll_to_bottom();
+        self.sync_ai_chat_list_and_scroll_to_end();
         let client = self.ai_client.clone();
         let model_for_task = model_spec.clone();
         let tokio_handle = self.tokio_rt.spawn(async move {
@@ -7364,8 +7378,19 @@ impl PolyglotStudio {
             }
         }
 
-        self.ai_chat_scroll.scroll_to_bottom();
+        self.sync_ai_chat_list_and_scroll_to_end();
         cx.notify();
+    }
+
+    fn sync_ai_chat_list_and_scroll_to_end(&self) {
+        let count = self.ai_session.entries.len();
+        let current = self.ai_chat_list_state.item_count();
+        if current != count {
+            self.ai_chat_list_state.splice(0..current, count);
+        } else if count > 0 {
+            self.ai_chat_list_state.remeasure_items((count - 1)..count);
+        }
+        self.ai_chat_list_state.scroll_to_end();
     }
 
     fn apply_tool_ui_effect(
@@ -7657,16 +7682,27 @@ impl PolyglotStudio {
                 .child(t(keys::TOOLBAR_SEARCH_NO_RESULTS))
                 .into_any_element()
         } else {
-            let mut list = v_flex()
+            let list_h = (self.toolbar_search_rows.len() as f32 * 44.0 + 8.0).clamp(48.0, 400.0);
+            let view = cx.entity().clone();
+            div()
                 .id("toolbar-search-results-list")
+                .accessibility_id("toolbar.search.results")
+                .relative()
                 .w_full()
-                .max_h(px(400.))
-                .overflow_y_scrollbar()
-                .py_1();
-            for (ix, row) in self.toolbar_search_rows.iter().enumerate() {
-                list = list.child(self.render_toolbar_search_row(ix, row, multi_project, cx));
-            }
-            list.into_any_element()
+                .h(px(list_h))
+                .child(
+                    list(
+                        self.toolbar_search_list_state.clone(),
+                        move |ix, _window, cx| {
+                            view.update(cx, |this, cx| {
+                                this.render_virtual_toolbar_search_row(ix, multi_project, cx)
+                            })
+                        },
+                    )
+                    .size_full(),
+                )
+                .vertical_scrollbar(&self.toolbar_search_list_state)
+                .into_any_element()
         };
 
         div()
@@ -7699,6 +7735,25 @@ impl PolyglotStudio {
                     })
                     .child(list_content),
             )
+            .into_any_element()
+    }
+
+    fn render_virtual_toolbar_search_row(
+        &self,
+        ix: usize,
+        multi_project: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(row) = self.toolbar_search_rows.get(ix).cloned() else {
+            return div().into_any_element();
+        };
+        let is_first = ix == 0;
+        let is_last = ix + 1 == self.toolbar_search_rows.len();
+        div()
+            .w_full()
+            .when(is_first, |el| el.pt_1())
+            .when(is_last, |el| el.pb_1())
+            .child(self.render_toolbar_search_row(ix, &row, multi_project, cx))
             .into_any_element()
     }
 
@@ -9038,55 +9093,120 @@ impl PolyglotStudio {
                             )),
                     ),
             )
-            .child(
-                div().flex_1().min_w_0().min_h_0().child(
+            .child(self.render_diagnostics_list_body(
+                diagnostics,
+                last_err,
+                project_root,
+                cx,
+            ))
+    }
+
+    fn render_diagnostics_list_body(
+        &self,
+        diagnostics: Vec<polyglot_core::CompilerDiagnostic>,
+        last_err: Option<String>,
+        project_root: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let total_items = diagnostics.len() + usize::from(last_err.is_some());
+        if self.diagnostics_list_state.item_count() != total_items {
+            self.diagnostics_list_state.reset(total_items);
+        }
+
+        if total_items == 0 {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(
                     div()
                         .id("diagnostics-scroll")
                         .size_full()
-                        .overflow_scrollbar()
-                        .child(
-                            v_flex()
-                                .min_w_full()
-                                .p_2()
-                                .gap_1p5()
-                                .when_some(last_err.clone(), |col, msg| {
-                                    col.child(
-                                        h_flex()
-                                            .items_start()
-                                            .gap_2()
-                                            .p_2()
-                                            .rounded(cx.theme().radius)
-                                            .bg(cx.theme().danger.opacity(0.12))
-                                            .child(
-                                                Icon::new(IconName::CircleX)
-                                                    .size_3p5()
-                                                    .flex_none()
-                                                    .mt_0p5()
-                                                    .text_color(cx.theme().danger),
-                                            )
-                                            .child(div().flex_1().min_w_0().text_xs().child(msg)),
-                                    )
-                                })
-                                .when(diagnostics.is_empty() && last_err.is_none(), |col| {
-                                    col.child(
-                                        div()
-                                            .p_2()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(t(keys::DIAGNOSTICS_EMPTY)),
-                                    )
-                                })
-                                .children(diagnostics.into_iter().enumerate().map(|(ix, diag)| {
-                                    self.render_diagnostic_row(
-                                        ix,
-                                        &diag,
-                                        project_root.as_deref(),
-                                        cx,
-                                    )
-                                })),
-                        ),
-                ),
+                        .p_4()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(keys::DIAGNOSTICS_EMPTY)),
+                )
+                .into_any_element();
+        }
+
+        let diagnostics = Arc::new(diagnostics);
+        let view = cx.entity().clone();
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                div()
+                    .id("diagnostics-scroll")
+                    .accessibility_id("diagnostics.list")
+                    .relative()
+                    .size_full()
+                    .child(
+                        list(self.diagnostics_list_state.clone(), move |ix, _window, cx| {
+                            let diagnostics = Arc::clone(&diagnostics);
+                            let last_err = last_err.clone();
+                            let project_root = project_root.clone();
+                            view.update(cx, |this, cx| {
+                                this.render_virtual_diagnostic_row(
+                                    ix,
+                                    total_items,
+                                    &diagnostics,
+                                    last_err.as_deref(),
+                                    project_root.as_deref(),
+                                    cx,
+                                )
+                            })
+                        })
+                        .size_full(),
+                    )
+                    .vertical_scrollbar(&self.diagnostics_list_state),
             )
+            .into_any_element()
+    }
+
+    fn render_virtual_diagnostic_row(
+        &self,
+        ix: usize,
+        total_items: usize,
+        diagnostics: &[polyglot_core::CompilerDiagnostic],
+        last_err: Option<&str>,
+        project_root: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let has_err = last_err.is_some();
+        let is_first = ix == 0;
+        let is_last = ix + 1 == total_items;
+        let inner = if let Some(msg) = last_err.filter(|_| ix == 0) {
+            h_flex()
+                .items_start()
+                .gap_2()
+                .p_2()
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().danger.opacity(0.12))
+                .child(
+                    Icon::new(IconName::CircleX)
+                        .size_3p5()
+                        .flex_none()
+                        .mt_0p5()
+                        .text_color(cx.theme().danger),
+                )
+                .child(div().flex_1().min_w_0().text_xs().child(msg.to_owned()))
+                .into_any_element()
+        } else {
+            let diag_ix = ix - usize::from(has_err);
+            match diagnostics.get(diag_ix) {
+                Some(diag) => self.render_diagnostic_row(diag_ix, diag, project_root, cx),
+                None => div().into_any_element(),
+            }
+        };
+        div()
+            .w_full()
+            .px_2()
+            .when(is_first, |el| el.pt_2())
+            .pb(if is_last { px(8.) } else { px(6.) })
+            .child(inner)
+            .into_any_element()
     }
 
     fn render_diagnostic_row(
@@ -9454,50 +9574,15 @@ impl PolyglotStudio {
                             )),
                     ),
             )
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id("ai-chat-scroll")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.ai_chat_scroll)
-                            .p_3()
-                            .child(if !has_project {
-                                Self::render_ai_chat_no_project(cx)
-                            } else if show_no_keys {
-                                self.render_ai_chat_no_keys(cx)
-                            } else {
-                                v_flex()
-                                    .gap_2()
-                                    .children(session.entries.iter().enumerate().map(
-                                        |(ix, entry)| {
-                                            self.render_chat_entry(
-                                                ix,
-                                                entry,
-                                                active_project_format.as_deref(),
-                                                cx,
-                                            )
-                                        },
-                                    ))
-                                    .when(
-                                        is_empty_conversation
-                                            && self.ai_has_models
-                                            && !is_streaming,
-                                        |col| {
-                                            col.child(
-                                                self.render_ai_quick_prompts(quick_prompts, cx),
-                                            )
-                                        },
-                                    )
-                                    .into_any_element()
-                            }),
-                    )
-                    .child(Scrollbar::vertical(&self.ai_chat_scroll)),
-            )
+            .child(self.render_ai_chat_list_body(
+                has_project,
+                show_no_keys,
+                is_empty_conversation && self.ai_has_models && !is_streaming,
+                session.entries.len(),
+                quick_prompts,
+                active_project_format,
+                cx,
+            ))
             .when(
                 has_project
                     && (session.streaming
@@ -9695,6 +9780,117 @@ impl PolyglotStudio {
                             })),
                     )),
             )
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_ai_chat_list_body(
+        &self,
+        has_project: bool,
+        show_no_keys: bool,
+        show_quick_prompts: bool,
+        entry_count: usize,
+        quick_prompts: [String; 4],
+        active_project_format: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if !has_project {
+            return div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("ai-chat-scroll")
+                        .size_full()
+                        .p_3()
+                        .child(Self::render_ai_chat_no_project(cx)),
+                )
+                .into_any_element();
+        }
+        if show_no_keys {
+            return div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("ai-chat-scroll")
+                        .size_full()
+                        .p_3()
+                        .child(self.render_ai_chat_no_keys(cx)),
+                )
+                .into_any_element();
+        }
+
+        let total_items = entry_count + usize::from(show_quick_prompts);
+        let current = self.ai_chat_list_state.item_count();
+        if current != total_items {
+            self.ai_chat_list_state.splice(0..current, total_items);
+        }
+
+        let view = cx.entity().clone();
+        let quick_prompts = Arc::new(quick_prompts);
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .id("ai-chat-scroll")
+                    .accessibility_id("ai.chat.list")
+                    .relative()
+                    .size_full()
+                    .child(
+                        list(self.ai_chat_list_state.clone(), move |ix, _window, cx| {
+                            let quick_prompts = Arc::clone(&quick_prompts);
+                            let active_project_format = active_project_format.clone();
+                            view.update(cx, |this, cx| {
+                                this.render_virtual_ai_chat_row(
+                                    ix,
+                                    entry_count,
+                                    total_items,
+                                    show_quick_prompts,
+                                    &quick_prompts,
+                                    active_project_format.as_deref(),
+                                    cx,
+                                )
+                            })
+                        })
+                        .size_full(),
+                    )
+                    .vertical_scrollbar(&self.ai_chat_list_state),
+            )
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_virtual_ai_chat_row(
+        &self,
+        ix: usize,
+        entry_count: usize,
+        total_items: usize,
+        show_quick_prompts: bool,
+        quick_prompts: &[String; 4],
+        active_project_format: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_first = ix == 0;
+        let is_last = ix + 1 == total_items;
+        let inner = if let Some(entry) = self.ai_session.entries.get(ix).cloned() {
+            self.render_chat_entry(ix, &entry, active_project_format, cx)
+        } else if show_quick_prompts && ix == entry_count {
+            self.render_ai_quick_prompts(quick_prompts.clone(), cx)
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        div()
+            .w_full()
+            .px_3()
+            .when(is_first, |el| el.pt_3())
+            .pb(if is_last { px(12.) } else { px(8.) })
+            .child(inner)
             .into_any_element()
     }
 

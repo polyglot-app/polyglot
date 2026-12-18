@@ -5,18 +5,20 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, MouseButton, ParentElement as _,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, ListAlignment, ListState,
+    MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, list, px,
 };
 use tracing::debug;
 
 const PANEL_WIDTH_PX: f32 = 520.0;
 const LIST_MAX_HEIGHT_PX: f32 = 340.0;
+const LIST_OVERDRAW_PX: f32 = 300.0;
 
 /// Visual section grouping for commands in the command palette.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,14 +282,58 @@ pub enum CommandPaletteEvent {
     Selected { command_id: &'static str },
 }
 
+#[derive(Clone, Copy, Debug)]
+enum PaletteRow {
+    Heading {
+        heading_key: &'static str,
+        has_prev: bool,
+    },
+    Divider,
+    Command {
+        filtered_ix: usize,
+        cmd_ix: usize,
+    },
+}
+
+fn build_palette_rows(commands: &[CommandSpec], filtered_indices: &[usize]) -> Vec<PaletteRow> {
+    let mut rows = Vec::with_capacity(filtered_indices.len() + 4);
+    let mut last_group: Option<CommandGroup> = None;
+    let mut has_any = false;
+
+    for (filtered_ix, &cmd_ix) in filtered_indices.iter().enumerate() {
+        let Some(&cmd) = commands.get(cmd_ix) else {
+            continue;
+        };
+        if Some(cmd.group) != last_group {
+            if let Some(heading_key) = cmd.group.heading_key() {
+                rows.push(PaletteRow::Heading {
+                    heading_key,
+                    has_prev: has_any,
+                });
+            } else if has_any {
+                rows.push(PaletteRow::Divider);
+            }
+            last_group = Some(cmd.group);
+        }
+        rows.push(PaletteRow::Command {
+            filtered_ix,
+            cmd_ix,
+        });
+        has_any = true;
+    }
+
+    rows
+}
+
 /// Centered modal floating panel displaying a filterable list of mocked commands.
 pub struct CommandPaletteView {
     focus_handle: FocusHandle,
     filter_input: Entity<InputState>,
     commands: Vec<CommandSpec>,
     filtered_indices: Vec<usize>,
+    visual_rows: Vec<PaletteRow>,
     selected_ix: usize,
-    scroll_handle: ScrollHandle,
+    list_state: ListState,
     last_selected_command_id: Option<&'static str>,
     _subscriptions: Vec<Subscription>,
 }
@@ -307,15 +353,22 @@ impl CommandPaletteView {
         let input_sub = cx.subscribe_in(&filter_input, window, Self::on_filter_input_event);
 
         let commands = mock_commands().to_vec();
-        let filtered_indices = (0..commands.len()).collect();
+        let filtered_indices: Vec<usize> = (0..commands.len()).collect();
+        let visual_rows = build_palette_rows(&commands, &filtered_indices);
+        let list_state = ListState::new(
+            visual_rows.len(),
+            ListAlignment::Top,
+            px(LIST_OVERDRAW_PX),
+        );
 
         Self {
             focus_handle: cx.focus_handle(),
             filter_input,
             commands,
             filtered_indices,
+            visual_rows,
             selected_ix: 0,
-            scroll_handle: ScrollHandle::new(),
+            list_state,
             last_selected_command_id: None,
             _subscriptions: vec![input_sub],
         }
@@ -328,8 +381,9 @@ impl CommandPaletteView {
             input.focus(window, cx);
         });
         self.filtered_indices = (0..self.commands.len()).collect();
+        self.visual_rows = build_palette_rows(&self.commands, &self.filtered_indices);
         self.selected_ix = 0;
-        self.scroll_handle.scroll_to_item(0);
+        self.list_state.reset(self.visual_rows.len());
         cx.notify();
     }
 
@@ -363,33 +417,22 @@ impl CommandPaletteView {
         }
         let query = input.read(cx).value().to_string();
         self.filtered_indices = filter_commands(&query, &self.commands);
+        self.visual_rows = build_palette_rows(&self.commands, &self.filtered_indices);
         self.selected_ix = 0;
-        self.scroll_handle.scroll_to_item(0);
+        self.list_state.reset(self.visual_rows.len());
         cx.notify();
     }
 
     fn visual_index_for_selection(&self) -> usize {
-        let mut visual_ix = 0usize;
-        let mut last_group: Option<CommandGroup> = None;
-        let mut has_any = false;
-
-        for (filtered_ix, &cmd_ix) in self.filtered_indices.iter().enumerate() {
-            let Some(&cmd) = self.commands.get(cmd_ix) else {
-                continue;
-            };
-            if Some(cmd.group) != last_group {
-                if cmd.group.heading_key().is_some() || has_any {
-                    visual_ix += 1;
-                }
-                last_group = Some(cmd.group);
-            }
-            if filtered_ix == self.selected_ix {
-                return visual_ix;
-            }
-            visual_ix += 1;
-            has_any = true;
-        }
-        0
+        self.visual_rows
+            .iter()
+            .position(|row| {
+                matches!(
+                    row,
+                    PaletteRow::Command { filtered_ix, .. } if *filtered_ix == self.selected_ix
+                )
+            })
+            .unwrap_or(0)
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -399,7 +442,7 @@ impl CommandPaletteView {
         }
         self.selected_ix = step_selection(self.selected_ix, delta, len);
         let visual_ix = self.visual_index_for_selection();
-        self.scroll_handle.scroll_to_item(visual_ix);
+        self.list_state.scroll_to_reveal_item(visual_ix);
         cx.notify();
     }
 
@@ -567,6 +610,51 @@ impl CommandPaletteView {
             .child(kbd_for_shortcut(cmd.shortcut))
     }
 
+    fn render_virtual_palette_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(&row) = self.visual_rows.get(ix) else {
+            return div().into_any_element();
+        };
+        let is_first = ix == 0;
+        let is_last = ix + 1 == self.visual_rows.len();
+        let inner = match row {
+            PaletteRow::Heading {
+                heading_key,
+                has_prev,
+            } => div()
+                .px_2p5()
+                .when(has_prev, |el| el.pt_2p5())
+                .when(!has_prev, |el| el.pt_1())
+                .pb_1()
+                .text_xs()
+                .font_semibold()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(heading_key))
+                .into_any_element(),
+            PaletteRow::Divider => div()
+                .h(px(1.))
+                .mx_2()
+                .my_1p5()
+                .bg(cx.theme().border)
+                .into_any_element(),
+            PaletteRow::Command {
+                filtered_ix,
+                cmd_ix,
+            } => match self.commands.get(cmd_ix) {
+                Some(&cmd) => self
+                    .render_command_row(filtered_ix, cmd, cx)
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
+        };
+        div()
+            .w_full()
+            .px_1p5()
+            .when(is_first, |el| el.pt_1p5())
+            .pb(if is_last { px(6.) } else { px(2.) })
+            .child(inner)
+            .into_any_element()
+    }
+
     fn render_command_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.filtered_indices.is_empty() {
             return div()
@@ -583,56 +671,21 @@ impl CommandPaletteView {
                 .into_any_element();
         }
 
-        let mut rows = Vec::with_capacity(self.filtered_indices.len() + 4);
-        let mut last_group: Option<CommandGroup> = None;
-        let mut has_any = false;
-
-        for (filtered_ix, &cmd_ix) in self.filtered_indices.iter().enumerate() {
-            let Some(&cmd) = self.commands.get(cmd_ix) else {
-                continue;
-            };
-            if Some(cmd.group) != last_group {
-                if let Some(heading_key) = cmd.group.heading_key() {
-                    rows.push(
-                        div()
-                            .px_2p5()
-                            .when(has_any, |el| el.pt_2p5())
-                            .when(!has_any, |el| el.pt_1())
-                            .pb_1()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(t(heading_key))
-                            .into_any_element(),
-                    );
-                } else if has_any {
-                    rows.push(
-                        div()
-                            .h(px(1.))
-                            .mx_2()
-                            .my_1p5()
-                            .bg(cx.theme().border)
-                            .into_any_element(),
-                    );
-                }
-                last_group = Some(cmd.group);
-            }
-            rows.push(
-                self.render_command_row(filtered_ix, cmd, cx)
-                    .into_any_element(),
-            );
-            has_any = true;
-        }
-
-        v_flex()
+        let list_h = (self.visual_rows.len() as f32 * 36.0 + 12.0).clamp(52.0, LIST_MAX_HEIGHT_PX);
+        let view = cx.entity().clone();
+        div()
             .id("command-palette-list")
             .accessibility_id("command-palette.list")
-            .max_h(px(LIST_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll_handle)
-            .p_1p5()
-            .gap_0p5()
-            .children(rows)
+            .relative()
+            .w_full()
+            .h(px(list_h))
+            .child(
+                list(self.list_state.clone(), move |ix, _window, cx| {
+                    view.update(cx, |this, cx| this.render_virtual_palette_row(ix, cx))
+                })
+                .size_full(),
+            )
+            .vertical_scrollbar(&self.list_state)
             .into_any_element()
     }
 

@@ -8,6 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
@@ -16,9 +17,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, list, px,
 };
 use polyglot_core::{
     DiscoveredImportFile, DuplicateKeyCandidate, DuplicateKeyReport, DuplicateKeyStrategy,
@@ -32,6 +33,7 @@ use std::path::{Path, PathBuf};
 const MODAL_WIDTH_PX: f32 = 680.0;
 const MODAL_MAX_HEIGHT_PX: f32 = 680.0;
 const LIST_MAX_HEIGHT_PX: f32 = 260.0;
+const LIST_OVERDRAW_PX: f32 = 300.0;
 
 /// Events emitted by [`ImportWizardModal`] back to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,8 +78,8 @@ pub struct ImportWizardModal {
     duplicate_strategy: DuplicateKeyStrategy,
     key_resolutions: BTreeMap<String, KeyConflictResolution>,
     error_message: Option<String>,
-    list_scroll: ScrollHandle,
-    conflicts_scroll: ScrollHandle,
+    files_list_state: ListState,
+    conflicts_list_state: ListState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -119,8 +121,8 @@ impl ImportWizardModal {
             duplicate_strategy: DuplicateKeyStrategy::Deduplicate,
             key_resolutions: BTreeMap::new(),
             error_message: None,
-            list_scroll: ScrollHandle::new(),
-            conflicts_scroll: ScrollHandle::new(),
+            files_list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
+            conflicts_list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
             _subscriptions: vec![name_sub],
         }
     }
@@ -130,12 +132,14 @@ impl ImportWizardModal {
         self.step = WizardStep::SelectFolder;
         self.scan_result = None;
         self.files.clear();
+        self.files_list_state.reset(0);
         self.source_locale = None;
         self.dest_dir = None;
         self.output_format = SourceFormat::IcuV2;
         self.include_comments = true;
         self.add_imported_targets = true;
         self.duplicate_analysis = ImportDuplicateAnalysis::default();
+        self.conflicts_list_state.reset(0);
         self.duplicate_strategy = DuplicateKeyStrategy::Deduplicate;
         self.key_resolutions.clear();
         self.error_message = None;
@@ -176,7 +180,7 @@ impl ImportWizardModal {
                 self.scan_result = Some(scan);
                 self.error_message = None;
                 self.step = WizardStep::ReviewFiles;
-                self.list_scroll.scroll_to_item(0);
+                self.files_list_state.reset(self.files.len());
                 self.focus_handle.focus(window, cx);
                 cx.notify();
             }
@@ -292,11 +296,13 @@ impl ImportWizardModal {
                 self.error_message = None;
                 if analysis.is_empty() {
                     self.duplicate_analysis = analysis;
+                    self.conflicts_list_state.reset(0);
                     self.step = WizardStep::ConfigureOutput;
                 } else {
+                    let count = analysis.duplicates.len();
                     self.duplicate_analysis = analysis;
+                    self.conflicts_list_state.reset(count);
                     self.step = WizardStep::ResolveDuplicates;
-                    self.conflicts_scroll.scroll_to_item(0);
                 }
                 cx.notify();
             }
@@ -508,11 +514,8 @@ impl ImportWizardModal {
             .map(|s| s.candidate_locales.clone())
             .unwrap_or_default();
         let can_next = selected_count > 0 && self.source_locale.is_some();
-
-        let mut file_rows = Vec::with_capacity(self.files.len());
-        for (ix, item) in self.files.iter().enumerate() {
-            file_rows.push(self.render_discovered_file_row(ix, item, cx));
-        }
+        let file_list_h = (self.files.len() as f32 * 40.0 + 12.0).clamp(52.0, LIST_MAX_HEIGHT_PX);
+        let view = cx.entity().clone();
 
         v_flex()
             .id("import-wizard-step-review")
@@ -569,18 +572,23 @@ impl ImportWizardModal {
                     ),
             )
             .child(
-                v_flex()
+                div()
                     .id("import-wizard-file-list")
                     .accessibility_id("import-wizard.file-list")
-                    .max_h(px(LIST_MAX_HEIGHT_PX))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.list_scroll)
+                    .relative()
+                    .w_full()
+                    .h(px(file_list_h))
                     .rounded(cx.theme().radius)
                     .border_1()
                     .border_color(cx.theme().border)
-                    .p_1p5()
-                    .gap_1()
-                    .children(file_rows),
+                    .overflow_hidden()
+                    .child(
+                        list(self.files_list_state.clone(), move |ix, _window, cx| {
+                            view.update(cx, |this, cx| this.render_virtual_discovered_file_row(ix, cx))
+                        })
+                        .size_full(),
+                    )
+                    .vertical_scrollbar(&self.files_list_state),
             )
             .child(
                 h_flex()
@@ -667,6 +675,21 @@ impl ImportWizardModal {
                     .child(t(keys::IMPORT_WIZARD_SOURCE_LANGUAGE_HINT)),
             )
             .child(h_flex().flex_wrap().gap_1p5().pt_0p5().children(buttons))
+    }
+
+    fn render_virtual_discovered_file_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(item) = self.files.get(ix) else {
+            return div().into_any_element();
+        };
+        let is_first = ix == 0;
+        let is_last = ix + 1 == self.files.len();
+        div()
+            .w_full()
+            .px_1p5()
+            .when(is_first, |el| el.pt_1p5())
+            .pb(if is_last { px(6.) } else { px(4.) })
+            .child(self.render_discovered_file_row(ix, item, cx))
+            .into_any_element()
     }
 
     fn render_discovered_file_row(
@@ -790,10 +813,9 @@ impl ImportWizardModal {
             ],
         );
 
-        let mut cards = Vec::with_capacity(self.duplicate_analysis.duplicates.len());
-        for (ix, report) in self.duplicate_analysis.duplicates.iter().enumerate() {
-            cards.push(self.render_duplicate_key_card(ix, report, cx));
-        }
+        let conflicts_list_h = (self.duplicate_analysis.duplicates.len() as f32 * 124.0 + 16.0)
+            .clamp(96.0, LIST_MAX_HEIGHT_PX);
+        let view = cx.entity().clone();
 
         v_flex()
             .id("import-wizard-step-duplicates")
@@ -826,18 +848,23 @@ impl ImportWizardModal {
             )
             .child(self.render_duplicate_strategy_picker(cx))
             .child(
-                v_flex()
+                div()
                     .id("import-wizard-duplicates-list")
                     .accessibility_id("import-wizard.duplicates.list")
-                    .max_h(px(LIST_MAX_HEIGHT_PX))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.conflicts_scroll)
+                    .relative()
+                    .w_full()
+                    .h(px(conflicts_list_h))
                     .rounded(cx.theme().radius)
                     .border_1()
                     .border_color(cx.theme().border)
-                    .p_2()
-                    .gap_2()
-                    .children(cards),
+                    .overflow_hidden()
+                    .child(
+                        list(self.conflicts_list_state.clone(), move |ix, _window, cx| {
+                            view.update(cx, |this, cx| this.render_virtual_duplicate_key_card(ix, cx))
+                        })
+                        .size_full(),
+                    )
+                    .vertical_scrollbar(&self.conflicts_list_state),
             )
             .child(
                 h_flex()
@@ -933,6 +960,20 @@ impl ImportWizardModal {
                     .child(t(keys::IMPORT_WIZARD_DUP_STRATEGY_LABEL)),
             )
             .child(h_flex().flex_wrap().gap_1p5().children(btns))
+    }
+
+    fn render_virtual_duplicate_key_card(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(report) = self.duplicate_analysis.duplicates.get(ix) else {
+            return div().into_any_element();
+        };
+        let is_first = ix == 0;
+        div()
+            .w_full()
+            .px_2()
+            .when(is_first, |el| el.pt_2())
+            .pb_2()
+            .child(self.render_duplicate_key_card(ix, report, cx))
+            .into_any_element()
     }
 
     fn render_duplicate_key_card(

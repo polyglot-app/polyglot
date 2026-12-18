@@ -7,14 +7,15 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, list, px,
 };
 use polyglot_core::{
     MessagePreviewSnapshot, MessageVariableSpec, PreviewLocaleEntry, PreviewLocaleStatus,
@@ -25,6 +26,7 @@ use std::collections::BTreeMap;
 const MODAL_WIDTH_PX: f32 = 640.0;
 const MODAL_MAX_HEIGHT_PX: f32 = 660.0;
 const SCHEMA_MAX_HEIGHT_PX: f32 = 220.0;
+const LIST_OVERDRAW_PX: f32 = 300.0;
 
 /// Events emitted by [`MessagePreviewModal`] to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +47,7 @@ pub struct MessagePreviewModal {
     schema_expanded: bool,
     values: BTreeMap<String, String>,
     var_fields: Vec<VariableField>,
-    list_scroll: ScrollHandle,
+    list_state: ListState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -65,7 +67,7 @@ impl MessagePreviewModal {
             schema_expanded: false,
             values: BTreeMap::new(),
             var_fields: Vec::new(),
-            list_scroll: ScrollHandle::new(),
+            list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
             _subscriptions: Vec::new(),
         }
     }
@@ -109,8 +111,9 @@ impl MessagePreviewModal {
             });
         }
 
+        let locale_count = snapshot.locales.len();
         self.snapshot = Some(snapshot);
-        self.list_scroll.scroll_to_item(0);
+        self.list_state.reset(locale_count);
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -498,22 +501,42 @@ impl MessagePreviewModal {
                 .into_any_element();
         }
 
-        let mut rows = Vec::with_capacity(snapshot.locales.len());
-        for (ix, entry) in snapshot.locales.iter().enumerate() {
-            rows.push(self.render_locale_preview_row(ix, &snapshot.key, entry, cx));
-        }
-
-        v_flex()
+        let list_h = (snapshot.locales.len() as f32 * 88.0 + 16.0).clamp(120.0, 360.0);
+        let view = cx.entity().clone();
+        div()
             .id("message-preview-locale-list")
             .test_support()
             .accessibility_id("message-preview-modal.locale-list")
+            .relative()
             .flex_1()
             .min_h(px(120.))
-            .overflow_y_scroll()
-            .track_scroll(&self.list_scroll)
-            .p_3()
-            .gap_2()
-            .children(rows)
+            .h(px(list_h))
+            .w_full()
+            .child(
+                list(self.list_state.clone(), move |ix, _window, cx| {
+                    view.update(cx, |this, cx| this.render_virtual_locale_row(ix, cx))
+                })
+                .size_full(),
+            )
+            .vertical_scrollbar(&self.list_state)
+            .into_any_element()
+    }
+
+    fn render_virtual_locale_row(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return div().into_any_element();
+        };
+        let Some(entry) = snapshot.locales.get(ix) else {
+            return div().into_any_element();
+        };
+        let is_first = ix == 0;
+        let is_last = ix + 1 == snapshot.locales.len();
+        div()
+            .w_full()
+            .px_3()
+            .when(is_first, |el| el.pt_3())
+            .pb(if is_last { px(12.) } else { px(8.) })
+            .child(self.render_locale_preview_row(ix, &snapshot.key, entry, cx))
             .into_any_element()
     }
 
