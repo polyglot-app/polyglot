@@ -140,6 +140,11 @@ features.search.title = Accédez à n'importe quel message, commentaire ou tradu
 features.search.body = Appuyez sur ⌘K ou Ctrl+K pour lancer une recherche plein texte floue dans tous vos projets et toutes vos locales ouverts. Les résultats regroupent les clés correspondantes par langue, commentaire et terme de glossaire afin que vous puissiez parcourir les correspondances au clavier et sauter directement à la définition.
 features.search.image_alt = Menu déroulant de recherche de la barre d'outils de Polyglot affichant des résultats instantanés regroupés pour une requête sur plusieurs locales, clés de message et commentaires.
 
+features.glossary.label = Glossaires et terminologie
+features.glossary.title = Gardez vos noms de marque et votre terminologie cohérents dans chaque langue
+features.glossary.body = Définissez des termes protégés à ne jamais traduire, une terminologie multilingue approuvée et des mots interdits avec leurs remplacements préférés. Partagez vos glossaires au niveau d'un projet, d'un espace de travail ou globalement, importez et exportez en TBX ou CSV et laissez l'assistant IA respecter automatiquement votre terminologie.
+features.glossary.image_alt = Éditeur de glossaire Polyglot affichant un glossaire Commerce Terminology à l'échelle de l'espace de travail avec les traductions approuvées en allemand, espagnol et français, le sélecteur de portée et l'ajout rapide de termes.
+
 features.config.label = Espaces de travail et configuration visuelle
 features.config.title = Gérez les espaces de travail, les locales et les cibles de sortie
 features.config.body = Regroupez plusieurs applications dans un même espace de travail pour les ouvrir et les compiler ensemble. Configurez les langues source, ajoutez des locales depuis le catalogue BCP 47 et gérez les cibles de sortie depuis l'éditeur visuel ou l'arborescence de la barre latérale.

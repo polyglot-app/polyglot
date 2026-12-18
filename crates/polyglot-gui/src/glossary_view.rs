@@ -200,6 +200,27 @@ impl GlossaryView {
         cx.notify();
     }
 
+    /// Populates the view directly from in-memory glossary records without touching the default
+    /// SQLite store. Intended for headless screenshot capture and deterministic UI tests.
+    pub fn load_fixture(
+        &mut self,
+        project_root: Option<PathBuf>,
+        workspace_root: Option<PathBuf>,
+        glossary: GlossaryRecord,
+        terms: Vec<GlossaryTermRecord>,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_root = project_root;
+        self.workspace_root = workspace_root;
+        self.status_message = None;
+        self.filter_query.clear();
+        self.highlighted_term_id = None;
+        self.glossary = Some(glossary);
+        self.terms = terms;
+        self.list_state.reset(self.terms.len());
+        cx.notify();
+    }
+
     /// Scrolls the glossary list to the matching term (clearing any active filter if needed) and
     /// highlights it.
     pub fn scroll_to_term(

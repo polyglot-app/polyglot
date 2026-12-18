@@ -140,6 +140,11 @@ features.search.title = Jump to any message, comment or translation in milliseco
 features.search.body = Press ⌘K or Ctrl+K to run fuzzy full-text search across every open project and locale. Results group matching keys across languages, comments and glossary terms so you can step through hits with the keyboard and jump straight to any definition.
 features.search.image_alt = Polyglot studio toolbar search dropdown showing grouped instant search results for a query across multiple locales, message keys and comments.
 
+features.glossary.label = Glossaries & terminology
+features.glossary.title = Keep brand names and terminology consistent across every language
+features.glossary.body = Define protected terms that must never be translated, approved multilingual terminology and forbidden words with preferred replacements. Share glossaries across a project, a workspace or globally, import and export TBX or CSV files and let the AI assistant follow your terminology automatically.
+features.glossary.image_alt = Polyglot glossary editor showing a workspace-scoped Commerce Terminology glossary with approved German, Spanish and French translations, scope switcher and quick term entry.
+
 features.config.label = Workspaces & visual config
 features.config.title = Manage workspaces, locales and output targets
 features.config.body = Group multiple apps into a single workspace to open and compile them together. Configure source languages, add locales from the BCP 47 catalog and manage output targets from the visual editor or sidebar tree.

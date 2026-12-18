@@ -1199,6 +1199,32 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Opens the glossary editor populated with an in-memory glossary fixture for the active
+    /// project without touching the user's default SQLite store.
+    pub fn open_glossary_fixture(
+        &mut self,
+        glossary: polyglot_core::GlossaryRecord,
+        terms: Vec<polyglot_core::GlossaryTermRecord>,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.clear_workspace_summary();
+        let Some(project_ix) = self.model.active_project_ix else {
+            return;
+        };
+        let ws_root = self.workspace_root_for_project(project_ix);
+        if let Some(proj) = self.model.projects.get_mut(project_ix) {
+            proj.active_doc = Some(ActiveDocument::Glossary {
+                glossary_id: glossary.id.clone(),
+            });
+            let root = proj.root_dir.clone();
+            self.glossary_view.update(cx, |view, cx| {
+                view.load_fixture(Some(root), ws_root, glossary, terms, cx);
+            });
+        }
+        self.sync_tree_selection_to_active_doc(cx);
+        cx.notify();
+    }
+
     fn open_workspace_glossary_document(
         &mut self,
         workspace_ix: usize,

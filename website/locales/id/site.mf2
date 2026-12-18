@@ -140,6 +140,11 @@ features.search.title = Lompat ke pesan, komentar, atau terjemahan mana pun dala
 features.search.body = Tekan ⌘K atau Ctrl+K untuk menjalankan pencarian teks penuh secara fuzzy di setiap proyek dan locale yang terbuka. Hasil mengelompokkan kunci yang cocok di berbagai bahasa, komentar, dan istilah glosarium sehingga Anda dapat menelusuri hasil dengan papan ketik lalu langsung menuju definisinya.
 features.search.image_alt = Menu tarik-turun pencarian bilah alat studio Polyglot yang menampilkan hasil pencarian instan terkelompok untuk sebuah kueri di berbagai locale, kunci pesan, dan komentar.
 
+features.glossary.label = Glosarium & terminologi
+features.glossary.title = Jaga konsistensi nama merek dan terminologi di setiap bahasa
+features.glossary.body = Tentukan istilah terlindungi yang tidak boleh diterjemahkan, terminologi multibahasa yang disetujui serta kata terlarang beserta pengganti yang disarankan. Bagikan glosarium di tingkat proyek, ruang kerja atau global, impor dan ekspor file TBX atau CSV serta biarkan asisten AI mengikuti terminologi Anda secara otomatis.
+features.glossary.image_alt = Editor glosarium Polyglot yang menampilkan glosarium Commerce Terminology berskala ruang kerja dengan terjemahan Jerman, Spanyol dan Prancis yang disetujui, pemilih cakupan dan entri istilah cepat.
+
 features.config.label = Ruang kerja & konfigurasi visual
 features.config.title = Kelola ruang kerja, locale, dan target keluaran
 features.config.body = Kelompokkan beberapa aplikasi ke dalam satu ruang kerja untuk membuka dan mengompilasinya bersama. Konfigurasikan bahasa sumber, tambahkan locale dari katalog BCP 47, dan kelola target keluaran dari editor visual atau pohon bilah sisi.

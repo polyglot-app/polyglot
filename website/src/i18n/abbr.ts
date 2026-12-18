@@ -29,6 +29,7 @@ const ACRONYMS_EN: Record<string, string> = {
   RESW: 'Windows Resource File',
   RESX: '.NET XML Resource File',
   RHEL: 'Red Hat Enterprise Linux',
+  TBX: 'TermBase eXchange',
   TOML: "Tom's Obvious, Minimal Language",
   TSV: 'Tab-Separated Values',
   UI: 'User Interface',

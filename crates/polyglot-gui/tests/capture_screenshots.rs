@@ -8,7 +8,7 @@
 //!   --theme <both|dark|light>  Appearance mode(s) to capture (default: both)
 //!   --palette <slug>           Color palette slug (default: polyglot)
 //!   --out-dir <path>           Output directory (default: website/public/screenshots)
-//!   --scene <name>             Capture only one scene: overview|summary|editor|search|config|import|ai|themes
+//!   --scene <name>             Capture only one scene: overview|summary|editor|search|glossary|config|import|ai|themes
 //!   --scale <1|2>              Backing scale factor (default: 2)
 //!   -h, --help                 Show this help message
 
@@ -35,6 +35,7 @@ mod headless {
         AppContext as _, HeadlessAppContext, Size, assets::AllAssets, base::Root, px, size,
         test::TestWindowExt as _,
     };
+    use polyglot_core::{GlossaryKind, GlossaryTermUpsert, TranslationStore};
     use polyglot_gui::{
         PolyglotStudio,
         settings::{ConfigEditorMode, GuiSettings, ThemePreference},
@@ -55,6 +56,7 @@ mod headless {
         Summary,
         Editor,
         Search,
+        Glossary,
         Config,
         Import,
         Ai,
@@ -62,11 +64,12 @@ mod headless {
     }
 
     impl Scene {
-        const ALL: [Self; 8] = [
+        const ALL: [Self; 9] = [
             Self::Overview,
             Self::Summary,
             Self::Editor,
             Self::Search,
+            Self::Glossary,
             Self::Config,
             Self::Import,
             Self::Ai,
@@ -79,6 +82,7 @@ mod headless {
                 "summary" | "feature-summary" => Some(Self::Summary),
                 "editor" | "feature-editor" => Some(Self::Editor),
                 "search" | "feature-search" => Some(Self::Search),
+                "glossary" | "glossaries" | "feature-glossary" => Some(Self::Glossary),
                 "config" | "feature-config" => Some(Self::Config),
                 "import" | "feature-import" => Some(Self::Import),
                 "ai" | "feature-ai" => Some(Self::Ai),
@@ -93,6 +97,7 @@ mod headless {
                 Self::Summary => "summary",
                 Self::Editor => "editor",
                 Self::Search => "search",
+                Self::Glossary => "glossary",
                 Self::Config => "config",
                 Self::Import => "import",
                 Self::Ai => "ai",
@@ -106,6 +111,7 @@ mod headless {
                 Self::Summary => "feature-summary",
                 Self::Editor => "feature-editor",
                 Self::Search => "feature-search",
+                Self::Glossary => "feature-glossary",
                 Self::Config => "feature-config",
                 Self::Import => "feature-import",
                 Self::Ai => "feature-ai",
@@ -119,6 +125,7 @@ mod headless {
                 Self::Summary
                 | Self::Editor
                 | Self::Search
+                | Self::Glossary
                 | Self::Config
                 | Self::Import
                 | Self::Ai
@@ -152,7 +159,7 @@ mod headless {
                     settings.layout.left_sidebar_width = Some(228.0);
                     settings.layout.diagnostics_height = Some(250.0);
                 }
-                Self::Search | Self::Config | Self::Import => {
+                Self::Search | Self::Glossary | Self::Config | Self::Import => {
                     settings.layout.show_diagnostics = false;
                     settings.layout.show_ai_chat = false;
                     settings.layout.left_sidebar_width = Some(232.0);
@@ -250,7 +257,7 @@ mod headless {
                          --theme <both|dark|light>  Appearance mode(s) to capture (default: both)\n  \
                          --palette <slug>           Color palette slug (default: polyglot)\n  \
                          --out-dir <path>           Output directory (default: website/public/screenshots)\n  \
-                         --scene <name>             Capture one scene: overview|summary|editor|search|config|import|ai|themes\n  \
+                         --scene <name>             Capture one scene: overview|summary|editor|search|glossary|config|import|ai|themes\n  \
                          --scale <1|2>              Backing scale factor (default: 2)"
                     );
                     return Ok(None);
@@ -306,6 +313,116 @@ mod headless {
             }
         }
         Ok(())
+    }
+
+    fn build_demo_glossary(
+        workspace_root: &Path,
+    ) -> Result<(
+        polyglot_core::GlossaryRecord,
+        Vec<polyglot_core::GlossaryTermRecord>,
+    )> {
+        let mut store = TranslationStore::open_in_memory()?;
+        let glossary = store.create_glossary_with_workspace(
+            "Commerce Terminology",
+            GlossaryKind::Terminology,
+            "en-US",
+            Some("Approved storefront and checkout terms shared across Acme apps"),
+            false,
+            Some(workspace_root),
+            None,
+        )?;
+        let entries: &[(&str, &[(&str, &str)])] = &[
+            (
+                "bag",
+                &[("de", "Warenkorb"), ("es", "Bolsa"), ("fr", "Panier")],
+            ),
+            (
+                "checkout",
+                &[("de", "Kasse"), ("es", "Pago"), ("fr", "Commande")],
+            ),
+            (
+                "express delivery",
+                &[
+                    ("de", "Expressversand"),
+                    ("es", "Envío exprés"),
+                    ("fr", "Livraison express"),
+                ],
+            ),
+            (
+                "free shipping",
+                &[
+                    ("de", "Kostenloser Versand"),
+                    ("es", "Envío gratis"),
+                    ("fr", "Livraison gratuite"),
+                ],
+            ),
+            (
+                "gift card",
+                &[
+                    ("de", "Geschenkkarte"),
+                    ("es", "Tarjeta regalo"),
+                    ("fr", "Carte cadeau"),
+                ],
+            ),
+            (
+                "order summary",
+                &[
+                    ("de", "Bestellübersicht"),
+                    ("es", "Resumen del pedido"),
+                    ("fr", "Récapitulatif de commande"),
+                ],
+            ),
+            (
+                "promo code",
+                &[
+                    ("de", "Aktionscode"),
+                    ("es", "Código promocional"),
+                    ("fr", "Code promo"),
+                ],
+            ),
+            (
+                "subtotal",
+                &[
+                    ("de", "Zwischensumme"),
+                    ("es", "Subtotal"),
+                    ("fr", "Sous-total"),
+                ],
+            ),
+            (
+                "tracking number",
+                &[
+                    ("de", "Sendungsnummer"),
+                    ("es", "Número de seguimiento"),
+                    ("fr", "Numéro de suivi"),
+                ],
+            ),
+            (
+                "wishlist",
+                &[
+                    ("de", "Wunschliste"),
+                    ("es", "Lista de deseos"),
+                    ("fr", "Liste d'envies"),
+                ],
+            ),
+        ];
+        let upserts: Vec<GlossaryTermUpsert> = entries
+            .iter()
+            .map(|(term, translations)| {
+                let mut u = GlossaryTermUpsert {
+                    term: (*term).to_string(),
+                    ..GlossaryTermUpsert::default()
+                };
+                for (loc, val) in *translations {
+                    u.translations.insert((*loc).to_string(), (*val).to_string());
+                }
+                u
+            })
+            .collect();
+        let terms = store.upsert_glossary_terms(&glossary.id, &upserts, None)?;
+        let glossary = store
+            .get_glossary(&glossary.id)?
+            .unwrap_or(glossary);
+        Ok((glossary, terms))
     }
 
     fn capture_scene(
@@ -367,12 +484,24 @@ mod headless {
             _ => None,
         };
 
+        let demo_glossary = if scene == Scene::Glossary {
+            let ws_root = workspace_toml.parent().unwrap_or(shop_root);
+            Some(build_demo_glossary(ws_root)?)
+        } else {
+            None
+        };
+
         cx.update_window(handle.into(), |_, window, cx| {
             studio.update(cx, |studio, cx| {
                 studio.compile_all_projects_sync(window, cx);
                 match scene {
                     Scene::Summary => {
                         studio.open_active_project_summary(window, cx);
+                    }
+                    Scene::Glossary => {
+                        if let Some((glossary, terms)) = demo_glossary {
+                            studio.open_glossary_fixture(glossary, terms, cx);
+                        }
                     }
                     Scene::Config => {
                         studio.open_editor_file(&shop_config, window, cx);
