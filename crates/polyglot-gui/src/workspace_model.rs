@@ -60,10 +60,6 @@ pub enum TreeNodeKind {
     ProjectRoot {
         project_ix: usize,
     },
-    ConfigFile {
-        project_ix: usize,
-        path: PathBuf,
-    },
     LocaleFolder {
         project_ix: usize,
         locale: String,
@@ -1375,19 +1371,7 @@ impl WorkspaceModel {
             };
         }
 
-        let cfg_id = format!("cfg:{project_ix}");
-        let cfg_kind = TreeNodeKind::ConfigFile {
-            project_ix,
-            path: proj.config_path.clone(),
-        };
-        self.node_lookup.insert(cfg_id.clone(), cfg_kind);
-
-        let mut children = vec![TreeDescriptor {
-            id: cfg_id,
-            label: t(keys::TREE_CONFIG),
-            expanded: false,
-            children: Vec::new(),
-        }];
+        let mut children = Vec::new();
 
         for (locale, files) in &proj.files_by_locale {
             let loc_str = locale.clone();

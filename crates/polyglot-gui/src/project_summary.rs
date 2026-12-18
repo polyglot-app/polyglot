@@ -1671,6 +1671,17 @@ impl ProjectSummaryView {
                 .child(Tag::secondary().small().outline().child(source_badge))
         };
 
+        let config_tip = if is_workspace {
+            t(keys::TOOLTIP_SUMMARY_WORKSPACE_CONFIG)
+        } else {
+            t(keys::TOOLTIP_SUMMARY_PROJECT_CONFIG)
+        };
+        let config_a11y_id = if is_workspace {
+            "summary.workspace.configuration"
+        } else {
+            "summary.project.configuration"
+        };
+
         let right = h_flex()
             .items_center()
             .gap_2()
@@ -1688,22 +1699,24 @@ impl ProjectSummaryView {
                         ),
                 )
             })
-            .when(is_workspace, |row| {
-                row.child(with_tooltip(
-                    "summary-workspace-config-tip",
-                    t(keys::TOOLTIP_SUMMARY_WORKSPACE_CONFIG),
-                    Button::new("summary-workspace-config-btn")
-                        .accessibility_id("summary.workspace.configuration")
-                        .accessibility_label(t(keys::SUMMARY_WORKSPACE_CONFIG_BTN))
-                        .small()
-                        .outline()
-                        .icon(IconName::FileCog)
-                        .label(t(keys::SUMMARY_WORKSPACE_CONFIG_BTN))
-                        .on_click(cx.listener(|_, _, _, cx| {
+            .child(with_tooltip(
+                "summary-config-tip",
+                config_tip,
+                Button::new("summary-config-btn")
+                    .accessibility_id(config_a11y_id)
+                    .accessibility_label(t(keys::SUMMARY_WORKSPACE_CONFIG_BTN))
+                    .small()
+                    .outline()
+                    .icon(IconName::FileCog)
+                    .label(t(keys::SUMMARY_WORKSPACE_CONFIG_BTN))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        if is_workspace {
                             cx.emit(ProjectSummaryEvent::OpenWorkspaceConfig);
-                        })),
-                ))
-            });
+                        } else {
+                            cx.emit(ProjectSummaryEvent::OpenConfig);
+                        }
+                    })),
+            ));
 
         h_flex()
             .w_full()
@@ -1714,7 +1727,7 @@ impl ProjectSummaryView {
             .gap_2()
             .flex_wrap()
             .child(left)
-            .when(is_compiling || is_workspace, |hdr| hdr.child(right))
+            .child(right)
             .into_any_element()
     }
 

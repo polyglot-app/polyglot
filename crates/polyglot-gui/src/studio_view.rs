@@ -2678,9 +2678,7 @@ impl PolyglotStudio {
                     canonical_config_key(&p.config_path).display()
                 )
             }),
-            TreeNodeKind::ConfigFile { .. }
-            | TreeNodeKind::SourceFile { .. }
-            | TreeNodeKind::OutputFile { .. } => None,
+            TreeNodeKind::SourceFile { .. } | TreeNodeKind::OutputFile { .. } => None,
         }
     }
 
@@ -2835,17 +2833,26 @@ impl PolyglotStudio {
             }),
             ActiveDocument::Source {
                 path: active_file, ..
-            } => self.node_meta.iter().find_map(|(id, kind)| match kind {
-                TreeNodeKind::SourceFile {
-                    project_ix, path, ..
-                }
-                | TreeNodeKind::ConfigFile { project_ix, path }
-                    if *project_ix == active_proj_ix && path == active_file =>
+            } => {
+                if active_file
+                    .file_name()
+                    .is_some_and(|n| n == "polyglot.toml")
                 {
-                    Some(id.clone())
+                    self.node_meta.iter().find_map(|(id, kind)| {
+                        matches!(kind, TreeNodeKind::ProjectRoot { project_ix } if *project_ix == active_proj_ix)
+                            .then(|| id.clone())
+                    })
+                } else {
+                    self.node_meta.iter().find_map(|(id, kind)| match kind {
+                        TreeNodeKind::SourceFile {
+                            project_ix, path, ..
+                        } if *project_ix == active_proj_ix && path == active_file => {
+                            Some(id.clone())
+                        }
+                        _ => None,
+                    })
                 }
-                _ => None,
-            }),
+            }
             ActiveDocument::Output {
                 target_ix: active_target_ix,
                 file_ix: active_file_ix,
@@ -5757,11 +5764,6 @@ impl PolyglotStudio {
                 }
                 self.persist_session(cx);
             }
-            TreeNodeKind::ConfigFile { project_ix, path } => {
-                self.focus_project_from_tree(project_ix, false, window, cx);
-                self.load_file_into_editor(&path, window, cx);
-                self.persist_session(cx);
-            }
             TreeNodeKind::SourceFile {
                 project_ix,
                 locale,
@@ -5890,12 +5892,6 @@ impl PolyglotStudio {
                 } else {
                     self.last_observed_tree_selection = Some(node_id.to_string());
                 }
-                self.persist_session(cx);
-            }
-            TreeNodeKind::ConfigFile { project_ix, path } => {
-                self.focus_project_from_tree(project_ix, false, window, cx);
-                self.load_file_into_editor(&path, window, cx);
-                self.last_observed_tree_selection = Some(node_id.to_string());
                 self.persist_session(cx);
             }
             TreeNodeKind::SourceFile {
@@ -7271,9 +7267,6 @@ impl PolyglotStudio {
                                     keys::TOOLTIP_TREE_PROJECT,
                                     &[("name", item_label.as_str().into())],
                                 ),
-                                Some(TreeNodeKind::ConfigFile { .. }) => {
-                                    t(keys::TOOLTIP_TREE_CONFIG)
-                                }
                                 Some(TreeNodeKind::LocaleFolder { locale, .. }) => tf(
                                     keys::TOOLTIP_TREE_LOCALE,
                                     &[("locale", locale.as_str().into())],
@@ -9217,16 +9210,16 @@ fn build_tree_context_menu(
         TreeNodeKind::WorkspaceRoot { workspace_ix } => {
             build_workspace_context_menu(view, workspace_ix, menu, window, cx)
         }
-        TreeNodeKind::ProjectRoot { project_ix }
-        | TreeNodeKind::ConfigFile { project_ix, .. }
-        | TreeNodeKind::OutputRoot { project_ix } => append_standard_project_menu_items(
-            menu,
-            &view,
-            project_ix,
-            ProjectMenuContext::Project,
-            window,
-            cx,
-        ),
+        TreeNodeKind::ProjectRoot { project_ix } | TreeNodeKind::OutputRoot { project_ix } => {
+            append_standard_project_menu_items(
+                menu,
+                &view,
+                project_ix,
+                ProjectMenuContext::Project,
+                window,
+                cx,
+            )
+        }
         TreeNodeKind::LocaleFolder { project_ix, locale } => append_standard_project_menu_items(
             menu,
             &view,
@@ -9341,23 +9334,7 @@ fn build_workspace_context_menu(
             .separator();
     }
 
-    if ws_has_config_error {
-        let view_cfg = view.clone();
-        menu = menu.item(
-            PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG))
-                .icon(IconName::FileCog)
-                .on_click(move |_, window, cx| {
-                    view_cfg.update(cx, |studio, cx| {
-                        studio.open_workspace_config_editor(
-                            workspace_ix,
-                            Some(ConfigEditorMode::Toml),
-                            window,
-                            cx,
-                        );
-                    });
-                }),
-        );
-    } else {
+    if !ws_has_config_error {
         let view_overview = view.clone();
         menu = menu.item(
             PopupMenuItem::new(t(keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW))
@@ -9369,6 +9346,18 @@ fn build_workspace_context_menu(
                 }),
         );
     }
+
+    let view_cfg = view.clone();
+    let cfg_mode = ws_has_config_error.then_some(ConfigEditorMode::Toml);
+    menu = menu.item(
+        PopupMenuItem::new(t(keys::TREE_CTX_OPEN_CONFIG))
+            .icon(IconName::FileCog)
+            .on_click(move |_, window, cx| {
+                view_cfg.update(cx, |studio, cx| {
+                    studio.open_workspace_config_editor(workspace_ix, cfg_mode, window, cx);
+                });
+            }),
+    );
 
     let view_info = view.clone();
     let view_close = view;
@@ -9886,7 +9875,6 @@ fn tree_node_icon(kind: Option<&TreeNodeKind>, expanded: bool) -> IconName {
     match kind {
         Some(TreeNodeKind::WorkspaceRoot { .. }) => IconName::Boxes,
         Some(TreeNodeKind::ProjectRoot { .. }) => IconName::Languages,
-        Some(TreeNodeKind::ConfigFile { .. }) => IconName::FileCog,
         Some(
             TreeNodeKind::LocaleFolder { .. }
             | TreeNodeKind::OutputRoot { .. }

@@ -394,6 +394,7 @@ summary-view-label = Project Overview
 summary-workspace-view-label = Workspace Overview
 summary-workspace-config-btn = Configuration
 tooltip-summary-workspace-config = Edit workspace configuration and members
+tooltip-summary-project-config = Edit project configuration and targets
 summary-workspace-projects-count =
     .input {$count :number}
     .match $count
