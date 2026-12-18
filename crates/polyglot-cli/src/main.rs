@@ -658,88 +658,123 @@ fn cmd_db(command: DbCommands) -> Result<()> {
     }
 }
 
+fn resolve_db_project_configs(config_input: &Path) -> Result<Vec<PathBuf>> {
+    match PolyglotManifest::load(config_input)? {
+        PolyglotManifest::Workspace(ws) => {
+            println!(
+                "Workspace: {} ({} members)",
+                ws.name,
+                ws.member_configs.len()
+            );
+            Ok(ws.member_configs)
+        }
+        PolyglotManifest::Project(_) => Ok(vec![config_input.to_path_buf()]),
+    }
+}
+
 fn cmd_db_init(config_input: &Path) -> Result<()> {
-    let (project_root, config_path) = resolve_config_path(config_input);
-    let config = PolyglotConfig::load(&config_path)?;
+    let configs = resolve_db_project_configs(config_input)?;
     let mut store = TranslationStore::open_default()?;
-    let report = store.init_project_from_disk(&project_root, &config)?;
     let db_path = store
         .db_path()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| ":memory:".to_string());
-    println!(
-        "Initialized database for \"{}\" at {db_path} ({} files checked, {} ingested, {} entries upserted, {} stale)",
-        config.project.name,
-        report.files_checked,
-        report.files_ingested,
-        report.entries_upserted,
-        report.entries_marked_stale,
-    );
+    for cfg_path in configs {
+        let (project_root, config_path) = resolve_config_path(&cfg_path);
+        let config = PolyglotConfig::load(&config_path)?;
+        let report = store.init_project_from_disk(&project_root, &config)?;
+        println!(
+            "Initialized database for \"{}\" at {db_path} ({} files checked, {} ingested, {} entries upserted, {} stale)",
+            config.project.name,
+            report.files_checked,
+            report.files_ingested,
+            report.entries_upserted,
+            report.entries_marked_stale,
+        );
+    }
     Ok(())
 }
 
 fn cmd_db_materialize(config_input: &Path, locale: Option<&str>) -> Result<()> {
-    let (project_root, config_path) = resolve_config_path(config_input);
-    let config = PolyglotConfig::load(&config_path)?;
+    let configs = resolve_db_project_configs(config_input)?;
     let store = TranslationStore::open_default()?;
-    let report = store.materialize_project_to_disk(&project_root, &config, locale)?;
-    println!(
-        "Materialized {} file(s) for \"{}\":",
-        report.files_written.len(),
-        config.project.name
-    );
-    for path in report.files_written {
-        println!("  {}", path.display());
+    for cfg_path in configs {
+        let (project_root, config_path) = resolve_config_path(&cfg_path);
+        let config = PolyglotConfig::load(&config_path)?;
+        let report = store.materialize_project_to_disk(&project_root, &config, locale)?;
+        println!(
+            "Materialized {} file(s) for \"{}\":",
+            report.files_written.len(),
+            config.project.name
+        );
+        for path in report.files_written {
+            println!("  {}", path.display());
+        }
     }
     Ok(())
 }
 
 fn cmd_db_status(config_input: &Path) -> Result<()> {
-    let (project_root, config_path) = resolve_config_path(config_input);
-    let config = PolyglotConfig::load(&config_path)?;
+    let configs = resolve_db_project_configs(config_input)?;
     let mut store = TranslationStore::open_default()?;
-    store.sync_project_from_disk(&project_root, &config)?;
-    let status = store.db_project_status(&project_root, &config)?;
-    println!("Database: {}", status.db_path);
-    println!(
-        "Project:  {} (id={}, source_locale={})",
-        status.project.name, status.project.id, status.project.source_locale
-    );
-    println!("Locales:");
-    for loc in status.locales {
-        let role = if loc.is_source { "source" } else { "target" };
+    let mut printed_db = false;
+    for cfg_path in configs {
+        let (project_root, config_path) = resolve_config_path(&cfg_path);
+        let config = PolyglotConfig::load(&config_path)?;
+        store.sync_project_from_disk(&project_root, &config)?;
+        let status = store.db_project_status(&project_root, &config)?;
+        if !printed_db {
+            println!("Database: {}", status.db_path);
+            printed_db = true;
+        }
+        println!();
         println!(
-            "  - {} ({role}): {} entries, {} changes, {} translated, {} untranslated, {} stale, {} missing",
-            loc.locale,
-            loc.entry_count,
-            loc.change_count,
-            loc.translated_count,
-            loc.untranslated_count,
-            loc.stale_count,
-            loc.missing_count,
+            "Project:  {} (id={}, source_locale={})",
+            status.project.name, status.project.id, status.project.source_locale
         );
+        println!("Locales:");
+        for loc in status.locales {
+            let role = if loc.is_source { "source" } else { "target" };
+            println!(
+                "  - {} ({role}): {} entries, {} changes, {} translated, {} untranslated, {} stale, {} missing",
+                loc.locale,
+                loc.entry_count,
+                loc.change_count,
+                loc.translated_count,
+                loc.untranslated_count,
+                loc.stale_count,
+                loc.missing_count,
+            );
+        }
     }
     Ok(())
 }
 
 fn cmd_db_history(config_input: &Path, locale: Option<&str>, limit: usize) -> Result<()> {
-    let (project_root, config_path) = resolve_config_path(config_input);
-    let config = PolyglotConfig::load(&config_path)?;
+    let configs = resolve_db_project_configs(config_input)?;
     let mut store = TranslationStore::open_default()?;
-    let project = store.sync_project_config(&project_root, &config)?;
-    let history = store.list_history(project.id, locale, limit)?;
-    if history.is_empty() {
-        println!("No history recorded yet for \"{}\".", project.name);
-        return Ok(());
-    }
-    for item in history {
-        let short_hash: String = item.change_hash_hex.chars().take(12).collect();
-        let author = item.author_label.as_deref().unwrap_or("unknown");
-        let msg = item.message.as_deref().unwrap_or("");
-        println!(
-            "{}  [{}]  {}  ({})  {}",
-            short_hash, item.locale, item.created_at, author, msg
-        );
+    let multiple = configs.len() > 1;
+    for cfg_path in configs {
+        let (project_root, config_path) = resolve_config_path(&cfg_path);
+        let config = PolyglotConfig::load(&config_path)?;
+        let project = store.sync_project_config(&project_root, &config)?;
+        if multiple {
+            println!("\nProject: {}", project.name);
+        }
+        let history = store.list_history(project.id, locale, limit)?;
+        if history.is_empty() {
+            println!("No history recorded yet for \"{}\".", project.name);
+            continue;
+        }
+        for item in history {
+            let short_hash: String = item.change_hash_hex.chars().take(12).collect();
+            let author = item.author_label.as_deref().unwrap_or("unknown");
+            let msg = item.message.as_deref().unwrap_or("");
+            println!(
+                "{}  [{}]  {}  ({})  {}",
+                short_hash, item.locale, item.created_at, author, msg
+            );
+        }
     }
     Ok(())
 }

@@ -310,3 +310,45 @@ fn cli_db_init_status_history_and_materialize_workflow() {
 
     assert!(en_file.exists());
 }
+
+#[test]
+fn cli_db_supports_workspace_manifest() {
+    let tmp = TempDir::new().unwrap();
+    let ws_dir = tmp.path().join("ws");
+    let app_dir = ws_dir.join("app");
+    let web_dir = ws_dir.join("web");
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::create_dir_all(&web_dir).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["init", app_dir.to_str().unwrap(), "--name", "AppMember"])
+        .assert()
+        .success();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["init", web_dir.to_str().unwrap(), "--name", "WebMember"])
+        .assert()
+        .success();
+
+    fs::write(
+        ws_dir.join("polyglot.toml"),
+        "version = 1\n\n[workspace]\nname = \"Demo Workspace\"\nmembers = [\"app\", \"web\"]\n",
+    )
+    .unwrap();
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .env("POLYGLOT_DATA_DIR", &data_dir)
+        .args(["db", "status", "--config", ws_dir.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Workspace: Demo Workspace"))
+        .stdout(predicate::str::contains("Project:  AppMember"))
+        .stdout(predicate::str::contains("Project:  WebMember"));
+}
