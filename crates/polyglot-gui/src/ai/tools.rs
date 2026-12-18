@@ -1,7 +1,7 @@
 //! Sandboxed localization tools exposed to the AI assistant via `genai` tool calling.
 
 use crate::i18n::{keys, t, tf};
-use crate::workspace_model::compile_and_write_async;
+use crate::workspace_model::compile_and_write_without_lock_async;
 use genai::chat::{Tool, ToolCall};
 use polyglot_core::{
     BuildReport, PolyglotConfig, Severity, SourceFormat, discover_source_files,
@@ -859,7 +859,7 @@ fn tool_write_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
 }
 
 async fn tool_compile_project(handle: &ProjectHandle) -> ToolOutcome {
-    match compile_and_write_async(handle.config_path.clone(), true).await {
+    match compile_and_write_without_lock_async(handle.config_path.clone(), true).await {
         Ok((config, report)) => {
             let errors = report.error_count();
             let warnings = report.warning_count();

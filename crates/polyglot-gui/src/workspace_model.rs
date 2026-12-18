@@ -1710,6 +1710,18 @@ pub async fn compile_and_write_async(
         None
     };
 
+    compile_and_write_without_lock_async(config_path, write_to_disk).await
+}
+
+/// Runs async `polyglot-core` compilation and writes generated targets without acquiring
+/// [`ProjectBuildLock`].
+///
+/// Only call this when the caller already holds [`ProjectBuildLock`] for `config_path` (for
+/// example inside an active AI session guarded by `ProjectLockGuard`) to avoid self-deadlock.
+pub async fn compile_and_write_without_lock_async(
+    config_path: PathBuf,
+    write_to_disk: bool,
+) -> Result<(PolyglotConfig, BuildReport)> {
     let (project_root, config, report) = compile_project_async(&config_path, None).await?;
     if write_to_disk && report.error_count() == 0 {
         write_build_outputs_async(&project_root, &config, &report).await?;
