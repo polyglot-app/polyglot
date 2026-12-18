@@ -49,12 +49,14 @@ status-warnings =
     .input {$count :number}
     .match $count
     one {{{$count :number} avertissement}}
+    many {{{$count :number} d'avertissements}}
     *   {{{$count :number} avertissements}}
 
 status-errors =
     .input {$count :number}
     .match $count
     one {{{$count :number} erreur}}
+    many {{{$count :number} d'erreurs}}
     *   {{{$count :number} erreurs}}
 
 # Arborescence du projet et des sorties (barre latérale)
@@ -285,12 +287,14 @@ diagnostics-error-count =
     .input {$count :number}
     .match $count
     one {{{$count :number} erreur}}
+    many {{{$count :number} d'erreurs}}
     *   {{{$count :number} erreurs}}
 
 diagnostics-warning-count =
     .input {$count :number}
     .match $count
     one {{{$count :number} avertissement}}
+    many {{{$count :number} d'avertissements}}
     *   {{{$count :number} avertissements}}
 
 # Barre latérale de l'assistant de traduction IA
@@ -397,11 +401,14 @@ summary-workspace-view-label = Vue d'ensemble de l'espace de travail
 summary-workspace-config-btn = Configuration
 tooltip-summary-workspace-config = Modifier la configuration et les membres de l'espace de travail
 tooltip-summary-project-config = Modifier la configuration et les cibles du projet
+
 summary-workspace-projects-count =
     .input {$count :number}
     .match $count
-    1 {{1 projet}}
-    * {{{$count} projets}}
+    one {{{$count} projet}}
+    many {{{$count} de projets}}
+    *   {{{$count} projets}}
+
 summary-workspace-no-messages = Aucun message source trouvé dans cet espace de travail.
 summary-loading = Calcul de l'état du projet…
 summary-source-locale-badge = {$locale} (source)
@@ -447,7 +454,6 @@ tooltip-toolbar-project-tab = Passer au projet {$name} ({$path})
 tooltip-toolbar-close-project = Fermer le projet {$name}
 tooltip-toolbar-build-status = État de la compilation : {$status}
 tooltip-toolbar-ai-editing = L'assistant IA modifie actuellement ce projet
-
 tooltip-tree-workspace = Espace de travail : {$name}
 tooltip-tree-project = Ouvrir la vue d'ensemble du projet {$name}
 tooltip-tree-config = Ouvrir la configuration du projet (polyglot.toml)
@@ -458,7 +464,6 @@ tooltip-tree-output-group = Groupe de sorties : {$name}
 tooltip-tree-output-file = Afficher le fichier de sortie généré {$name}
 tooltip-tree-add-locale-search = Filtrer les langues cibles disponibles
 tooltip-tree-add-target-search = Filtrer les cibles de sortie disponibles
-
 tooltip-editor-source = Éditeur de messages source
 tooltip-editor-output = Visionneuse en lecture seule de la sortie compilée
 tooltip-editor-ai-stop = Arrêter le tour actif de l'assistant IA et déverrouiller l'édition
@@ -467,11 +472,9 @@ tooltip-editor-empty-new = Créer un nouveau projet Polyglot dans un dossier vid
 tooltip-editor-empty-recent = Ouvrir le projet récent {$path}
 tooltip-config-mode-gui = Modifier polyglot.toml à l'aide du formulaire visuel
 tooltip-config-mode-toml = Modifier polyglot.toml directement en texte TOML brut
-
 tooltip-diagnostics-close = Masquer le panneau Diagnostics et avertissements
 tooltip-diagnostics-row = Aller à {$location} dans l'éditeur
 tooltip-diagnostics-row-no-location = Diagnostic du compilateur : {$code}
-
 tooltip-ai-model-select = Choisir le fournisseur et le modèle d'IA pour la traduction
 tooltip-ai-open-keys = Configurer les clés d'API des fournisseurs d'IA dans Réglages
 tooltip-ai-refresh-models = Recharger les modèles d'IA disponibles depuis les fournisseurs configurés
@@ -482,7 +485,6 @@ tooltip-ai-quick-prompt = Envoyer cette invite à l'assistant IA
 tooltip-ai-chat-input = Message pour l'assistant de traduction IA (Entrée pour envoyer, Maj+Entrée pour un saut de ligne, Échap pour quitter le champ)
 tooltip-ai-chat-send = Envoyer le message à l'assistant IA
 tooltip-ai-chat-stop = Arrêter la réponse IA en cours
-
 tooltip-dialog-cancel = Fermer la boîte de dialogue sans appliquer de modifications
 tooltip-dialog-close = Fermer la boîte de dialogue
 tooltip-dialog-new-file-input = Saisir le nom du nouveau fichier de messages
@@ -492,7 +494,6 @@ tooltip-dialog-rename-file-confirm = Renommer le fichier sélectionné
 tooltip-dialog-delete-file-confirm = Supprimer définitivement ce fichier de messages
 tooltip-dialog-delete-locale-confirm = Supprimer définitivement cette langue cible et ses fichiers du disque
 tooltip-dialog-remove-target-confirm = Supprimer cette cible de polyglot.toml et effacer les sorties générées
-
 tooltip-settings-tab-appearance = Configurer le mode d'apparence clair/sombre et la palette de couleurs
 tooltip-settings-tab-ai = Gérer les clés d'API des fournisseurs d'IA dans le trousseau de votre système
 tooltip-settings-tab-translate = Configurer le comportement de la traduction automatique
@@ -503,7 +504,6 @@ tooltip-settings-ai-search = Filtrer les fournisseurs d'IA par nom ou variable d
 tooltip-settings-ai-key-input = Clé d'API pour {$provider} ({$env})
 tooltip-settings-ai-key-save = Enregistrer la clé d'API de {$provider} dans le trousseau de votre système
 tooltip-settings-ai-key-remove = Supprimer la clé d'API de {$provider} du trousseau de votre système
-
 tooltip-config-switch-toml = Passer en mode TOML brut pour corriger les erreurs de syntaxe
 tooltip-config-project-name = Nom d'affichage de ce projet de localisation
 tooltip-config-format-mf2 = Utiliser des fichiers source Unicode ICU MessageFormat 2 (.mf2)
@@ -522,7 +522,6 @@ tooltip-config-target-output = Chemin de fichier ou de répertoire de sortie pou
 tooltip-config-target-comments = Émettre les commentaires source dans les fichiers de sortie générés
 tooltip-config-target-plural-icu = Émettre les chaînes Android avec la syntaxe ICU MessageFormat
 tooltip-config-target-plural-xml = Émettre les pluriels Android avec les ressources XML <plurals>
-
 tooltip-summary-stat-messages = Afficher tous les messages source
 tooltip-summary-stat-coverage = Filtrer les messages traduits dans les langues cibles
 tooltip-summary-stat-missing = Filtrer les messages manquants dans une ou plusieurs langues cibles
@@ -632,11 +631,14 @@ notification-build-success-title = Compilation réussie
 notification-build-warnings-title = Compilation terminée avec des avertissements
 notification-build-failed-title = Échec de la compilation
 notification-build-no-projects = Aucun projet configuré n'est ouvert pour la compilation.
+
 notification-build-projects =
     .input {$count :number}
     .match $count
     one {{{$count :number} projet}}
+    many {{{$count :number} de projets}}
     *   {{{$count :number} projets}}
+
 notification-build-summary = {$projects} · {$errors} · {$warnings} · {$duration}
 notification-target-added-title = Cible ajoutée
 notification-target-added-body = {$target} ajoutée à {$project}.
@@ -763,7 +765,7 @@ glossary-empty-terms = Aucun terme dans ce glossaire pour le moment. Ajoutez un 
 glossary-col-term = Terme
 glossary-col-case = Casse
 glossary-col-exact = Exact
-glossary-col-details = Definition / Notes
+glossary-col-details = Définition / Notes
 glossary-col-replacement = Remplacement
 glossary-wizard-title = Nouveau glossaire
 glossary-wizard-step-basics = Choisir le type et le nom du glossaire
@@ -782,3 +784,21 @@ status-db-syncing = Indexation BD…
 status-db-syncing-progress = Indexation BD ({$completed}/{$total})
 tooltip-toolbar-db-sync = Indexation de "{$project}" dans la base de données SQLite locale
 tooltip-toolbar-db-sync-progress = Indexation de "{$project}" dans la base de données SQLite locale ({$completed}/{$total})
+editor-missing-project-heading = Le projet est introuvable
+notification-already-open-other-window = Ce projet ou cet espace de travail est déjà ouvert dans une autre fenêtre. Passage à cette fenêtre.
+ai-chat-project-locked-other-window = Un autre assistant IA est en train de modifier ce projet dans une autre fenêtre. Attendez qu'il ait terminé avant de démarrer un nouveau tour.
+ai-chat-usage-summary = ↑ {$input}  ↓ {$output} · {$total} tokens
+ai-chat-usage-turn-tokens-duration = {$total} tok · {$duration}
+ai-chat-usage-turn-tokens-only = {$total} tok
+ai-chat-usage-cached = {$count} en cache
+ai-chat-usage-reasoning = {$count} de raisonnement
+tooltip-ai-usage-summary = Utilisation de la session : {$input} en entrée, {$output} en sortie ({$total} au total) en {$duration}
+tooltip-ai-usage-summary-details = Utilisation de la session : {$input} en entrée, {$output} en sortie ({$total} au total ; {$details}) en {$duration}
+tooltip-ai-usage-duration-only = Durée totale de la session : {$duration}
+tooltip-ai-usage-turn = Utilisation du tour : {$input} en entrée, {$output} en sortie ({$total} au total) en {$duration}
+tooltip-ai-usage-turn-details = Utilisation du tour : {$input} en entrée, {$output} en sortie ({$total} au total ; {$details}) en {$duration}
+tooltip-ai-usage-turn-duration-only = Durée du tour : {$duration}
+editor-missing-project-body = "{$name}" est introuvable dans {$path}. Le dossier a peut-être été déplacé, renommé ou supprimé.
+editor-missing-project-close-btn = Fermer le projet
+tooltip-editor-missing-project-close = Retirer ce projet introuvable de la fenêtre
+tooltip-tree-project-missing = Le dossier du projet est introuvable sur le disque

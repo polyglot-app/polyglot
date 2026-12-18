@@ -112,7 +112,7 @@ lang-icu-mf2 = ICU MF2
 lang-toml = TOML
 lang-json = JSON
 lang-xml = XML
-lang-apple-strings = Apple Strings
+lang-apple-strings = String Apple
 lang-gettext-po = Gettext PO
 lang-csv = CSV
 lang-tsv = TSV
@@ -126,7 +126,7 @@ lang-plain-text = Teks Biasa
 target-format-fluent = Fluent (.ftl)
 target-format-rust-keys = Kunci Rust (.rs)
 target-format-apple-xcstrings = Katalog String Apple (.xcstrings)
-target-format-apple-strings = Apple Strings (.strings/.stringsdict)
+target-format-apple-strings = String Apple (.strings/.stringsdict)
 target-format-apple-xcloc = Katalog Xcode Apple (.xcloc)
 target-format-apple-plist = Daftar Properti Apple (.plist)
 target-format-android-xml = Android XML (strings.xml)
@@ -393,10 +393,12 @@ summary-workspace-view-label = Ringkasan Ruang Kerja
 summary-workspace-config-btn = Konfigurasi
 tooltip-summary-workspace-config = Edit konfigurasi dan anggota ruang kerja
 tooltip-summary-project-config = Edit konfigurasi dan target proyek
+
 summary-workspace-projects-count =
     .input {$count :number}
     .match $count
     * {{{$count} proyek}}
+
 summary-workspace-no-messages = Tidak ada pesan sumber yang ditemukan di ruang kerja ini.
 summary-loading = Menghitung status proyek…
 summary-source-locale-badge = {$locale} (sumber)
@@ -442,7 +444,6 @@ tooltip-toolbar-project-tab = Beralih ke proyek {$name} ({$path})
 tooltip-toolbar-close-project = Tutup proyek {$name}
 tooltip-toolbar-build-status = Status build: {$status}
 tooltip-toolbar-ai-editing = Asisten AI sedang mengedit proyek ini
-
 tooltip-tree-workspace = Ruang kerja: {$name}
 tooltip-tree-project = Buka ringkasan proyek untuk {$name}
 tooltip-tree-config = Buka konfigurasi proyek (polyglot.toml)
@@ -453,7 +454,6 @@ tooltip-tree-output-group = Grup keluaran: {$name}
 tooltip-tree-output-file = Lihat file keluaran yang dihasilkan {$name}
 tooltip-tree-add-locale-search = Filter bahasa target yang tersedia
 tooltip-tree-add-target-search = Filter target keluaran yang tersedia
-
 tooltip-editor-source = Editor pesan sumber
 tooltip-editor-output = Penampil keluaran hasil kompilasi (hanya baca)
 tooltip-editor-ai-stop = Hentikan giliran Asisten AI yang aktif dan buka kunci pengeditan
@@ -462,11 +462,9 @@ tooltip-editor-empty-new = Buat proyek Polyglot baru di folder kosong
 tooltip-editor-empty-recent = Buka proyek terbaru {$path}
 tooltip-config-mode-gui = Edit polyglot.toml menggunakan formulir visual
 tooltip-config-mode-toml = Edit polyglot.toml langsung sebagai teks TOML mentah
-
 tooltip-diagnostics-close = Sembunyikan panel Diagnostik & Peringatan
 tooltip-diagnostics-row = Lompat ke {$location} di editor
 tooltip-diagnostics-row-no-location = Diagnostik kompilator: {$code}
-
 tooltip-ai-model-select = Pilih penyedia AI dan model untuk terjemahan
 tooltip-ai-open-keys = Konfigurasikan kunci API penyedia AI di Pengaturan
 tooltip-ai-refresh-models = Muat ulang model AI yang tersedia dari penyedia yang dikonfigurasi
@@ -477,7 +475,6 @@ tooltip-ai-quick-prompt = Kirim prompt ini ke Asisten AI
 tooltip-ai-chat-input = Pesan untuk Asisten Terjemahan AI (Enter untuk mengirim, Shift+Enter untuk baris baru, Esc untuk melepas fokus)
 tooltip-ai-chat-send = Kirim pesan ke Asisten AI
 tooltip-ai-chat-stop = Hentikan respons AI saat ini
-
 tooltip-dialog-cancel = Tutup dialog tanpa membuat perubahan
 tooltip-dialog-close = Tutup dialog
 tooltip-dialog-new-file-input = Masukkan nama file pesan baru
@@ -487,7 +484,6 @@ tooltip-dialog-rename-file-confirm = Ganti nama file yang dipilih
 tooltip-dialog-delete-file-confirm = Hapus permanen file pesan ini
 tooltip-dialog-delete-locale-confirm = Hapus permanen bahasa target ini beserta filenya dari disk
 tooltip-dialog-remove-target-confirm = Hapus target ini dari polyglot.toml dan hapus keluaran yang dihasilkan
-
 tooltip-settings-tab-appearance = Konfigurasikan mode tampilan terang/gelap dan palet warna
 tooltip-settings-tab-ai = Kelola kunci API penyedia AI di keyring OS Anda
 tooltip-settings-tab-translate = Konfigurasikan perilaku terjemahan otomatis
@@ -498,7 +494,6 @@ tooltip-settings-ai-search = Filter penyedia AI berdasarkan nama atau variabel l
 tooltip-settings-ai-key-input = Kunci API untuk {$provider} ({$env})
 tooltip-settings-ai-key-save = Simpan kunci API {$provider} ke keyring OS Anda
 tooltip-settings-ai-key-remove = Hapus kunci API {$provider} dari keyring OS Anda
-
 tooltip-config-switch-toml = Beralih ke mode TOML mentah untuk memperbaiki kesalahan sintaks
 tooltip-config-project-name = Nama tampilan untuk proyek lokalisasi ini
 tooltip-config-format-mf2 = Gunakan file sumber Unicode ICU MessageFormat 2 (.mf2)
@@ -517,7 +512,6 @@ tooltip-config-target-output = Jalur file atau direktori keluaran untuk file yan
 tooltip-config-target-comments = Sertakan komentar sumber di file keluaran yang dihasilkan
 tooltip-config-target-plural-icu = Hasilkan string Android menggunakan sintaks ICU MessageFormat
 tooltip-config-target-plural-xml = Hasilkan plural Android menggunakan resource XML <plurals>
-
 tooltip-summary-stat-messages = Tampilkan semua pesan sumber
 tooltip-summary-stat-coverage = Filter ke pesan yang diterjemahkan di semua bahasa target
 tooltip-summary-stat-missing = Filter ke pesan yang hilang di satu atau lebih bahasa target
@@ -627,10 +621,12 @@ notification-build-success-title = Build Berhasil
 notification-build-warnings-title = Build Selesai dengan Peringatan
 notification-build-failed-title = Build Gagal
 notification-build-no-projects = Tidak ada proyek terkonfigurasi yang terbuka untuk di-build.
+
 notification-build-projects =
     .input {$count :number}
     .match $count
     * {{{$count :number} proyek}}
+
 notification-build-summary = {$projects} · {$errors} · {$warnings} · {$duration}
 notification-target-added-title = Target Ditambahkan
 notification-target-added-body = Menambahkan {$target} ke {$project}.
@@ -784,3 +780,13 @@ status-db-syncing = Mengindeks DB…
 status-db-syncing-progress = Mengindeks DB ({$completed}/{$total})
 tooltip-toolbar-db-sync = Mengindeks "{$project}" ke dalam database SQLite lokal
 tooltip-toolbar-db-sync-progress = Mengindeks "{$project}" ke dalam database SQLite lokal ({$completed}/{$total})
+glossary-ctx-edit-term = Edit istilah
+tooltip-glossary-edit-term = Edit istilah di tempat
+glossary-edit-notes-placeholder = Catatan (opsional)
+glossary-edit-save-btn = Simpan
+glossary-edit-cancel-btn = Batal
+glossary-edit-case-sensitive = Peka huruf besar/kecil
+glossary-edit-exact-match = Cocok tepat
+glossary-edit-translations-label = Terjemahan locale target
+glossary-edit-translation-placeholder = Terjemahan untuk {$locale}
+glossary-edit-no-target-locales = Tidak ada bahasa target yang dikonfigurasi untuk cakupan glosarium ini.
