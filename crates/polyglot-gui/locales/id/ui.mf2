@@ -796,3 +796,43 @@ glossary-edit-exact-match = Cocok tepat
 glossary-edit-translations-label = Terjemahan locale target
 glossary-edit-translation-placeholder = Terjemahan untuk {$locale}
 glossary-edit-no-target-locales = Tidak ada bahasa target yang dikonfigurasi untuk cakupan glosarium ini.
+command-enforce-protected-terms = Enforce protected terms
+modal-select-project-enforce-protected = Enforce Protected Terms — Select Scope
+modal-enforce-protected-title = Enforce Protected Terms — {$project}
+modal-enforce-protected-none = Up to date
+
+modal-enforce-protected-count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} to revert}}
+    *   {{{$count :number} to revert}}
+
+modal-enforce-protected-confirm-body = Revert {$translations :number} translated entries across {$messages :number} messages and {$locales :number} locales in "{$project}" back to their protected source text?
+modal-enforce-protected-confirm-note = Only existing exact-match protected entries are updated. Missing keys and existing comments are left untouched.
+modal-enforce-protected-confirm-btn = Enforce Protected Terms
+tooltip-modal-enforce-protected-confirm = Revert translated protected terms back to source text
+notification-enforce-protected-title = Enforce Protected Terms
+notification-enforce-protected-success = Reverted {$translations :number} entries across {$messages :number} messages in {$locales :number} locales.
+notification-enforce-protected-noop = All protected terms are already up to date.
+notification-enforce-protected-failed = Failed to enforce protected terms: {$error}
+command-sync-missing-keys = Sync missing keys
+modal-select-project-sync-keys = Sync Missing Keys — Select Scope
+modal-sync-keys-title = Sync Missing Keys — {$project}
+modal-sync-keys-in-sync = In sync
+modal-sync-keys-missing-tag = +{$count :number} missing
+modal-sync-keys-delete-tag = -{$count :number} to delete
+modal-sync-keys-confirm-add-only = Add {$missing :number} missing keys across {$locales :number} locales in "{$project}" using the source text?
+modal-sync-keys-confirm-delete-only = Delete {$extra :number} extraneous keys across {$locales :number} locales in "{$project}" that no longer exist in the source locale?
+modal-sync-keys-confirm-add-and-delete = Add {$missing :number} missing keys and delete {$extra :number} extraneous keys across {$locales :number} locales in "{$project}"?
+modal-sync-keys-delete-warning-title = This will permanently delete {$count :number} extraneous target-only keys
+modal-sync-keys-delete-warning-body = Keys present in target locales that do not exist in the source locale will be removed: {$sample}
+modal-sync-keys-delete-warning-more = {$sample} (+{$more :number} more)
+modal-sync-keys-confirm-note = Missing keys are seeded from the source locale in their matching files. Existing translations are preserved.
+modal-sync-keys-confirm-btn = Sync Keys
+tooltip-modal-sync-keys-confirm = Synchronize target locale keys with the source locale
+notification-sync-keys-title = Sync Missing Keys
+notification-sync-keys-added = Added {$added :number} missing keys across {$locales :number} locales.
+notification-sync-keys-deleted = Deleted {$deleted :number} extraneous keys across {$locales :number} locales.
+notification-sync-keys-added-and-deleted = Added {$added :number} missing keys and deleted {$deleted :number} extraneous keys across {$locales :number} locales.
+notification-sync-keys-noop = Target locale keys are already in sync with the source locale.
+notification-sync-keys-failed = Failed to sync keys: {$error}
