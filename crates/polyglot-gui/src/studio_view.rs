@@ -8286,7 +8286,7 @@ impl PolyglotStudio {
             keys::TOOLTIP_TOOLBAR_BUILD_STATUS,
             &[("status", status_label.as_str().into())],
         );
-        let is_ai_locked = self.is_active_project_ai_locked();
+        let is_ai_running = self.ai_session.streaming;
 
         TitleBar::new().w_full().overflow_hidden().child(
             h_flex()
@@ -8356,7 +8356,7 @@ impl PolyglotStudio {
                                     .child(Tag::secondary().small().outline().child(label)),
                             )
                         })
-                        .when(is_ai_locked, |row| {
+                        .when(is_ai_running, |row| {
                             row.child(
                                 h_flex()
                                     .id("toolbar-ai-editing")
@@ -8924,10 +8924,7 @@ impl PolyglotStudio {
     fn render_left_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().clone();
         let view_ctx = cx.entity().clone();
-        let watcher_paused = self
-            .model
-            .active_project()
-            .is_some_and(|p| self.is_project_watch_muted(&p.config_path));
+        let watcher_paused = self.ai_session.is_watch_muted();
 
         v_flex()
             .size_full()
@@ -9231,6 +9228,7 @@ impl PolyglotStudio {
         let is_project_summary = self.model.is_viewing_project_summary();
         let is_summary = (is_workspace_summary && !is_workspace_config) || is_project_summary;
         let is_output = self.model.is_viewing_output();
+        let is_ai_running = self.ai_session.streaming;
         let is_ai_locked = !is_workspace_summary && self.is_active_project_ai_locked();
         let is_config_file = !is_workspace_summary && self.is_active_config_file();
         let config_mode = self.effective_config_editor_mode();
@@ -9329,7 +9327,7 @@ impl PolyglotStudio {
         v_flex()
             .size_full()
             .bg(cx.theme().background)
-            .when(is_ai_locked, |col| {
+            .when(is_ai_running, |col| {
                 col.child(
                     h_flex()
                         .h(px(PANEL_HEADER_HEIGHT_PX))
