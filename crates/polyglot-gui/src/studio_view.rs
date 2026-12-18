@@ -986,13 +986,26 @@ impl PolyglotStudio {
         self.toolbar_search_focused = false;
         self.toolbar_search_task = None;
 
-        if self.model.active_project_ix != Some(scoped.project_ix) {
-            self.activate_project_ui(scoped.project_ix, window, cx);
+        if let Some(glossary_id) = &scoped.hit.glossary_id {
+            let term_id = scoped
+                .hit
+                .source_ref
+                .strip_prefix(&format!("glossary:{glossary_id}:"));
+            self.model.select_project(scoped.project_ix);
+            self.open_glossary_document(scoped.project_ix, glossary_id, cx);
+            self.glossary_view.update(cx, |view, cx| {
+                view.scroll_to_term(term_id, &scoped.hit.entry_key, window, cx);
+            });
+            self.sync_window_title_and_menus(window, cx);
+            cx.notify();
+            return;
         }
 
-        if let Some(glossary_id) = &scoped.hit.glossary_id {
-            self.open_glossary_document(scoped.project_ix, glossary_id, cx);
-            return;
+        if self.model.active_project_ix != Some(scoped.project_ix)
+            || self.model.active_workspace_summary_ix.is_some()
+        {
+            self.model.select_project(scoped.project_ix);
+            self.activate_project_ui(scoped.project_ix, window, cx);
         }
 
         let span = SpanInfo {

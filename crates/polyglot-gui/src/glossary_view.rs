@@ -50,6 +50,7 @@ pub struct GlossaryView {
     new_def_input: Entity<InputState>,
     new_replacement_input: Entity<InputState>,
     filter_query: String,
+    highlighted_term_id: Option<String>,
     status_message: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -91,6 +92,7 @@ impl GlossaryView {
             new_def_input,
             new_replacement_input,
             filter_query: String::new(),
+            highlighted_term_id: None,
             status_message: None,
             _subscriptions: vec![filter_sub, term_sub],
         }
@@ -129,9 +131,51 @@ impl GlossaryView {
         if same_glossary {
             self.sync_list_preserving_scroll(prev_len, prev_scroll, None);
         } else {
+            self.highlighted_term_id = None;
             self.list_state.reset(self.terms.len());
         }
         cx.notify();
+    }
+
+    /// Scrolls the glossary list to the matching term (clearing any active filter if needed) and
+    /// highlights it.
+    pub fn scroll_to_term(
+        &mut self,
+        term_id: Option<&str>,
+        term_text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let find_ix = |terms: &[GlossaryTermRecord]| {
+            term_id
+                .and_then(|id| terms.iter().position(|t| t.id == id))
+                .or_else(|| terms.iter().position(|t| t.term == term_text))
+        };
+
+        let mut target_ix = find_ix(&self.terms);
+        if target_ix.is_none() && !self.filter_query.trim().is_empty() {
+            self.filter_query.clear();
+            self.filter_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            if let Some(glossary_id) = self.glossary.as_ref().map(|g| g.id.clone())
+                && let Ok(store) = TranslationStore::open_default()
+            {
+                self.terms = store
+                    .list_glossary_terms(&glossary_id, None)
+                    .unwrap_or_default();
+                self.list_state.reset(self.terms.len());
+                target_ix = find_ix(&self.terms);
+            }
+        }
+
+        if let Some(ix) = target_ix {
+            self.highlighted_term_id = Some(self.terms[ix].id.clone());
+            self.list_state.scroll_to(ListOffset {
+                item_ix: ix,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        }
     }
 
     fn sync_list_preserving_scroll(
@@ -483,6 +527,7 @@ impl GlossaryView {
                 .unwrap_or_default()
         };
 
+        let is_highlighted = self.highlighted_term_id.as_deref() == Some(term.id.as_str());
         h_flex()
             .id(("glossary-term-row", ix))
             .accessibility_id(format!("glossary.term.{ix}"))
@@ -494,6 +539,7 @@ impl GlossaryView {
             .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
+            .when(is_highlighted, |row| row.bg(cx.theme().list_active))
             .hover(|s| s.bg(cx.theme().list_hover))
             .child(
                 div()
