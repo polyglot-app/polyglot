@@ -55,7 +55,7 @@ fn command_palette_opens_centered_filters_navigates_and_dismisses(cx: &mut TestA
     })
     .expect("open command palette frame should succeed");
 
-    // 3. Arrow Down + Return selects the second command ("add-translation") and closes the palette.
+    // 3. Arrow Down + Return selects the second command ("new-glossary") and closes the palette.
     cx.simulate_keystrokes(handle.into(), "down enter");
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -66,12 +66,14 @@ fn command_palette_opens_centered_filters_navigates_and_dismisses(cx: &mut TestA
         );
         assert_eq!(
             studio.read(cx).last_selected_command_id(cx),
-            Some("add-translation")
+            Some("new-glossary")
         );
     })
     .expect("select command frame should succeed");
 
-    // 4. Re-open, type a filter query, verify filtering, then press Escape to close immediately.
+    // 4. Re-open, type a filter query matching the AI Assistant "Translate" command, verify it is
+    //    visible but disabled (cannot be activated when no AI keys/model are configured), then
+    //    press Escape to close immediately.
     cx.simulate_keystrokes(handle.into(), COMMAND_PALETTE_SHORTCUT);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -91,6 +93,22 @@ fn command_palette_opens_centered_filters_navigates_and_dismisses(cx: &mut TestA
         );
     })
     .expect("filtered command palette frame should succeed");
+
+    // Pressing Enter while the only matching command is a disabled AI Assistant item must not
+    // activate it or close the palette.
+    cx.simulate_keystrokes(handle.into(), "enter");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            studio.read(cx).is_command_palette_open(),
+            "disabled AI Assistant item must not activate on Enter"
+        );
+        assert_eq!(
+            studio.read(cx).last_selected_command_id(cx),
+            Some("new-glossary")
+        );
+    })
+    .expect("disabled AI command frame should succeed");
 
     // Escape closes the modal immediately even when filter text is present.
     cx.simulate_keystrokes(handle.into(), "escape");

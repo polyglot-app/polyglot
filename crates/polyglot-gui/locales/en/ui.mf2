@@ -588,13 +588,14 @@ command-palette-footer-navigate = Navigate
 command-palette-footer-select = Select
 command-palette-footer-close = Close
 command-group-translate = Translate
+command-group-ai-assistant = AI Assistant
 command-group-projects = Projects
 command-group-view = View
 command-group-windows = Windows
 command-add-language = Add language
 command-add-target = Add target
 command-show-project = Show project
-command-add-translation = Add translation
+command-add-translation = Translate
 command-new-glossary = New glossary
 command-import-glossary = Import glossary
 command-new-source-file = New source file
@@ -739,6 +740,7 @@ toolbar-search-type-resource-comment = File comment
 
 # Glossaries & Glossary Wizard
 ai-chat-quick-prompt-4 = Make me a glossary of keywords to ignore from translation
+ai-chat-quick-prompt-5 = Fix any missing keys and translate all messages that need translation, respecting terminology and protected terms. Then verify that the build compiles.
 tree-glossaries-root = Glossaries
 glossary-kind-protected = Protected Terms
 glossary-kind-terminology = Terminology

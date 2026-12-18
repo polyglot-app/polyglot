@@ -588,13 +588,14 @@ command-palette-footer-navigate = Naviguer
 command-palette-footer-select = Sélectionner
 command-palette-footer-close = Fermer
 command-group-translate = Traduction
+command-group-ai-assistant = Assistant IA
 command-group-projects = Projets
 command-group-view = Présentation
 command-group-windows = Fenêtres
 command-add-language = Ajouter une langue
 command-add-target = Ajouter une cible
 command-show-project = Afficher le projet
-command-add-translation = Ajouter une traduction
+command-add-translation = Traduire
 command-new-glossary = Nouveau glossaire
 command-import-glossary = Importer un glossaire
 command-new-source-file = Nouveau fichier source
@@ -721,6 +722,7 @@ toolbar-search-type-resource-comment = Commentaire de fichier
 
 # Glossaires et assistant de glossaire
 ai-chat-quick-prompt-4 = Cree un glossaire de mots-cles a ignorer lors de la traduction
+ai-chat-quick-prompt-5 = Corrige les clés manquantes et traduis tous les messages qui doivent être traduits en respectant la terminologie et les termes protégés. Vérifie ensuite que la compilation réussit.
 tree-glossaries-root = Glossaires
 glossary-kind-protected = Termes proteges
 glossary-kind-terminology = Terminologie

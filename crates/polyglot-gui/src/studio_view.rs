@@ -727,11 +727,34 @@ impl PolyglotStudio {
             self.message_preview_modal_open = false;
             self.import_wizard_open = false;
             self.command_palette_open = true;
+            let ai_available = self.is_ai_assistant_available();
             self.command_palette.update(cx, |palette, cx| {
-                palette.open(window, cx);
+                palette.open(ai_available, window, cx);
             });
             cx.notify();
         }
+    }
+
+    fn is_ai_assistant_available(&self) -> bool {
+        self.ai_has_models && self.selected_model.is_some()
+    }
+
+    fn submit_ai_quick_prompt(
+        &mut self,
+        prompt: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_ai_assistant_available() || !self.has_active_ai_scope() {
+            return;
+        }
+        if !self.show_ai_chat {
+            self.set_ai_chat_visible(true, cx);
+        }
+        if self.ai_session.streaming {
+            return;
+        }
+        self.start_ai_turn(prompt, window, cx);
     }
 
     fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2201,6 +2224,9 @@ impl PolyglotStudio {
         match command_id {
             "add-language" => {
                 self.open_project_action_modal(ProjectActionKind::AddLanguage, window, cx);
+            }
+            "add-translation" => {
+                self.submit_ai_quick_prompt(t(keys::AI_CHAT_QUICK_PROMPT_5), window, cx);
             }
             "new-glossary" => {
                 if let Some(ws_ix) = self.model.active_workspace_summary_ix {
@@ -10227,6 +10253,7 @@ impl PolyglotStudio {
             t(keys::AI_CHAT_QUICK_PROMPT_2),
             t(keys::AI_CHAT_QUICK_PROMPT_3),
             t(keys::AI_CHAT_QUICK_PROMPT_4),
+            t(keys::AI_CHAT_QUICK_PROMPT_5),
         ];
 
         v_flex()
@@ -10557,7 +10584,7 @@ impl PolyglotStudio {
         show_no_keys: bool,
         show_quick_prompts: bool,
         entry_count: usize,
-        quick_prompts: [String; 4],
+        quick_prompts: [String; 5],
         active_project_format: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -10638,7 +10665,7 @@ impl PolyglotStudio {
         entry_count: usize,
         total_items: usize,
         show_quick_prompts: bool,
-        quick_prompts: &[String; 4],
+        quick_prompts: &[String; 5],
         active_project_format: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -11022,7 +11049,7 @@ impl PolyglotStudio {
 
     fn render_ai_quick_prompts(
         &self,
-        quick_prompts: [String; 4],
+        quick_prompts: [String; 5],
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         v_flex()

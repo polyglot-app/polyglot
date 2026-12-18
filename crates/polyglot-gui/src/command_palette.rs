@@ -24,6 +24,7 @@ const LIST_OVERDRAW_PX: f32 = 300.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandGroup {
     Translate,
+    AiAssistant,
     Projects,
     View,
     Windows,
@@ -34,6 +35,7 @@ impl CommandGroup {
     pub fn heading_key(self) -> Option<&'static str> {
         match self {
             Self::Translate => Some(keys::COMMAND_GROUP_TRANSLATE),
+            Self::AiAssistant => Some(keys::COMMAND_GROUP_AI_ASSISTANT),
             Self::Projects => Some(keys::COMMAND_GROUP_PROJECTS),
             Self::View => Some(keys::COMMAND_GROUP_VIEW),
             Self::Windows => Some(keys::COMMAND_GROUP_WINDOWS),
@@ -100,14 +102,6 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             icon: IconName::Languages,
         },
         CommandSpec {
-            id: "add-translation",
-            group: CommandGroup::Translate,
-            label_key: keys::COMMAND_ADD_TRANSLATION,
-            keywords: &["message", "key", "string", "translation", "entry"],
-            shortcut: primary_shortcut!("alt-t"),
-            icon: IconName::FilePlus,
-        },
-        CommandSpec {
             id: "new-glossary",
             group: CommandGroup::Translate,
             label_key: keys::COMMAND_NEW_GLOSSARY,
@@ -132,6 +126,26 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             ],
             shortcut: primary_shortcut!("alt-shift-g"),
             icon: IconName::FolderOpen,
+        },
+        // AI Assistant
+        CommandSpec {
+            id: "add-translation",
+            group: CommandGroup::AiAssistant,
+            label_key: keys::COMMAND_ADD_TRANSLATION,
+            keywords: &[
+                "translate",
+                "translation",
+                "ai",
+                "assistant",
+                "missing",
+                "keys",
+                "message",
+                "terminology",
+                "protected",
+                "build",
+            ],
+            shortcut: primary_shortcut!("alt-t"),
+            icon: IconName::Bot,
         },
         // Windows
         CommandSpec {
@@ -360,6 +374,7 @@ pub struct CommandPaletteView {
     filtered_indices: Vec<usize>,
     visual_rows: Vec<PaletteRow>,
     selected_ix: usize,
+    ai_available: bool,
     list_state: ListState,
     last_selected_command_id: Option<&'static str>,
     _subscriptions: Vec<Subscription>,
@@ -392,6 +407,7 @@ impl CommandPaletteView {
             filtered_indices,
             visual_rows,
             selected_ix: 0,
+            ai_available: false,
             list_state,
             last_selected_command_id: None,
             _subscriptions: vec![input_sub],
@@ -399,16 +415,32 @@ impl CommandPaletteView {
     }
 
     /// Resets the filter query and selection and focuses the filter input.
-    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open(&mut self, ai_available: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.ai_available = ai_available;
         self.filter_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
         });
         self.filtered_indices = (0..self.commands.len()).collect();
         self.visual_rows = build_palette_rows(&self.commands, &self.filtered_indices);
-        self.selected_ix = 0;
+        self.selected_ix = self.first_enabled_filtered_ix().unwrap_or(0);
         self.list_state.reset(self.visual_rows.len());
         cx.notify();
+    }
+
+    fn is_command_disabled(&self, cmd: &CommandSpec) -> bool {
+        cmd.group == CommandGroup::AiAssistant && !self.ai_available
+    }
+
+    fn is_filtered_ix_disabled(&self, filtered_ix: usize) -> bool {
+        self.filtered_indices
+            .get(filtered_ix)
+            .and_then(|&cmd_ix| self.commands.get(cmd_ix))
+            .is_some_and(|cmd| self.is_command_disabled(cmd))
+    }
+
+    fn first_enabled_filtered_ix(&self) -> Option<usize> {
+        (0..self.filtered_indices.len()).find(|&ix| !self.is_filtered_ix_disabled(ix))
     }
 
     /// Returns the ID of the most recently confirmed mocked command.
@@ -442,7 +474,7 @@ impl CommandPaletteView {
         let query = input.read(cx).value().to_string();
         self.filtered_indices = filter_commands(&query, &self.commands);
         self.visual_rows = build_palette_rows(&self.commands, &self.filtered_indices);
-        self.selected_ix = 0;
+        self.selected_ix = self.first_enabled_filtered_ix().unwrap_or(0);
         self.list_state.reset(self.visual_rows.len());
         cx.notify();
     }
@@ -464,10 +496,17 @@ impl CommandPaletteView {
         if len == 0 {
             return;
         }
-        self.selected_ix = step_selection(self.selected_ix, delta, len);
-        let visual_ix = self.visual_index_for_selection();
-        self.list_state.scroll_to_reveal_item(visual_ix);
-        cx.notify();
+        let mut next = self.selected_ix;
+        for _ in 0..len {
+            next = step_selection(next, delta, len);
+            if !self.is_filtered_ix_disabled(next) {
+                self.selected_ix = next;
+                let visual_ix = self.visual_index_for_selection();
+                self.list_state.scroll_to_reveal_item(visual_ix);
+                cx.notify();
+                return;
+            }
+        }
     }
 
     fn confirm_at(&mut self, filtered_ix: usize, cx: &mut Context<Self>) {
@@ -477,6 +516,9 @@ impl CommandPaletteView {
         let Some(cmd) = self.commands.get(cmd_ix) else {
             return;
         };
+        if self.is_command_disabled(cmd) {
+            return;
+        }
         let command_id = cmd.id;
         self.last_selected_command_id = Some(command_id);
         debug!(command_id, "Mock command palette item selected");
@@ -583,7 +625,8 @@ impl CommandPaletteView {
         cmd: CommandSpec,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_selected = filtered_ix == self.selected_ix;
+        let is_disabled = self.is_command_disabled(&cmd);
+        let is_selected = !is_disabled && filtered_ix == self.selected_ix;
         let label: SharedString = t(cmd.label_key).into();
         let row_id = SharedString::from(format!("command-palette-item-{}", cmd.id));
         let a11y_id = format!("command-palette.item.{}", cmd.id);
@@ -600,24 +643,31 @@ impl CommandPaletteView {
             .items_center()
             .justify_between()
             .gap_3()
-            .cursor_pointer()
-            .when(is_selected, |row| {
-                row.bg(cx.theme().list_active)
-                    .text_color(cx.theme().foreground)
+            .when(is_disabled, |row| {
+                row.opacity(0.45)
+                    .cursor_default()
+                    .text_color(cx.theme().muted_foreground)
             })
-            .when(!is_selected, |row| {
-                row.text_color(cx.theme().popover_foreground)
-                    .hover(|s| s.bg(cx.theme().list_hover))
+            .when(!is_disabled, |row| {
+                row.cursor_pointer()
+                    .when(is_selected, |row| {
+                        row.bg(cx.theme().list_active)
+                            .text_color(cx.theme().foreground)
+                    })
+                    .when(!is_selected, |row| {
+                        row.text_color(cx.theme().popover_foreground)
+                            .hover(|s| s.bg(cx.theme().list_hover))
+                    })
+                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                        if this.selected_ix != filtered_ix {
+                            this.selected_ix = filtered_ix;
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.confirm_at(filtered_ix, cx);
+                    }))
             })
-            .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.selected_ix != filtered_ix {
-                    this.selected_ix = filtered_ix;
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.confirm_at(filtered_ix, cx);
-            }))
             .child(
                 h_flex()
                     .flex_1()
@@ -878,6 +928,7 @@ mod tests {
             deduped,
             vec![
                 CommandGroup::Translate,
+                CommandGroup::AiAssistant,
                 CommandGroup::Windows,
                 CommandGroup::Projects,
                 CommandGroup::View,

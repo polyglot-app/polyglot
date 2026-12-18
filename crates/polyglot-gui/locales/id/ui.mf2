@@ -583,13 +583,14 @@ command-palette-footer-navigate = Navigasi
 command-palette-footer-select = Pilih
 command-palette-footer-close = Tutup
 command-group-translate = Terjemahan
+command-group-ai-assistant = Asisten AI
 command-group-projects = Proyek
 command-group-view = Tampilan
 command-group-windows = Jendela
 command-add-language = Tambah bahasa
 command-add-target = Tambah target
 command-show-project = Tampilkan proyek
-command-add-translation = Tambah terjemahan
+command-add-translation = Terjemahkan
 command-new-glossary = Glosarium baru
 command-import-glossary = Impor glosarium
 command-new-source-file = File sumber baru
@@ -733,6 +734,7 @@ toolbar-search-type-resource-comment = Komentar file
 
 # Glosarium dan wizard glosarium
 ai-chat-quick-prompt-4 = Buatkan saya glosarium kata kunci yang diabaikan dari terjemahan
+ai-chat-quick-prompt-5 = Perbaiki kunci yang hilang dan terjemahkan semua pesan yang perlu diterjemahkan dengan menghormati terminologi dan istilah yang dilindungi. Lalu verifikasi bahwa build berhasil dikompilasi.
 tree-glossaries-root = Glosarium
 glossary-kind-protected = Istilah Dilindungi
 glossary-kind-terminology = Terminologi
