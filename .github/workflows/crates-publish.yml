@@ -1,9 +1,13 @@
 name: Publish Crates
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_call:
+    inputs:
+      dry_run:
+        description: "Run cargo publish --dry-run without uploading to crates.io"
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       dry_run:
@@ -39,7 +43,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Authenticate with crates.io (Trusted Publishing OIDC)
-        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        if: ${{ !inputs.dry_run }}
         id: auth
         uses: rust-lang/crates-io-auth-action@v1
 
@@ -47,21 +51,21 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.dry_run }}" == "true" ]]; then
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
             cargo publish --locked --dry-run -p polyglot-lib
           else
             cargo publish --locked -p polyglot-lib
           fi
 
       - name: Wait for polyglot-lib to appear on crates.io
-        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        if: ${{ !inputs.dry_run }}
         run: sleep 25
 
       - name: Publish polyglot-cli
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.dry_run }}" == "true" ]]; then
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
             echo "Verifying polyglot-cli package layout (full dry-run requires polyglot-lib to be published on crates.io)."
             cargo package --locked --no-verify -p polyglot-cli
           else
