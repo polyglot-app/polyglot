@@ -4,6 +4,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use unic_langid::LanguageIdentifier;
 
+/// Default directory name for materialized on-disk glossary files.
+pub const DEFAULT_GLOSSARIES_DIR: &str = "glossaries";
+
 /// Root configuration loaded from `polyglot.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PolyglotConfig {
@@ -70,6 +73,9 @@ pub struct ProjectConfig {
     /// Root directory containing locale source files.
     #[serde(default = "default_source_dir")]
     pub source_dir: PathBuf,
+    /// Optional directory containing materialized project glossary JSON files (defaults to `glossaries`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glossaries_dir: Option<PathBuf>,
     /// Optional glob patterns restricting discovered source files.
     #[serde(default)]
     pub include: Vec<String>,
@@ -86,6 +92,13 @@ impl ProjectConfig {
         } else {
             self.include.clone()
         }
+    }
+
+    /// Returns the configured project glossaries directory or the default (`glossaries`).
+    pub fn effective_glossaries_dir(&self) -> PathBuf {
+        self.glossaries_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_GLOSSARIES_DIR))
     }
 }
 
@@ -554,6 +567,7 @@ impl PolyglotConfig {
                 source_locale: "en".to_string(),
                 locales: vec!["en".to_string(), "es".to_string()],
                 source_dir: PathBuf::from("locales"),
+                glossaries_dir: None,
                 include: source_format.default_include(),
                 strict: false,
             },
@@ -775,6 +789,7 @@ impl PolyglotConfigDraft {
                 source_locale,
                 locales: self.project.locales.clone(),
                 source_dir: self.project.source_dir.clone(),
+                glossaries_dir: None,
                 include: self.project.include.clone(),
                 strict: self.project.strict,
             },
@@ -852,8 +867,20 @@ pub struct WorkspaceTable {
     /// Optional human-readable workspace name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Optional directory containing materialized workspace glossary JSON files (defaults to `glossaries`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glossaries_dir: Option<PathBuf>,
     /// Relative or absolute paths to member sub-project directories or manifests.
     pub members: Vec<PathBuf>,
+}
+
+impl WorkspaceTable {
+    /// Returns the configured workspace glossaries directory or the default (`glossaries`).
+    pub fn effective_glossaries_dir(&self) -> PathBuf {
+        self.glossaries_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_GLOSSARIES_DIR))
+    }
 }
 
 /// Validated, resolved Polyglot workspace ready to open or compile.

@@ -71,14 +71,27 @@ pub struct GlossaryImportPreview {
 #[derive(Debug, Serialize, Deserialize)]
 struct PolyglotGlossaryJson {
     schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     name: String,
     kind: GlossaryKind,
     source_locale: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     description: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_global: bool,
     terms: Vec<GlossaryTermUpsert>,
+}
+
+/// Parsed materialized glossary payload read from `glossaries/*.json`.
+#[derive(Debug, Clone)]
+pub(crate) struct MaterializedGlossaryPayload {
+    pub id: Option<String>,
+    pub name: String,
+    pub kind: GlossaryKind,
+    pub source_locale: String,
+    pub description: Option<String>,
+    pub terms: Vec<GlossaryTermUpsert>,
 }
 
 /// Parses a `.tbx`, `.csv`, `.tsv` or `.json` glossary payload into a [`GlossaryImportPreview`].
@@ -205,12 +218,78 @@ fn parse_json_glossary(content: &str) -> Result<GlossaryImportPreview, PolyglotE
     })
 }
 
+pub(crate) fn parse_materialized_glossary_json(
+    content: &str,
+) -> Result<MaterializedGlossaryPayload, PolyglotError> {
+    let parsed: PolyglotGlossaryJson = serde_json::from_str(content)?;
+    Ok(MaterializedGlossaryPayload {
+        id: parsed.id.filter(|s| !s.trim().is_empty()),
+        name: parsed.name,
+        kind: parsed.kind,
+        source_locale: parsed.source_locale,
+        description: parsed.description,
+        terms: parsed.terms,
+    })
+}
+
+pub(crate) fn serialize_glossary_materialized_json(
+    glossary: &GlossaryRecord,
+    terms: &[GlossaryTermRecord],
+) -> Result<String, PolyglotError> {
+    let mut sorted_terms: Vec<&GlossaryTermRecord> = terms.iter().collect();
+    sorted_terms.sort_by(|a, b| {
+        a.term
+            .to_ascii_lowercase()
+            .cmp(&b.term.to_ascii_lowercase())
+            .then_with(|| a.term.cmp(&b.term))
+    });
+
+    let payload = PolyglotGlossaryJson {
+        schema_version: 1,
+        id: Some(glossary.id.clone()),
+        name: glossary.name.clone(),
+        kind: glossary.kind,
+        source_locale: glossary.source_locale.clone(),
+        description: glossary.description.clone(),
+        is_global: false,
+        terms: sorted_terms
+            .into_iter()
+            .map(|t| {
+                let mut pairs: Vec<(&String, &String)> = t
+                    .translations
+                    .iter()
+                    .map(|(k, v)| (k, &v.translation))
+                    .collect();
+                pairs.sort_by_key(|(a, _)| *a);
+                let translations = pairs
+                    .into_iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                GlossaryTermUpsert {
+                    term: t.term.clone(),
+                    case_sensitive: t.case_sensitive,
+                    exact_match: t.exact_match,
+                    part_of_speech: t.part_of_speech.clone(),
+                    definition: t.definition.clone(),
+                    notes: t.notes.clone(),
+                    replacement: t.replacement.clone(),
+                    translations,
+                }
+            })
+            .collect(),
+    };
+    let mut out = serde_json::to_string_pretty(&payload)?;
+    out.push('\n');
+    Ok(out)
+}
+
 fn export_json_glossary(
     glossary: &GlossaryRecord,
     terms: &[GlossaryTermRecord],
 ) -> Result<String, PolyglotError> {
     let payload = PolyglotGlossaryJson {
         schema_version: 1,
+        id: Some(glossary.id.clone()),
         name: glossary.name.clone(),
         kind: glossary.kind,
         source_locale: glossary.source_locale.clone(),

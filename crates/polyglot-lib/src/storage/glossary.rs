@@ -100,6 +100,8 @@ pub struct GlossaryRecord {
     pub is_global: bool,
     /// Canonical workspace root path when scoped to a workspace.
     pub workspace_root: Option<String>,
+    /// Canonical path to the materialized `glossaries/*.json` file on disk, if materialized.
+    pub disk_path: Option<String>,
     /// Number of terms currently stored in this glossary.
     pub term_count: usize,
     /// Creation timestamp in Unix epoch milliseconds.
@@ -244,8 +246,38 @@ impl TranslationStore {
         workspace_root: Option<&Path>,
         attach_project_id: Option<i64>,
     ) -> Result<GlossaryRecord, PolyglotError> {
+        let mut created = self.create_glossary_db_only(
+            None,
+            name,
+            kind,
+            source_locale,
+            description,
+            is_global,
+            workspace_root,
+            attach_project_id,
+        )?;
+        if let Some(path) = self.materialize_glossary(&created.id)? {
+            created.disk_path = Some(path.to_string_lossy().to_string());
+        }
+        Ok(created)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_glossary_db_only(
+        &mut self,
+        preferred_id: Option<&str>,
+        name: &str,
+        kind: GlossaryKind,
+        source_locale: &str,
+        description: Option<&str>,
+        is_global: bool,
+        workspace_root: Option<&Path>,
+        attach_project_id: Option<i64>,
+    ) -> Result<GlossaryRecord, PolyglotError> {
         let now = now_epoch_ms();
-        let id = Uuid::new_v4().to_string();
+        let id = preferred_id
+            .map(str::to_string)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
         let trimmed_name = name.trim();
         if trimmed_name.is_empty() {
             return Err(PolyglotError::Storage(
@@ -303,6 +335,7 @@ impl TranslationStore {
             description: description.map(str::to_string),
             is_global,
             workspace_root: canon_ws,
+            disk_path: None,
             term_count: 0,
             created_at: now,
             updated_at: now,
@@ -333,6 +366,8 @@ impl TranslationStore {
             }
         };
 
+        let old_disk_path = self.get_glossary(glossary_id)?.and_then(|g| g.disk_path);
+
         let (mut doc, change_count) = load_glossary_doc(&self.conn, glossary_id)?;
         doc.update_scope(is_global, canon_ws.as_deref())?;
         persist_glossary_doc_commit(
@@ -357,6 +392,19 @@ impl TranslationStore {
         )?;
         if let Some(pid) = attach_pid {
             self.attach_glossary_to_project(pid, glossary_id)?;
+        }
+
+        if is_global {
+            self.conn.execute(
+                "UPDATE glossaries SET disk_path = NULL, disk_hash = NULL, disk_mtime_ms = NULL
+                 WHERE id = ?1",
+                params![glossary_id],
+            )?;
+            if let Some(old_path) = old_disk_path {
+                let _ = std::fs::remove_file(old_path);
+            }
+        } else {
+            self.materialize_glossary(glossary_id)?;
         }
 
         self.get_glossary(glossary_id)?
@@ -438,12 +486,95 @@ impl TranslationStore {
              WHERE id = ?6",
             params![trimmed, description, i64::from(is_global), ws, now, glossary_id],
         )?;
+        if is_global {
+            self.conn.execute(
+                "UPDATE glossaries SET disk_path = NULL, disk_hash = NULL, disk_mtime_ms = NULL
+                 WHERE id = ?1",
+                params![glossary_id],
+            )?;
+            if let Some(old_path) = existing.disk_path {
+                let _ = std::fs::remove_file(old_path);
+            }
+        } else {
+            self.materialize_glossary(glossary_id)?;
+        }
         self.get_glossary(glossary_id)?
             .ok_or_else(|| PolyglotError::Storage(format!("glossary '{glossary_id}' not found")))
     }
 
-    /// Deletes a glossary, its Automerge document/changes, terms and FTS5 entries.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_glossary_from_disk_db_only(
+        &mut self,
+        glossary_id: &str,
+        name: &str,
+        kind: GlossaryKind,
+        source_locale: &str,
+        description: Option<&str>,
+        workspace_root: Option<&str>,
+        disk_path: &str,
+        disk_hash: i64,
+        disk_mtime_ms: i64,
+    ) -> Result<(), PolyglotError> {
+        let trimmed = name.trim();
+        let effective_name = if trimmed.is_empty() {
+            "Glossary"
+        } else {
+            trimmed
+        };
+        let (mut doc, change_count) = load_glossary_doc(&self.conn, glossary_id)?;
+        doc.update_metadata(effective_name, description, false, workspace_root)?;
+        persist_glossary_doc_commit(
+            &self.conn,
+            glossary_id,
+            &mut doc,
+            change_count,
+            Some(&self.local_person.id),
+            Some(&self.local_person.display_name),
+            Some("Sync glossary metadata from disk"),
+        )?;
+        let now = now_epoch_ms();
+        self.conn.execute(
+            "UPDATE glossaries
+             SET name = ?1, kind = ?2, source_locale = ?3, description = ?4,
+                 is_global = 0, workspace_root = ?5,
+                 disk_path = ?6, disk_hash = ?7, disk_mtime_ms = ?8, updated_at = ?9
+             WHERE id = ?10",
+            params![
+                effective_name,
+                kind.as_str(),
+                source_locale,
+                description,
+                workspace_root,
+                disk_path,
+                disk_hash,
+                disk_mtime_ms,
+                now,
+                glossary_id
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a glossary, its Automerge document/changes, terms, FTS5 entries
+    /// and its materialized on-disk JSON file (if present).
     pub fn delete_glossary(&self, glossary_id: &str) -> Result<(), PolyglotError> {
+        let disk_path: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT disk_path FROM glossaries WHERE id = ?1",
+                params![glossary_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        self.delete_glossary_db_only(glossary_id)?;
+        if let Some(path) = disk_path {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn delete_glossary_db_only(&self, glossary_id: &str) -> Result<(), PolyglotError> {
         delete_all_glossary_search_docs(&self.conn, glossary_id)?;
         self.conn
             .execute("DELETE FROM glossaries WHERE id = ?1", params![glossary_id])?;
@@ -456,7 +587,7 @@ impl TranslationStore {
             .conn
             .query_row(
                 "SELECT g.id, g.name, g.kind, g.source_locale, g.description, g.is_global,
-                        g.workspace_root,
+                        g.workspace_root, g.disk_path,
                         (SELECT COUNT(*) FROM glossary_terms t WHERE t.glossary_id = g.id),
                         g.created_at, g.updated_at
                  FROM glossaries g WHERE g.id = ?1",
@@ -474,7 +605,7 @@ impl TranslationStore {
     ) -> Result<Vec<GlossaryRecord>, PolyglotError> {
         let mut stmt = self.conn.prepare(
             "SELECT DISTINCT g.id, g.name, g.kind, g.source_locale, g.description, g.is_global,
-                    g.workspace_root,
+                    g.workspace_root, g.disk_path,
                     (SELECT COUNT(*) FROM glossary_terms t WHERE t.glossary_id = g.id),
                     g.created_at, g.updated_at
              FROM glossaries g
@@ -510,7 +641,7 @@ impl TranslationStore {
         let canon = canonicalize_project_root(workspace_root);
         let mut stmt = self.conn.prepare(
             "SELECT g.id, g.name, g.kind, g.source_locale, g.description, g.is_global,
-                    g.workspace_root,
+                    g.workspace_root, g.disk_path,
                     (SELECT COUNT(*) FROM glossary_terms t WHERE t.glossary_id = g.id),
                     g.created_at, g.updated_at
              FROM glossaries g
@@ -586,8 +717,22 @@ impl TranslationStore {
     }
 
     /// Upserts one or more terms into a glossary, committing changes to its Automerge document,
-    /// SQLite tables and unified FTS5 search index.
+    /// SQLite tables, unified FTS5 search index and materialized on-disk JSON file.
     pub fn upsert_glossary_terms(
+        &mut self,
+        glossary_id: &str,
+        upserts: &[GlossaryTermUpsert],
+        author_label_override: Option<&str>,
+    ) -> Result<Vec<GlossaryTermRecord>, PolyglotError> {
+        let saved =
+            self.upsert_glossary_terms_db_only(glossary_id, upserts, author_label_override)?;
+        if !saved.is_empty() {
+            self.materialize_glossary(glossary_id)?;
+        }
+        Ok(saved)
+    }
+
+    pub(crate) fn upsert_glossary_terms_db_only(
         &mut self,
         glossary_id: &str,
         upserts: &[GlossaryTermUpsert],
@@ -729,8 +874,23 @@ impl TranslationStore {
         Ok(saved)
     }
 
-    /// Deletes terms by exact term text from a glossary (updating Automerge, SQLite and FTS5).
+    /// Deletes terms by exact term text from a glossary (updating Automerge, SQLite, FTS5
+    /// and the materialized on-disk JSON file).
     pub fn delete_glossary_terms(
+        &mut self,
+        glossary_id: &str,
+        terms: &[String],
+        author_label_override: Option<&str>,
+    ) -> Result<usize, PolyglotError> {
+        let deleted =
+            self.delete_glossary_terms_db_only(glossary_id, terms, author_label_override)?;
+        if deleted > 0 {
+            self.materialize_glossary(glossary_id)?;
+        }
+        Ok(deleted)
+    }
+
+    pub(crate) fn delete_glossary_terms_db_only(
         &mut self,
         glossary_id: &str,
         terms: &[String],
@@ -925,9 +1085,10 @@ fn map_glossary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GlossaryRecord>
         description: row.get(4)?,
         is_global: row.get::<_, i64>(5)? != 0,
         workspace_root: row.get(6)?,
-        term_count: row.get::<_, i64>(7)? as usize,
-        created_at: row.get(8)?,
-        updated_at: row.get(9)?,
+        disk_path: row.get(7)?,
+        term_count: row.get::<_, i64>(8)? as usize,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
     })
 }
 

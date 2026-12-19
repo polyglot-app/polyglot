@@ -33,9 +33,10 @@ pub use compiler::{
     seed_target_locale_from_source, write_build_outputs, write_build_outputs_async,
 };
 pub use config::{
-    AndroidPluralStyle, PolyglotConfig, PolyglotConfigDraft, PolyglotManifest, ProjectConfig,
-    ProjectConfigDraft, ResolvedWorkspace, SourceFormat, TargetConfig, TargetFormat,
-    WorkspaceConfig, WorkspaceTable, resolve_config_path, scaffold_empty_project,
+    AndroidPluralStyle, DEFAULT_GLOSSARIES_DIR, PolyglotConfig, PolyglotConfigDraft,
+    PolyglotManifest, ProjectConfig, ProjectConfigDraft, ResolvedWorkspace, SourceFormat,
+    TargetConfig, TargetFormat, WorkspaceConfig, WorkspaceTable, resolve_config_path,
+    scaffold_empty_project,
 };
 pub use diagnostics::{CompilerDiagnostic, Severity, WarningCode};
 pub use emitters::common::{CompiledFile, TargetCompileResult};
@@ -79,11 +80,12 @@ pub use storage::{
     AnnotationRecord, ChangeSummary, DATA_DIR_ENV, DbLocaleSummary, DbProjectStatus,
     DeleteWorkspaceDataReport, EnforceProtectedReport, EntryDocValue, EntryUpsert, FileDocMeta,
     GlossaryDoc, GlossaryExchangeFormat, GlossaryImportPreview, GlossaryKind,
-    GlossaryPromptSummary, GlossaryRecord, GlossaryScope, GlossaryTermRecord, GlossaryTermUpsert,
-    GlossaryTranslationRecord, LocaleDoc, MaterializeReport, PersonRecord, ProjectRecord,
-    RemoveStaleKeysReport, SearchDocType, SearchHit, SemanticDiffItem, SemanticDiffReport,
-    SyncReport, SyncTargetKeysReport, TeamMemberRecord, TeamRecord, TeamRole, TmSuggestion,
-    TranslationOrigin, TranslationStateKind, TranslationStore, canonicalize_project_root,
-    default_db_path, detect_os_display_name, export_glossary_to_string, parse_glossary_file,
-    parse_glossary_str, resolve_storage_dir, storage_app_identifier,
+    GlossaryPromptSummary, GlossaryRecord, GlossaryScope, GlossarySyncReport, GlossaryTermRecord,
+    GlossaryTermUpsert, GlossaryTranslationRecord, LocaleDoc, MaterializeReport, PersonRecord,
+    ProjectRecord, RemoveStaleKeysReport, SearchDocType, SearchHit, SemanticDiffItem,
+    SemanticDiffReport, SyncReport, SyncTargetKeysReport, TeamMemberRecord, TeamRecord, TeamRole,
+    TmSuggestion, TranslationOrigin, TranslationStateKind, TranslationStore,
+    canonicalize_project_root, default_db_path, detect_os_display_name, export_glossary_to_string,
+    load_protected_terms_from_disk, parse_glossary_file, parse_glossary_str, resolve_storage_dir,
+    storage_app_identifier,
 };

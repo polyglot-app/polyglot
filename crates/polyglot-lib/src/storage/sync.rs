@@ -378,6 +378,8 @@ impl TranslationStore {
             report.entries_marked_stale = stale_count;
         }
 
+        let _ = self.sync_project_glossaries_from_disk(project_root, config)?;
+
         Ok(report)
     }
 

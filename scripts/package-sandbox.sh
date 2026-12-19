@@ -16,13 +16,19 @@ trap 'rm -rf "$STAGING"' EXIT
 
 cd "$ROOT_DIR"
 
-# Copy workspace manifest and each member's polyglot.toml + locales/*.mf2
+# Copy workspace manifest, optional workspace glossaries, and each member's polyglot.toml + locales/*.mf2 + optional glossaries/
 cp polyglot.toml "$STAGING/polyglot.toml"
+if [ -d "glossaries" ]; then
+    cp -R glossaries "$STAGING/glossaries"
+fi
 
 for member in crates/polyglot-gui crates/polyglot-cli website website/docs; do
     mkdir -p "$STAGING/$member"
     cp "$member/polyglot.toml" "$STAGING/$member/polyglot.toml"
     cp -R "$member/locales" "$STAGING/$member/locales"
+    if [ -d "$member/glossaries" ]; then
+        cp -R "$member/glossaries" "$STAGING/$member/glossaries"
+    fi
 done
 
 rm -f "$OUT_ZIP"

@@ -766,6 +766,7 @@ mod tests {
                 source_locale: "en".to_string(),
                 locales: vec!["en".to_string(), "fr".to_string(), "de".to_string()],
                 source_dir: PathBuf::from("locales"),
+                glossaries_dir: None,
                 include: Vec::new(),
                 strict: false,
             },

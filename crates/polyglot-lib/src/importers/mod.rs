@@ -1157,6 +1157,7 @@ pub fn import_sources(options: &ImportOptions) -> Result<ImportResult, PolyglotE
             source_locale: source_locale_canonical,
             locales: all_locale_tags.into_iter().collect(),
             source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
             include: Vec::new(),
             strict: false,
         },

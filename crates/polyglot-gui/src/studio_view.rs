@@ -518,6 +518,7 @@ struct DbSyncJob {
     project_name: String,
     root_dir: PathBuf,
     config: polyglot_lib::PolyglotConfig,
+    workspace_root: Option<PathBuf>,
 }
 
 enum SandboxChannelMsg {
@@ -5505,10 +5506,22 @@ impl PolyglotStudio {
         for proj in &self.model.projects {
             watched_dirs.insert(proj.root_dir.clone());
             watched_dirs.insert(canonical_config_key(&proj.root_dir));
+            let proj_glossaries = proj
+                .root_dir
+                .join(proj.config.project.effective_glossaries_dir());
+            watched_dirs.insert(proj_glossaries.clone());
+            watched_dirs.insert(canonical_config_key(&proj_glossaries));
             if let Some(parent) = proj.root_dir.parent() {
                 watched_dirs.insert(parent.to_path_buf());
                 watched_dirs.insert(canonical_config_key(parent));
             }
+        }
+        for ws in &self.model.workspaces {
+            watched_dirs.insert(ws.root_dir.clone());
+            watched_dirs.insert(canonical_config_key(&ws.root_dir));
+            let ws_glossaries = workspace_glossaries_dir(&ws.root_dir, &ws.config_path);
+            watched_dirs.insert(ws_glossaries.clone());
+            watched_dirs.insert(canonical_config_key(&ws_glossaries));
         }
 
         let watcher_res = notify::recommended_watcher(move |res: notify::Result<Event>| {
@@ -5536,8 +5549,26 @@ impl PolyglotStudio {
                     if source_dir.exists() {
                         let _ = watcher.watch(&source_dir, RecursiveMode::Recursive);
                     }
+                    let proj_glossaries = proj
+                        .root_dir
+                        .join(proj.config.project.effective_glossaries_dir());
+                    if proj_glossaries.exists()
+                        && watched_non_recursive.insert(proj_glossaries.clone())
+                    {
+                        let _ = watcher.watch(&proj_glossaries, RecursiveMode::NonRecursive);
+                    }
                     if proj.config_path.exists() {
                         let _ = watcher.watch(&proj.config_path, RecursiveMode::NonRecursive);
+                    }
+                }
+                for ws in &self.model.workspaces {
+                    if ws.root_dir.exists() && watched_non_recursive.insert(ws.root_dir.clone()) {
+                        let _ = watcher.watch(&ws.root_dir, RecursiveMode::NonRecursive);
+                    }
+                    let ws_glossaries = workspace_glossaries_dir(&ws.root_dir, &ws.config_path);
+                    if ws_glossaries.exists() && watched_non_recursive.insert(ws_glossaries.clone())
+                    {
+                        let _ = watcher.watch(&ws_glossaries, RecursiveMode::NonRecursive);
                     }
                 }
                 self._watcher = Some(watcher);
@@ -5625,11 +5656,16 @@ impl PolyglotStudio {
             if !proj.is_configured || proj.is_missing {
                 continue;
             }
+            let workspace_root = self
+                .workspace_for_project(proj_ix)
+                .and_then(|ws_ix| self.model.workspaces.get(ws_ix))
+                .map(|ws| ws.root_dir.clone());
             let job = DbSyncJob {
                 project_key: canonical_config_key(&proj.config_path),
                 project_name: proj.config.project.name.clone(),
                 root_dir: proj.root_dir.clone(),
                 config: proj.config.clone(),
+                workspace_root,
             };
             if let Some(existing) = self
                 .db_sync_queue
@@ -5669,6 +5705,7 @@ impl PolyglotStudio {
             self.db_sync_progress = DbSyncProgress::default();
             self.db_sync_task = None;
             self.refresh_tree(cx);
+            self.glossary_view.update(cx, |view, cx| view.reload(cx));
             cx.notify();
             return;
         };
@@ -5679,12 +5716,18 @@ impl PolyglotStudio {
         self.db_sync_task = Some(cx.spawn_in(window, async move |this, cx| {
             let root_dir = job.root_dir;
             let config = job.config;
+            let workspace_root = job.workspace_root;
             let res = cx
                 .background_spawn(async move {
                     let mut store = match db_path.as_deref() {
                         Some(path) => TranslationStore::open_at(path),
                         None => TranslationStore::open_default(),
                     }?;
+                    if let Some(ws_root) = workspace_root.as_deref() {
+                        let ws_glossaries =
+                            workspace_glossaries_dir(ws_root, &ws_root.join("polyglot.toml"));
+                        let _ = store.sync_workspace_glossaries_from_disk(ws_root, &ws_glossaries);
+                    }
                     store.sync_project_from_disk(&root_dir, &config)
                 })
                 .await;
@@ -5975,7 +6018,14 @@ impl PolyglotStudio {
     ) {
         self.reconcile_missing_projects(window, cx);
         let mut projects_to_compile = Vec::new();
+        let mut workspace_glossary_syncs: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut need_watcher_rebuild = false;
         for changed_path in batch {
+            self.collect_workspace_glossary_watch_hit(
+                &changed_path,
+                &mut workspace_glossary_syncs,
+                &mut need_watcher_rebuild,
+            );
             let Some(proj_ix) = self.handle_watched_path_change(&changed_path, window, cx) else {
                 continue;
             };
@@ -5983,10 +6033,73 @@ impl PolyglotStudio {
                 projects_to_compile.push(proj_ix);
             }
         }
+        if need_watcher_rebuild {
+            self.rebuild_watchers(window, cx);
+        }
+        if !workspace_glossary_syncs.is_empty() {
+            self.sync_workspace_glossaries_async(workspace_glossary_syncs, window, cx);
+        }
         self.schedule_db_sync(&projects_to_compile, window, cx);
         for proj_ix in projects_to_compile {
             self.schedule_compile(proj_ix, Duration::from_millis(20), window, cx);
         }
+    }
+
+    fn collect_workspace_glossary_watch_hit(
+        &self,
+        changed_path: &Path,
+        syncs: &mut Vec<(PathBuf, PathBuf)>,
+        need_watcher_rebuild: &mut bool,
+    ) {
+        let canon_changed = canonical_path_best_effort(changed_path);
+        for ws in &self.model.workspaces {
+            let ws_glossaries = workspace_glossaries_dir(&ws.root_dir, &ws.config_path);
+            let canon_dir = canonical_path_best_effort(&ws_glossaries);
+            if canon_changed == canon_dir || canon_changed.starts_with(&canon_dir) {
+                if canon_changed == canon_dir {
+                    *need_watcher_rebuild = true;
+                }
+                if !syncs.iter().any(|(root, _)| root == &ws.root_dir) {
+                    syncs.push((ws.root_dir.clone(), ws_glossaries));
+                }
+            }
+        }
+    }
+
+    fn sync_workspace_glossaries_async(
+        &mut self,
+        targets: Vec<(PathBuf, PathBuf)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.database_missing || (self.is_persist_disabled() && self.db_path.is_none()) {
+            return;
+        }
+        let db_path = self.db_path.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let errors = cx
+                .background_spawn(async move {
+                    run_workspace_glossary_sync_batch(db_path.as_deref(), targets)
+                })
+                .await;
+            let _ = this.update_in(cx, |studio, _window, cx| {
+                studio.finish_workspace_glossary_sync(errors, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_workspace_glossary_sync(
+        &mut self,
+        errors: Vec<(PathBuf, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        for (path, err) in errors {
+            warn!(path = %path.display(), error = %err, "glossary sync error");
+        }
+        self.refresh_tree(cx);
+        self.glossary_view.update(cx, |view, cx| view.reload(cx));
+        cx.notify();
     }
 
     fn handle_watched_path_change(
@@ -13298,10 +13411,43 @@ fn forward_watched_event(
         let is_source_or_config = p
             .extension()
             .is_some_and(|e| e == "mf2" || e == "ftl" || e == "toml");
-        if is_source_or_config || watched_dirs.contains(&p) {
+        let is_watched_glossary_json = p.extension().is_some_and(|e| e == "json")
+            && p.parent().is_some_and(|dir| {
+                watched_dirs.contains(dir)
+                    || watched_dirs.contains(&canonical_path_best_effort(dir))
+            });
+        if is_source_or_config || is_watched_glossary_json || watched_dirs.contains(&p) {
             let _ = tx.send(p);
         }
     }
+}
+
+fn run_workspace_glossary_sync_batch(
+    db_path: Option<&Path>,
+    targets: Vec<(PathBuf, PathBuf)>,
+) -> Vec<(PathBuf, String)> {
+    let Ok(mut store) = (match db_path {
+        Some(path) => TranslationStore::open_at(path),
+        None => TranslationStore::open_default(),
+    }) else {
+        return Vec::new();
+    };
+    let mut errs = Vec::new();
+    for (ws_root, ws_dir) in targets {
+        if let Ok(report) = store.sync_workspace_glossaries_from_disk(&ws_root, &ws_dir) {
+            errs.extend(report.errors);
+        }
+    }
+    errs
+}
+
+fn workspace_glossaries_dir(ws_root: &Path, ws_config_path: &Path) -> PathBuf {
+    if let Ok(polyglot_lib::PolyglotManifest::Workspace(ws)) =
+        polyglot_lib::PolyglotManifest::load(ws_config_path)
+    {
+        return ws_root.join(ws.config.workspace.effective_glossaries_dir());
+    }
+    ws_root.join(polyglot_lib::DEFAULT_GLOSSARIES_DIR)
 }
 
 fn canonical_path_best_effort(path: &Path) -> PathBuf {

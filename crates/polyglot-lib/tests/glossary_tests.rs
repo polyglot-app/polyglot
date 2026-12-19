@@ -2,8 +2,8 @@
 
 use indexmap::IndexMap;
 use polyglot_lib::{
-    GlossaryExchangeFormat, GlossaryKind, GlossaryTermUpsert, PolyglotConfig, ProjectConfig,
-    SearchDocType, SourceFormat, TranslationStore, parse_glossary_str,
+    GlossaryExchangeFormat, GlossaryKind, GlossaryScope, GlossaryTermUpsert, PolyglotConfig,
+    ProjectConfig, SearchDocType, SourceFormat, TranslationStore, parse_glossary_str,
 };
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -19,6 +19,7 @@ fn setup_mf2_project(root: &std::path::Path) -> Result<PolyglotConfig, Box<dyn s
             source_locale: "en".to_string(),
             locales: vec!["en".to_string(), "fr".to_string()],
             source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
             include: Vec::new(),
             strict: false,
         },
@@ -283,6 +284,7 @@ fn protected_term_matcher_classifies_exact_matches_as_protected_not_untranslated
             source_locale: "en".to_string(),
             locales: vec!["en".to_string(), "fr".to_string()],
             source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
             include: Vec::new(),
             strict: false,
         },
@@ -385,6 +387,7 @@ fn enforce_protected_terms_reverts_translated_exact_matches_without_filling_miss
             source_locale: "en".to_string(),
             locales: vec!["en".to_string(), "fr".to_string(), "de".to_string()],
             source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
             include: Vec::new(),
             strict: false,
         },
@@ -476,5 +479,248 @@ fn enforce_protected_terms_reverts_translated_exact_matches_without_filling_miss
     let second = store.enforce_protected_terms(&project_dir, &config)?;
     assert_eq!(second.reverted_translations, 0);
     assert!(second.affected_locales.is_empty());
+    Ok(())
+}
+
+#[test]
+fn materialized_glossaries_sync_edge_cases_and_fts5_integrity() -> TestResult {
+    let dir = TempDir::new()?;
+    let ws_root = dir.path().join("suite");
+    let proj_a = ws_root.join("app-a");
+    std::fs::create_dir_all(&proj_a)?;
+    std::fs::write(
+        ws_root.join("polyglot.toml"),
+        "version = 1\n\n[workspace]\nname = \"Suite\"\nmembers = [\"app-a\"]\n",
+    )?;
+    let cfg_a = setup_mf2_project(&proj_a)?;
+
+    let db_path = dir.path().join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path)?;
+    store.sync_project_from_disk(&proj_a, &cfg_a)?;
+    let rec_a = store
+        .get_project_by_root(&proj_a)?
+        .ok_or("missing project A")?;
+
+    // 1. Creating a workspace glossary materializes deterministically sorted JSON on disk.
+    let ws_g = store.create_glossary_with_workspace(
+        "Brand Names",
+        GlossaryKind::Protected,
+        "en",
+        Some("Protected brands"),
+        false,
+        Some(&ws_root),
+        None,
+    )?;
+    store.upsert_glossary_terms(
+        &ws_g.id,
+        &[
+            GlossaryTermUpsert {
+                term: "ZetaApp".to_string(),
+                case_sensitive: true,
+                exact_match: true,
+                ..GlossaryTermUpsert::default()
+            },
+            GlossaryTermUpsert {
+                term: "AlphaApp".to_string(),
+                case_sensitive: true,
+                exact_match: true,
+                ..GlossaryTermUpsert::default()
+            },
+        ],
+        None,
+    )?;
+
+    let json_path = ws_root.join("glossaries/brand-names.json");
+    assert!(
+        json_path.is_file(),
+        "workspace glossary should materialize to glossaries/brand-names.json"
+    );
+    let json_text = std::fs::read_to_string(&json_path)?;
+    let alpha_pos = json_text.find("AlphaApp").ok_or("AlphaApp missing")?;
+    let zeta_pos = json_text.find("ZetaApp").ok_or("ZetaApp missing")?;
+    assert!(
+        alpha_pos < zeta_pos,
+        "terms must be sorted deterministically"
+    );
+    assert!(json_text.ends_with('\n'));
+
+    // 2. Unchanged file skips with zero updates.
+    let ws_dir = PathBuf::from(polyglot_lib::DEFAULT_GLOSSARIES_DIR);
+    let unchanged = store.sync_workspace_glossaries_from_disk(&ws_root, &ws_dir)?;
+    assert_eq!(unchanged.files_scanned, 1);
+    assert_eq!(unchanged.files_unchanged, 1);
+    assert_eq!(unchanged.glossaries_updated, 0);
+
+    // 3. External disk edit (add term, remove term, rename title) reconciles into DB & FTS5.
+    let edited = json_text
+        .replace("Brand Names", "Core Brands")
+        .replace("ZetaApp", "BetaApp");
+    std::fs::write(&json_path, &edited)?;
+    let synced = store.sync_workspace_glossaries_from_disk(&ws_root, &ws_dir)?;
+    assert_eq!(synced.glossaries_updated, 1);
+    let updated_g = store.get_glossary(&ws_g.id)?.ok_or("glossary missing")?;
+    assert_eq!(updated_g.name, "Core Brands");
+    let terms: Vec<String> = store
+        .list_glossary_terms(&ws_g.id, None)?
+        .into_iter()
+        .map(|t| t.term)
+        .collect();
+    assert_eq!(terms, vec!["AlphaApp", "BetaApp"]);
+    assert!(
+        store
+            .search_project(rec_a.id, "ZetaApp", None, None, 10)?
+            .is_empty()
+    );
+    assert!(
+        !store
+            .search_project(rec_a.id, "BetaApp", None, None, 10)?
+            .is_empty()
+    );
+
+    // 4. External `git mv` rename preserves glossary ID without creating duplicates.
+    let moved_path = ws_root.join("glossaries/core-brands.json");
+    std::fs::rename(&json_path, &moved_path)?;
+    let moved = store.sync_workspace_glossaries_from_disk(&ws_root, &ws_dir)?;
+    assert_eq!(moved.glossaries_created, 0);
+    assert_eq!(moved.glossaries_deleted, 0);
+    assert_eq!(moved.glossaries_updated, 1);
+    assert_eq!(store.list_glossaries_for_workspace(&ws_root)?.len(), 1);
+    assert_eq!(
+        store.list_glossaries_for_workspace(&ws_root)?[0].id,
+        ws_g.id
+    );
+
+    // 5. Corrupt JSON (e.g. Git merge conflict markers) records an error without deleting DB row.
+    let backup = std::fs::read_to_string(&moved_path)?;
+    std::fs::write(&moved_path, "<<<<<<< HEAD\n{ broken json\n")?;
+    let corrupt = store.sync_workspace_glossaries_from_disk(&ws_root, &ws_dir)?;
+    assert_eq!(corrupt.errors.len(), 1);
+    assert_eq!(corrupt.glossaries_deleted, 0);
+    assert!(store.get_glossary(&ws_g.id)?.is_some());
+    std::fs::write(&moved_path, &backup)?;
+
+    // 6. Stateless on-disk protected term loader works without SQLite.
+    let disk_matcher =
+        polyglot_lib::load_protected_terms_from_disk(&proj_a, &cfg_a, Some(&ws_root))?;
+    assert!(disk_matcher.is_exact_match("AlphaApp"));
+    assert!(disk_matcher.is_exact_match("BetaApp"));
+    assert!(!disk_matcher.is_exact_match("ZetaApp"));
+    Ok(())
+}
+
+#[test]
+fn materialized_glossaries_scope_moves_purge_and_deletions() -> TestResult {
+    let dir = TempDir::new()?;
+    let ws_root = dir.path().join("suite");
+    let proj_a = ws_root.join("app-a");
+    std::fs::create_dir_all(&proj_a)?;
+    std::fs::write(
+        ws_root.join("polyglot.toml"),
+        "version = 1\n\n[workspace]\nname = \"Suite\"\nmembers = [\"app-a\"]\n",
+    )?;
+    let cfg_a = setup_mf2_project(&proj_a)?;
+    let ws_dir = PathBuf::from(polyglot_lib::DEFAULT_GLOSSARIES_DIR);
+
+    let db_path = dir.path().join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path)?;
+    store.sync_project_from_disk(&proj_a, &cfg_a)?;
+    let rec_a = store
+        .get_project_by_root(&proj_a)?
+        .ok_or("missing project A")?;
+
+    let ws_g = store.create_glossary_with_workspace(
+        "Core Brands",
+        GlossaryKind::Protected,
+        "en",
+        None,
+        false,
+        Some(&ws_root),
+        None,
+    )?;
+    store.upsert_glossary_terms(
+        &ws_g.id,
+        &[GlossaryTermUpsert {
+            term: "AlphaApp".to_string(),
+            ..GlossaryTermUpsert::default()
+        }],
+        None,
+    )?;
+    let moved_path = ws_root.join("glossaries/core-brands.json");
+    assert!(moved_path.is_file());
+
+    // 7. Scope move Workspace -> Project -> Global -> Workspace moves/removes files cleanly.
+    store.set_glossary_scope(&ws_g.id, GlossaryScope::Project, Some(rec_a.id), None)?;
+    assert!(!moved_path.exists(), "old workspace file should be removed");
+    let proj_file = proj_a.join("glossaries/core-brands.json");
+    assert!(proj_file.is_file(), "project file should be materialized");
+
+    store.set_glossary_scope(&ws_g.id, GlossaryScope::Global, None, None)?;
+    assert!(
+        !proj_file.exists(),
+        "global glossary must not remain on disk"
+    );
+    assert!(
+        store
+            .get_glossary(&ws_g.id)?
+            .ok_or("missing")?
+            .disk_path
+            .is_none()
+    );
+
+    store.set_glossary_scope(&ws_g.id, GlossaryScope::Workspace, None, Some(&ws_root))?;
+    assert!(
+        moved_path.is_file(),
+        "moving back to workspace materializes file"
+    );
+
+    // 8. `delete_workspace_data` purges SQLite + FTS5 while keeping glossaries/*.json on disk;
+    //    re-syncing restores everything cleanly.
+    store.delete_workspace_data(&ws_root)?;
+    assert!(
+        moved_path.is_file(),
+        "Manage database must NOT delete glossaries/*.json on disk"
+    );
+    assert!(store.get_glossary(&ws_g.id)?.is_none());
+
+    store.sync_project_from_disk(&proj_a, &cfg_a)?;
+    let restored = store.sync_workspace_glossaries_from_disk(&ws_root, &ws_dir)?;
+    assert_eq!(restored.glossaries_created, 1);
+    assert_eq!(store.list_glossaries_for_workspace(&ws_root)?.len(), 1);
+    assert_eq!(
+        store.list_glossaries_for_workspace(&ws_root)?[0].id,
+        ws_g.id
+    );
+
+    // 9. External file deletion removes DB row & purges FTS5 (verified via integrity-check).
+    std::fs::remove_file(&moved_path)?;
+    let pruned = store.sync_workspace_glossaries_from_disk(&ws_root, &ws_dir)?;
+    assert_eq!(pruned.glossaries_deleted, 1);
+    assert!(store.get_glossary(&ws_g.id)?.is_none());
+
+    // 10. Explicit `delete_glossary` removes both DB row and materialized file on disk.
+    let rec_a_after = store
+        .get_project_by_root(&proj_a)?
+        .ok_or("missing re-synced project A")?;
+    let proj_g = store.create_glossary(
+        "Project Terms",
+        GlossaryKind::Terminology,
+        "en",
+        None,
+        false,
+        Some(rec_a_after.id),
+    )?;
+    let proj_g_path = proj_a.join("glossaries/project-terms.json");
+    assert!(proj_g_path.is_file());
+    store.delete_glossary(&proj_g.id)?;
+    assert!(!proj_g_path.exists());
+    assert!(store.get_glossary(&proj_g.id)?.is_none());
+
+    // Verify FTS5 index integrity directly.
+    drop(store);
+    let conn = rusqlite::Connection::open(&db_path)?;
+    conn.execute(
+        "INSERT INTO search_index_fts(search_index_fts) VALUES('integrity-check')",
+        [],
+    )?;
     Ok(())
 }

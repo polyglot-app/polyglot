@@ -1674,6 +1674,12 @@ fn manage_database_closes_tabs_purges_db_and_reopening_reinitializes_db(cx: &mut
     .unwrap();
     std::fs::write(proj_a.join("locales/en/ui.mf2"), "hello = Hello A\n").unwrap();
     std::fs::write(proj_b.join("locales/en/ui.mf2"), "hello = Hello B\n").unwrap();
+    std::fs::create_dir_all(ws_dir.join("glossaries")).unwrap();
+    std::fs::write(
+        ws_dir.join("glossaries/brands.json"),
+        "{\n  \"schema_version\": 1,\n  \"name\": \"Brands\",\n  \"kind\": \"protected\",\n  \"source_locale\": \"en\",\n  \"terms\": [{ \"term\": \"Polyglot\" }]\n}\n",
+    )
+    .unwrap();
 
     let db_path = dir.path().join("app-data").join("polyglot.db");
     let (handle, studio) = common::open_studio_window(cx, size(px(1280.), px(800.)), Vec::new());
@@ -1694,6 +1700,10 @@ fn manage_database_closes_tabs_purges_db_and_reopening_reinitializes_db(cx: &mut
             polyglot_lib::TranslationStore::open_at(&db_path).expect("SQLite store should open");
         assert!(store.get_project_by_root(&proj_a).unwrap().is_some());
         assert!(store.get_project_by_root(&proj_b).unwrap().is_some());
+        assert_eq!(
+            store.list_glossaries_for_workspace(&ws_dir).unwrap().len(),
+            1
+        );
     }
 
     // 2. Open Manage Database modal via Command Palette, select workspace and confirm.
@@ -1747,6 +1757,7 @@ fn manage_database_closes_tabs_purges_db_and_reopening_reinitializes_db(cx: &mut
     }
     assert!(proj_a.join("locales/en/ui.mf2").is_file());
     assert!(proj_b.join("locales/en/ui.mf2").is_file());
+    assert!(ws_dir.join("glossaries/brands.json").is_file());
 
     // 4. Re-opening the workspace must re-initialize the SQLite DB for all member projects.
     vcx.update(|window, cx| {
@@ -1766,5 +1777,10 @@ fn manage_database_closes_tabs_purges_db_and_reopening_reinitializes_db(cx: &mut
     assert!(
         store.get_project_by_root(&proj_b).unwrap().is_some(),
         "re-opening workspace should re-initialize App B in SQLite"
+    );
+    assert_eq!(
+        store.list_glossaries_for_workspace(&ws_dir).unwrap().len(),
+        1,
+        "re-opening workspace should restore materialized workspace glossaries from disk"
     );
 }

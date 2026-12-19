@@ -9,9 +9,10 @@ use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_lib::{
     BuildReport, DuplicateKeyStrategy, GlossaryExchangeFormat, GlossaryKind, ImportOptions,
     ImportSelection, PolyglotConfig, PolyglotManifest, ProjectBuildLock, Severity, SourceFormat,
-    TranslationStore, compile_project_async, discover_source_files, import_sources,
-    load_catalog_async, resolve_config_path, scaffold_sample_project, scan_directory_for_imports,
-    write_build_outputs_async, write_imported_project,
+    TranslationStore, compile_project_async_with_protected, discover_source_files, import_sources,
+    load_catalog_async, load_protected_terms_from_disk, resolve_config_path,
+    scaffold_sample_project, scan_directory_for_imports, write_build_outputs_async,
+    write_imported_project,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -413,29 +414,37 @@ async fn cmd_build(
         );
         for member_cfg in &ws.member_configs {
             println!("==> {}", member_cfg.display());
-            cmd_build_project(member_cfg, target_filter, strict_flag, dry_run).await?;
+            cmd_build_project(
+                member_cfg,
+                Some(ws.root_dir.as_path()),
+                target_filter,
+                strict_flag,
+                dry_run,
+            )
+            .await?;
         }
         return Ok(());
     }
-    cmd_build_project(config_input, target_filter, strict_flag, dry_run).await
+    cmd_build_project(config_input, None, target_filter, strict_flag, dry_run).await
 }
 
 async fn cmd_build_project(
     config_input: &Path,
+    workspace_root: Option<&Path>,
     target_filter: Option<&str>,
     strict_flag: bool,
     dry_run: bool,
 ) -> Result<()> {
+    let (resolved_root, resolved_config_path) = resolve_config_path(config_input);
     let _build_lock = if dry_run {
         None
     } else {
-        let (lock_root, _) = resolve_config_path(config_input);
-        let project_label = lock_root
+        let project_label = resolved_root
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("project")
             .to_string();
-        let lock = ProjectBuildLock::acquire_async(lock_root, move |_| {
+        let lock = ProjectBuildLock::acquire_async(resolved_root.clone(), move |_| {
             eprintln!(
                 "{}",
                 tf(
@@ -448,7 +457,10 @@ async fn cmd_build_project(
         Some(lock)
     };
 
-    let (project_root, config, report) = compile_project_async(config_input, target_filter).await?;
+    let disk_config = PolyglotConfig::load(&resolved_config_path)?;
+    let protected = load_protected_terms_from_disk(&resolved_root, &disk_config, workspace_root)?;
+    let (project_root, config, report) =
+        compile_project_async_with_protected(config_input, target_filter, &protected).await?;
     print_report(&report);
 
     let strict = strict_flag || config.project.strict;
@@ -749,9 +761,21 @@ fn resolve_db_project_configs(config_input: &Path) -> Result<Vec<PathBuf>> {
     }
 }
 
+fn sync_workspace_glossaries_if_workspace(
+    store: &mut TranslationStore,
+    config_input: &Path,
+) -> Result<()> {
+    if let PolyglotManifest::Workspace(ws) = PolyglotManifest::load(config_input)? {
+        let glossaries_dir = ws.config.workspace.effective_glossaries_dir();
+        let _ = store.sync_workspace_glossaries_from_disk(&ws.root_dir, &glossaries_dir)?;
+    }
+    Ok(())
+}
+
 fn cmd_db_init(config_input: &Path) -> Result<()> {
     let configs = resolve_db_project_configs(config_input)?;
     let mut store = TranslationStore::open_default()?;
+    sync_workspace_glossaries_if_workspace(&mut store, config_input)?;
     let db_path = store
         .db_path()
         .map(|p| p.display().to_string())
@@ -794,6 +818,7 @@ fn cmd_db_materialize(config_input: &Path, locale: Option<&str>) -> Result<()> {
 fn cmd_db_status(config_input: &Path) -> Result<()> {
     let configs = resolve_db_project_configs(config_input)?;
     let mut store = TranslationStore::open_default()?;
+    sync_workspace_glossaries_if_workspace(&mut store, config_input)?;
     let mut printed_db = false;
     for cfg_path in configs {
         let (project_root, config_path) = resolve_config_path(&cfg_path);

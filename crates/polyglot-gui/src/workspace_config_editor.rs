@@ -87,6 +87,7 @@ impl WorkspaceConfigEditorView {
                 version: 1,
                 workspace: WorkspaceTable {
                     name: None,
+                    glossaries_dir: None,
                     members: Vec::new(),
                 },
             },
@@ -899,6 +900,7 @@ mod tests {
             version: 1,
             workspace: WorkspaceTable {
                 name: Some("Suite Renamed".to_string()),
+                glossaries_dir: None,
                 members: vec![PathBuf::from("app"), PathBuf::from("web")],
             },
         };
@@ -916,6 +918,7 @@ mod tests {
             version: 1,
             workspace: WorkspaceTable {
                 name: Some("Suite Renamed".to_string()),
+                glossaries_dir: None,
                 members: vec![PathBuf::from("app")],
             },
         };
