@@ -13,25 +13,6 @@ import { t } from '@/i18n';
   </a>
 </p>
 
-## {t('docs.install.mise.heading')} [#mise]
-
-<P id="docs.install.mise.body" />
-
-```bash
-# Install globally
-mise use -g 'github:polyglot-app/polyglot[matching=polyglot-cli]@latest'
-
-# Pin a specific version in a project
-mise use 'github:polyglot-app/polyglot[matching=polyglot-cli]@<version>'
-```
-
-<P id="docs.install.mise.config" />
-
-```toml
-[tools]
-"github:polyglot-app/polyglot" = { version = "<version>", matching = "polyglot-cli" }
-```
-
 ## {t('docs.install.macos.heading')} [#macos]
 
 <P id="docs.install.macos.body" />
@@ -121,6 +102,29 @@ Expand-Archive -Path .\polyglot-<version>-x86_64-pc-windows-msvc-ce.zip -Destina
 ```
 
 <P id="docs.install.windows.exe.body" />
+
+## {t('docs.install.mise.heading')} [#mise]
+
+<P id="docs.install.mise.body" />
+
+```bash
+# Prebuilt binary from GitHub Releases (no Rust toolchain required)
+mise use -g 'github:polyglot-app/polyglot[matching=polyglot-cli]@latest'
+
+# Or build from crates.io (supports any platform with Rust)
+mise use -g cargo:polyglot-cli
+```
+
+<P id="docs.install.mise.config" />
+
+```toml
+[tools]
+# Prebuilt binary
+"github:polyglot-app/polyglot" = { version = "<version>", matching = "polyglot-cli" }
+
+# Or crates.io
+# "cargo:polyglot-cli" = "<version>"
+```
 
 ## {t('docs.install.cargo.heading')} [#cargo]
 

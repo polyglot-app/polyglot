@@ -8,8 +8,8 @@ docs.install.downloads_link = Accéder aux téléchargements
 
 # mise
 docs.install.mise.heading = CLI avec mise
-docs.install.mise.body = Installez ou figez la CLI Polyglot sur macOS, Linux et Windows avec mise à l'aide du backend GitHub intégré.
-docs.install.mise.config = Vous pouvez aussi ajouter la CLI directement dans le fichier `mise.toml` de votre projet.
+docs.install.mise.body = Installez ou figez la CLI Polyglot sur macOS, Linux et Windows avec mise. Utilisez le backend GitHub pour des binaires précompilés sans Rust, ou utilisez le backend Cargo pour installer depuis crates.io sur toute cible Rust prise en charge.
+docs.install.mise.config = Pour figer une version précise dans un projet, ajoutez la CLI dans votre fichier `mise.toml`.
 
 # macOS
 docs.install.macos.heading = macOS

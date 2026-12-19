@@ -8,8 +8,8 @@ docs.install.downloads_link = Buka Unduhan
 
 # mise
 docs.install.mise.heading = CLI dengan mise
-docs.install.mise.body = Instal atau sematkan versi CLI Polyglot di macOS, Linux dan Windows dengan mise menggunakan backend GitHub bawaan.
-docs.install.mise.config = Atau tambahkan CLI langsung ke file `mise.toml` proyek Anda.
+docs.install.mise.body = Instal atau sematkan versi CLI Polyglot di macOS, Linux dan Windows dengan mise. Gunakan backend GitHub untuk biner siap pakai tanpa Rust, atau gunakan backend Cargo untuk menginstal dari crates.io pada target Rust apa pun yang didukung.
+docs.install.mise.config = Untuk menyematkan versi tertentu dalam proyek, tambahkan CLI ke file `mise.toml` Anda.
 
 # macOS
 docs.install.macos.heading = macOS

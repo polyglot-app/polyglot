@@ -8,8 +8,8 @@ docs.install.downloads_link = Go to Downloads
 
 # mise
 docs.install.mise.heading = CLI with mise
-docs.install.mise.body = Install or pin the Polyglot CLI on macOS, Linux and Windows with mise using the built-in GitHub backend.
-docs.install.mise.config = Or add the CLI directly to your project `mise.toml` file.
+docs.install.mise.body = Install or pin the Polyglot CLI on macOS, Linux and Windows with mise. Use the GitHub backend for prebuilt binaries without Rust, or use the Cargo backend to install from crates.io on any supported Rust target.
+docs.install.mise.config = To pin a specific version in a project, add the CLI to your `mise.toml` file.
 
 # macOS
 docs.install.macos.heading = macOS
