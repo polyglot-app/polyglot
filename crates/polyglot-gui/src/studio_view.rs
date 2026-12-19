@@ -6877,10 +6877,7 @@ impl PolyglotStudio {
                         .child(t(keys::DIALOG_ABOUT_TAGLINE)),
                 );
 
-            dialog
-                .title(t(keys::DIALOG_ABOUT_TITLE))
-                .w(px(360.))
-                .child(body)
+            dialog.w(px(360.)).child(body)
         });
     }
 
