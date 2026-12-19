@@ -34,9 +34,9 @@ test-gui-desktop *args:
 test-gui-desktop-visible *args:
     GPUI_KIT_DRIVER_FOREGROUND=1 cargo test --locked -p polyglot-gui --features driver --test desktop_launch -- {{args}}
 
-# Run clippy lints across all workspace targets
+# Run clippy lints across all workspace targets (treating warnings as errors)
 clippy:
-    cargo clippy --workspace --locked --all-targets
+    cargo clippy --workspace --locked --all-targets -- -D warnings
 
 # Format all Rust source files in the workspace
 fmt:
