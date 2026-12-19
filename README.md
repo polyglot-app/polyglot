@@ -34,3 +34,5 @@ Polyglot is available under a dual-licensing model:
 
 - **Polyglot Community Edition** (this repository) is licensed under the [GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)](LICENSE).
 - **Polyglot Pro** is licensed under the [Polyglot Pro Commercial License](LICENSE-PRO).
+
+We are standing on the shoulders of giants see the [third party licenses](/THIRD_PARTY_LICENSES) for all the open-source contributions we depend upon.
