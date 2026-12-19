@@ -2,8 +2,15 @@ import enMessages from './en.json';
 import frMessages from './fr.json';
 import idMessages from './id.json';
 import { abbrTitle, formatAbbrHtml } from './abbr';
+import {
+  DEFAULT_LOCALE,
+  LOCALE_COOKIE_NAME,
+  SUPPORTED_LOCALE_CODES,
+  type Locale,
+} from './locales.generated';
 
-export { abbrTitle, formatAbbrHtml };
+export { abbrTitle, formatAbbrHtml, DEFAULT_LOCALE, LOCALE_COOKIE_NAME, SUPPORTED_LOCALE_CODES };
+export type { Locale };
 
 type MessageTree = {
   [key: string]: string | MessageTree;
@@ -14,13 +21,28 @@ export interface LocaleInfo {
   nativeName: string;
 }
 
-export const SUPPORTED_LOCALES = [
-  { code: 'en', nativeName: 'English' },
-  { code: 'fr', nativeName: 'Français' },
-  { code: 'id', nativeName: 'Bahasa Indonesia' },
-] as const;
+const NATIVE_NAMES: Partial<Record<string, string>> = {
+  en: 'English',
+  fr: 'Français',
+  id: 'Bahasa Indonesia',
+};
 
-export type Locale = (typeof SUPPORTED_LOCALES)[number]['code'];
+function nativeNameFor(code: string): string {
+  const override = NATIVE_NAMES[code];
+  if (override) return override;
+  try {
+    const display = new Intl.DisplayNames([code], { type: 'language' }).of(code);
+    if (display) return display.charAt(0).toUpperCase() + display.slice(1);
+  } catch {
+    // Fall back to the raw locale code when Intl.DisplayNames cannot format it.
+  }
+  return code;
+}
+
+export const SUPPORTED_LOCALES: ReadonlyArray<LocaleInfo> = SUPPORTED_LOCALE_CODES.map((code) => ({
+  code,
+  nativeName: nativeNameFor(code),
+}));
 
 const catalogs: Record<Locale, MessageTree> = {
   en: enMessages as MessageTree,
@@ -28,7 +50,7 @@ const catalogs: Record<Locale, MessageTree> = {
   id: idMessages as MessageTree,
 };
 
-export const defaultLocale: Locale = 'en';
+export const defaultLocale: Locale = DEFAULT_LOCALE;
 
 export function localePath(locale: Locale): string {
   return `/${locale}/`;

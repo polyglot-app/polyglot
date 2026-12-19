@@ -2,6 +2,7 @@ node_modules/
 dist/
 .astro/
 src/i18n/*.json
+src/i18n/locales.generated.ts
 public/docs/
 public/downloads/
 .DS_Store

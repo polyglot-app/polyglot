@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Layout from '../layouts/Layout.astro';
 import {
+  LOCALE_COOKIE_NAME,
   SUPPORTED_LOCALES,
   defaultLocale,
   docsPath,
@@ -653,10 +654,15 @@ const features = [
             id="footer-language-select"
             class="lang-picker-select"
             aria-label={tr('footer.language_label')}
+            data-locale-cookie={LOCALE_COOKIE_NAME}
           >
             {
               SUPPORTED_LOCALES.map((loc) => (
-                <option value={localePath(loc.code)} selected={loc.code === locale}>
+                <option
+                  value={loc.code === defaultLocale ? '/' : localePath(loc.code)}
+                  data-locale={loc.code}
+                  selected={loc.code === locale}
+                >
                   {loc.nativeName}
                 </option>
               ))
@@ -702,6 +708,13 @@ const features = [
       const langSelect = document.getElementById('footer-language-select');
       if (langSelect) {
         langSelect.addEventListener('change', () => {
+          const selectedOption = langSelect.options[langSelect.selectedIndex];
+          const chosenLocale = selectedOption && selectedOption.dataset ? selectedOption.dataset.locale : '';
+          const cookieName = langSelect.dataset.localeCookie || 'polyglot_locale';
+          if (chosenLocale) {
+            const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+            document.cookie = `${cookieName}=${encodeURIComponent(chosenLocale)}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+          }
           const target = langSelect.value;
           if (target) {
             window.location.href = target + window.location.hash;

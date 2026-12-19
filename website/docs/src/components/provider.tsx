@@ -36,6 +36,8 @@ export function Provider({ pathname, params, locale, children }: ProviderProps) 
     const hash = typeof window !== 'undefined' ? window.location.hash : '';
     const target = `${nextBase}${suffix}${hash}`;
     if (typeof window !== 'undefined') {
+      const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `polyglot_locale=${encodeURIComponent(nextLocale)}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
       window.location.assign(target);
     }
   };

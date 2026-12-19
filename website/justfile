@@ -51,6 +51,10 @@ preview *args:
 check *args: docs-check
     pnpm run check {{args}}
 
+# Run unit tests for the Cloudflare Worker locale router
+test:
+    pnpm run test:worker
+
 # Capture real light & dark desktop app screenshots for the website
 screenshots *args:
     just --justfile ../justfile --working-directory .. capture-website-screenshots {{args}}
