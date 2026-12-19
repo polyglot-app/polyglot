@@ -1,20 +1,29 @@
 //! Desktop GUI for the Polyglot localization studio built with `gpui-kit`.
 
-mod ai;
+#[doc(hidden)]
+pub mod ai;
 /// Native application menu bar definitions, keyboard shortcuts and global action handlers.
 pub mod app_menu;
 /// Quick-open command palette modal and shortcut registry.
 pub mod command_palette;
-mod config_editor;
+#[doc(hidden)]
+pub mod config_editor;
+/// CAT glossary management view.
 pub mod glossary_view;
+/// Modal wizard for creating and editing glossaries.
 pub mod glossary_wizard_modal;
-mod highlighter;
-mod i18n;
+#[doc(hidden)]
+pub mod highlighter;
+#[doc(hidden)]
+pub mod i18n;
+/// Multi-step modal wizard for importing external localization files.
 pub mod import_wizard_modal;
+/// Live message preview modal with interactive variable inputs.
 pub mod message_preview_modal;
 /// Multi-step modal for project-scoped actions such as creating files, adding languages or adding targets.
 pub mod project_action_modal;
-mod project_summary;
+#[doc(hidden)]
+pub mod project_summary;
 /// Download and extraction helpers for Polyglot's built-in sandbox workspace.
 pub mod sandbox;
 /// Persisted GUI preferences, layout geometry and session state.
@@ -23,9 +32,12 @@ pub mod settings;
 pub mod studio_view;
 /// Built-in color palettes and theme switching helpers.
 pub mod themes;
+/// Unified toolbar FTS5 search popover and result grouping.
 pub mod toolbar_search;
-mod workspace_config_editor;
-mod workspace_model;
+#[doc(hidden)]
+pub mod workspace_config_editor;
+#[doc(hidden)]
+pub mod workspace_model;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::tooltip::{Tooltip, TooltipDefaults};
@@ -75,15 +87,21 @@ pub fn with_tooltip(
         .child(child)
 }
 
+/// Parsed debug-build CLI launch arguments.
 #[cfg(debug_assertions)]
+#[doc(hidden)]
 #[derive(Debug, Default, PartialEq)]
-struct LaunchArgs {
-    paths: Vec<PathBuf>,
-    isolated: bool,
+pub struct LaunchArgs {
+    /// Positional project or workspace paths passed on the command line.
+    pub paths: Vec<PathBuf>,
+    /// Whether `--isolated` mode was requested.
+    pub isolated: bool,
 }
 
+/// Parses debug-build CLI launch arguments into [`LaunchArgs`].
 #[cfg(debug_assertions)]
-fn parse_launch_args<I, S>(args: I) -> LaunchArgs
+#[doc(hidden)]
+pub fn parse_launch_args<I, S>(args: I) -> LaunchArgs
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
@@ -510,69 +528,4 @@ pub fn run() {
             })
             .detach_and_log_err(cx);
         });
-}
-
-#[cfg(all(test, debug_assertions))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_isolated_flag() {
-        let parsed = parse_launch_args(["--isolated", "/tmp/my_project"]);
-        assert!(parsed.isolated);
-        assert_eq!(parsed.paths, vec![PathBuf::from("/tmp/my_project")]);
-    }
-
-    #[test]
-    fn normal_launch_leaves_isolated_false() {
-        let parsed = parse_launch_args(["/tmp/my_project"]);
-        assert_eq!(parsed.paths, vec![PathBuf::from("/tmp/my_project")]);
-        assert!(!parsed.isolated);
-    }
-
-    #[test]
-    fn project_lock_registry_is_atomic_and_releases_on_drop() {
-        let p_a = PathBuf::from("/tmp/polyglot-lock-test-a/polyglot.toml");
-        let p_b = PathBuf::from("/tmp/polyglot-lock-test-b/polyglot.toml");
-        let p_c = PathBuf::from("/tmp/polyglot-lock-test-c/polyglot.toml");
-
-        let guard1 = try_acquire_project_locks(1, &[p_a.clone(), p_b.clone()])
-            .expect("initial workspace lock should succeed");
-        assert!(is_project_locked_globally(&p_a));
-        assert!(is_project_locked_globally(&p_b));
-        assert!(!is_project_locked_globally(&p_c));
-
-        // Attempting to lock an overlapping set [p_c, p_b] from window 2 must fail atomically
-        // without leaving p_c locked.
-        let err = try_acquire_project_locks(2, &[p_c.clone(), p_b.clone()])
-            .expect_err("overlapping lock must fail");
-        assert_eq!(err, p_b);
-        assert!(
-            !is_project_locked_globally(&p_c),
-            "atomic all-or-nothing acquisition must not leave p_c locked"
-        );
-
-        // Dropping guard1 releases both p_a and p_b immediately (both in-memory and OS locks).
-        let (root_a, _) = polyglot_lib::resolve_config_path(&p_a);
-        assert!(
-            polyglot_lib::ProjectBuildLock::try_acquire(&root_a)
-                .unwrap()
-                .is_none(),
-            "OS build lock must be held while ProjectLockGuard is alive"
-        );
-        drop(guard1);
-        assert!(!is_project_locked_globally(&p_a));
-        assert!(!is_project_locked_globally(&p_b));
-        assert!(
-            polyglot_lib::ProjectBuildLock::try_acquire(&root_a)
-                .unwrap()
-                .is_some(),
-            "OS build lock must be released when ProjectLockGuard is dropped"
-        );
-
-        let _guard2 = try_acquire_project_locks(2, &[p_c.clone(), p_b.clone()])
-            .expect("lock should succeed after previous guard is dropped");
-        assert!(is_project_locked_globally(&p_b));
-        assert!(is_project_locked_globally(&p_c));
-    }
 }

@@ -1,0 +1,920 @@
+//! Integration tests: ai_tests.
+
+use anyhow::Result;
+use genai::adapter::AdapterKind;
+use genai::chat::{
+    ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, MessageContent, StreamChunk, StreamEnd,
+    ToolCall, ToolChunk, Usage,
+};
+use keyring_core::{CredentialStore, Entry, Error as KeyringError};
+use polyglot_gui::ai::MAX_TOOL_ROUNDS;
+use polyglot_gui::ai::agent::{
+    AgentEvent, AgentStream, ChatStreamer, TokenUsage, build_chat_options, format_compact_tokens,
+    format_exact_tokens, format_turn_duration, run_turn_with_streamer,
+};
+use polyglot_gui::ai::keystore::{
+    KEYRING_SERVICE, KEYRING_USER, KeySource, KeyStore, SecretValue, api_key_urn,
+};
+use polyglot_gui::ai::prompt::{
+    AiPromptContext, ProjectContext, WorkspacePromptContext, build_auto_translate_project_prompt,
+    build_auto_translate_workspace_prompt, system_prompt, system_prompt_for_scope,
+};
+use polyglot_gui::ai::providers::{
+    detect_available_providers, model_spec, provider_label_from_spec,
+};
+use polyglot_gui::ai::tools::{
+    NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect, execute_tool,
+    execute_tool_for_target, tool_definitions_for_target,
+};
+use polyglot_gui::workspace_model::create_sample_project_with_format;
+use polyglot_lib::{GlossaryPromptSummary, SourceFormat, TargetFormat};
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+// ---------------------------------------------------------------------------
+// ai::agent tests
+// ---------------------------------------------------------------------------
+
+struct ScriptedStreamer {
+    rounds: Mutex<VecDeque<Vec<ChatStreamEvent>>>,
+}
+
+impl ScriptedStreamer {
+    fn new(rounds: Vec<Vec<ChatStreamEvent>>) -> Self {
+        Self {
+            rounds: Mutex::new(rounds.into()),
+        }
+    }
+}
+
+impl ChatStreamer for ScriptedStreamer {
+    fn stream_chat<'a>(
+        &'a self,
+        _model_spec: &'a str,
+        _chat_req: ChatRequest,
+        _options: &'a ChatOptions,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentStream>> + Send + 'a>> {
+        let events = self
+            .rounds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or_default();
+        Box::pin(async move {
+            let s = futures::stream::iter(events.into_iter().map(Ok));
+            Ok(Box::pin(s) as AgentStream)
+        })
+    }
+}
+
+fn end_with_content(content: MessageContent) -> ChatStreamEvent {
+    ChatStreamEvent::End(StreamEnd {
+        captured_usage: None,
+        captured_stop_reason: None,
+        captured_content: Some(content),
+        captured_reasoning_content: None,
+        captured_response_id: None,
+    })
+}
+
+#[tokio::test]
+async fn streaming_agent_loop_with_scripted_chunks() {
+    let dir = std::env::temp_dir().join(format!(
+        "polyglot-agent-test-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = create_sample_project_with_format(&dir, SourceFormat::IcuV2).unwrap();
+    let handle = ProjectHandle::new(dir.clone(), cfg, SourceFormat::IcuV2);
+
+    let compile_call = ToolCall {
+        call_id: "tc_1".to_string(),
+        fn_name: "compile_project".to_string(),
+        fn_arguments: json!({}),
+        thought_signatures: None,
+    };
+
+    let streamer = ScriptedStreamer::new(vec![
+        // Round 1: preamble text + compile_project tool call
+        vec![
+            ChatStreamEvent::Start,
+            ChatStreamEvent::Chunk(StreamChunk {
+                content: "Checking ".to_string(),
+            }),
+            ChatStreamEvent::Chunk(StreamChunk {
+                content: "build...".to_string(),
+            }),
+            ChatStreamEvent::ToolCallChunk(ToolChunk {
+                tool_call: compile_call.clone(),
+            }),
+            end_with_content(MessageContent::from_parts(vec![
+                genai::chat::ContentPart::from_text("Checking build..."),
+                genai::chat::ContentPart::ToolCall(compile_call),
+            ])),
+        ],
+        // Round 2: final streamed answer
+        vec![
+            ChatStreamEvent::Start,
+            ChatStreamEvent::Chunk(StreamChunk {
+                content: "Compiled ".to_string(),
+            }),
+            ChatStreamEvent::Chunk(StreamChunk {
+                content: "cleanly!".to_string(),
+            }),
+            end_with_content(MessageContent::from_text("Compiled cleanly!")),
+        ],
+    ]);
+
+    let mut history = vec![ChatMessage::user("Check my project")];
+    let mut events = Vec::new();
+
+    run_turn_with_streamer(
+        &streamer,
+        "anthropic::claude-sonnet-4-5",
+        "system".to_string(),
+        &mut history,
+        Some(handle),
+        |ev| events.push(ev),
+    )
+    .await;
+
+    // Verify live event ordering: deltas -> tool detected -> tool started -> tool finished -> final deltas -> done.
+    let text_deltas: String = events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::TextDelta(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text_deltas, "Checking build...Compiled cleanly!");
+    assert!(events.iter().any(|e| matches!(
+        e,
+        AgentEvent::ToolCallDetected { name, .. } if name == "compile_project"
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        AgentEvent::ToolFinished {
+            name,
+            ok: true,
+            ui_effect: Some(ToolUiEffect::CompileFinished { .. }),
+            ..
+        } if name == "compile_project"
+    )));
+    assert!(matches!(events.last(), Some(AgentEvent::TurnFinished)));
+    // History should hold: user, assistant(tool_use), tool(response), assistant(final).
+    assert_eq!(history.len(), 4);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn enforces_max_tool_rounds() {
+    let mut rounds = Vec::new();
+    for i in 0..(MAX_TOOL_ROUNDS + 2) {
+        let tc = ToolCall {
+            call_id: format!("c_{i}"),
+            fn_name: "list_supported_locales".to_string(),
+            fn_arguments: json!({ "query": "en" }),
+            thought_signatures: None,
+        };
+        rounds.push(vec![
+            ChatStreamEvent::Start,
+            end_with_content(MessageContent::from_tool_calls(vec![tc])),
+        ]);
+    }
+
+    let streamer = ScriptedStreamer::new(rounds);
+    let mut history = vec![ChatMessage::user("loop forever")];
+    let mut hit_limit = false;
+
+    run_turn_with_streamer(
+        &streamer,
+        "openai::gpt-4o-mini",
+        "system".to_string(),
+        &mut history,
+        Some(ProjectHandle::new(
+            PathBuf::from("."),
+            PathBuf::from("./polyglot.toml"),
+            SourceFormat::IcuV2,
+        )),
+        |ev| {
+            if matches!(ev, AgentEvent::RoundLimitReached) {
+                hit_limit = true;
+            }
+        },
+    )
+    .await;
+
+    assert!(hit_limit);
+}
+
+#[test]
+fn openrouter_chat_options_include_polyglot_app_attribution_headers() {
+    let or_opts = build_chat_options("open_router::deepseek/deepseek-v4.1-flash-1214");
+    let headers: HashMap<&str, &str> = or_opts
+        .extra_headers
+        .as_ref()
+        .expect("OpenRouter requests must include attribution headers")
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(
+        headers.get("HTTP-Referer"),
+        Some(&"https://github.com/polyglot-app/polyglot")
+    );
+    assert_eq!(headers.get("X-OpenRouter-Title"), Some(&"Polyglot"));
+    assert_eq!(headers.get("X-Title"), Some(&"Polyglot"));
+
+    let anthropic_opts = build_chat_options("anthropic::claude-sonnet-4-5");
+    assert!(anthropic_opts.extra_headers.is_none());
+    assert_eq!(anthropic_opts.capture_usage, Some(true));
+}
+
+#[test]
+fn token_usage_normalization_and_formatting() {
+    assert!(TokenUsage::from_genai(&Usage::default()).is_none());
+
+    let raw = Usage {
+        prompt_tokens: Some(1_250),
+        completion_tokens: Some(320),
+        total_tokens: Some(1_570),
+        prompt_tokens_details: Some(genai::chat::PromptTokensDetails {
+            cached_tokens: Some(800),
+            ..Default::default()
+        }),
+        completion_tokens_details: Some(genai::chat::CompletionTokensDetails {
+            reasoning_tokens: Some(120),
+            ..Default::default()
+        }),
+    };
+    let parsed = TokenUsage::from_genai(&raw).expect("non-empty usage");
+    assert_eq!(parsed.input_tokens, 1_250);
+    assert_eq!(parsed.output_tokens, 320);
+    assert_eq!(parsed.cached_tokens, 800);
+    assert_eq!(parsed.reasoning_tokens, 120);
+    assert_eq!(parsed.total_tokens(), 1_570);
+
+    assert_eq!(format_compact_tokens(0), "0");
+    assert_eq!(format_compact_tokens(842), "842");
+    assert_eq!(format_compact_tokens(1_000), "1k");
+    assert_eq!(format_compact_tokens(12_450), "12.5k");
+    assert_eq!(format_compact_tokens(1_250_000), "1.25M");
+
+    assert_eq!(format_exact_tokens(0), "0");
+    assert_eq!(format_exact_tokens(999), "999");
+    assert_eq!(format_exact_tokens(12_430), "12,430");
+    assert_eq!(format_exact_tokens(1_234_567), "1,234,567");
+
+    assert_eq!(format_turn_duration(Duration::from_millis(420)), "420ms");
+    assert_eq!(format_turn_duration(Duration::from_millis(3_240)), "3.2s");
+    assert_eq!(format_turn_duration(Duration::from_secs(74)), "1m 14s");
+    assert_eq!(format_turn_duration(Duration::from_secs(120)), "2m");
+}
+
+#[tokio::test]
+async fn emits_usage_reported_for_each_streaming_round() {
+    let dir = std::env::temp_dir().join(format!(
+        "polyglot-agent-usage-test-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = create_sample_project_with_format(&dir, SourceFormat::IcuV2).unwrap();
+    let handle = ProjectHandle::new(dir.clone(), cfg, SourceFormat::IcuV2);
+
+    let compile_call = ToolCall {
+        call_id: "tc_usage".to_string(),
+        fn_name: "compile_project".to_string(),
+        fn_arguments: json!({}),
+        thought_signatures: None,
+    };
+
+    let streamer = ScriptedStreamer::new(vec![
+        vec![
+            ChatStreamEvent::Start,
+            ChatStreamEvent::End(StreamEnd {
+                captured_usage: Some(Usage {
+                    prompt_tokens: Some(500),
+                    completion_tokens: Some(80),
+                    ..Default::default()
+                }),
+                captured_stop_reason: None,
+                captured_content: Some(MessageContent::from_parts(vec![
+                    genai::chat::ContentPart::ToolCall(compile_call),
+                ])),
+                captured_reasoning_content: None,
+                captured_response_id: None,
+            }),
+        ],
+        vec![
+            ChatStreamEvent::Start,
+            ChatStreamEvent::Chunk(StreamChunk {
+                content: "All good!".to_string(),
+            }),
+            ChatStreamEvent::End(StreamEnd {
+                captured_usage: Some(Usage {
+                    prompt_tokens: Some(700),
+                    completion_tokens: Some(40),
+                    ..Default::default()
+                }),
+                captured_stop_reason: None,
+                captured_content: Some(MessageContent::from_text("All good!")),
+                captured_reasoning_content: None,
+                captured_response_id: None,
+            }),
+        ],
+    ]);
+
+    let mut history = vec![ChatMessage::user("Check")];
+    let mut total = TokenUsage::default();
+    let mut usage_events = 0usize;
+
+    run_turn_with_streamer(
+        &streamer,
+        "openai::gpt-4.1-mini",
+        "system".to_string(),
+        &mut history,
+        Some(handle),
+        |ev| {
+            if let AgentEvent::UsageReported(u) = ev {
+                usage_events += 1;
+                total.add_assign(u);
+            }
+        },
+    )
+    .await;
+
+    assert_eq!(usage_events, 2);
+    assert_eq!(total.input_tokens, 1_200);
+    assert_eq!(total.output_tokens, 120);
+    assert_eq!(total.total_tokens(), 1_320);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// ---------------------------------------------------------------------------
+// ai::keystore tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn keystore_mock_roundtrip_and_env_precedence() {
+    let mock_store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
+    let ks = KeyStore::from_store(mock_store.clone());
+    assert!(ks.is_available());
+    assert!(ks.backend_error().is_none());
+
+    let env_with_openai = |name: &str| -> Option<String> {
+        (name == "OPENAI_API_KEY").then(|| "env-openai-key".to_string())
+    };
+
+    // Initially: OPENAI comes from env, ANTHROPIC is absent.
+    assert_eq!(
+        ks.resolve_key("OPENAI_API_KEY", env_with_openai),
+        Some(("env-openai-key".to_string(), KeySource::Env))
+    );
+    assert_eq!(
+        ks.key_source("ANTHROPIC_API_KEY", env_with_openai),
+        KeySource::None
+    );
+
+    // Save both keys to keyring -> keyring takes priority over env.
+    ks.set_key("OPENAI_API_KEY", "  kr-openai-key  ").unwrap();
+    ks.set_key("ANTHROPIC_API_KEY", "kr-anthropic-key").unwrap();
+    ks.set_secret(
+        "urn:polyglot:sync:signing-key",
+        SecretValue::Bytes(vec![0xde, 0xad, 0xbe, 0xef]),
+    )
+    .unwrap();
+    assert_eq!(
+        ks.resolve_key("OPENAI_API_KEY", env_with_openai),
+        Some(("kr-openai-key".to_string(), KeySource::Keyring))
+    );
+    assert_eq!(
+        ks.get_keyring_key_for_adapter(AdapterKind::Anthropic),
+        Some("kr-anthropic-key".to_string())
+    );
+
+    // Verify the underlying keyring entry is valid postcard under user = "keystore".
+    let raw_entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
+    let raw_bytes = raw_entry.get_secret().unwrap();
+    let decoded: HashMap<String, SecretValue> = postcard::from_bytes(&raw_bytes).unwrap();
+    assert_eq!(
+        decoded.get("urn:polyglot:ai:api-key:OPENAI_API_KEY"),
+        Some(&SecretValue::Text("kr-openai-key".to_string()))
+    );
+    assert_eq!(
+        decoded.get("urn:polyglot:sync:signing-key"),
+        Some(&SecretValue::Bytes(vec![0xde, 0xad, 0xbe, 0xef]))
+    );
+
+    // Re-opening from the same backing store reloads persisted secrets.
+    let reloaded = KeyStore::from_store(mock_store.clone());
+    assert_eq!(
+        reloaded.get_keyring_key("OPENAI_API_KEY").as_deref(),
+        Some("kr-openai-key")
+    );
+    assert_eq!(
+        reloaded.get_keyring_key("ANTHROPIC_API_KEY").as_deref(),
+        Some("kr-anthropic-key")
+    );
+    assert_eq!(
+        reloaded.get_secret("urn:polyglot:sync:signing-key"),
+        Some(SecretValue::Bytes(vec![0xde, 0xad, 0xbe, 0xef]))
+    );
+
+    // Removing OPENAI falls back to env; removing all entries deletes the keyring entry.
+    reloaded.remove_key("OPENAI_API_KEY").unwrap();
+    assert_eq!(
+        reloaded.resolve_key("OPENAI_API_KEY", env_with_openai),
+        Some(("env-openai-key".to_string(), KeySource::Env))
+    );
+    reloaded.remove_key("ANTHROPIC_API_KEY").unwrap();
+    reloaded
+        .remove_secret("urn:polyglot:sync:signing-key")
+        .unwrap();
+    let entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
+    assert!(matches!(entry.get_secret(), Err(KeyringError::NoEntry)));
+}
+
+#[test]
+fn api_key_urn_rejects_non_text_secret() {
+    let mock_store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
+    let ks = KeyStore::from_store(mock_store.clone());
+
+    let err = ks
+        .set_secret(
+            &api_key_urn("OPENAI_API_KEY"),
+            SecretValue::Bytes(vec![1, 2, 3]),
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("SecretValue::Text"),
+        "unexpected error: {err}"
+    );
+    assert!(ks.get_keyring_key("OPENAI_API_KEY").is_none());
+
+    // Corrupted payload with Bytes under an API key URN must fail on load.
+    let invalid_map = HashMap::from([(
+        api_key_urn("OPENAI_API_KEY"),
+        SecretValue::Bytes(vec![9, 9, 9]),
+    )]);
+    let bytes = postcard::to_stdvec(&invalid_map).unwrap();
+    let entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
+    entry.set_secret(&bytes).unwrap();
+
+    let reloaded = KeyStore::from_store(mock_store);
+    assert!(reloaded.backend_error().is_some());
+    assert!(reloaded.get_keyring_key("OPENAI_API_KEY").is_none());
+}
+
+#[test]
+fn shared_keystore_reuses_instance_and_propagates_updates_across_windows() {
+    let slot: Mutex<Option<Arc<KeyStore>>> = Mutex::new(None);
+    let mock_store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
+    let mut init_calls = 0usize;
+
+    let window1 = KeyStore::get_or_init_shared(&slot, || {
+        init_calls += 1;
+        Ok((mock_store.clone(), false))
+    });
+    let window2 = KeyStore::get_or_init_shared(&slot, || {
+        init_calls += 1;
+        Ok((mock_store.clone(), false))
+    });
+
+    assert_eq!(init_calls, 1, "platform store should only be opened once");
+    assert!(
+        Arc::ptr_eq(&window1, &window2),
+        "windows must share the same KeyStore instance"
+    );
+
+    window1.set_key("OPENAI_API_KEY", "shared-secret").unwrap();
+    assert_eq!(
+        window2.get_keyring_key("OPENAI_API_KEY").as_deref(),
+        Some("shared-secret")
+    );
+
+    window2.remove_key("OPENAI_API_KEY").unwrap();
+    assert_eq!(window1.get_keyring_key("OPENAI_API_KEY"), None);
+}
+
+// ---------------------------------------------------------------------------
+// ai::prompt tests
+// ---------------------------------------------------------------------------
+
+fn sample_ctx(format: SourceFormat) -> ProjectContext {
+    ProjectContext {
+        project_name: "Demo App".to_string(),
+        source_format: format,
+        source_locale: "en".to_string(),
+        locales: vec!["en".to_string(), "es".to_string()],
+        source_dir: "locales".to_string(),
+        targets: vec![
+            ("apple".to_string(), TargetFormat::AppleXcstrings),
+            ("fluent".to_string(), TargetFormat::Fluent),
+        ],
+        active_file: Some("locales/en/app.mf2".to_string()),
+        active_locale: Some("en".to_string()),
+        glossary_summary: GlossaryPromptSummary {
+            protected_terms: vec!["Polyglot".to_string()],
+            total_protected_count: 1,
+            ..GlossaryPromptSummary::default()
+        },
+    }
+}
+
+#[test]
+fn system_prompt_matches_source_format() {
+    let mf2 = system_prompt(Some(&sample_ctx(SourceFormat::IcuV2)));
+    assert!(mf2.contains("ICU MessageFormat 2 (.mf2)"));
+    assert!(mf2.contains(".match $count"));
+    assert!(mf2.contains("Demo App"));
+    assert!(mf2.contains("en, es"));
+    assert!(mf2.contains("locales/en/app.mf2"));
+    assert!(mf2.contains("Glossary Invariants"));
+    assert!(mf2.contains("`Polyglot`"));
+    assert!(!mf2.contains("Project Fluent (.ftl) Syntax Guide"));
+
+    let mut flt_ctx = sample_ctx(SourceFormat::Fluent);
+    flt_ctx.active_file = Some("locales/en/app.ftl".to_string());
+    let flt = system_prompt(Some(&flt_ctx));
+    assert!(flt.contains("Project Fluent (.ftl)"));
+    assert!(flt.contains("*[other]"));
+    assert!(flt.contains("locales/en/app.ftl"));
+    assert!(!flt.contains("ICU MessageFormat 2 (.mf2) Syntax Guide"));
+
+    let none = system_prompt(None);
+    assert!(none.contains("No localization project is currently open"));
+}
+
+#[test]
+fn workspace_system_prompt_and_auto_translate_prompts_include_projects_and_locales() {
+    let ws = WorkspacePromptContext {
+        workspace_name: "Mono".to_string(),
+        projects: vec![
+            sample_ctx(SourceFormat::IcuV2),
+            ProjectContext {
+                project_name: "CLI".to_string(),
+                ..sample_ctx(SourceFormat::Fluent)
+            },
+        ],
+    };
+    let sys = system_prompt_for_scope(Some(&AiPromptContext::Workspace(ws)));
+    assert!(sys.contains("Mono"));
+    assert!(sys.contains("Demo App"));
+    assert!(sys.contains("CLI"));
+    assert!(sys.contains("ICU MessageFormat 2 (.mf2) Syntax Guide"));
+    assert!(sys.contains("Project Fluent (.ftl) Syntax Guide"));
+    assert!(sys.contains("`project` parameter"));
+
+    let single_prompt = build_auto_translate_project_prompt("Demo App", "en", "fr");
+    assert!(single_prompt.contains("Demo App"));
+    assert!(single_prompt.contains("French (`fr`)"));
+    assert!(single_prompt.contains("compile_project"));
+
+    let ws_prompt = build_auto_translate_workspace_prompt(
+        "Mono",
+        "ja",
+        &[
+            ("Demo App".to_string(), "en".to_string()),
+            ("CLI".to_string(), "en".to_string()),
+        ],
+    );
+    assert!(ws_prompt.contains("Mono"));
+    assert!(ws_prompt.contains("Demo App"));
+    assert!(ws_prompt.contains("CLI"));
+    assert!(ws_prompt.contains("Japanese (`ja`)"));
+}
+
+// ---------------------------------------------------------------------------
+// ai::providers tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn detects_providers_from_keystore_and_env() {
+    let store = keyring_core::mock::Store::new().unwrap();
+    let ks = Arc::new(KeyStore::from_store(store));
+
+    // No keys anywhere -> empty list.
+    let empty = detect_available_providers(&ks, |_| None);
+    assert!(empty.is_empty());
+
+    // Add Anthropic in keyring, OpenAI + Gemini in env, and empty GROQ in env.
+    ks.set_key("ANTHROPIC_API_KEY", "sk-ant-test").unwrap();
+    let env_fn = |name: &str| match name {
+        "OPENAI_API_KEY" => Some("sk-openai-test".to_string()),
+        "GEMINI_API_KEY" => Some("gem-test".to_string()),
+        "GROQ_API_KEY" => Some("   ".to_string()),
+        _ => None,
+    };
+
+    let found = detect_available_providers(&ks, env_fn);
+    let kinds: Vec<AdapterKind> = found.iter().map(|p| p.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            AdapterKind::Anthropic,
+            AdapterKind::OpenAI,
+            AdapterKind::Gemini
+        ]
+    );
+}
+
+#[test]
+fn model_spec_namespacing() {
+    let claude = model_spec(AdapterKind::Anthropic, "claude-sonnet-4-5");
+    assert_eq!(claude, "anthropic::claude-sonnet-4-5");
+    assert_eq!(
+        AdapterKind::from_model(&claude).unwrap(),
+        AdapterKind::Anthropic
+    );
+
+    let gpt4o = model_spec(AdapterKind::OpenAI, "gpt-4o-mini");
+    assert_eq!(gpt4o, "openai::gpt-4o-mini");
+    assert_eq!(
+        AdapterKind::from_model(&gpt4o).unwrap(),
+        AdapterKind::OpenAI
+    );
+
+    let gpt5 = model_spec(AdapterKind::OpenAI, "gpt-5");
+    assert_eq!(gpt5, "openai_resp::gpt-5");
+    assert_eq!(
+        AdapterKind::from_model(&gpt5).unwrap(),
+        AdapterKind::OpenAIResp
+    );
+
+    let open_router = model_spec(AdapterKind::OpenRouter, "openai/gpt-4.1");
+    assert_eq!(open_router, "open_router::openai/gpt-4.1");
+    assert_eq!(
+        AdapterKind::from_model(&open_router).unwrap(),
+        AdapterKind::OpenRouter
+    );
+    assert_eq!(
+        provider_label_from_spec(&open_router).as_deref(),
+        Some("OpenRouter")
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ai::tools tests
+// ---------------------------------------------------------------------------
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_else(|e| panic!("system clock before UNIX_EPOCH: {e}"))
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("polyglot-ai-tools-{tag}-{nanos}"));
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            panic!("failed to create temp dir {}: {err}", dir.display());
+        }
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn make_call(name: &str, args: Value) -> ToolCall {
+    ToolCall {
+        call_id: "call_1".to_string(),
+        fn_name: name.to_string(),
+        fn_arguments: args,
+        thought_signatures: None,
+    }
+}
+
+#[tokio::test]
+async fn locale_tools_and_write_sandbox() {
+    let tmp = TempDir::new("sandbox");
+    let cfg_path = create_sample_project_with_format(&tmp.0, SourceFormat::IcuV2).unwrap();
+    let handle = ProjectHandle::new(tmp.0.clone(), cfg_path, SourceFormat::IcuV2);
+
+    // 1. list_existing_locales
+    let existing = execute_tool(&handle, &make_call("list_existing_locales", json!({}))).await;
+    assert!(existing.ok);
+    let parsed: Value = serde_json::from_str(&existing.content).unwrap();
+    assert_eq!(parsed["source_locale"], "en");
+
+    // 2. list_supported_locales with and without query
+    let all_supported =
+        execute_tool(&handle, &make_call("list_supported_locales", json!({}))).await;
+    assert!(all_supported.ok);
+    let all_v: Value = serde_json::from_str(&all_supported.content).unwrap();
+    assert!(all_v["count"].as_u64().unwrap() > 100);
+
+    let filtered = execute_tool(
+        &handle,
+        &make_call("list_supported_locales", json!({ "query": "french" })),
+    )
+    .await;
+    assert!(filtered.ok);
+    assert!(filtered.content.contains("fr-CA"));
+
+    // 3. add_locale rejects invalid BCP 47 and canonicalizes valid tags
+    let bad_loc = execute_tool(
+        &handle,
+        &make_call("add_locale", json!({ "locale": "xx-ZZ" })),
+    )
+    .await;
+    assert!(!bad_loc.ok);
+
+    let added = execute_tool(
+        &handle,
+        &make_call("add_locale", json!({ "locale": "fr-ca" })),
+    )
+    .await;
+    assert!(added.ok, "add_locale failed: {}", added.content);
+    let added_v: Value = serde_json::from_str(&added.content).unwrap();
+    assert_eq!(added_v["locale"], "fr-CA");
+    assert!(tmp.0.join("locales/fr-CA").is_dir());
+
+    // 4. Sandbox rejects traversal, absolute paths, wrong extensions, outside source_dir, invalid TOML
+    for (path, content) in [
+        ("../escape.mf2", "hi = Hello"),
+        ("/tmp/abs.mf2", "hi = Hello"),
+        ("locales/fr-CA/bad.ftl", "hi = Hello"),
+        ("README.md", "# nope"),
+        ("polyglot.toml", "not valid [ toml"),
+    ] {
+        let res = execute_tool(
+            &handle,
+            &make_call(
+                "write_source_file",
+                json!({ "path": path, "content": content }),
+            ),
+        )
+        .await;
+        assert!(!res.ok, "expected sandbox rejection for '{path}'");
+    }
+
+    // 5. Valid write inside source_dir succeeds and can be read back
+    let ok_write = execute_tool(
+        &handle,
+        &make_call(
+            "write_source_file",
+            json!({
+                "path": "locales/fr-CA/app.mf2",
+                "content": "app-title = Bonjour\n"
+            }),
+        ),
+    )
+    .await;
+    assert!(ok_write.ok, "valid write failed: {}", ok_write.content);
+
+    let read_back = execute_tool(
+        &handle,
+        &make_call(
+            "read_source_file",
+            json!({ "path": "locales/fr-CA/app.mf2" }),
+        ),
+    )
+    .await;
+    assert!(read_back.ok);
+    assert!(read_back.content.contains("app-title = Bonjour"));
+}
+
+#[tokio::test]
+async fn compile_tool_reports_diagnostics_for_mf2_and_fluent() {
+    for (format, bad_file, bad_content, good_content) in [
+        (
+            SourceFormat::IcuV2,
+            "locales/en/broken.mf2",
+            "bad-key = {{ unclosed\n",
+            "good-key = Hello {$name}\n",
+        ),
+        (
+            SourceFormat::Fluent,
+            "locales/en/broken.ftl",
+            "bad-key = { $unclosed\n",
+            "good-key = Hello { $name }\n",
+        ),
+    ] {
+        let tmp = TempDir::new(&format!("{format:?}"));
+        let cfg_path = create_sample_project_with_format(&tmp.0, format).unwrap();
+        let handle = ProjectHandle::new(tmp.0.clone(), cfg_path, format);
+
+        let w_bad = execute_tool(
+            &handle,
+            &make_call(
+                "write_source_file",
+                json!({ "path": bad_file, "content": bad_content }),
+            ),
+        )
+        .await;
+        assert!(w_bad.ok);
+
+        let c_bad = execute_tool(&handle, &make_call("compile_project", json!({}))).await;
+        assert!(!c_bad.ok, "expected compile error for {format:?}");
+        let v: Value = serde_json::from_str(&c_bad.content).unwrap();
+        assert_eq!(v["ok"], false);
+        assert!(v["errors"].as_u64().unwrap() >= 1);
+        assert_eq!(v["diagnostics"][0]["severity"], "error");
+        assert_eq!(v["diagnostics"][0]["code"], "E001");
+        assert_eq!(v["diagnostics"][0]["file"], bad_file);
+
+        let w_good = execute_tool(
+            &handle,
+            &make_call(
+                "write_source_file",
+                json!({ "path": bad_file, "content": good_content }),
+            ),
+        )
+        .await;
+        assert!(w_good.ok);
+
+        let c_good = execute_tool(&handle, &make_call("compile_project", json!({}))).await;
+        assert!(
+            c_good.ok,
+            "expected clean compile after fix: {}",
+            c_good.content
+        );
+        assert!(matches!(
+            c_good.ui_effect,
+            Some(ToolUiEffect::CompileFinished { .. })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn workspace_target_routes_tools_to_matching_project_and_rejects_unknown() {
+    let tmp_a = TempDir::new("ws-a");
+    let cfg_a = create_sample_project_with_format(&tmp_a.0, SourceFormat::IcuV2).unwrap();
+    let tmp_b = TempDir::new("ws-b");
+    let cfg_b = create_sample_project_with_format(&tmp_b.0, SourceFormat::Fluent).unwrap();
+
+    let target = ToolTarget::Workspace {
+        projects: vec![
+            NamedProjectHandle {
+                name: "Alpha".to_string(),
+                handle: ProjectHandle::new(tmp_a.0.clone(), cfg_a.clone(), SourceFormat::IcuV2),
+            },
+            NamedProjectHandle {
+                name: "Beta".to_string(),
+                handle: ProjectHandle::new(tmp_b.0.clone(), cfg_b.clone(), SourceFormat::Fluent),
+            },
+        ],
+    };
+
+    let defs = tool_definitions_for_target(&target);
+    assert_eq!(defs.len(), 8);
+
+    let ws_status =
+        execute_tool_for_target(&target, &make_call("get_project_status", json!({}))).await;
+    assert!(
+        ws_status.ok,
+        "workspace status failed: {}",
+        ws_status.content
+    );
+    let ws_json: Value = serde_json::from_str(&ws_status.content).unwrap();
+    assert_eq!(ws_json["project_count"], 2);
+    assert_eq!(ws_json["projects"].as_array().map(Vec::len), Some(2));
+    assert_eq!(ws_json["total_errors"], 0);
+
+    let alpha_status = execute_tool_for_target(
+        &target,
+        &make_call("get_project_status", json!({ "project": "Alpha" })),
+    )
+    .await;
+    assert!(
+        alpha_status.ok,
+        "Alpha status failed: {}",
+        alpha_status.content
+    );
+    assert!(alpha_status.summary.starts_with("[Alpha] "));
+    let alpha_json: Value = serde_json::from_str(&alpha_status.content).unwrap();
+    assert_eq!(alpha_json["error_count"], 0);
+    assert!(alpha_json["locales"].is_array());
+
+    let missing =
+        execute_tool_for_target(&target, &make_call("list_existing_locales", json!({}))).await;
+    assert!(!missing.ok);
+
+    let ok_b = execute_tool_for_target(
+        &target,
+        &make_call("compile_project", json!({ "project": "Beta" })),
+    )
+    .await;
+    assert!(ok_b.ok, "compile Beta failed: {}", ok_b.content);
+    assert!(ok_b.summary.starts_with("[Beta] "));
+    assert_eq!(
+        ok_b.ui_effect.as_ref().map(ToolUiEffect::config_path),
+        Some(cfg_b.as_path())
+    );
+}

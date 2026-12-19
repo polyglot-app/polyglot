@@ -124,7 +124,9 @@ impl KeyStore {
         Self::get_or_init_shared(&SHARED_PLATFORM_KEYSTORE, create_platform_store)
     }
 
-    fn get_or_init_shared(
+    /// Returns or initializes a shared [`KeyStore`] inside `slot` using `factory`.
+    #[doc(hidden)]
+    pub fn get_or_init_shared(
         slot: &Mutex<Option<Arc<Self>>>,
         factory: impl FnOnce() -> Result<(Arc<CredentialStore>, bool)>,
     ) -> Arc<Self> {
@@ -176,7 +178,7 @@ impl KeyStore {
 
     /// Creates a [`KeyStore`] backed by an explicit [`CredentialStore`] (used by isolated unit
     /// tests with `keyring_core::mock::Store`).
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn from_store(store: Arc<CredentialStore>) -> Self {
         Self::from_store_with_policy(store, false)
     }
@@ -411,151 +413,4 @@ fn create_platform_store() -> Result<(Arc<CredentialStore>, bool)> {
     Err(anyhow!(
         "No native OS credential store is configured for this target platform"
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keystore_mock_roundtrip_and_env_precedence() {
-        let mock_store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
-        let ks = KeyStore::from_store(mock_store.clone());
-        assert!(ks.is_available());
-        assert!(ks.backend_error().is_none());
-
-        let env_with_openai = |name: &str| -> Option<String> {
-            (name == "OPENAI_API_KEY").then(|| "env-openai-key".to_string())
-        };
-
-        // Initially: OPENAI comes from env, ANTHROPIC is absent.
-        assert_eq!(
-            ks.resolve_key("OPENAI_API_KEY", env_with_openai),
-            Some(("env-openai-key".to_string(), KeySource::Env))
-        );
-        assert_eq!(
-            ks.key_source("ANTHROPIC_API_KEY", env_with_openai),
-            KeySource::None
-        );
-
-        // Save both keys to keyring -> keyring takes priority over env.
-        ks.set_key("OPENAI_API_KEY", "  kr-openai-key  ").unwrap();
-        ks.set_key("ANTHROPIC_API_KEY", "kr-anthropic-key").unwrap();
-        ks.set_secret(
-            "urn:polyglot:sync:signing-key",
-            SecretValue::Bytes(vec![0xde, 0xad, 0xbe, 0xef]),
-        )
-        .unwrap();
-        assert_eq!(
-            ks.resolve_key("OPENAI_API_KEY", env_with_openai),
-            Some(("kr-openai-key".to_string(), KeySource::Keyring))
-        );
-        assert_eq!(
-            ks.get_keyring_key_for_adapter(AdapterKind::Anthropic),
-            Some("kr-anthropic-key".to_string())
-        );
-
-        // Verify the underlying keyring entry is valid postcard under user = "keystore".
-        let raw_entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
-        let raw_bytes = raw_entry.get_secret().unwrap();
-        let decoded: HashMap<String, SecretValue> = postcard::from_bytes(&raw_bytes).unwrap();
-        assert_eq!(
-            decoded.get("urn:polyglot:ai:api-key:OPENAI_API_KEY"),
-            Some(&SecretValue::Text("kr-openai-key".to_string()))
-        );
-        assert_eq!(
-            decoded.get("urn:polyglot:sync:signing-key"),
-            Some(&SecretValue::Bytes(vec![0xde, 0xad, 0xbe, 0xef]))
-        );
-
-        // Re-opening from the same backing store reloads persisted secrets.
-        let reloaded = KeyStore::from_store(mock_store.clone());
-        assert_eq!(
-            reloaded.get_keyring_key("OPENAI_API_KEY").as_deref(),
-            Some("kr-openai-key")
-        );
-        assert_eq!(
-            reloaded.get_keyring_key("ANTHROPIC_API_KEY").as_deref(),
-            Some("kr-anthropic-key")
-        );
-        assert_eq!(
-            reloaded.get_secret("urn:polyglot:sync:signing-key"),
-            Some(SecretValue::Bytes(vec![0xde, 0xad, 0xbe, 0xef]))
-        );
-
-        // Removing OPENAI falls back to env; removing all entries deletes the keyring entry.
-        reloaded.remove_key("OPENAI_API_KEY").unwrap();
-        assert_eq!(
-            reloaded.resolve_key("OPENAI_API_KEY", env_with_openai),
-            Some(("env-openai-key".to_string(), KeySource::Env))
-        );
-        reloaded.remove_key("ANTHROPIC_API_KEY").unwrap();
-        reloaded
-            .remove_secret("urn:polyglot:sync:signing-key")
-            .unwrap();
-        let entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
-        assert!(matches!(entry.get_secret(), Err(KeyringError::NoEntry)));
-    }
-
-    #[test]
-    fn api_key_urn_rejects_non_text_secret() {
-        let mock_store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
-        let ks = KeyStore::from_store(mock_store.clone());
-
-        let err = ks
-            .set_secret(
-                &api_key_urn("OPENAI_API_KEY"),
-                SecretValue::Bytes(vec![1, 2, 3]),
-            )
-            .unwrap_err();
-        assert!(
-            err.to_string().contains("SecretValue::Text"),
-            "unexpected error: {err}"
-        );
-        assert!(ks.get_keyring_key("OPENAI_API_KEY").is_none());
-
-        // Corrupted payload with Bytes under an API key URN must fail on load.
-        let invalid_map = HashMap::from([(
-            api_key_urn("OPENAI_API_KEY"),
-            SecretValue::Bytes(vec![9, 9, 9]),
-        )]);
-        let bytes = postcard::to_stdvec(&invalid_map).unwrap();
-        let entry = Entry::new_in_store(&mock_store, KEYRING_SERVICE, KEYRING_USER).unwrap();
-        entry.set_secret(&bytes).unwrap();
-
-        let reloaded = KeyStore::from_store(mock_store);
-        assert!(reloaded.backend_error().is_some());
-        assert!(reloaded.get_keyring_key("OPENAI_API_KEY").is_none());
-    }
-
-    #[test]
-    fn shared_keystore_reuses_instance_and_propagates_updates_across_windows() {
-        let slot: Mutex<Option<Arc<KeyStore>>> = Mutex::new(None);
-        let mock_store: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
-        let mut init_calls = 0usize;
-
-        let window1 = KeyStore::get_or_init_shared(&slot, || {
-            init_calls += 1;
-            Ok((mock_store.clone(), false))
-        });
-        let window2 = KeyStore::get_or_init_shared(&slot, || {
-            init_calls += 1;
-            Ok((mock_store.clone(), false))
-        });
-
-        assert_eq!(init_calls, 1, "platform store should only be opened once");
-        assert!(
-            Arc::ptr_eq(&window1, &window2),
-            "windows must share the same KeyStore instance"
-        );
-
-        window1.set_key("OPENAI_API_KEY", "shared-secret").unwrap();
-        assert_eq!(
-            window2.get_keyring_key("OPENAI_API_KEY").as_deref(),
-            Some("shared-secret")
-        );
-
-        window2.remove_key("OPENAI_API_KEY").unwrap();
-        assert_eq!(window1.get_keyring_key("OPENAI_API_KEY"), None);
-    }
 }

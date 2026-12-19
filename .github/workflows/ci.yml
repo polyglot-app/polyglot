@@ -99,6 +99,29 @@ jobs:
       - name: Run polyglot-lib tests with >= 95% line coverage
         run: just coverage-core-check
 
+  test-gui:
+    name: GUI Tests & Coverage
+    needs: test-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - name: Install GPUI Linux system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev libasound2-dev \
+            libfontconfig1-dev libssl-dev pkg-config
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-llvm-cov
+      - name: Run polyglot-gui tests with >= 75% line coverage
+        run: just coverage-gui-check
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest

@@ -904,7 +904,9 @@ const EVERFOREST: PalettePair = PalettePair {
     },
 };
 
-fn build_all_themes_json() -> &'static str {
+/// Builds the JSON theme set containing all 11 built-in Polyglot dark and light palettes.
+#[doc(hidden)]
+pub fn build_all_themes_json() -> &'static str {
     static JSON: OnceLock<String> = OnceLock::new();
     JSON.get_or_init(|| {
         let mut buf = String::from("{\"name\":\"Polyglot Palettes\",\"themes\":[");
@@ -1130,61 +1132,4 @@ pub fn apply_palette_and_mode(
     Theme::update(cx, |theme| {
         theme.font_size = gpui_kit::px(crate::UI_REM_SIZE_PX);
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn all_eleven_palettes_have_non_black_dark_backgrounds_and_unique_names() {
-        assert_eq!(ThemePalette::ALL.len(), 11);
-        assert_eq!(ThemePalette::ALL[0], ThemePalette::Polyglot);
-        assert!(ThemePalette::ALL.contains(&ThemePalette::TokyoNight));
-        assert_eq!(ThemePalette::default(), ThemePalette::Polyglot);
-        assert_eq!(ThemePalette::from_slug("polyglot"), ThemePalette::Polyglot);
-        assert_eq!(
-            ThemePalette::from_slug("tokyo_night"),
-            ThemePalette::TokyoNight
-        );
-
-        let mut names = std::collections::HashSet::new();
-        for p in ThemePalette::ALL {
-            let (dark_bg, _, light_bg, _) = p.preview_swatches();
-            assert_ne!(dark_bg, "#000000");
-            assert_ne!(dark_bg, "#0a0a0a");
-            assert_ne!(light_bg, dark_bg);
-            assert!(names.insert(p.dark_theme_name()));
-            assert!(names.insert(p.light_theme_name()));
-        }
-        assert_eq!(names.len(), 22);
-        // Ensure generated ThemeSet JSON parses cleanly with gpui-component's ThemeRegistry
-        let json = build_all_themes_json();
-        let mut reg = ThemeRegistry::default();
-        reg.load_themes_from_str(json)
-            .expect("all 22 generated themes must parse cleanly");
-        assert_eq!(reg.themes().len(), 22);
-        assert!(
-            reg.themes()
-                .contains_key(&SharedString::from("Polyglot Dark"))
-        );
-        assert!(
-            reg.themes()
-                .contains_key(&SharedString::from("Polyglot Light"))
-        );
-        for (name, cfg) in reg.themes() {
-            let hl = cfg
-                .highlight
-                .as_ref()
-                .expect("every theme must have highlight config");
-            assert!(
-                hl.editor_active_line.is_some(),
-                "theme {name} must define editor.active_line.background"
-            );
-            assert_ne!(
-                hl.editor_active_line, hl.editor_background,
-                "theme {name} active line background must differ from editor background"
-            );
-        }
-    }
 }

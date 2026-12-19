@@ -48,7 +48,10 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 
 ## Task Execution & Verification
 
-- **MANDATORY**: All Cargo tasks (checking, building, testing, linting, formatting, and running CLI/GUI binaries) **MUST** be executed via `justfile` recipes (`just <recipe>`). Do not run raw `cargo` commands directly.
+- **MANDATORY**: All Cargo tasks (checking, building, testing, linting, formatting and running CLI/GUI binaries) **MUST** be executed via `justfile` recipes (`just <recipe>`). Do not run raw `cargo` commands directly.
+- **Test Organization**: Keep tests in each crate's `tests/` directory rather than interspersed in `src/`.
+- **Code Coverage**: Line coverage MUST remain at or above `95%` for `polyglot-lib` (`just coverage-core-check`) and at or above `75%` for `polyglot-gui` (`just coverage-gui-check`). Agents MUST run and assert these coverage checks during the verify phase before reporting any implementation step complete.
 - Before reporting any implementation step complete, run:
-  - `just verify` (runs `just check`, `just test`, and `just clippy`)
+  - `just verify` (runs `just check`, `just test` and `just clippy`)
   - Or individually: `just check`, `just test`, `just clippy`
+  - Coverage checks: `just coverage-core-check` (and `just coverage-gui-check` for GUI changes)

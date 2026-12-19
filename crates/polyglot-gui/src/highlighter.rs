@@ -195,8 +195,16 @@ impl PolyglotHighlighter {
         }
     }
 
-    fn retokenize(&mut self, text: &str) {
+    /// Re-tokenizes `text` for the highlighter's configured language.
+    #[doc(hidden)]
+    pub fn retokenize(&mut self, text: &str) {
         self.tokens = tokenize(self.language, text);
+    }
+
+    /// Returns the currently tokenized byte ranges and capture names.
+    #[doc(hidden)]
+    pub fn tokens(&self) -> &[(Range<usize>, &'static str)] {
+        &self.tokens
     }
 }
 
@@ -1369,94 +1377,4 @@ fn tokenize_php(text: &str) -> Vec<(Range<usize>, &'static str)> {
         i += 1;
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct TestResolver;
-    impl HighlightStyleResolver for TestResolver {
-        fn style(&self, name: &str) -> Option<HighlightStyle> {
-            let st = HighlightStyle {
-                color: Some(match name {
-                    "comment" | "comment.doc" => gpui_kit::hsla(0.3, 0.5, 0.5, 1.0),
-                    "keyword" => gpui_kit::hsla(0.6, 0.8, 0.5, 1.0),
-                    "string" => gpui_kit::hsla(0.4, 0.7, 0.4, 1.0),
-                    _ => gpui_kit::hsla(0.1, 0.6, 0.5, 1.0),
-                }),
-                ..Default::default()
-            };
-            Some(st)
-        }
-    }
-
-    fn assert_contiguous_styles(lang: PolyglotLanguage, sample: &str) {
-        let mut hl = PolyglotHighlighter::new(lang);
-        hl.retokenize(sample);
-        assert!(
-            !hl.tokens.is_empty() || lang == PolyglotLanguage::PlainText,
-            "expected tokens for {lang:?}"
-        );
-        for (r, _) in &hl.tokens {
-            assert!(sample.is_char_boundary(r.start));
-            assert!(sample.is_char_boundary(r.end));
-        }
-        let full = 0..sample.len();
-        let runs = hl.styles(&full, &TestResolver);
-        let mut cursor = 0usize;
-        for (r, _) in &runs {
-            assert_eq!(r.start, cursor, "gap/overlap in {lang:?} runs: {runs:?}");
-            assert!(sample.is_char_boundary(r.start));
-            assert!(sample.is_char_boundary(r.end));
-            assert!(r.start < r.end);
-            cursor = r.end;
-        }
-        assert_eq!(cursor, sample.len());
-    }
-
-    #[test]
-    fn highlights_fluent_and_all_output_formats_contiguously_including_multibyte_utf8() {
-        let ftl = "### Header 日本語\n-brand = Polyglot\n# Note ¡Hola!\ngreeting = ¡Bienvenido, { $user }! 🎉\n    .tip = { NUMBER($n) }\nitems = { $n ->\n    [one] One\n   *[other] Many\n}\n";
-        assert_contiguous_styles(PolyglotLanguage::Fluent, ftl);
-
-        let mf2 = "### Header 日本語\n# Note ¡Hola!\nwelcome = ¡Bienvenido, {$user}! 🎉\nitems =\n    .input {$n :number}\n    .match $n\n    one {{{$n} día}}\n    *   {{{#bold}{$n} días{/bold}}}\n";
-        assert_contiguous_styles(PolyglotLanguage::IcuMf2, mf2);
-
-        let toml = "version = 1\n[project]\nname = \"App 🚀\"\nstrict = false\n";
-        assert_contiguous_styles(PolyglotLanguage::Toml, toml);
-
-        let json = "{\n  \"sourceLanguage\": \"en\",\n  \"es\": \"¡Bienvenido, {user}! 🎉\",\n  \"count\": 2,\n  \"ok\": true\n}\n";
-        assert_contiguous_styles(PolyglotLanguage::Json, json);
-
-        let xml = "<?xml version=\"1.0\"?>\n<resources>\n  <!-- cmt 日本語 -->\n  <string name=\"hi\">¡Bienvenido, {user}! 🎉</string>\n</resources>\n";
-        assert_contiguous_styles(PolyglotLanguage::Xml, xml);
-
-        let strings = "/* cmt 日本語 */\n\"hi\" = \"¡Hola %@! 🎉\";\n";
-        assert_contiguous_styles(PolyglotLanguage::AppleStrings, strings);
-
-        let po =
-            "#. Note 日本語\nmsgctxt \"hi\"\nmsgid \"Hi\"\nmsgstr \"¡Bienvenido {user}! 🎉\"\n";
-        assert_contiguous_styles(PolyglotLanguage::GettextPo, po);
-
-        let csv = "key,comment,en,es\nwelcome,Greeting,\"Welcome, {user}!\",\"¡Bienvenido a Polyglot, {user}! 🎉\"\n";
-        assert_contiguous_styles(PolyglotLanguage::Csv, csv);
-        // Also ensure XML tokenizer never panics even on raw CSV text containing multi-byte UTF-8
-        assert_contiguous_styles(PolyglotLanguage::Xml, csv);
-
-        let tsv = "key\tcomment\ten\tes\nwelcome\tGreeting\tHello\t¡Hola 日本語!\n";
-        assert_contiguous_styles(PolyglotLanguage::Tsv, tsv);
-
-        let rust = "// @generated 日本語\npub const HI: &str = \"¡hola!\";\n";
-        assert_contiguous_styles(PolyglotLanguage::Rust, rust);
-
-        let props = "# Comment 日本語\n! Alt comment\ngreeting = ¡Bienvenido, {user}! 🎉\npath\\:key: value\\nline2\n";
-        assert_contiguous_styles(PolyglotLanguage::Properties, props);
-
-        let yaml = "# Comment 日本語\nen:\n  welcome: \"¡Hola %{user}! 🎉\"\n";
-        assert_contiguous_styles(PolyglotLanguage::Yaml, yaml);
-
-        let php = "<?php\n// Note 日本語\nreturn [\n    'welcome' => '¡Hola :user! 🎉',\n];\n";
-        assert_contiguous_styles(PolyglotLanguage::Php, php);
-    }
 }

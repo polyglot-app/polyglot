@@ -58,7 +58,8 @@ struct TermInlineEditor {
 
 /// Normalizes, deduplicates (case-insensitively) and sorts target locales for a glossary scope,
 /// excluding `source_locale` while preserving any `extra_locales` already present on a term.
-fn collect_scope_target_locales(
+#[doc(hidden)]
+pub fn collect_scope_target_locales(
     scope_locales: &GlossaryScopeLocales,
     scope: GlossaryScope,
     source_locale: &str,
@@ -1302,42 +1303,5 @@ impl Render for GlossaryView {
                     .into_any_element()
             })
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn collect_scope_target_locales_respects_scope_dedups_and_excludes_source() {
-        let scopes = GlossaryScopeLocales {
-            project: vec!["en".into(), "fr".into()],
-            workspace: vec!["en".into(), "fr".into(), "de".into(), "FR".into()],
-            global: vec!["en".into(), "fr".into(), "de".into(), "ja".into()],
-        };
-
-        assert_eq!(
-            collect_scope_target_locales(&scopes, GlossaryScope::Project, "en", []),
-            vec!["fr".to_string()]
-        );
-        assert_eq!(
-            collect_scope_target_locales(&scopes, GlossaryScope::Workspace, "en", []),
-            vec!["de".to_string(), "fr".to_string()]
-        );
-        assert_eq!(
-            collect_scope_target_locales(
-                &scopes,
-                GlossaryScope::Global,
-                "EN",
-                vec!["es".to_string(), "ja".to_string()]
-            ),
-            vec![
-                "de".to_string(),
-                "es".to_string(),
-                "fr".to_string(),
-                "ja".to_string()
-            ]
-        );
     }
 }

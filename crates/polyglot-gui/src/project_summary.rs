@@ -74,8 +74,9 @@ pub struct WorkspaceProjectSlice {
     pub summary: Option<ProjectStatusSummary>,
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone)]
-struct WorkspaceProjectGroup {
+pub struct WorkspaceProjectGroup {
     project_ix: usize,
     project_name: String,
     project_root: PathBuf,
@@ -84,18 +85,20 @@ struct WorkspaceProjectGroup {
     item_range: Range<usize>,
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone)]
-struct WorkspaceAggregation {
+pub struct WorkspaceAggregation {
     project_count: usize,
-    overall_completion_pct: Option<u8>,
-    groups: Vec<WorkspaceProjectGroup>,
-    item_group_ix: Vec<usize>,
+    pub overall_completion_pct: Option<u8>,
+    pub groups: Vec<WorkspaceProjectGroup>,
+    pub item_group_ix: Vec<usize>,
     dup_group_ix: Vec<usize>,
     extra_group_ix: Vec<usize>,
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum SummaryFilter {
+pub enum SummaryFilter {
     #[default]
     All,
     Issues,
@@ -109,7 +112,8 @@ enum SummaryFilter {
 
 /// Number of fixed top rows when a summary is loaded (`Header`, `StatsStrip`, `LocalesSection`,
 /// `FilterToolbar`). Filtering and searching only splice rows at indices `PREFIX_ROW_COUNT..`.
-const PREFIX_ROW_COUNT: usize = 4;
+#[doc(hidden)]
+pub const PREFIX_ROW_COUNT: usize = 4;
 
 /// Estimated row height used to seed unmeasured items so the scrollbar thumb is sized accurately
 /// on the first frame without eagerly measuring off-screen rows.
@@ -118,8 +122,9 @@ const ESTIMATED_ROW_HEIGHT_PX: f32 = 68.0;
 /// Overdraw buffer above and below the viewport to prevent flicker during fast scrolling.
 const LIST_OVERDRAW_PX: f32 = 240.0;
 
+#[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum SummaryRow {
+pub enum SummaryRow {
     Header,
     StatsStrip,
     LocalesSection,
@@ -1865,7 +1870,8 @@ impl ProjectSummaryView {
     }
 }
 
-fn aggregate_compile_status(slices: &[WorkspaceProjectSlice]) -> CompileStatus {
+#[doc(hidden)]
+pub fn aggregate_compile_status(slices: &[WorkspaceProjectSlice]) -> CompileStatus {
     let mut total_errors = 0usize;
     let mut total_warnings = 0usize;
     let mut any_compiling = false;
@@ -1942,7 +1948,8 @@ fn merge_locale_summary(
     entry.extra_keys.extend(loc.extra_keys.iter().cloned());
 }
 
-fn aggregate_workspace_slices(
+#[doc(hidden)]
+pub fn aggregate_workspace_slices(
     slices: &[WorkspaceProjectSlice],
 ) -> (Option<ProjectStatusSummary>, Option<WorkspaceAggregation>) {
     let any_loaded = slices.iter().any(|s| s.summary.is_some());
@@ -2036,10 +2043,11 @@ fn aggregate_workspace_slices(
     (Some(summary), Some(agg))
 }
 
-struct BuiltSummaryRows {
-    rows: Vec<SummaryRow>,
-    visible_locales: Vec<usize>,
-    issues_count: usize,
+#[doc(hidden)]
+pub struct BuiltSummaryRows {
+    pub rows: Vec<SummaryRow>,
+    pub visible_locales: Vec<usize>,
+    pub issues_count: usize,
 }
 
 fn contains_ascii_ignore_case(haystack: &str, needle_lower: &str) -> bool {
@@ -2159,24 +2167,6 @@ fn duplicate_matches_filters(
     query_lower.is_empty()
         || contains_ascii_ignore_case(&dup.key, query_lower)
         || contains_ascii_ignore_case(&dup.locale, query_lower)
-}
-
-#[cfg(test)]
-fn build_summary_rows(
-    summary: &ProjectStatusSummary,
-    source_locale: &str,
-    filter: SummaryFilter,
-    locale_filter: Option<&str>,
-    search_query: &str,
-) -> BuiltSummaryRows {
-    build_summary_rows_with_groups(
-        summary,
-        source_locale,
-        &[],
-        filter,
-        locale_filter,
-        search_query,
-    )
 }
 
 fn push_grouped_message_rows(
@@ -2299,7 +2289,8 @@ fn push_flat_message_rows(
     }
 }
 
-fn build_summary_rows_with_groups(
+#[doc(hidden)]
+pub fn build_summary_rows_with_groups(
     summary: &ProjectStatusSummary,
     source_locale: &str,
     groups: &[WorkspaceProjectGroup],
@@ -2471,521 +2462,4 @@ pub fn resolve_span_path(project_root: &Path, span: &SpanInfo) -> Option<PathBuf
         return Some(file.clone());
     }
     Some(joined)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use polyglot_lib::LocaleItemStatus;
-
-    fn sample_span(line: usize) -> SpanInfo {
-        SpanInfo {
-            file: Some(PathBuf::from("locales/en/ui.mf2")),
-            line: Some(line),
-            column: Some(1),
-        }
-    }
-
-    fn make_item(key: &str, preview: &str, fr_state: LocaleItemState) -> MessageStatusEntry {
-        let is_protected = fr_state.is_protected();
-        let mut entry = MessageStatusEntry {
-            key: key.to_string(),
-            source_hash: 0,
-            source_preview: preview.to_string(),
-            source_span: sample_span(1),
-            is_protected,
-            source_duplicates: Vec::new(),
-            locales: Default::default(),
-        };
-        entry.locales.insert(
-            "fr".to_string(),
-            LocaleItemStatus {
-                state: fr_state,
-                duplicates: Vec::new(),
-            },
-        );
-        entry
-    }
-
-    fn sample_summary() -> ProjectStatusSummary {
-        let items = vec![
-            make_item(
-                "welcome",
-                "Hello world",
-                LocaleItemState::Translated {
-                    hash: 1,
-                    span: sample_span(1),
-                },
-            ),
-            make_item(
-                "goodbye",
-                "Goodbye",
-                LocaleItemState::Untranslated {
-                    hash: 0,
-                    span: sample_span(2),
-                },
-            ),
-            make_item("missing_key", "Missing text", LocaleItemState::Missing),
-        ];
-        ProjectStatusSummary {
-            source_locale: "en".to_string(),
-            target_locales: vec!["fr".to_string()],
-            total_messages: items.len(),
-            total_translated: 1,
-            total_protected: 0,
-            total_missing_keys: 1,
-            total_untranslated: 1,
-            total_duplicate_keys: 1,
-            total_extra_keys: 1,
-            locales: vec![
-                LocaleStatusSummary {
-                    locale: "en".to_string(),
-                    is_source: true,
-                    total_source_keys: 3,
-                    translated_count: 3,
-                    protected_count: 0,
-                    untranslated_count: 0,
-                    missing_count: 0,
-                    duplicate_count: 0,
-                    extra_count: 0,
-                    missing_keys: Vec::new(),
-                    untranslated_keys: Vec::new(),
-                    duplicate_keys: Vec::new(),
-                    extra_keys: Vec::new(),
-                },
-                LocaleStatusSummary {
-                    locale: "fr".to_string(),
-                    is_source: false,
-                    total_source_keys: 3,
-                    translated_count: 1,
-                    protected_count: 0,
-                    untranslated_count: 1,
-                    missing_count: 1,
-                    duplicate_count: 1,
-                    extra_count: 1,
-                    missing_keys: vec!["missing_key".to_string()],
-                    untranslated_keys: vec!["goodbye".to_string()],
-                    duplicate_keys: Vec::new(),
-                    extra_keys: Vec::new(),
-                },
-            ],
-            items,
-            extra_items: vec![ExtraKeyEntry {
-                locale: "fr".to_string(),
-                key: "orphan_key".to_string(),
-                preview: "Old text".to_string(),
-                hash: 42,
-                span: sample_span(9),
-            }],
-            duplicates: vec![DuplicateKeyOccurrence {
-                locale: "fr".to_string(),
-                key: "goodbye".to_string(),
-                first_span: sample_span(2),
-                duplicate_span: sample_span(12),
-            }],
-        }
-    }
-
-    #[test]
-    fn build_summary_rows_all_filter_has_prefix_and_section_boundaries() {
-        let summary = sample_summary();
-        let built = build_summary_rows(&summary, "en", SummaryFilter::All, None, "");
-
-        assert_eq!(built.visible_locales, vec![1]);
-        assert_eq!(built.issues_count, 3); // 2 items with issues + 1 extra
-        assert_eq!(
-            built.rows,
-            vec![
-                SummaryRow::Header,
-                SummaryRow::StatsStrip,
-                SummaryRow::LocalesSection,
-                SummaryRow::FilterToolbar,
-                SummaryRow::DuplicatesHeading { count: 1 },
-                SummaryRow::DuplicateItem {
-                    dup_ix: 0,
-                    is_first: true,
-                    is_last: true,
-                },
-                SummaryRow::ExtrasHeading { count: 1 },
-                SummaryRow::ExtraItem {
-                    extra_ix: 0,
-                    is_first: true,
-                    is_last: true,
-                },
-                SummaryRow::MessagesHeading { shown: 3, total: 3 },
-                SummaryRow::MessageItem {
-                    item_ix: 0,
-                    is_first: true,
-                    is_last: false,
-                    is_group_end: false,
-                },
-                SummaryRow::MessageItem {
-                    item_ix: 1,
-                    is_first: false,
-                    is_last: false,
-                    is_group_end: false,
-                },
-                SummaryRow::MessageItem {
-                    item_ix: 2,
-                    is_first: false,
-                    is_last: true,
-                    is_group_end: false,
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn build_summary_rows_respects_filters_and_case_insensitive_search() {
-        let summary = sample_summary();
-
-        let missing = build_summary_rows(&summary, "en", SummaryFilter::Missing, None, "");
-        assert_eq!(
-            &missing.rows[PREFIX_ROW_COUNT..],
-            &[
-                SummaryRow::MessagesHeading { shown: 1, total: 3 },
-                SummaryRow::MessageItem {
-                    item_ix: 2,
-                    is_first: true,
-                    is_last: true,
-                    is_group_end: false,
-                },
-            ]
-        );
-
-        let extra_only = build_summary_rows(&summary, "en", SummaryFilter::Extra, None, "");
-        assert_eq!(
-            &extra_only.rows[PREFIX_ROW_COUNT..],
-            &[
-                SummaryRow::ExtrasHeading { count: 1 },
-                SummaryRow::ExtraItem {
-                    extra_ix: 0,
-                    is_first: true,
-                    is_last: true,
-                },
-            ]
-        );
-
-        let search_hit = build_summary_rows(&summary, "en", SummaryFilter::All, None, "HELLO");
-        assert_eq!(
-            &search_hit.rows[PREFIX_ROW_COUNT..],
-            &[
-                SummaryRow::MessagesHeading { shown: 1, total: 3 },
-                SummaryRow::MessageItem {
-                    item_ix: 0,
-                    is_first: true,
-                    is_last: true,
-                    is_group_end: false,
-                },
-            ]
-        );
-
-        let search_miss =
-            build_summary_rows(&summary, "en", SummaryFilter::All, None, "no_such_key");
-        assert_eq!(
-            &search_miss.rows[PREFIX_ROW_COUNT..],
-            &[
-                SummaryRow::MessagesHeading { shown: 0, total: 3 },
-                SummaryRow::MessagesEmpty {
-                    no_source_messages: false,
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn build_summary_rows_handles_large_dataset() {
-        let items: Vec<MessageStatusEntry> = (0..1000)
-            .map(|i| {
-                make_item(
-                    &format!("key_{i:04}"),
-                    &format!("Message number {i}"),
-                    LocaleItemState::Untranslated {
-                        hash: 0,
-                        span: sample_span(i + 1),
-                    },
-                )
-            })
-            .collect();
-        let summary = ProjectStatusSummary {
-            source_locale: "en".to_string(),
-            target_locales: vec!["fr".to_string()],
-            total_messages: items.len(),
-            total_translated: 0,
-            total_protected: 0,
-            total_missing_keys: 0,
-            total_untranslated: items.len(),
-            total_duplicate_keys: 0,
-            total_extra_keys: 0,
-            locales: Vec::new(),
-            items,
-            extra_items: Vec::new(),
-            duplicates: Vec::new(),
-        };
-
-        let built = build_summary_rows(&summary, "en", SummaryFilter::All, None, "");
-        // 4 prefix + 1 MessagesHeading + 1000 MessageItems
-        assert_eq!(built.rows.len(), 1005);
-        assert_eq!(
-            built.rows[5],
-            SummaryRow::MessageItem {
-                item_ix: 0,
-                is_first: true,
-                is_last: false,
-                is_group_end: false,
-            }
-        );
-        assert_eq!(
-            built.rows[1004],
-            SummaryRow::MessageItem {
-                item_ix: 999,
-                is_first: false,
-                is_last: true,
-                is_group_end: false,
-            }
-        );
-    }
-
-    #[test]
-    fn resolve_span_path_handles_absolute_project_relative_and_prefixed_relative_paths() {
-        let base =
-            std::env::temp_dir().join(format!("polyglot-resolve-span-test-{}", std::process::id()));
-        let member_root = base.join("crates/polyglot-gui");
-        let file_path = member_root.join("locales/en/ui.mf2");
-        std::fs::create_dir_all(file_path.parent().unwrap()).unwrap();
-        std::fs::write(&file_path, "hello = Hello\n").unwrap();
-
-        // 1. Absolute path
-        let abs_span = SpanInfo {
-            file: Some(file_path.clone()),
-            line: Some(1),
-            column: Some(1),
-        };
-        assert_eq!(
-            resolve_span_path(&member_root, &abs_span).as_deref(),
-            Some(file_path.as_path())
-        );
-
-        // 2. Project-relative path
-        let rel_span = SpanInfo {
-            file: Some(PathBuf::from("locales/en/ui.mf2")),
-            line: Some(1),
-            column: Some(1),
-        };
-        assert_eq!(
-            resolve_span_path(&member_root, &rel_span).as_deref(),
-            Some(file_path.as_path())
-        );
-
-        // 3. Relative path that already includes the relative member root (existing on disk)
-        let rel_to_crate = PathBuf::from("locales/en/ui.mf2");
-        if rel_to_crate.is_file() {
-            let already_prefixed = SpanInfo {
-                file: Some(rel_to_crate.clone()),
-                line: Some(1),
-                column: Some(1),
-            };
-            let resolved =
-                resolve_span_path(Path::new("crates/polyglot-gui"), &already_prefixed).unwrap();
-            assert_eq!(resolved, rel_to_crate);
-            assert!(resolved.is_file());
-        }
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn aggregate_workspace_slices_sums_stats_and_groups_messages_by_project() {
-        let mut proj_a_summary = sample_summary();
-        proj_a_summary.total_messages = 3;
-        proj_a_summary.total_translated = 1;
-        proj_a_summary.total_missing_keys = 1;
-        proj_a_summary.total_untranslated = 1;
-
-        // Second project with 2 messages and NO target locales (like polyglot-cli)
-        let proj_b_summary = ProjectStatusSummary {
-            source_locale: "en".to_string(),
-            target_locales: Vec::new(),
-            total_messages: 2,
-            total_translated: 0,
-            total_protected: 0,
-            total_missing_keys: 0,
-            total_untranslated: 0,
-            total_duplicate_keys: 0,
-            total_extra_keys: 0,
-            locales: vec![LocaleStatusSummary {
-                locale: "en".to_string(),
-                is_source: true,
-                total_source_keys: 2,
-                translated_count: 2,
-                protected_count: 0,
-                untranslated_count: 0,
-                missing_count: 0,
-                duplicate_count: 0,
-                extra_count: 0,
-                missing_keys: Vec::new(),
-                untranslated_keys: Vec::new(),
-                duplicate_keys: Vec::new(),
-                extra_keys: Vec::new(),
-            }],
-            items: vec![
-                MessageStatusEntry {
-                    key: "cli_help".to_string(),
-                    source_preview: "Show help".to_string(),
-                    source_hash: 0,
-                    source_span: SpanInfo {
-                        file: Some(PathBuf::from("/ws/cli/locales/en/cli.mf2")),
-                        line: Some(1),
-                        column: Some(1),
-                    },
-                    is_protected: false,
-                    source_duplicates: Vec::new(),
-                    locales: Default::default(),
-                },
-                MessageStatusEntry {
-                    key: "cli_version".to_string(),
-                    source_preview: "Show version".to_string(),
-                    source_hash: 0,
-                    source_span: SpanInfo {
-                        file: Some(PathBuf::from("/ws/cli/locales/en/cli.mf2")),
-                        line: Some(2),
-                        column: Some(1),
-                    },
-                    is_protected: false,
-                    source_duplicates: Vec::new(),
-                    locales: Default::default(),
-                },
-            ],
-            extra_items: Vec::new(),
-            duplicates: Vec::new(),
-        };
-
-        let slices = vec![
-            WorkspaceProjectSlice {
-                project_ix: 0,
-                project_name: "Website".to_string(),
-                project_root: PathBuf::from("/ws/website"),
-                source_format: SourceFormat::IcuV2,
-                source_locale: "en".to_string(),
-                target_count: 2,
-                compile_status: CompileStatus::UpToDate,
-                summary: Some(proj_a_summary),
-            },
-            WorkspaceProjectSlice {
-                project_ix: 1,
-                project_name: "CLI".to_string(),
-                project_root: PathBuf::from("/ws/cli"),
-                source_format: SourceFormat::IcuV2,
-                source_locale: "en".to_string(),
-                target_count: 1,
-                compile_status: CompileStatus::Warnings(1),
-                summary: Some(proj_b_summary),
-            },
-        ];
-
-        assert_eq!(
-            aggregate_compile_status(&slices),
-            CompileStatus::Warnings(1)
-        );
-
-        let (summary, agg) = aggregate_workspace_slices(&slices);
-        let summary = summary.unwrap();
-        let agg = agg.unwrap();
-
-        assert_eq!(summary.total_messages, 5);
-        assert_eq!(summary.total_translated, 1);
-        assert_eq!(summary.total_missing_keys, 1);
-        assert_eq!(summary.total_untranslated, 1);
-        // 1 translated out of 3*1 + 2*0 = 3 target slots -> 33%
-        assert_eq!(agg.overall_completion_pct, Some(33));
-        assert_eq!(agg.groups.len(), 2);
-        assert_eq!(agg.item_group_ix, vec![0, 0, 0, 1, 1]);
-
-        let built =
-            build_summary_rows_with_groups(&summary, "", &agg.groups, SummaryFilter::All, None, "");
-        // Should contain a ProjectGroupHeading for Website (3 of 3) and CLI (2 of 2)
-        assert!(built.rows.contains(&SummaryRow::ProjectGroupHeading {
-            group_ix: 0,
-            shown: 3,
-            total: 3,
-            is_first_group: true,
-        }));
-        assert!(built.rows.contains(&SummaryRow::ProjectGroupHeading {
-            group_ix: 1,
-            shown: 2,
-            total: 2,
-            is_first_group: false,
-        }));
-
-        // Searching by project name ("cli") shows only the CLI group
-        let filtered = build_summary_rows_with_groups(
-            &summary,
-            "",
-            &agg.groups,
-            SummaryFilter::All,
-            None,
-            "cli",
-        );
-        assert!(
-            !filtered
-                .rows
-                .iter()
-                .any(|r| matches!(r, SummaryRow::ProjectGroupHeading { group_ix: 0, .. }))
-        );
-        assert!(filtered.rows.contains(&SummaryRow::ProjectGroupHeading {
-            group_ix: 1,
-            shown: 2,
-            total: 2,
-            is_first_group: true,
-        }));
-    }
-
-    #[test]
-    fn protected_filter_isolates_protected_items_and_excludes_from_issues_and_untranslated() {
-        let mut summary = sample_summary();
-        summary.items.push(make_item(
-            "brand_name",
-            "Polyglot",
-            LocaleItemState::Protected {
-                hash: 0,
-                span: sample_span(4),
-            },
-        ));
-        summary.total_messages = summary.items.len();
-        summary.total_protected = 1;
-
-        let protected_rows = build_summary_rows(&summary, "en", SummaryFilter::Protected, None, "");
-        let protected_indices: Vec<usize> = protected_rows
-            .rows
-            .iter()
-            .filter_map(|r| match r {
-                SummaryRow::MessageItem { item_ix, .. } => Some(*item_ix),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(protected_indices, vec![3]);
-
-        let untranslated_rows =
-            build_summary_rows(&summary, "en", SummaryFilter::Untranslated, None, "");
-        let untranslated_indices: Vec<usize> = untranslated_rows
-            .rows
-            .iter()
-            .filter_map(|r| match r {
-                SummaryRow::MessageItem { item_ix, .. } => Some(*item_ix),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(untranslated_indices, vec![1]);
-
-        let issues_rows = build_summary_rows(&summary, "en", SummaryFilter::Issues, None, "");
-        let issue_indices: Vec<usize> = issues_rows
-            .rows
-            .iter()
-            .filter_map(|r| match r {
-                SummaryRow::MessageItem { item_ix, .. } => Some(*item_ix),
-                _ => None,
-            })
-            .collect();
-        assert!(!issue_indices.contains(&3));
-    }
 }

@@ -13600,7 +13600,8 @@ fn canonical_path_best_effort(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn db_watch_target_set(db_path: &Path) -> HashSet<PathBuf> {
+#[doc(hidden)]
+pub fn db_watch_target_set(db_path: &Path) -> HashSet<PathBuf> {
     let mut targets = HashSet::new();
     targets.insert(db_path.to_path_buf());
     targets.insert(canonical_path_best_effort(db_path));
@@ -13640,7 +13641,8 @@ fn register_db_watch_paths(watcher: &mut RecommendedWatcher, db_path: &Path) {
     }
 }
 
-fn forward_db_watched_event(
+#[doc(hidden)]
+pub fn forward_db_watched_event(
     res: notify::Result<Event>,
     watched_targets: &HashSet<PathBuf>,
     tx: &mpsc::UnboundedSender<()>,
@@ -13906,7 +13908,8 @@ fn format_language_notification_label(tag: &str) -> String {
         .unwrap_or_else(|| tag.to_string())
 }
 
-fn format_compile_duration(elapsed: Duration) -> String {
+#[doc(hidden)]
+pub fn format_compile_duration(elapsed: Duration) -> String {
     let ms = elapsed.as_millis();
     if ms < 1_000 {
         format!("{ms} ms")
@@ -13915,7 +13918,8 @@ fn format_compile_duration(elapsed: Duration) -> String {
     }
 }
 
-fn format_build_notification_summary(
+#[doc(hidden)]
+pub fn format_build_notification_summary(
     project_count: usize,
     error_count: usize,
     warning_count: usize,
@@ -13942,21 +13946,23 @@ fn format_build_notification_summary(
     )
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ProjectInfoSnapshot {
-    name: String,
-    source_format: String,
-    source_language: String,
-    target_languages: Vec<String>,
-    output_formats: Vec<String>,
-    path: String,
+pub struct ProjectInfoSnapshot {
+    pub name: String,
+    pub source_format: String,
+    pub source_language: String,
+    pub target_languages: Vec<String>,
+    pub output_formats: Vec<String>,
+    pub path: String,
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct WorkspaceInfoSnapshot {
-    name: String,
-    path: String,
-    projects: Vec<ProjectInfoSnapshot>,
+pub struct WorkspaceInfoSnapshot {
+    pub name: String,
+    pub path: String,
+    pub projects: Vec<ProjectInfoSnapshot>,
 }
 
 fn format_locale_info_label(tag: &str) -> String {
@@ -14038,7 +14044,8 @@ fn build_project_info_snapshot(
     }
 }
 
-fn build_workspace_info_snapshot(
+#[doc(hidden)]
+pub fn build_workspace_info_snapshot(
     model: &WorkspaceModel,
     workspace_ix: usize,
 ) -> Option<WorkspaceInfoSnapshot> {
@@ -14390,215 +14397,5 @@ fn search_doc_type_badge_label(doc_type: SearchDocType) -> Option<String> {
         SearchDocType::ResourceComment => Some(t(keys::TOOLBAR_SEARCH_TYPE_RESOURCE_COMMENT)),
         SearchDocType::Annotation => Some(t(keys::TOOLBAR_SEARCH_TYPE_ANNOTATION)),
         SearchDocType::GlossaryTerm => Some(t(keys::TOOLBAR_SEARCH_TYPE_GLOSSARY)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn all_tree_context_menu_labels_resolve_non_empty() {
-        let all_keys = [
-            keys::TREE_CTX_OPEN_OVERVIEW,
-            keys::TREE_CTX_OPEN_CONFIG,
-            keys::TREE_CTX_PROJECT_INFO,
-            keys::TREE_CTX_BUILD_PROJECT,
-            keys::TREE_CTX_NEW_FILE,
-            keys::TREE_CTX_ADD_LANGUAGE,
-            keys::TREE_CTX_ADD_TARGET,
-            keys::TREE_CTX_RENAME,
-            keys::TREE_CTX_DELETE,
-            keys::TREE_CTX_DELETE_LOCALE,
-            keys::TREE_CTX_CLOSE_PROJECT,
-            keys::TREE_CTX_OPEN_WORKSPACE_OVERVIEW,
-            keys::TREE_CTX_WORKSPACE_INFO,
-            keys::TREE_CTX_CLOSE_WORKSPACE,
-            keys::TREE_CTX_REMOVE_TARGET,
-        ];
-        for key in all_keys {
-            let resolved = t(key);
-            assert!(
-                !resolved.trim().is_empty() && resolved != key,
-                "context menu key {key} should resolve to localized text, got {resolved:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn build_notification_summary_formats_counts_and_duration() {
-        assert_eq!(format_compile_duration(Duration::from_millis(42)), "42 ms");
-        assert_eq!(
-            format_compile_duration(Duration::from_millis(1_250)),
-            "1.25 s"
-        );
-        assert_eq!(
-            format_build_notification_summary(1, 0, 0, Duration::from_millis(18)),
-            "1 project · 0 errors · 0 warnings · 18 ms"
-        );
-        assert_eq!(
-            format_build_notification_summary(3, 1, 2, Duration::from_millis(1_450)),
-            "3 projects · 1 error · 2 warnings · 1.45 s"
-        );
-    }
-
-    #[test]
-    fn project_and_workspace_info_snapshots_capture_metadata_and_paths() {
-        let base = std::env::temp_dir().join(format!(
-            "polyglot-info-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let ws_root = base.join("ws");
-        let app_dir = ws_root.join("app");
-        let web_dir = ws_root.join("web");
-        std::fs::create_dir_all(app_dir.join("locales/en")).unwrap();
-        std::fs::create_dir_all(app_dir.join("locales/fr")).unwrap();
-        std::fs::create_dir_all(web_dir.join("locales/en")).unwrap();
-        std::fs::write(app_dir.join("locales/en/app.mf2"), "hello = Hello\n").unwrap();
-        std::fs::write(app_dir.join("locales/fr/app.mf2"), "hello = Bonjour\n").unwrap();
-        std::fs::write(web_dir.join("locales/en/web.ftl"), "hello = Hello\n").unwrap();
-
-        std::fs::write(
-            app_dir.join("polyglot.toml"),
-            r#"[project]
-name = "Mobile App"
-source_format = "icu_v2"
-source_dir = "locales"
-source_locale = "en"
-locales = ["en", "fr", "de"]
-
-[[targets]]
-id = "apple"
-format = "apple_xcstrings"
-output = "dist/apple"
-
-[[targets]]
-id = "android"
-format = "android_xml"
-output = "dist/android"
-"#,
-        )
-        .unwrap();
-
-        std::fs::write(
-            web_dir.join("polyglot.toml"),
-            r#"[project]
-name = "Web Portal"
-source_format = "fluent"
-source_dir = "locales"
-source_locale = "en"
-locales = ["en"]
-
-[[targets]]
-id = "i18next"
-format = "i18next"
-output = "dist/i18next"
-"#,
-        )
-        .unwrap();
-
-        std::fs::write(
-            ws_root.join("polyglot.toml"),
-            r#"[workspace]
-name = "Acme Suite"
-members = ["app", "web"]
-"#,
-        )
-        .unwrap();
-
-        let mut model = WorkspaceModel::default();
-        let opened = model.open_path(&ws_root.join("polyglot.toml")).unwrap();
-        let OpenPathResult::Workspace { workspace_ix, .. } = opened else {
-            panic!("expected workspace open result");
-        };
-
-        let ws_info = build_workspace_info_snapshot(&model, workspace_ix).unwrap();
-        assert_eq!(ws_info.name, "Acme Suite");
-        assert_eq!(ws_info.projects.len(), 2);
-        assert!(ws_info.path.ends_with("ws"));
-
-        let app_info = &ws_info.projects[0];
-        assert_eq!(app_info.name, "Mobile App");
-        assert_eq!(
-            app_info.source_format,
-            source_format_label(polyglot_lib::SourceFormat::IcuV2)
-        );
-        assert_eq!(app_info.source_language, "English (en)");
-        assert_eq!(
-            app_info.target_languages,
-            vec!["French (fr)".to_string(), "German (de)".to_string()]
-        );
-        assert_eq!(
-            app_info.output_formats,
-            vec![
-                target_format_label(TargetFormat::AppleXcstrings),
-                target_format_label(TargetFormat::AndroidXml),
-            ]
-        );
-        assert!(app_info.path.ends_with("app"));
-
-        let web_info = &ws_info.projects[1];
-        assert_eq!(web_info.name, "Web Portal");
-        assert_eq!(
-            web_info.source_format,
-            source_format_label(polyglot_lib::SourceFormat::Fluent)
-        );
-        assert_eq!(web_info.source_language, "English (en)");
-        assert!(web_info.target_languages.is_empty());
-        assert_eq!(
-            web_info.output_formats,
-            vec![target_format_label(TargetFormat::I18next)]
-        );
-        assert!(web_info.path.ends_with("web"));
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn db_watcher_filters_db_and_dir_events_only() {
-        let base =
-            std::env::temp_dir().join(format!("polyglot-db-watch-filter-{}", std::process::id()));
-        let db_dir = base.join("app.polyglot.debug");
-        let db_path = db_dir.join("polyglot.db");
-        let _ = std::fs::create_dir_all(&db_dir);
-        let _ = std::fs::write(&db_path, b"");
-
-        let targets = db_watch_target_set(&db_path);
-        let (tx, mut rx) = mpsc::unbounded_channel::<()>();
-
-        // Unrelated sibling directory in Application Support should be ignored.
-        let unrelated = Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
-            .add_path(base.join("other-app").join("state.db"));
-        forward_db_watched_event(Ok(unrelated), &targets, &tx);
-        assert!(rx.try_recv().is_err());
-
-        // WAL/SHM sidecar events should be ignored.
-        let wal = Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
-            .add_path(db_dir.join("polyglot.db-wal"));
-        forward_db_watched_event(Ok(wal), &targets, &tx);
-        assert!(rx.try_recv().is_err());
-
-        // Access events on the DB file itself should be ignored.
-        let access = Event::new(notify::EventKind::Access(notify::event::AccessKind::Read))
-            .add_path(db_path.clone());
-        forward_db_watched_event(Ok(access), &targets, &tx);
-        assert!(rx.try_recv().is_err());
-
-        // Removal of the DB file itself should be forwarded.
-        let remove_db = Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
-            .add_path(db_path.clone());
-        forward_db_watched_event(Ok(remove_db), &targets, &tx);
-        assert!(rx.try_recv().is_ok());
-
-        // Removal of the database directory should also be forwarded.
-        let remove_dir = Event::new(notify::EventKind::Remove(notify::event::RemoveKind::Folder))
-            .add_path(db_dir.clone());
-        forward_db_watched_event(Ok(remove_dir), &targets, &tx);
-        assert!(rx.try_recv().is_ok());
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

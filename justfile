@@ -16,6 +16,13 @@ check:
 
 # Run all workspace unit, snapshot, and integration tests
 test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${POLYGLOT_DATA_DIR:-}" ]]; then
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        export POLYGLOT_DATA_DIR="$tmp_dir"
+    fi
     cargo test --workspace --locked
 
 # Run tests for polyglot-lib only
@@ -40,7 +47,47 @@ test-cli:
 
 # Run tests for polyglot-gui only (unit + headless GUI tests)
 test-gui:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${POLYGLOT_DATA_DIR:-}" ]]; then
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        export POLYGLOT_DATA_DIR="$tmp_dir"
+    fi
     cargo test -p polyglot-gui --locked
+
+# Run polyglot-gui test suite and print line/region/function coverage summary
+coverage-gui *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${POLYGLOT_DATA_DIR:-}" ]]; then
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        export POLYGLOT_DATA_DIR="$tmp_dir"
+    fi
+    cargo llvm-cov --package polyglot-gui --locked --summary-only {{args}}
+
+# Generate and open an HTML coverage report for polyglot-gui
+coverage-gui-html *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${POLYGLOT_DATA_DIR:-}" ]]; then
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        export POLYGLOT_DATA_DIR="$tmp_dir"
+    fi
+    cargo llvm-cov --package polyglot-gui --locked --html --open {{args}}
+
+# Run polyglot-gui tests and fail if line coverage is below 75%
+coverage-gui-check *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${POLYGLOT_DATA_DIR:-}" ]]; then
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        export POLYGLOT_DATA_DIR="$tmp_dir"
+    fi
+    cargo llvm-cov --package polyglot-gui --locked --summary-only --fail-under-lines 75 {{args}}
 
 # Run real-window desktop GUI tests via gpui-kit driver (non-intrusive by default)
 test-gui-desktop *args:

@@ -765,7 +765,8 @@ impl Render for WorkspaceConfigEditorView {
 
 /// Normalizes a candidate member path relative to `workspace_root`, validates that it points to a
 /// real non-nested Polyglot project and rejects duplicates.
-pub(crate) fn normalize_and_validate_member(
+#[doc(hidden)]
+pub fn normalize_and_validate_member(
     workspace_root: &Path,
     raw_input: &str,
     existing_members: &[PathBuf],
@@ -837,101 +838,4 @@ pub(crate) fn normalize_and_validate_member(
         .map(Path::to_path_buf)
         .unwrap_or(candidate_dir);
     Ok(stored_path)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workspace_model::{OpenPathResult, WorkspaceModel};
-
-    #[test]
-    fn normalize_and_reload_workspace_members_preserves_files_on_disk() {
-        let base = std::env::temp_dir().join(format!(
-            "polyglot-ws-cfg-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let ws_root = base.join("ws");
-        let app_dir = ws_root.join("app");
-        let web_dir = ws_root.join("web");
-        std::fs::create_dir_all(app_dir.join("locales/en")).unwrap();
-        std::fs::create_dir_all(web_dir.join("locales/en")).unwrap();
-        std::fs::write(app_dir.join("locales/en/app.mf2"), "hello = Hello\n").unwrap();
-        std::fs::write(web_dir.join("locales/en/web.mf2"), "hi = Hi\n").unwrap();
-        std::fs::write(
-            app_dir.join("polyglot.toml"),
-            "[project]\nname = \"App\"\nsource_format = \"icu_v2\"\nsource_dir = \"locales\"\nsource_locale = \"en\"\nlocales = [\"en\"]\n",
-        )
-        .unwrap();
-        std::fs::write(
-            web_dir.join("polyglot.toml"),
-            "[project]\nname = \"Web\"\nsource_format = \"icu_v2\"\nsource_dir = \"locales\"\nsource_locale = \"en\"\nlocales = [\"en\"]\n",
-        )
-        .unwrap();
-        let ws_toml = ws_root.join("polyglot.toml");
-        std::fs::write(
-            &ws_toml,
-            "version = 1\n\n[workspace]\nname = \"Suite\"\nmembers = [\"app\"]\n",
-        )
-        .unwrap();
-
-        // Rejects duplicate and normalizes absolute member path to relative.
-        let existing = vec![PathBuf::from("app")];
-        assert!(normalize_and_validate_member(&ws_root, "app", &existing).is_err());
-        let added =
-            normalize_and_validate_member(&ws_root, &web_dir.display().to_string(), &existing)
-                .unwrap();
-        assert_eq!(added, PathBuf::from("web"));
-
-        // Open workspace, add web member, reload, then remove web member and verify files remain.
-        let mut model = WorkspaceModel::default();
-        let OpenPathResult::Workspace { workspace_ix, .. } = model.open_path(&ws_toml).unwrap()
-        else {
-            panic!("expected workspace");
-        };
-        assert_eq!(
-            model.workspace_member_project_indices(workspace_ix).len(),
-            1
-        );
-
-        let cfg = WorkspaceConfig {
-            version: 1,
-            workspace: WorkspaceTable {
-                name: Some("Suite Renamed".to_string()),
-                glossaries_dir: None,
-                members: vec![PathBuf::from("app"), PathBuf::from("web")],
-            },
-        };
-        std::fs::write(&ws_toml, cfg.to_toml_string().unwrap()).unwrap();
-        let new_indices = model.reload_workspace(workspace_ix).unwrap();
-        assert_eq!(new_indices.len(), 1);
-        assert_eq!(model.workspaces[workspace_ix].name, "Suite Renamed");
-        assert_eq!(
-            model.workspace_member_project_indices(workspace_ix).len(),
-            2
-        );
-
-        // Remove web member from workspace; its files on disk must remain untouched.
-        let cfg_removed = WorkspaceConfig {
-            version: 1,
-            workspace: WorkspaceTable {
-                name: Some("Suite Renamed".to_string()),
-                glossaries_dir: None,
-                members: vec![PathBuf::from("app")],
-            },
-        };
-        std::fs::write(&ws_toml, cfg_removed.to_toml_string().unwrap()).unwrap();
-        let added_after_remove = model.reload_workspace(workspace_ix).unwrap();
-        assert!(added_after_remove.is_empty());
-        assert_eq!(
-            model.workspace_member_project_indices(workspace_ix).len(),
-            1
-        );
-        assert!(web_dir.join("polyglot.toml").is_file());
-        assert!(web_dir.join("locales/en/web.mf2").is_file());
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
 }
