@@ -96,21 +96,17 @@ jobs:
           echo "tag=v${ver}" >> "$GITHUB_OUTPUT"
           echo "Using release version v${ver}"
 
-      - name: Download prebuilt Linux CLI from GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          cli_asset="polyglot-cli-${{ steps.version.outputs.version }}-linux-x86_64-ce"
-          gh release download "${{ steps.version.outputs.tag }}" \
-            --repo "$GH_REPO" \
-            --pattern "$cli_asset" \
-            --dir "$RUNNER_TEMP/bin" \
-            --clobber
-          cli_path="$RUNNER_TEMP/bin/${cli_asset}"
-          chmod +x "$cli_path"
-          "$cli_path" --version
-          echo "POLYGLOT_CLI=${cli_path}" >> "$GITHUB_ENV"
+      - name: Compile website & docs translations via Polyglot Action
+        id: polyglot
+        uses: polyglot-app/polyglot-action@main
+        with:
+          version: ${{ steps.version.outputs.version }}
+          working-directory: |
+            website
+            website/docs
+
+      - name: Export POLYGLOT_CLI for Astro build scripts
+        run: echo "POLYGLOT_CLI=${{ steps.polyglot.outputs.bin-path }}" >> "$GITHUB_ENV"
 
       - name: Download freshly captured screenshots
         if: ${{ inputs.capture_screenshots }}
