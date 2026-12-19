@@ -14,7 +14,7 @@ on:
         required: false
         default: ""
       capture_screenshots:
-        description: "Recapture screenshots from source on macOS instead of downloading from the GitHub Release"
+        description: "Recapture screenshots from source on macOS instead of downloading from Cloudflare R2"
         type: boolean
         required: false
         default: false
@@ -34,7 +34,7 @@ on:
         required: false
         default: ""
       capture_screenshots:
-        description: "Recapture screenshots from source on macOS instead of downloading from the GitHub Release"
+        description: "Recapture screenshots from source on macOS instead of downloading from Cloudflare R2"
         type: boolean
         required: false
         default: false
@@ -67,13 +67,23 @@ jobs:
         with:
           tool: just
 
-      - name: Capture headless website screenshots
-        run: just capture-website-screenshots
+      - name: Capture headless screenshots
+        run: just capture-screenshots --suite all
+
+      - name: Convert screenshots to WebP
+        run: |
+          brew install webp
+          find website/public/screenshots -type f -name '*.png' -print0 | while IFS= read -r -d '' png; do
+            webp="${png%.png}.webp"
+            cwebp -quiet -q 92 -m 6 "$png" -o "$webp"
+            rm -f "$png"
+          done
+          find website/public/screenshots -type f -name '*.webp' -exec ls -lh {} +
 
       - uses: actions/upload-artifact@v4
         with:
           name: website-screenshots
-          path: website/public/screenshots/*.png
+          path: website/public/screenshots/**/*.webp
 
   deploy:
     name: Build & Deploy (${{ inputs.environment }})
@@ -132,22 +142,27 @@ jobs:
           name: website-screenshots
           path: website/public/screenshots
 
-      - name: Download screenshots from GitHub Release archive
+      - name: Download screenshots from Cloudflare R2 archive
         if: ${{ !inputs.capture_screenshots }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          zip_asset="polyglot-screenshots-${{ steps.version.outputs.version }}.zip"
-          gh release download "${{ steps.version.outputs.tag }}" \
-            --repo "$GH_REPO" \
-            --pattern "$zip_asset" \
-            --dir "$RUNNER_TEMP/release-screenshots" \
-            --clobber
-          mkdir -p website/public/screenshots
-          unzip -oqj "$RUNNER_TEMP/release-screenshots/${zip_asset}" "*.png" -d website/public/screenshots
+          ver="${{ steps.version.outputs.version }}"
+          tag="${{ steps.version.outputs.tag }}"
+          zip_path="$RUNNER_TEMP/release-screenshots/polyglot-screenshots.zip"
+          mkdir -p "$RUNNER_TEMP/release-screenshots" website/public/screenshots
+
+          versioned_url="https://downloads.polyglotstudio.app/screenshots/${tag}/polyglot-screenshots-${ver}.zip"
+          latest_url="https://downloads.polyglotstudio.app/screenshots/latest/polyglot-screenshots.zip"
+
+          if curl -fsSL "$versioned_url" -o "$zip_path"; then
+            echo "Downloaded versioned screenshots from ${versioned_url}"
+          else
+            echo "Versioned screenshots not found at ${versioned_url}; falling back to ${latest_url}"
+            curl -fsSL "$latest_url" -o "$zip_path"
+          fi
+
+          unzip -oq "$zip_path" -d website/public/screenshots
           rm -rf "$RUNNER_TEMP/release-screenshots"
-          ls -lh website/public/screenshots
+          find website/public/screenshots -type f \( -name '*.webp' -o -name '*.png' \) | sort
 
       - name: Install website & docs dependencies
         run: pnpm --dir website install --frozen-lockfile

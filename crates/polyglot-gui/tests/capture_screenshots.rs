@@ -1,10 +1,11 @@
-//! Headless website screenshot generator using GPUI's offscreen GPU renderer
-//! (Metal on macOS, WGPU on Linux). Never opens visible windows on screen.
+//! Headless website and documentation screenshot generator using GPUI's offscreen
+//! GPU renderer (Metal on macOS, WGPU on Linux). Never opens visible windows on screen.
 //!
 //! Run via:
-//!   just capture-website-screenshots [options]
+//!   just capture-screenshots [options]
 //!
 //! Options:
+//!   --suite <all|website|docs> Scene suite to capture (default: all)
 //!   --theme <both|dark|light>  Appearance mode(s) to capture (default: both)
 //!   --palette <slug>           Color palette slug (default: polyglot)
 //!   --out-dir <path>           Output directory (default: website/public/screenshots)
@@ -51,6 +52,24 @@ mod headless {
     };
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Suite {
+        Website,
+        Docs,
+        All,
+    }
+
+    impl Suite {
+        fn from_arg(raw: &str) -> Option<Self> {
+            match raw.trim().to_ascii_lowercase().as_str() {
+                "all" => Some(Self::All),
+                "website" => Some(Self::Website),
+                "docs" => Some(Self::Docs),
+                _ => None,
+            }
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Scene {
         Overview,
         Summary,
@@ -75,6 +94,38 @@ mod headless {
             Self::Ai,
             Self::Themes,
         ];
+
+        fn suite(self) -> Suite {
+            match self {
+                Self::Overview
+                | Self::Summary
+                | Self::Editor
+                | Self::Search
+                | Self::Glossary
+                | Self::Config
+                | Self::Import
+                | Self::Ai
+                | Self::Themes => Suite::Website,
+            }
+        }
+
+        fn for_suite(suite: Suite) -> Vec<Self> {
+            match suite {
+                Suite::All => Self::ALL.to_vec(),
+                target => Self::ALL
+                    .iter()
+                    .copied()
+                    .filter(|scene| scene.suite() == target)
+                    .collect(),
+            }
+        }
+
+        fn output_subdir(self) -> Option<&'static str> {
+            match self.suite() {
+                Suite::Docs => Some("docs"),
+                Suite::Website | Suite::All => None,
+            }
+        }
 
         fn from_arg(raw: &str) -> Option<Self> {
             match raw.trim().to_ascii_lowercase().as_str() {
@@ -211,6 +262,7 @@ mod headless {
     }
 
     fn parse_cli(repo_root: &Path) -> Result<Option<CliOptions>> {
+        let mut suite = Suite::All;
         let mut theme_arg = String::from("both");
         let mut palette = ThemePalette::Polyglot;
         let mut out_dir = repo_root.join("website/public/screenshots");
@@ -220,6 +272,12 @@ mod headless {
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
+                "--suite" => {
+                    let val = args.next().context("--suite requires a value")?;
+                    suite = Suite::from_arg(&val).with_context(|| {
+                        format!("unknown suite `{val}` (use 'all', 'website' or 'docs')")
+                    })?;
+                }
                 "--theme" => {
                     theme_arg = args.next().context("--theme requires a value")?;
                 }
@@ -252,8 +310,9 @@ mod headless {
                 }
                 "-h" | "--help" => {
                     println!(
-                        "Usage: just capture-website-screenshots [options]\n\n\
+                        "Usage: just capture-screenshots [options]\n\n\
                          Options:\n  \
+                         --suite <all|website|docs> Scene suite to capture (default: all)\n  \
                          --theme <both|dark|light>  Appearance mode(s) to capture (default: both)\n  \
                          --palette <slug>           Color palette slug (default: polyglot)\n  \
                          --out-dir <path>           Output directory (default: website/public/screenshots)\n  \
@@ -275,7 +334,7 @@ mod headless {
 
         let scenes = match only_scene {
             Some(scene) => vec![scene],
-            None => Scene::ALL.to_vec(),
+            None => Scene::for_suite(suite),
         };
 
         Ok(Some(CliOptions {
@@ -435,7 +494,15 @@ mod headless {
         out_dir: &Path,
     ) -> Result<()> {
         let mode_slug = theme.slug();
-        let out_png = out_dir.join(format!("{}-{mode_slug}.png", scene.filename_prefix()));
+        let out_png = match scene.output_subdir() {
+            Some(subdir) => out_dir.join(subdir),
+            None => out_dir.to_path_buf(),
+        }
+        .join(format!("{}-{mode_slug}.png", scene.filename_prefix()));
+        if let Some(parent) = out_png.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("create {}", parent.display()))?;
+        }
         println!(
             "==> Capturing {} (scene={}, palette={}, theme={}, scale={}x)...",
             out_png.display(),
@@ -565,6 +632,11 @@ mod headless {
         let Some(opts) = parse_cli(&repo_root)? else {
             return Ok(());
         };
+
+        if opts.scenes.is_empty() {
+            println!("==> No scenes registered for the selected suite; nothing to capture.");
+            return Ok(());
+        }
 
         let fixture_src = repo_root.join("fixtures/demo");
         if !fixture_src.join("polyglot.toml").is_file() {

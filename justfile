@@ -113,13 +113,17 @@ build-docs-i18n:
         cargo run --locked -p polyglot-cli -- build --config website/docs/polyglot.toml
     fi
 
+# Capture all headless screenshots (website and docs suites)
+capture-screenshots *args:
+    cargo test --locked -p polyglot-gui --test capture_screenshots -- --suite all {{args}}
+
 # Capture real app screenshots headlessly for the marketing website (no visible windows)
 capture-website-screenshots *args:
-    cargo test --locked -p polyglot-gui --test capture_screenshots -- {{args}}
+    cargo test --locked -p polyglot-gui --test capture_screenshots -- --suite website {{args}}
 
-# Capture website screenshots in release mode, reusing an existing release target directory
-capture-website-screenshots-release target="aarch64-apple-darwin" *args:
-    cargo test --locked --release --target "{{target}}" -p polyglot-gui --test capture_screenshots -- {{args}}
+# Capture real app screenshots headlessly for documentation pages (no visible windows)
+capture-docs-screenshots *args:
+    cargo test --locked -p polyglot-gui --test capture_screenshots -- --suite docs {{args}}
 
 # Capture real app screenshots headlessly for the repository README (no visible windows)
 capture-readme-screenshots *args:

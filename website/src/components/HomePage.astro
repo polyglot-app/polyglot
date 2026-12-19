@@ -39,13 +39,19 @@ function resolveShot(candidates: string[]): string {
 function screenshotPair(name: string): ScreenshotPair {
   return {
     light: resolveShot([
+      `/screenshots/${name}-light.webp`,
       `/screenshots/${name}-light.png`,
+      `/screenshots/${name}.webp`,
       `/screenshots/${name}.png`,
+      `/screenshots/${name}-dark.webp`,
       `/screenshots/${name}-dark.png`,
     ]),
     dark: resolveShot([
+      `/screenshots/${name}-dark.webp`,
       `/screenshots/${name}-dark.png`,
+      `/screenshots/${name}.webp`,
       `/screenshots/${name}.png`,
+      `/screenshots/${name}-light.webp`,
       `/screenshots/${name}-light.png`,
     ]),
   };
