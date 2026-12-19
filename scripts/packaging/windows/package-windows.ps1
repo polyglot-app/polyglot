@@ -40,6 +40,10 @@ Copy-Item -Force $CliExe (Join-Path $StageDir "polyglot.exe")
 $ZipPath = Join-Path $Dest "polyglot-$Version-$TargetTriple-ce.zip"
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
 Compress-Archive -Path (Join-Path $StageDir "polyglot-gui.exe"), (Join-Path $StageDir "polyglot.exe") -DestinationPath $ZipPath
+
+$CliZipPath = Join-Path $Dest "polyglot-cli-$Version-$TargetTriple-ce.zip"
+if (Test-Path $CliZipPath) { Remove-Item -Force $CliZipPath }
+Compress-Archive -Path (Join-Path $StageDir "polyglot.exe") -DestinationPath $CliZipPath
 Remove-Item -Recurse -Force $StageDir
 
 Write-Host "==> Windows release artifacts ready in $Dest"

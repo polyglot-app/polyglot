@@ -69,6 +69,8 @@ fetch-download *args:
         while read -r _hash filename; do
             [[ -z "${filename:-}" ]] && continue
             [[ "$filename" == *-ce || "$filename" == *-ce.* ]] || continue
+            # Skip mise-only CLI archives (Linux/Windows); macOS CLI .tar.gz is linked from the website.
+            [[ "$filename" == polyglot-cli-*-linux-*-ce.tar.gz || "$filename" == polyglot-cli-*-pc-windows-*-ce.zip ]] && continue
             if [[ ! -f "public/downloads/${filename}" ]]; then
                 all_present=0
                 break
@@ -91,7 +93,9 @@ fetch-download *args:
         --pattern '*-ce.*' \
         --pattern 'SHA256SUMS.txt' \
         --clobber
-    rm -f public/downloads/polyglot-website-*.zip
+    rm -f public/downloads/polyglot-website-*.zip \
+          public/downloads/polyglot-cli-*-linux-*-ce.tar.gz \
+          public/downloads/polyglot-cli-*-pc-windows-*-ce.zip
     mkdir -p "$(dirname "$stamp_file")"
     printf '%s\n' "${stamp_key}" > "$stamp_file"
     ls -lh public/downloads

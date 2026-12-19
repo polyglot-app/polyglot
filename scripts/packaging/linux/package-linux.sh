@@ -35,8 +35,9 @@ chmod +x "$OUT_DIR/bin/polyglot-gui" "$OUT_DIR/bin/polyglot"
 cp -f "$OUT_DIR/bin/polyglot-gui" "$OUT_DIR/polyglot-gui-$VERSION-linux-$ARCH-ce"
 cp -f "$OUT_DIR/bin/polyglot" "$OUT_DIR/polyglot-cli-$VERSION-linux-$ARCH-ce"
 
-# Tarball with standalone executables
+# Tarballs with standalone executables (combined + CLI-only for mise/tooling)
 tar -C "$OUT_DIR/bin" -czf "$OUT_DIR/polyglot-$VERSION-linux-$ARCH-ce.tar.gz" polyglot-gui polyglot
+tar -C "$OUT_DIR/bin" -czf "$OUT_DIR/polyglot-cli-$VERSION-linux-$ARCH-ce.tar.gz" polyglot
 
 # RPM package via cargo-generate-rpm (if installed) or rpmbuild
 if command -v cargo-generate-rpm >/dev/null 2>&1 || cargo generate-rpm --version >/dev/null 2>&1; then

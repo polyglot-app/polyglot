@@ -6,6 +6,11 @@ docs.install.description = Installez l'application de bureau et la CLI Polyglot 
 docs.install.intro = Téléchargez les versions précompilées de l'application de bureau et de la CLI pour macOS, Linux et Windows dans la section Téléchargements de Polyglot. Remplacez `<version>` dans les commandes ci-dessous par le numéro de version publié (par exemple `0.1.0`).
 docs.install.downloads_link = Accéder aux téléchargements
 
+# mise
+docs.install.mise.heading = CLI avec mise
+docs.install.mise.body = Installez ou figez la CLI Polyglot sur macOS, Linux et Windows avec mise à l'aide du backend GitHub intégré.
+docs.install.mise.config = Vous pouvez aussi ajouter la CLI directement dans le fichier `mise.toml` de votre projet.
+
 # macOS
 docs.install.macos.heading = macOS
 docs.install.macos.body = Les paquets macOS précompilés ciblent Apple Silicon (`aarch64-apple-darwin`) sous macOS 11.0 ou version ultérieure.

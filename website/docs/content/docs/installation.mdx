@@ -13,6 +13,25 @@ import { t } from '@/i18n';
   </a>
 </p>
 
+## {t('docs.install.mise.heading')} [#mise]
+
+<P id="docs.install.mise.body" />
+
+```bash
+# Install globally
+mise use -g 'github:polyglot-app/polyglot[matching=polyglot-cli]@latest'
+
+# Pin a specific version in a project
+mise use 'github:polyglot-app/polyglot[matching=polyglot-cli]@<version>'
+```
+
+<P id="docs.install.mise.config" />
+
+```toml
+[tools]
+"github:polyglot-app/polyglot" = { version = "<version>", matching = "polyglot-cli" }
+```
+
 ## {t('docs.install.macos.heading')} [#macos]
 
 <P id="docs.install.macos.body" />
