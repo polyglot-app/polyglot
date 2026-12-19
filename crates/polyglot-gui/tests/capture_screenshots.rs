@@ -500,8 +500,7 @@ mod headless {
         }
         .join(format!("{}-{mode_slug}.png", scene.filename_prefix()));
         if let Some(parent) = out_png.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("create {}", parent.display()))?;
+            fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
         }
         println!(
             "==> Capturing {} (scene={}, palette={}, theme={}, scale={}x)...",
