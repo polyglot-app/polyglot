@@ -6,6 +6,11 @@ docs.install.description = Installez l'application de bureau et la CLI Polyglot 
 docs.install.intro = Téléchargez les versions précompilées de l'application de bureau et de la CLI pour macOS, Linux et Windows dans la section Téléchargements de Polyglot. Remplacez `<version>` dans les commandes ci-dessous par le numéro de version publié (par exemple `0.1.0`).
 docs.install.downloads_link = Accéder aux téléchargements
 
+# Homebrew
+docs.install.homebrew.heading = Homebrew
+docs.install.homebrew.body = Installez l'application de bureau Polyglot sur macOS Apple Silicon ou la CLI sur macOS Apple Silicon et Linux `x86_64` depuis le tap Homebrew officiel.
+docs.install.homebrew.upgrade = Mettez à jour vers la dernière version avec `brew upgrade`.
+
 # mise
 docs.install.mise.heading = CLI avec mise
 docs.install.mise.body = Installez ou figez la CLI Polyglot sur macOS, Linux et Windows avec mise. Utilisez le backend GitHub pour des binaires précompilés sans Rust, ou utilisez le backend Cargo pour installer depuis crates.io sur toute cible Rust prise en charge.

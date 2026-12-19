@@ -35,12 +35,12 @@ docs-dev *args:
 docs-check:
     pnpm --filter polyglot-docs run types:check
 
-# Start Astro dev server exposed on the local network (--host) for phone/LAN testing (ensures docs and downloads are up to date)
-dev *args: docs-build fetch-download
+# Start Astro dev server exposed on the local network (--host) for phone/LAN testing (ensures docs are up to date)
+dev *args: docs-build
     pnpm run dev {{args}}
 
-# Build static production site (ensures docs, downloads, and Polyglot i18n strings are up to date)
-build *args: docs-build fetch-download
+# Build static production site (ensures docs and Polyglot i18n strings are up to date)
+build *args: docs-build
     pnpm run build {{args}}
 
 # Preview the built static site on the local network (--host)

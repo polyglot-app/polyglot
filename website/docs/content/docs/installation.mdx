@@ -103,6 +103,27 @@ Expand-Archive -Path .\polyglot-<version>-x86_64-pc-windows-msvc-ce.zip -Destina
 
 <P id="docs.install.windows.exe.body" />
 
+## {t('docs.install.homebrew.heading')} [#homebrew]
+
+<P id="docs.install.homebrew.body" />
+
+```bash
+brew tap polyglot-app/tap
+
+# Desktop app (macOS Apple Silicon)
+brew install --cask polyglot
+
+# CLI (macOS Apple Silicon and Linux x86_64)
+brew install polyglot-cli
+```
+
+<P id="docs.install.homebrew.upgrade" />
+
+```bash
+brew upgrade --cask polyglot
+brew upgrade polyglot-cli
+```
+
 ## {t('docs.install.mise.heading')} [#mise]
 
 <P id="docs.install.mise.body" />

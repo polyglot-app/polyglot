@@ -1,0 +1,68 @@
+name: Deploy Release Artifacts to R2
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to sync to Cloudflare R2 (e.g. v0.5.0). Defaults to the pushed tag."
+        required: false
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to sync to Cloudflare R2 (e.g. v0.5.0). Leave blank to use [workspace.package].version from root Cargo.toml."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-artifacts
+  cancel-in-progress: false
+
+env:
+  WRANGLER_HIDE_BANNER: "true"
+
+jobs:
+  upload-r2:
+    name: Sync Release Artifacts to Cloudflare R2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install wrangler CLI
+        run: npm install -g wrangler
+
+      - name: Resolve release version
+        id: release
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+        run: |
+          ver="${RELEASE_TAG#v}"
+          if [[ -z "$ver" ]]; then
+            ver="$(./scripts/workspace-version.sh)"
+          fi
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${ver}" >> "$GITHUB_OUTPUT"
+          echo "Syncing release artifacts for v${ver} to Cloudflare R2"
+
+      - name: Fetch release artifacts & sync to Cloudflare R2
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: just --justfile website/justfile --working-directory website upload-downloads

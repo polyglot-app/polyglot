@@ -1,0 +1,157 @@
+name: Update Homebrew Tap
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to sync (e.g. v0.5.0). Defaults to the pushed tag."
+        required: false
+        type: string
+      dry_run:
+        description: "Preview formula and cask changes without pushing to homebrew-tap"
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to sync (e.g. v0.5.0)"
+        required: true
+        type: string
+      dry_run:
+        description: "Preview formula and cask changes without pushing to homebrew-tap"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-update
+  cancel-in-progress: false
+
+jobs:
+  update-tap:
+    name: Sync polyglot-app/homebrew-tap
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag & version
+        id: release
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+        run: |
+          if [[ -z "${RELEASE_TAG:-}" ]]; then
+            echo "::error::RELEASE_TAG is empty; pass inputs.tag or trigger from a tag push."
+            exit 1
+          fi
+          VERSION="${RELEASE_TAG#v}"
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Syncing Homebrew tap for ${RELEASE_TAG} (version ${VERSION})"
+
+      - name: Verify HOMEBREW_TAP_TOKEN is configured
+        if: ${{ !inputs.dry_run }}
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "${HOMEBREW_TAP_TOKEN:-}" ]]; then
+            echo "::error::HOMEBREW_TAP_TOKEN secret is not set. Add a fine-grained PAT with Contents: Read and write on polyglot-app/homebrew-tap."
+            exit 1
+          fi
+
+      - name: Download SHA256SUMS.txt from GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "${{ steps.release.outputs.tag }}" \
+            --repo "$GH_REPO" \
+            --pattern "SHA256SUMS.txt" \
+            --dir "$RUNNER_TEMP/release-checksums" \
+            --clobber
+          cat "$RUNNER_TEMP/release-checksums/SHA256SUMS.txt"
+
+      - name: Checkout polyglot-app/homebrew-tap
+        uses: actions/checkout@v4
+        with:
+          repository: polyglot-app/homebrew-tap
+          ref: main
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN || github.token }}
+          path: homebrew-tap
+
+      - name: Update Cask and Formula versions & SHA256 checksums
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          CHECKSUMS_FILE: ${{ runner.temp }}/release-checksums/SHA256SUMS.txt
+        run: |
+          ruby <<'RUBY'
+          version = ENV.fetch("VERSION")
+          checksums_file = ENV.fetch("CHECKSUMS_FILE")
+
+          checksums = {}
+          File.readlines(checksums_file, chomp: true).each do |line|
+            next if line.strip.empty?
+            sha, file = line.split(/\s+/, 2)
+            checksums[File.basename(file.sub(/\A\*/, ""))] = sha if sha && file
+          end
+
+          def lookup_sha(checksums, url_template, version)
+            asset = File.basename(url_template.gsub('#{version}', version))
+            checksums.fetch(asset) do
+              abort("error: asset '#{asset}' not found in SHA256SUMS.txt (available: #{checksums.keys.sort.join(', ')})")
+            end
+          end
+
+          # 1. Update Casks/polyglot.rb
+          cask_path = "homebrew-tap/Casks/polyglot.rb"
+          cask = File.read(cask_path)
+          cask_url = cask[/^\s*url\s+"([^"]+)"/, 1] or abort("error: could not find url in #{cask_path}")
+          cask_sha = lookup_sha(checksums, cask_url, version)
+
+          cask.sub!(/^(\s*version\s+)"[^"]+"/, %(\\1"#{version}")) or abort("error: could not update version in #{cask_path}")
+          cask.sub!(/^(\s*sha256\s+)"[^"]+"/, %(\\1"#{cask_sha}")) or abort("error: could not update sha256 in #{cask_path}")
+          File.write(cask_path, cask)
+
+          # 2. Update Formula/polyglot-cli.rb
+          formula_path = "homebrew-tap/Formula/polyglot-cli.rb"
+          formula = File.read(formula_path)
+          formula.sub!(/^(\s*version\s+)"[^"]+"/, %(\\1"#{version}")) or abort("error: could not update version in #{formula_path}")
+
+          updated_blocks = 0
+          formula.gsub!(/^([ \t]*url\s+"([^"]+)"\r?\n[ \t]*sha256\s+)"[^"]+"/) do
+            prefix = Regexp.last_match(1)
+            url_template = Regexp.last_match(2)
+            sha = lookup_sha(checksums, url_template, version)
+            updated_blocks += 1
+            %(#{prefix}"#{sha}")
+          end
+          abort("error: expected at least 2 url/sha256 blocks in #{formula_path}, updated #{updated_blocks}") if updated_blocks < 2
+          File.write(formula_path, formula)
+
+          puts "Updated #{cask_path} and #{formula_path} (#{updated_blocks} formula blocks) for v#{version}"
+          RUBY
+
+      - name: Validate Ruby syntax
+        working-directory: homebrew-tap
+        run: |
+          ruby -c Casks/polyglot.rb
+          ruby -c Formula/polyglot-cli.rb
+
+      - name: Show diff
+        working-directory: homebrew-tap
+        run: git diff
+
+      - name: Commit and push updates to homebrew-tap
+        if: ${{ !inputs.dry_run }}
+        working-directory: homebrew-tap
+        run: |
+          if git diff --quiet; then
+            echo "Homebrew tap is already up to date for v${{ steps.release.outputs.version }}."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/polyglot.rb Formula/polyglot-cli.rb
+          git commit -m "Update polyglot and polyglot-cli to v${{ steps.release.outputs.version }}"
+          git push origin main

@@ -6,6 +6,11 @@ docs.install.description = Install the Polyglot desktop application and CLI on m
 docs.install.intro = Download prebuilt desktop and CLI releases for macOS, Linux, and Windows from the Polyglot downloads section. Replace `<version>` in the commands below with the release version number (for example, `0.1.0`).
 docs.install.downloads_link = Go to Downloads
 
+# Homebrew
+docs.install.homebrew.heading = Homebrew
+docs.install.homebrew.body = Install the Polyglot desktop app on macOS Apple Silicon or the CLI on macOS Apple Silicon and Linux `x86_64` from the official Homebrew tap.
+docs.install.homebrew.upgrade = Upgrade to the latest release with `brew upgrade`.
+
 # mise
 docs.install.mise.heading = CLI with mise
 docs.install.mise.body = Install or pin the Polyglot CLI on macOS, Linux and Windows with mise. Use the GitHub backend for prebuilt binaries without Rust, or use the Cargo backend to install from crates.io on any supported Rust target.
