@@ -6123,7 +6123,7 @@ dependencies = [
 
 [[package]]
 name = "polyglot-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -6140,7 +6140,7 @@ dependencies = [
 
 [[package]]
 name = "polyglot-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "automerge",
  "csv",
@@ -6177,7 +6177,7 @@ dependencies = [
 
 [[package]]
 name = "polyglot-gui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
