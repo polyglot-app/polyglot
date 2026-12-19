@@ -3,7 +3,23 @@ name: CI
 on:
   push:
     branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+      - "clippy.toml"
+      - "THIRD_PARTY_LICENSES"
+      - ".github/workflows/ci.yml"
   pull_request:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+      - "clippy.toml"
+      - "THIRD_PARTY_LICENSES"
+      - ".github/workflows/ci.yml"
 
 permissions:
   contents: read
