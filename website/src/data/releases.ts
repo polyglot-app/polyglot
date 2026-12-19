@@ -48,6 +48,7 @@ export const RELEASE_URLS = {
   linuxGuiBin: localDownload(`polyglot-gui-${VERSION_NUM}-linux-x86_64-ce`),
   linuxCliBin: localDownload(`polyglot-cli-${VERSION_NUM}-linux-x86_64-ce`),
   checksums: localDownload('SHA256SUMS.txt'),
+  sbom: localDownload(`polyglot-gui-${VERSION_NUM}-ce.cdx.json`),
 } as const;
 
 export type PlatformId = 'macos' | 'linux' | 'windows';

@@ -61,6 +61,8 @@ downloads.item_windows_cli_exe = Eksekutable CLI
 downloads.checksums_label = Verifikasi unduhan Anda:
 downloads.checksums = SHA256SUMS.txt
 downloads.checksums_title = Unduh checksum rilis SHA-256
+downloads.sbom = SBOM
+downloads.sbom_title = Unduh Software Bill of Materials CycloneDX (JSON)
 
 # Strip target keluaran yang didukung
 targets.eyebrow = Impor & kompilasi setiap format
@@ -159,6 +161,8 @@ cli.eyebrow = Mesin yang sama di terminal
 cli.heading = Gunakan CLI dalam skrip dan CI
 cli.body = Aplikasi desktop dan CLI menjalankan pustaka kompilator yang persis sama. Validasi terjemahan pada pull request dengan mode ketat, pantau folder selama pengembangan lokal, atau jalankan build dari runner CI mana pun.
 cli.dogfood_note = Halaman ini juga dilokalisasi dengan Polyglot. Setiap string di sini ditulis dalam ICU MessageFormat v2 dan dikompilasi oleh Polyglot CLI saat build situs.
+cli.action_note_prefix = Menggunakan GitHub Actions? Otomatiskan build dan pemeriksaan dengan
+cli.action_link = polyglot-action
 cli.cmd_init_comment = # Mulai proyek baru
 cli.cmd_check_comment = # Validasi sumber dan peringatan target tanpa menulis file
 cli.cmd_build_comment = # Kompilasi semua target yang dikonfigurasi

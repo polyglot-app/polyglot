@@ -875,6 +875,24 @@ button:focus-visible {
   line-height: 1.55;
 }
 
+.cli-action-note {
+  margin: 14px 0 0;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.cli-action-note a {
+  color: var(--accent);
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.cli-action-note a:hover {
+  opacity: 0.85;
+}
+
 .terminal-card {
   min-width: 0;
   border-radius: var(--radius-lg);
