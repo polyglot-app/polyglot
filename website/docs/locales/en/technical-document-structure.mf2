@@ -7,7 +7,7 @@ docs.doc_structure.intro = Polyglot stores the canonical translation history for
 
 # Granularity
 docs.doc_structure.granularity.heading = Hybrid document model
-docs.doc_structure.granularity.body = Polyglot uses one Automerge document per project locale. Each document combines structured maps for keys with Automerge Text values for native message bodies.
+docs.doc_structure.granularity.body = Polyglot uses one Automerge document per project locale. Each document combines structured maps for keys with scalar String registers for native message bodies so concurrent edits never interleave characters or break syntax.
 docs.doc_structure.granularity.point1 = Disjoint message keys merge without conflicts during future P2P sync.
 docs.doc_structure.granularity.point2 = Native `.mf2` and `.ftl` entry bodies preserve exact syntax, formatting and work-in-progress edits.
 docs.doc_structure.granularity.point3 = Compiler IR changes do not break historical Automerge commits.
@@ -25,8 +25,8 @@ docs.doc_structure.fields.col.purpose = Purpose
 docs.doc_structure.fields.schema_version = Integer schema version for the Automerge document layout (currently `1`).
 docs.doc_structure.fields.source_format = Project source syntax tag (`icu_v2` or `fluent`).
 docs.doc_structure.fields.files = Map of relative file paths to flat-file flags, resource comments and deterministic `entry_order` lists.
-docs.doc_structure.fields.messages = Map of message IDs to target file, native `body` Text, Fluent `attributes` and optional translator `comment`.
-docs.doc_structure.fields.terms = Map of Fluent term IDs (without leading `-`) to target file, `body` Text, `attributes` and `comment`.
+docs.doc_structure.fields.messages = Map of message IDs to target file, native `body` String, Fluent `attributes` and optional translator `comment`.
+docs.doc_structure.fields.terms = Map of Fluent term IDs (without leading `-`) to target file, `body` String, `attributes` and `comment`.
 docs.doc_structure.fields.annotations = Map of UUIDv4 review annotation IDs to `entry_key`, optional `parent_id`, `author_person_id`, `author_label`, `body`, `resolved` flag and timestamp.
 
 # Glossary document

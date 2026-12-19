@@ -146,7 +146,7 @@ impl LocaleDoc {
                 .put(&file_obj, "is_flat_file", meta.is_flat_file)
                 .map_err(am_err)?;
         }
-        self.replace_text_list(&file_obj, "resource_comments", &meta.resource_comments)?;
+        self.replace_string_list(&file_obj, "resource_comments", &meta.resource_comments)?;
         self.replace_string_list(&file_obj, "entry_order", &meta.entry_order)?;
         Ok(())
     }
@@ -331,41 +331,8 @@ impl LocaleDoc {
         key: &str,
         new_text: &str,
     ) -> Result<(), PolyglotError> {
-        let existing = self.doc.get(obj, key).map_err(am_err)?;
-        let text_id = match existing {
-            Some((Value::Object(ObjType::Text), id)) => id,
-            _ => self
-                .doc
-                .put_object(obj, key, ObjType::Text)
-                .map_err(am_err)?,
-        };
-        let current = self.doc.text(&text_id).map_err(am_err)?;
-        if current != new_text {
-            self.doc.update_text(&text_id, new_text).map_err(am_err)?;
-        }
-        Ok(())
-    }
-
-    fn replace_text_list(
-        &mut self,
-        obj: &ObjId,
-        key: &str,
-        items: &[String],
-    ) -> Result<(), PolyglotError> {
-        let existing = self.read_text_list(obj, key)?;
-        if existing == items {
-            return Ok(());
-        }
-        let list_id = self
-            .doc
-            .put_object(obj, key, ObjType::List)
-            .map_err(am_err)?;
-        for (ix, item) in items.iter().enumerate() {
-            let text_id = self
-                .doc
-                .insert_object(&list_id, ix, ObjType::Text)
-                .map_err(am_err)?;
-            self.doc.update_text(&text_id, item).map_err(am_err)?;
+        if read_string(&self.doc, obj, key).as_deref() != Some(new_text) {
+            self.doc.put(obj, key, new_text).map_err(am_err)?;
         }
         Ok(())
     }
@@ -390,24 +357,6 @@ impl LocaleDoc {
                 .map_err(am_err)?;
         }
         Ok(())
-    }
-
-    fn read_text_list(&self, obj: &ObjId, key: &str) -> Result<Vec<String>, PolyglotError> {
-        let Some((Value::Object(ObjType::List), list_id)) =
-            self.doc.get(obj, key).map_err(am_err)?
-        else {
-            return Ok(Vec::new());
-        };
-        let len = self.doc.length(&list_id);
-        let mut out = Vec::with_capacity(len);
-        for ix in 0..len {
-            if let Some((Value::Object(ObjType::Text), text_id)) =
-                self.doc.get(&list_id, ix).map_err(am_err)?
-            {
-                out.push(self.doc.text(&text_id).map_err(am_err)?);
-            }
-        }
-        Ok(out)
     }
 
     fn read_string_list(&self, obj: &ObjId, key: &str) -> Result<Vec<String>, PolyglotError> {
@@ -489,7 +438,6 @@ fn read_string(doc: &AutoCommit, obj: &ObjId, key: &str) -> Option<String> {
 
 fn read_text(doc: &AutoCommit, obj: &ObjId, key: &str) -> Result<Option<String>, PolyglotError> {
     match doc.get(obj, key).map_err(am_err)? {
-        Some((Value::Object(ObjType::Text), id)) => Ok(Some(doc.text(&id).map_err(am_err)?)),
         Some((Value::Scalar(s), _)) => match s.as_ref() {
             ScalarValue::Str(text) => Ok(Some(text.to_string())),
             _ => Ok(None),

@@ -32,3 +32,6 @@
 
 # Demo fixture compiled target outputs
 /fixtures/demo/**/build/
+
+# Internal design & review notes
+/reviews

@@ -28,23 +28,13 @@ impl GlossaryDoc {
         let mut doc = AutoCommit::new();
         doc.put(ROOT, "schema_version", GLOSSARY_DOC_SCHEMA_VERSION)
             .map_err(am_err)?;
-        let name_id = doc
-            .put_object(ROOT, "name", ObjType::Text)
-            .map_err(am_err)?;
-        doc.update_text(&name_id, name).map_err(am_err)?;
+        doc.put(ROOT, "name", name).map_err(am_err)?;
         doc.put(ROOT, "kind", kind.as_str()).map_err(am_err)?;
         doc.put(ROOT, "source_locale", source_locale)
             .map_err(am_err)?;
         match description {
-            Some(desc) => {
-                let d_id = doc
-                    .put_object(ROOT, "description", ObjType::Text)
-                    .map_err(am_err)?;
-                doc.update_text(&d_id, desc).map_err(am_err)?;
-            }
-            None => {
-                doc.put(ROOT, "description", ()).map_err(am_err)?;
-            }
+            Some(desc) => doc.put(ROOT, "description", desc).map_err(am_err)?,
+            None => doc.put(ROOT, "description", ()).map_err(am_err)?,
         }
         doc.put(ROOT, "is_global", is_global).map_err(am_err)?;
         match workspace_root {
@@ -217,19 +207,7 @@ impl GlossaryDoc {
         key: &str,
         new_text: &str,
     ) -> Result<(), PolyglotError> {
-        let existing = self.doc.get(obj, key).map_err(am_err)?;
-        let text_id = match existing {
-            Some((Value::Object(ObjType::Text), id)) => id,
-            _ => self
-                .doc
-                .put_object(obj, key, ObjType::Text)
-                .map_err(am_err)?,
-        };
-        let current = self.doc.text(&text_id).map_err(am_err)?;
-        if current != new_text {
-            self.doc.update_text(&text_id, new_text).map_err(am_err)?;
-        }
-        Ok(())
+        self.put_opt_str_if_changed(obj, key, Some(new_text))
     }
 
     fn sync_optional_text(
@@ -238,19 +216,7 @@ impl GlossaryDoc {
         key: &str,
         value: Option<&str>,
     ) -> Result<(), PolyglotError> {
-        match value {
-            Some(text) => self.put_or_update_text(obj, key, text),
-            None => {
-                let is_null = matches!(
-                    self.doc.get(obj, key).map_err(am_err)?,
-                    Some((Value::Scalar(s), _)) if matches!(s.as_ref(), ScalarValue::Null)
-                );
-                if !is_null {
-                    self.doc.put(obj, key, ()).map_err(am_err)?;
-                }
-                Ok(())
-            }
-        }
+        self.put_opt_str_if_changed(obj, key, value)
     }
 }
 

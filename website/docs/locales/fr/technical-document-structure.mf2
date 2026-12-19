@@ -7,7 +7,7 @@ docs.doc_structure.intro = Polyglot stocke l'historique canonique des traduction
 
 # Granularite
 docs.doc_structure.granularity.heading = Modele de document hybride
-docs.doc_structure.granularity.body = Polyglot utilise un document Automerge par langue de projet. Chaque document combine des cartes structurees par cle et des champs Text Automerge pour les corps de messages natifs.
+docs.doc_structure.granularity.body = Polyglot utilise un document Automerge par langue de projet. Chaque document combine des cartes structurees par cle et des registres scalaires String pour les corps de messages natifs afin que les editions concurrentes n'entrelacent jamais les caracteres ni ne cassent la syntaxe.
 docs.doc_structure.granularity.point1 = Les cles de messages distinctes fusionnent sans conflit lors d'une future synchronisation P2P.
 docs.doc_structure.granularity.point2 = Les corps natifs `.mf2` et `.ftl` preservent la syntaxe exacte, le formatage et les editions en cours.
 docs.doc_structure.granularity.point3 = Les evolutions de l'IR du compilateur ne cassent pas l'historique Automerge.
@@ -25,8 +25,8 @@ docs.doc_structure.fields.col.purpose = Role
 docs.doc_structure.fields.schema_version = Version entiere du schema Automerge (actuellement `1`).
 docs.doc_structure.fields.source_format = Format source du projet (`icu_v2` ou `fluent`).
 docs.doc_structure.fields.files = Carte des chemins relatifs vers les drapeaux de fichier plat, commentaires de ressource et listes `entry_order`.
-docs.doc_structure.fields.messages = Carte des identifiants de messages vers le fichier cible, le texte `body`, les attributs Fluent et le commentaire traducteur.
-docs.doc_structure.fields.terms = Carte des identifiants de termes Fluent (sans `-`) vers le fichier cible, le texte `body`, les attributs et le commentaire.
+docs.doc_structure.fields.messages = Carte des identifiants de messages vers le fichier cible, la chaine `body`, les attributs Fluent et le commentaire traducteur.
+docs.doc_structure.fields.terms = Carte des identifiants de termes Fluent (sans `-`) vers le fichier cible, la chaine `body`, les attributs et le commentaire.
 docs.doc_structure.fields.annotations = Carte des identifiants UUIDv4 d'annotations vers `entry_key`, `parent_id`, `author_person_id`, `author_label`, `body`, `resolved` et l'horodatage.
 
 # Document de glossaire

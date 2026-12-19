@@ -25,24 +25,24 @@ Root Map
 ├── source_format: "icu_v2" | "fluent"
 ├── files: Map<rel_path, Map>
 │   ├── is_flat_file: bool
-│   ├── resource_comments: List<Text>
+│   ├── resource_comments: List<String>
 │   └── entry_order: List<String>
 ├── messages: Map<message_id, Map>
 │   ├── file: String
-│   ├── body: Text
-│   ├── attributes: Map<attr_name, Text>
-│   └── comment: Text | Null
+│   ├── body: String
+│   ├── attributes: Map<attr_name, String>
+│   └── comment: String | Null
 ├── terms: Map<term_id, Map>
 │   ├── file: String
-│   ├── body: Text
-│   ├── attributes: Map<attr_name, Text>
-│   └── comment: Text | Null
+│   ├── body: String
+│   ├── attributes: Map<attr_name, String>
+│   └── comment: String | Null
 └── annotations: Map<annotation_id, Map>
     ├── entry_key: String
     ├── parent_id: String | Null
     ├── author_person_id: String | Null
     ├── author_label: String
-    ├── body: Text
+    ├── body: String
     ├── resolved: bool
     └── created_at: i64
 ```
@@ -67,23 +67,23 @@ Root Map
 ```text
 Root Map
 ├── schema_version: u64 (1)
-├── name: Text
+├── name: String
 ├── kind: "protected" | "terminology" | "forbidden"
 ├── source_locale: String
-├── description: Text | Null
+├── description: String | Null
 ├── is_global: bool
 ├── workspace_root: String | Null
 └── terms: Map<term_uuid, Map>
-    ├── term: Text
+    ├── term: String
     ├── case_sensitive: bool
     ├── exact_match: bool
     ├── part_of_speech: String | Null
-    ├── definition: Text | Null
-    ├── notes: Text | Null
-    ├── replacement: Text | Null
+    ├── definition: String | Null
+    ├── notes: String | Null
+    ├── replacement: String | Null
     └── translations: Map<locale_tag, Map>
-        ├── translation: Text
-        └── notes: Text | Null
+        ├── translation: String
+        └── notes: String | Null
 ```
 
 ## {t('docs.doc_structure.sqlite.heading')} [#sqlite-read-model]

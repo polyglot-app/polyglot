@@ -7,7 +7,7 @@ docs.doc_structure.intro = Polyglot menyimpan riwayat terjemahan kanonis untuk s
 
 # Granularitas
 docs.doc_structure.granularity.heading = Model dokumen hibrida
-docs.doc_structure.granularity.body = Polyglot menggunakan satu dokumen Automerge per bahasa proyek. Setiap dokumen menggabungkan peta terstruktur per kunci dengan nilai Text Automerge untuk isi pesan asli.
+docs.doc_structure.granularity.body = Polyglot menggunakan satu dokumen Automerge per bahasa proyek. Setiap dokumen menggabungkan peta terstruktur per kunci dengan register skalar String untuk isi pesan asli agar suntingan bersamaan tidak pernah mencampur karakter atau merusak sintaks.
 docs.doc_structure.granularity.point1 = Kunci pesan yang terpisah digabungkan tanpa konflik pada sinkronisasi P2P mendatang.
 docs.doc_structure.granularity.point2 = Isi entri asli `.mf2` dan `.ftl` mempertahankan sintaks, pemformatan dan suntingan sementara.
 docs.doc_structure.granularity.point3 = Perubahan IR kompilator tidak merusak riwayat komit Automerge.
@@ -25,8 +25,8 @@ docs.doc_structure.fields.col.purpose = Tujuan
 docs.doc_structure.fields.schema_version = Versi skema bilangan bulat untuk tata letak dokumen Automerge (saat ini `1`).
 docs.doc_structure.fields.source_format = Tag format sumber proyek (`icu_v2` atau `fluent`).
 docs.doc_structure.fields.files = Peta jalur file relatif ke tanda file datar, komentar sumber daya dan daftar `entry_order`.
-docs.doc_structure.fields.messages = Peta ID pesan ke file target, teks `body`, atribut Fluent dan komentar penerjemah opsional.
-docs.doc_structure.fields.terms = Peta ID istilah Fluent (tanpa `-`) ke file target, teks `body`, atribut dan komentar.
+docs.doc_structure.fields.messages = Peta ID pesan ke file target, string `body`, atribut Fluent dan komentar penerjemah opsional.
+docs.doc_structure.fields.terms = Peta ID istilah Fluent (tanpa `-`) ke file target, string `body`, atribut dan komentar.
 docs.doc_structure.fields.annotations = Peta ID anotasi tinjauan UUIDv4 ke `entry_key`, `parent_id`, `author_person_id`, `author_label`, `body`, status `resolved` dan stempel waktu.
 
 # Dokumen glosarium

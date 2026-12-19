@@ -472,12 +472,13 @@ fn automerge_locale_doc_concurrent_edits_converge_commutatively() {
     assert_eq!(msgs_ab["only_b"].body, "Added by B");
     assert!(!msgs_ab.contains_key("obsolete"));
 
-    // Conflicting key uses Automerge Text CRDT: merges both edits deterministically and
-    // identically regardless of delta order (verified by `msgs_ab == msgs_ba` above).
-    let merged_conflict = msgs_ab["conflict"].body.as_str();
+    // Conflicting key uses Automerge scalar multi-value LWW register: never interleaves
+    // characters or corrupts syntax, and converges deterministically to one intact value
+    // regardless of delta order (verified by `msgs_ab == msgs_ba` above).
+    let winner = msgs_ab["conflict"].body.as_str();
     assert!(
-        merged_conflict.contains("From "),
-        "expected collaborative text CRDT merge of both replicas, got: {merged_conflict:?}"
+        winner == "From A" || winner == "From B",
+        "expected intact scalar LWW winner ('From A' or 'From B'), got: {winner:?}"
     );
 }
 
