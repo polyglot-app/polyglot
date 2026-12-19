@@ -44,6 +44,10 @@ docs.install.windows.zip.step2 = Jalankan `polyglot-gui.exe` untuk membuka aplik
 docs.install.windows.zip.step3 = Tambahkan folder hasil ekstrak ke `PATH` pengguna atau sistem Anda untuk menjalankan `polyglot.exe` dari PowerShell atau Command Prompt.
 docs.install.windows.exe.body = Eksekutable mandiri `polyglot-gui-<version>-x86_64-pc-windows-msvc-ce.exe` dan `polyglot-cli-<version>-x86_64-pc-windows-msvc-ce.exe` juga tersedia di setiap rilis.
 
+# Cargo (CLI)
+docs.install.cargo.heading = Cargo (CLI)
+docs.install.cargo.body = Jika Rust dan Cargo sudah terpasang, instal CLI `polyglot` langsung dari crates.io dengan `--locked` untuk menggunakan versi dependensi terverifikasi yang tepat.
+
 # Verifikasi
 docs.install.verify.heading = Verifikasi instalasi Anda
 docs.install.verify.checksums = Setiap rilis menerbitkan file `SHA256SUMS.txt`. Verifikasi file yang diunduh sebelum instalasi.

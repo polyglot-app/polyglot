@@ -44,6 +44,10 @@ docs.install.windows.zip.step2 = Run `polyglot-gui.exe` to open the desktop appl
 docs.install.windows.zip.step3 = Add the extracted folder to your user or system `PATH` to run `polyglot.exe` from PowerShell or Command Prompt.
 docs.install.windows.exe.body = Standalone `polyglot-gui-<version>-x86_64-pc-windows-msvc-ce.exe` and `polyglot-cli-<version>-x86_64-pc-windows-msvc-ce.exe` executables are also available on each release.
 
+# Cargo (CLI)
+docs.install.cargo.heading = Cargo (CLI)
+docs.install.cargo.body = If you have Rust and Cargo installed, install the `polyglot` CLI directly from crates.io with `--locked` to use the exact verified dependency versions.
+
 # Verification
 docs.install.verify.heading = Verify your installation
 docs.install.verify.checksums = Every release publishes a `SHA256SUMS.txt` file. Verify downloaded files before installation.
