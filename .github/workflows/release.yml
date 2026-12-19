@@ -194,6 +194,21 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Download captured website screenshots
+        uses: actions/download-artifact@v4
+        with:
+          name: website-screenshots
+          path: screenshots-staging
+
+      - name: Archive captured website screenshots
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          VERSION="${VERSION:-$(./scripts/workspace-version.sh)}"
+          (cd screenshots-staging && zip -r "../release-assets/polyglot-screenshots-${VERSION}.zip" .)
+          ls -lh "release-assets/polyglot-screenshots-${VERSION}.zip"
+
       - name: Generate CycloneDX SBOM
         env:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
@@ -229,67 +244,3 @@ jobs:
               --title "Polyglot $RELEASE_TAG" \
               --generate-notes
           fi
-
-  website:
-    name: Build & Attach Website Archive
-    needs: [release]
-    if: ${{ startsWith(github.ref, 'refs/tags/') || inputs.tag }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Install just
-        uses: taiki-e/install-action@v2
-        with:
-          tool: just
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: website/pnpm-lock.yaml
-
-      - name: Download captured website screenshots
-        uses: actions/download-artifact@v4
-        with:
-          name: website-screenshots
-          path: website/public/screenshots
-
-      - name: Install website workspace dependencies
-        working-directory: website
-        run: pnpm install --frozen-lockfile
-
-      - name: Build docs, fetch release downloads, and compile static website
-        working-directory: website
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
-        run: |
-          VERSION="${RELEASE_TAG#v}"
-          RELEASE_VERSION="$VERSION" PUBLIC_RELEASE_VERSION="$VERSION" just build
-
-      - name: Archive static website
-        env:
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
-        run: |
-          VERSION="${RELEASE_TAG#v}"
-          mkdir -p dist
-          (cd website/dist && zip -r "../../dist/polyglot-website-${VERSION}.zip" .)
-          ls -lh "dist/polyglot-website-${VERSION}.zip"
-
-      - name: Attach website archive to GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
-        run: |
-          VERSION="${RELEASE_TAG#v}"
-          gh release upload "$RELEASE_TAG" "dist/polyglot-website-${VERSION}.zip" --clobber -R "$GH_REPO"
