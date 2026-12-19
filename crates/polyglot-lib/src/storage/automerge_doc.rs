@@ -135,9 +135,17 @@ impl LocaleDoc {
     ) -> Result<(), PolyglotError> {
         let files_id = self.ensure_root_map("files")?;
         let file_obj = self.ensure_child_map(&files_id, rel_path)?;
-        self.doc
-            .put(&file_obj, "is_flat_file", meta.is_flat_file)
-            .map_err(am_err)?;
+        let existing_flat = match self.doc.get(&file_obj, "is_flat_file").map_err(am_err)? {
+            Some((Value::Scalar(s), _)) => {
+                matches!(s.as_ref(), ScalarValue::Boolean(b) if *b == meta.is_flat_file)
+            }
+            _ => false,
+        };
+        if !existing_flat {
+            self.doc
+                .put(&file_obj, "is_flat_file", meta.is_flat_file)
+                .map_err(am_err)?;
+        }
         self.replace_text_list(&file_obj, "resource_comments", &meta.resource_comments)?;
         self.replace_string_list(&file_obj, "entry_order", &meta.entry_order)?;
         Ok(())

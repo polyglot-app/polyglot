@@ -490,9 +490,13 @@ fn search_doc_type_roundtrip_and_full_search_enrichment() {
             .iter()
             .any(|h| h.doc_type == SearchDocType::GlossaryTerm)
     );
-    let _ = store
+    let escaped_hits = store
         .search_project(sync.project_id, "%_", None, None, 10)
         .expect("escaped like");
+    assert!(
+        escaped_hits.is_empty(),
+        "SQL LIKE wildcards '%_' must be escaped literally and not match arbitrary entries"
+    );
 
     // Trigram searches across every doc type to enrich file_path and line.
     let term_hits = store
@@ -2057,9 +2061,10 @@ fn sync_and_glossary_stat_fast_path_and_io_error_branches() {
         ),
     );
     let cfg_ftl = make_config("ftl-edges", SourceFormat::Fluent, &["en"]);
-    let _ = store
+    let ftl_sync = store
         .sync_project_from_disk(&ftl_root, &cfg_ftl)
         .expect("sync ftl edges");
+    assert_eq!(ftl_sync.files_checked, 1);
 }
 
 #[cfg(unix)]

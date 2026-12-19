@@ -137,15 +137,26 @@ fn common_icu_v1_quoting_markup_and_select_edge_cases() {
             .any(|e| matches!(e, PatternElement::Select { .. }))
     );
 
-    // Malformed plural variants: missing '{' after key and unmatched '{'
+    // Malformed plural variants: missing '{' after key falls back to Variable("c"),
+    // while unclosed '{' keeps raw text verbatim.
     let p7 = common::parse_icu_v1_pattern("{c, plural, one no_brace}", false);
-    assert!(!p7.elements.is_empty());
+    assert_eq!(p7.elements, vec![PatternElement::Variable("c".to_string())]);
     let p8 = common::parse_icu_v1_pattern("{c, plural, one {unclosed", false);
-    assert!(!p8.elements.is_empty());
+    assert_eq!(
+        p8.elements,
+        vec![PatternElement::Text(
+            "{c, plural, one {unclosed".to_string()
+        )]
+    );
 
-    // Unterminated quote inside brace scan
+    // Unterminated quote inside brace scan unescapes `'{` -> `{` and keeps the rest as text.
     let p9 = common::parse_icu_v1_pattern("{c, plural, one {'{unterminated", false);
-    assert!(!p9.elements.is_empty());
+    assert_eq!(
+        p9.elements,
+        vec![PatternElement::Text(
+            "{c, plural, one {{unterminated".to_string()
+        )]
+    );
 }
 
 #[test]
@@ -326,14 +337,17 @@ fn json_formats_edge_cases() {
         .unwrap(),
         None
     );
-    let _ = json_formats::import_flutter_arb(
-        arb_path,
-        r#"{"@@locale": "!!!bad!!!", "k": "v"}"#,
-        None,
-        SourceFormat::IcuV2,
-        &mut locales,
-    )
-    .unwrap();
+    assert_eq!(
+        json_formats::import_flutter_arb(
+            arb_path,
+            r#"{"@@locale": "!!!bad!!!", "k": "v"}"#,
+            None,
+            SourceFormat::IcuV2,
+            &mut locales,
+        )
+        .unwrap(),
+        Some("!!!bad!!!".to_string())
+    );
     assert_eq!(
         json_formats::import_flutter_arb(
             arb_path,
@@ -1520,7 +1534,7 @@ fn duplicate_analysis_import_sources_and_write_project_errors() {
         "shared".to_string(),
         KeyConflictResolution::KeepStem("nonexistent".to_string()),
     );
-    let _ = import_sources(&ImportOptions {
+    let res_fallback = import_sources(&ImportOptions {
         project_name: "Test".to_string(),
         source_locale: "en".to_string(),
         output_format: SourceFormat::Fluent,
@@ -1531,6 +1545,15 @@ fn duplicate_analysis_import_sources_and_write_project_errors() {
         key_resolutions: bad_winner,
     })
     .unwrap();
+    let shared_hits: usize = res_fallback
+        .files
+        .iter()
+        .filter(|f| f.content.contains("shared ="))
+        .count();
+    assert_eq!(
+        shared_hits, 1,
+        "fallback KeepStem should keep exactly one deduplicated 'shared' entry"
+    );
 
     // import_sources with PrefixWithStem + Fluent (hits '-', non-alnum, digit-leading, collision _2)
     let res_prefix = import_sources(&ImportOptions {

@@ -75,7 +75,7 @@ pub(crate) fn byte_offset_to_line_col(source: &str, offset: usize) -> (usize, us
     let col = prefix
         .rsplit('\n')
         .next()
-        .map(|s| s.chars().count() + 1)
+        .map(|s| s.strip_suffix('\r').unwrap_or(s).chars().count() + 1)
         .unwrap_or(1);
     (line, col)
 }

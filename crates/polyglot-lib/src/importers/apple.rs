@@ -178,7 +178,12 @@ pub fn import_apple_strings(
 /// Lexes an Apple `.strings` file preserving `/* ... */` and `// ...` comments.
 pub fn parse_dot_strings(content: &str) -> Vec<(String, String, Option<String>, usize)> {
     let mut entries = Vec::new();
-    let chars: Vec<char> = content.chars().collect();
+    let normalized = if content.contains('\r') {
+        std::borrow::Cow::Owned(content.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(content)
+    };
+    let chars: Vec<char> = normalized.chars().collect();
     let mut i = 0usize;
     let mut line = 1usize;
     let mut pending_comment: Option<String> = None;

@@ -14,7 +14,9 @@ use crate::storage::automerge_doc::{
     parse_source_format_tag, source_format_tag,
 };
 use crate::storage::search::{SearchDocType, delete_search_doc, upsert_search_doc};
-use crate::storage::{IR_SCHEMA_VERSION, TranslationStore, fnv1a_hash_i64, now_epoch_ms};
+use crate::storage::{
+    IR_SCHEMA_VERSION, TranslationStore, fnv1a_hash_i64, fnv1a_hash_lf_normalized_i64, now_epoch_ms,
+};
 use indexmap::IndexMap;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -427,7 +429,7 @@ impl TranslationStore {
                 source,
             })?;
             let content_size = content.len() as i64;
-            let content_hash = fnv1a_hash_i64(content.as_bytes());
+            let content_hash = fnv1a_hash_lf_normalized_i64(content.as_bytes());
             if let Some(prev) = existing_files.get(&rel_path)
                 && prev.disk_hash == Some(content_hash)
             {
@@ -591,11 +593,12 @@ impl TranslationStore {
             let size_bytes = content.len() as i64;
 
             // Skip rewriting files whose rendered content and on-disk fingerprint are unchanged.
+            // `sf.disk_hash` is LF-normalized, so a CRLF file with identical semantic content
+            // whose on-disk `(mtime, size)` matches the last sync does not need rewriting.
             if sf.disk_hash == Some(hash)
                 && let Some((disk_mtime, disk_size)) = file_stat(&out_path)
                 && sf.disk_mtime_ms == Some(disk_mtime)
                 && sf.disk_size == Some(disk_size)
-                && disk_size == size_bytes
             {
                 continue;
             }

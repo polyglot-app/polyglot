@@ -10,7 +10,9 @@ use crate::storage::glossary_io::{
     serialize_glossary_materialized_json,
 };
 use crate::storage::sync::canonicalize_project_root;
-use crate::storage::{TranslationStore, fnv1a_hash_i64, now_epoch_ms};
+use crate::storage::{
+    TranslationStore, fnv1a_hash_i64, fnv1a_hash_lf_normalized_i64, now_epoch_ms,
+};
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -417,7 +419,7 @@ impl TranslationStore {
             }
         };
         let size_bytes = bytes.len() as i64;
-        let hash = fnv1a_hash_i64(&bytes);
+        let hash = fnv1a_hash_lf_normalized_i64(&bytes);
         let mtime_ms = stat
             .map(|(m, _)| m)
             .or_else(|| file_mtime_ms(file_path))

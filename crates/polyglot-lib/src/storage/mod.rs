@@ -109,6 +109,29 @@ pub(crate) fn fnv1a_hash_i64(bytes: &[u8]) -> i64 {
     hash as i64
 }
 
+/// Deterministic 64-bit FNV-1a hash of text bytes with CRLF (`\r\n`) and bare CR (`\r`)
+/// normalized to LF (`\n`) so Windows and Unix line endings hash identically.
+pub(crate) fn fnv1a_hash_lf_normalized_i64(bytes: &[u8]) -> i64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = OFFSET;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = if bytes[i] == b'\r' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                i += 1;
+            }
+            b'\n'
+        } else {
+            bytes[i]
+        };
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(PRIME);
+        i += 1;
+    }
+    hash as i64
+}
+
 /// Handle to Polyglot's WAL-enabled SQLite translation store.
 pub struct TranslationStore {
     pub(crate) conn: Connection,

@@ -78,11 +78,8 @@ impl GlossaryDoc {
     ) -> Result<(), PolyglotError> {
         self.put_or_update_text(&ROOT, "name", name)?;
         self.sync_optional_text(&ROOT, "description", description)?;
-        self.doc.put(ROOT, "is_global", is_global).map_err(am_err)?;
-        match workspace_root {
-            Some(ws) => self.doc.put(ROOT, "workspace_root", ws).map_err(am_err)?,
-            None => self.doc.put(ROOT, "workspace_root", ()).map_err(am_err)?,
-        }
+        self.put_bool_if_changed(&ROOT, "is_global", is_global)?;
+        self.put_opt_str_if_changed(&ROOT, "workspace_root", workspace_root)?;
         Ok(())
     }
 
@@ -92,11 +89,8 @@ impl GlossaryDoc {
         is_global: bool,
         workspace_root: Option<&str>,
     ) -> Result<(), PolyglotError> {
-        self.doc.put(ROOT, "is_global", is_global).map_err(am_err)?;
-        match workspace_root {
-            Some(ws) => self.doc.put(ROOT, "workspace_root", ws).map_err(am_err)?,
-            None => self.doc.put(ROOT, "workspace_root", ()).map_err(am_err)?,
-        }
+        self.put_bool_if_changed(&ROOT, "is_global", is_global)?;
+        self.put_opt_str_if_changed(&ROOT, "workspace_root", workspace_root)?;
         Ok(())
     }
 
@@ -105,19 +99,9 @@ impl GlossaryDoc {
         let terms_id = self.ensure_child_map(&ROOT, "terms")?;
         let obj = self.ensure_child_map(&terms_id, &term.id)?;
         self.put_or_update_text(&obj, "term", &term.term)?;
-        self.doc
-            .put(&obj, "case_sensitive", term.case_sensitive)
-            .map_err(am_err)?;
-        self.doc
-            .put(&obj, "exact_match", term.exact_match)
-            .map_err(am_err)?;
-        match &term.part_of_speech {
-            Some(pos) => self
-                .doc
-                .put(&obj, "part_of_speech", pos.as_str())
-                .map_err(am_err)?,
-            None => self.doc.put(&obj, "part_of_speech", ()).map_err(am_err)?,
-        }
+        self.put_bool_if_changed(&obj, "case_sensitive", term.case_sensitive)?;
+        self.put_bool_if_changed(&obj, "exact_match", term.exact_match)?;
+        self.put_opt_str_if_changed(&obj, "part_of_speech", term.part_of_speech.as_deref())?;
         self.sync_optional_text(&obj, "definition", term.definition.as_deref())?;
         self.sync_optional_text(&obj, "notes", term.notes.as_deref())?;
         self.sync_optional_text(&obj, "replacement", term.replacement.as_deref())?;
@@ -133,6 +117,46 @@ impl GlossaryDoc {
             let loc_obj = self.ensure_child_map(&trans_map, loc)?;
             self.put_or_update_text(&loc_obj, "translation", &tr.translation)?;
             self.sync_optional_text(&loc_obj, "notes", tr.notes.as_deref())?;
+        }
+        Ok(())
+    }
+
+    fn put_bool_if_changed(
+        &mut self,
+        parent: &ObjId,
+        key: &str,
+        value: bool,
+    ) -> Result<(), PolyglotError> {
+        let same = match self.doc.get(parent, key).map_err(am_err)? {
+            Some((Value::Scalar(s), _)) => {
+                matches!(s.as_ref(), ScalarValue::Boolean(b) if *b == value)
+            }
+            _ => false,
+        };
+        if !same {
+            self.doc.put(parent, key, value).map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    fn put_opt_str_if_changed(
+        &mut self,
+        parent: &ObjId,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<(), PolyglotError> {
+        let same = match (self.doc.get(parent, key).map_err(am_err)?, value) {
+            (Some((Value::Scalar(s), _)), Some(expected)) => {
+                matches!(s.as_ref(), ScalarValue::Str(cur) if cur.as_str() == expected)
+            }
+            (Some((Value::Scalar(s), _)), None) => matches!(s.as_ref(), ScalarValue::Null),
+            _ => false,
+        };
+        if !same {
+            match value {
+                Some(v) => self.doc.put(parent, key, v).map_err(am_err)?,
+                None => self.doc.put(parent, key, ()).map_err(am_err)?,
+            }
         }
         Ok(())
     }

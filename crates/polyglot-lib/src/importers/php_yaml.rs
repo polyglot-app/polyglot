@@ -769,7 +769,12 @@ fn skip_php_unknown_expr(tokens: &[PhpTok], pos: &mut usize, closing_is_paren: b
 
 fn lex_php(content: &str) -> Vec<PhpTok> {
     let mut tokens = Vec::new();
-    let chars: Vec<char> = content.chars().collect();
+    let normalized = if content.contains('\r') {
+        std::borrow::Cow::Owned(content.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(content)
+    };
+    let chars: Vec<char> = normalized.chars().collect();
     let mut i = 0usize;
 
     while i < chars.len() {

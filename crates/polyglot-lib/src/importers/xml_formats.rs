@@ -16,8 +16,19 @@ use crate::ir::{InlineExpr, LocaleResource, Pattern, PatternElement, SelectVaria
 use indexmap::IndexMap;
 use quick_xml::Reader;
 use quick_xml::events::{BytesRef, BytesStart, Event};
+use std::borrow::Cow;
 use std::path::Path;
 use unic_langid::LanguageIdentifier;
+
+/// Normalizes XML 1.0 end-of-line sequences (`\r\n` and bare `\r` -> `\n`) so multiline
+/// text nodes never leak `\r` into imported IR on Windows CRLF files.
+fn normalize_xml_eol(content: &str) -> Cow<'_, str> {
+    if content.contains('\r') {
+        Cow::Owned(content.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(content)
+    }
+}
 
 /// Imports Android XML (`strings.xml`) or Compose Resources (`strings.xml`).
 pub fn import_android_xml(
@@ -30,7 +41,8 @@ pub fn import_android_xml(
     let Some(res) = get_or_create_locale(locales, locale_tag, source_format) else {
         return Ok(());
     };
-    let mut reader = Reader::from_str(content);
+    let normalized = normalize_xml_eol(content);
+    let mut reader = Reader::from_str(&normalized);
     let mut pending_comment: Option<String> = None;
 
     let mut current_string_name: Option<String> = None;
@@ -211,7 +223,8 @@ pub fn import_xliff_str(
     locales: &mut IndexMap<LanguageIdentifier, LocaleResource>,
     _diagnostics: &mut Vec<CompilerDiagnostic>,
 ) -> Result<Option<String>, PolyglotError> {
-    let mut reader = Reader::from_str(content);
+    let normalized = normalize_xml_eol(content);
+    let mut reader = Reader::from_str(&normalized);
     let mut src_lang: Option<String> = None;
     let mut trg_lang: Option<String> = fallback_target_locale.map(str::to_string);
 
@@ -358,7 +371,8 @@ pub fn import_qt_ts(
     source_format: SourceFormat,
     locales: &mut IndexMap<LanguageIdentifier, LocaleResource>,
 ) -> Result<Option<String>, PolyglotError> {
-    let mut reader = Reader::from_str(content);
+    let normalized = normalize_xml_eol(content);
+    let mut reader = Reader::from_str(&normalized);
     let mut ts_lang: Option<String> = fallback_locale.map(str::to_string);
 
     let mut current_context = String::new();
@@ -635,7 +649,8 @@ pub fn import_wix_wxl(
     source_format: SourceFormat,
     locales: &mut IndexMap<LanguageIdentifier, LocaleResource>,
 ) -> Result<Option<String>, PolyglotError> {
-    let mut reader = Reader::from_str(content);
+    let normalized = normalize_xml_eol(content);
+    let mut reader = Reader::from_str(&normalized);
     let mut culture: Option<String> = fallback_locale.map(str::to_string);
     let mut pending_comment: Option<String> = None;
     let mut current_id: Option<String> = None;
@@ -712,7 +727,8 @@ pub fn import_wpf_xaml(
     let Some(res) = get_or_create_locale(locales, locale_tag, source_format) else {
         return Ok(());
     };
-    let mut reader = Reader::from_str(content);
+    let normalized = normalize_xml_eol(content);
+    let mut reader = Reader::from_str(&normalized);
     let mut pending_comment: Option<String> = None;
     let mut current_key: Option<String> = None;
     let mut text_buf = String::new();
@@ -806,7 +822,8 @@ pub fn import_resx_or_resw(
         return Ok(());
     };
 
-    let mut reader = Reader::from_str(content);
+    let normalized = normalize_xml_eol(content);
+    let mut reader = Reader::from_str(&normalized);
     let mut in_data = false;
     let mut current_name: Option<String> = None;
     let mut current_value: Option<String> = None;

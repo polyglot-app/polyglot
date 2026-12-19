@@ -118,8 +118,8 @@ plain = Plain text
     assert!(loc.try_format("hello", &[]).is_err());
     assert_eq!(loc.format("hello", &[]), "hello");
 
-    // NUMBER() with no positional argument triggers FluentValue::Error branch.
-    let _ = loc.try_text("num-empty");
+    // NUMBER() with no positional argument produces FluentValue::Error rendered as `NUMBER()`.
+    assert_eq!(loc.try_text("num-empty").unwrap(), "NUMBER()");
 }
 
 // ============================================================================
@@ -781,11 +781,17 @@ async fn config_formats_drafts_and_workspaces() {
         assert!(!fmt.display_name().is_empty());
         assert!(!fmt.default_id().is_empty());
         assert!(!fmt.default_output().as_os_str().is_empty());
-        let _ = fmt.is_importable();
-        let _ = fmt.is_native_fluent();
-        let _ = fmt.is_native_mf2();
-        let _ = fmt.supports_inline_markup();
+        assert_eq!(fmt.is_native_fluent(), fmt == TargetFormat::Fluent);
+        assert_eq!(fmt.is_native_mf2(), fmt == TargetFormat::IcuV2);
+        assert_eq!(fmt.is_importable(), fmt != TargetFormat::RustKeys);
+        assert_eq!(
+            fmt.supports_inline_markup(),
+            matches!(fmt, TargetFormat::IcuV2 | TargetFormat::NextIntl)
+        );
     }
+    assert!(TargetFormat::NextIntl.supports_inline_markup());
+    assert!(TargetFormat::IcuV2.supports_inline_markup());
+    assert!(!TargetFormat::Csv.supports_inline_markup());
 
     assert!(PolyglotConfig::from_toml_str("not valid toml [", Path::new("p.toml")).is_err());
 
@@ -1476,7 +1482,18 @@ async fn compiler_scaffold_discover_compile_write_and_seed() {
 
     let (_, _, sync_report) = compile_project(&mf2_dir, None).unwrap();
     assert!(!sync_report.is_failure(false));
-    let _ = sync_report.warning_count();
+    let expected_warnings = sync_report
+        .catalog_diagnostics
+        .iter()
+        .chain(
+            sync_report
+                .targets
+                .iter()
+                .flat_map(|t| t.diagnostics.iter()),
+        )
+        .filter(|d| d.severity == polyglot_lib::Severity::Warning)
+        .count();
+    assert_eq!(sync_report.warning_count(), expected_warnings);
 
     let (_, _, async_report) = compile_project_async(&mf2_dir, Some("apple"))
         .await

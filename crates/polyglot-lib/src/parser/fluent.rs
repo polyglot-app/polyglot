@@ -9,6 +9,7 @@ use fluent_bundle::{FluentBundle, FluentResource};
 use fluent_syntax::ast;
 use fluent_syntax::parser;
 use indexmap::IndexMap;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use unic_langid::LanguageIdentifier;
@@ -40,6 +41,15 @@ impl SourceParser for FluentSourceParser {
 
 /// Parses an `.ftl` file using `fluent_syntax::parser::parse` and lowers into Polyglot IR.
 pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
+    // Normalize CRLF/CR to LF before calling `fluent_syntax::parser::parse` so multiline
+    // patterns produce identical AST element segmentation and pattern hashes across platforms.
+    let normalized: Cow<'_, str> = if source.contains('\r') {
+        Cow::Owned(source.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(source)
+    };
+    let source = normalized.as_ref();
+
     let mut diagnostics = Vec::new();
     let resource = match parser::parse(source) {
         Ok(res) => res,
