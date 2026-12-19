@@ -897,3 +897,5 @@ notification-manage-database-title = Kelola Database
 notification-manage-database-success = Data database untuk "{$project}" telah dihapus.
 notification-manage-database-noop = Tidak ada data database yang ditemukan untuk "{$project}".
 notification-manage-database-failed = Gagal menghapus data database: {$error}
+status-sandbox = Sandbox
+tooltip-toolbar-sandbox = Berjalan di ruang kerja sandbox lokal Polyglot. Bereksperimenlah dengan bebas — Anda dapat meresetnya kapan saja dari Palet Perintah.

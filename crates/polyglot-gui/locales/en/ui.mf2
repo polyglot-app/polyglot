@@ -905,3 +905,5 @@ notification-manage-database-title = Manage Database
 notification-manage-database-success = Deleted database data for "{$project}".
 notification-manage-database-noop = No stored database records found for "{$project}".
 notification-manage-database-failed = Failed to delete database data: {$error}
+status-sandbox = Sandbox
+tooltip-toolbar-sandbox = Running in Polyglot's local sandbox workspace. Experiment freely — you can reset it anytime from the Command Palette.

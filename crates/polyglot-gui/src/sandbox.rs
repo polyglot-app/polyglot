@@ -69,6 +69,16 @@ pub fn sandbox_exists() -> bool {
     sandbox_dir().is_ok_and(|dir| dir.join("polyglot.toml").is_file())
 }
 
+/// Returns `true` when `path` equals or lies inside `<DATA_DIR>/sandbox`.
+pub fn is_in_sandbox(path: &Path) -> bool {
+    let Ok(sb_dir) = sandbox_dir() else {
+        return false;
+    };
+    let sb_canon = PathBuf::from(polyglot_lib::storage::canonicalize_project_root(&sb_dir));
+    let target_canon = PathBuf::from(polyglot_lib::storage::canonicalize_project_root(path));
+    target_canon.starts_with(&sb_canon)
+}
+
 /// Returns the primary (Cloudflare R2) and fallback (GitHub Releases) URLs for the sandbox archive.
 pub fn sandbox_download_urls(version: &str) -> [String; 2] {
     let clean = version.trim().trim_start_matches('v');

@@ -909,3 +909,5 @@ notification-manage-database-title = Gérer la base de données
 notification-manage-database-success = Données de la base de données supprimées pour « {$project} ».
 notification-manage-database-noop = Aucune donnée trouvée dans la base de données pour « {$project} ».
 notification-manage-database-failed = Échec de la suppression des données de la base de données : {$error}
+status-sandbox = Bac à sable
+tooltip-toolbar-sandbox = Exécution dans l'espace de travail bac à sable local de Polyglot. Expérimentez librement — vous pouvez le réinitialiser à tout moment depuis la palette de commandes.

@@ -38,7 +38,7 @@ use crate::project_action_modal::{
 use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView, WorkspaceProjectSlice};
 use crate::sandbox::{
     FALLBACK_SANDBOX_SIZE_BYTES, SandboxProgress, download_and_extract_sandbox,
-    format_download_size, probe_sandbox_size, sandbox_dir, sandbox_exists,
+    format_download_size, is_in_sandbox, probe_sandbox_size, sandbox_dir, sandbox_exists,
 };
 use crate::settings::{
     ConfigEditorMode, GuiSettings, SavedActiveDocument, SavedProjectSession, SavedWindowBounds,
@@ -9166,6 +9166,17 @@ impl PolyglotStudio {
         )
     }
 
+    fn active_tab_is_in_sandbox(&self) -> bool {
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix
+            && let Some(ws) = self.model.workspaces.get(ws_ix)
+        {
+            return is_in_sandbox(&ws.root_dir);
+        }
+        self.model
+            .active_project()
+            .is_some_and(|proj| is_in_sandbox(&proj.root_dir))
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (status_icon, status_tag) = self.build_status_badge(cx);
         let status_label = self.model.status().label();
@@ -9174,6 +9185,7 @@ impl PolyglotStudio {
             &[("status", status_label.as_str().into())],
         );
         let is_ai_running = self.ai_session.streaming;
+        let is_sandbox = self.active_tab_is_in_sandbox();
 
         TitleBar::new().w_full().overflow_hidden().child(
             h_flex()
@@ -9194,6 +9206,27 @@ impl PolyglotStudio {
                         .items_center()
                         .gap_1p5()
                         .pl_2()
+                        .when(is_sandbox, |row| {
+                            row.child(
+                                h_flex()
+                                    .id("toolbar-sandbox-badge")
+                                    .test_support()
+                                    .accessibility_id("toolbar.sandbox-badge")
+                                    .aria_label(t(keys::TOOLTIP_TOOLBAR_SANDBOX))
+                                    .tooltip(text_tooltip(t(keys::TOOLTIP_TOOLBAR_SANDBOX)))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                    .items_center()
+                                    .child(
+                                        Tag::secondary().small().outline().child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(Icon::new(IconName::Boxes).size_3())
+                                                .child(t(keys::STATUS_SANDBOX)),
+                                        ),
+                                    ),
+                            )
+                        })
                         .when(self.db_sync_progress.active, |row| {
                             let completed = self.db_sync_progress.completed;
                             let total = self.db_sync_progress.total.max(1);
@@ -9580,6 +9613,7 @@ impl PolyglotStudio {
                             .children(self.model.projects.iter().enumerate().map(|(ix, proj)| {
                                 let is_active = active_ix == Some(ix);
                                 let is_ai_running = self.is_project_ai_running(&proj.config_path);
+                                let is_sandbox = is_in_sandbox(&proj.root_dir);
                                 let status_icon = status_icon_for(proj.status, cx);
                                 let tab_bg = if is_active {
                                     cx.theme().tab_active
@@ -9644,6 +9678,13 @@ impl PolyglotStudio {
                                             .when(is_active, |d| d.font_medium())
                                             .child(project_tab_label(proj)),
                                     )
+                                    .when(is_sandbox, |tab| {
+                                        tab.child(
+                                            Icon::new(IconName::Boxes)
+                                                .size_3()
+                                                .text_color(cx.theme().muted_foreground),
+                                        )
+                                    })
                                     .when(is_ai_running, |tab| {
                                         tab.child(
                                             Icon::new(IconName::Bot)
