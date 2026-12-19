@@ -1,11 +1,9 @@
-<div align="center">
-  <img src="icons/logo.png" alt="Polyglot logo" width="144" height="144" />
-  <h3>Polyglot</h3>
-  <p>
-    <a href="https://polyglotstudio.app">Website</a> &middot;
-    <a href="https://polyglotstudio.app/docs">Documentation</a>
-  </p>
-</div>
+<p align="center">
+  <img src="icons/logo.png" alt="Polyglot logo" width="256" height="256" /><br />
+  <strong>Polyglot</strong><br />
+  <a href="https://polyglotstudio.app">Website</a> &middot;
+  <a href="https://polyglotstudio.app/docs">Documentation</a>
+</p>
 
 Polyglot is a cross-platform localization studio and CLI inspired by [langcodec](https://github.com/oops-rs/langcodec). Keep your translations in **ICU MessageFormat v2** (`.mf2`, default) or **Project Fluent** (`.ftl`), then compile them into native formats for Apple, Android, web, desktop and backend apps—with clear compiler warnings whenever a feature cannot convert cleanly.
 
