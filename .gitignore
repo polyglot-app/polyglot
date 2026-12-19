@@ -21,6 +21,8 @@
 /website/docs/dist
 /website/docs/.astro
 /website/public/docs/
+/website/public/fr/docs/
+/website/public/id/docs/
 
 # Generated website screenshots (rebuilt via `just capture-website-screenshots`)
 /website/public/screenshots/

@@ -1,8 +1,9 @@
 import { createGetUrl } from 'fumadocs-core/source';
+import { activeBuildLocale, docsBasePath } from '@/i18n';
 
 export const appName = 'Polyglot';
-export const docsRoute = '/docs';
-export const docsImageRoute = '/docs/og';
+export const docsRoute = docsBasePath(activeBuildLocale);
+export const docsImageRoute = `${docsRoute}/og`;
 
 export const gitConfig = {
   user: 'polyglot-app',

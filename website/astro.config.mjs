@@ -17,7 +17,11 @@ function serveStaticDocs() {
     if (!req.url) return next();
 
     const [rawPath, query] = req.url.split('?', 2);
-    if (rawPath !== '/docs' && !rawPath.startsWith('/docs/')) {
+    const isDocsPath =
+      rawPath === '/docs' ||
+      rawPath.startsWith('/docs/') ||
+      /^\/[a-z]{2}\/docs(\/|$)/.test(rawPath);
+    if (!isDocsPath) {
       return next();
     }
 

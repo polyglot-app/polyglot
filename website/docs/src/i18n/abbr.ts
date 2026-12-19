@@ -69,6 +69,14 @@ const ACRONYMS_FR: Record<string, string> = {
   UI: 'Interface Utilisateur',
 };
 
+const ACRONYMS_ID: Record<string, string> = {
+  ...ACRONYMS_EN,
+  AI: 'Kecerdasan Buatan',
+  CLI: 'Antarmuka Baris Perintah',
+  GUI: 'Antarmuka Pengguna Grafis',
+  UI: 'Antarmuka Pengguna',
+};
+
 function buildRegex(map: Record<string, string>): RegExp {
   const keys = Object.keys(map)
     .sort((a, b) => b.length - a.length)
@@ -78,6 +86,7 @@ function buildRegex(map: Record<string, string>): RegExp {
 
 const REGEX_EN = buildRegex(ACRONYMS_EN);
 const REGEX_FR = buildRegex(ACRONYMS_FR);
+const REGEX_ID = buildRegex(ACRONYMS_ID);
 
 export interface TextSegment {
   text: string;
@@ -88,9 +97,11 @@ export interface TextSegment {
  * Splits a plain-text segment into runs of normal text and acronym tokens with their expansions.
  */
 export function splitAcronymSegments(text: string, locale?: string): TextSegment[] {
-  const isFr = locale?.toLowerCase().startsWith('fr') ?? false;
-  const map = isFr ? ACRONYMS_FR : ACRONYMS_EN;
-  const regex = isFr ? REGEX_FR : REGEX_EN;
+  const lower = locale?.toLowerCase() ?? '';
+  const isFr = lower.startsWith('fr');
+  const isId = lower.startsWith('id');
+  const map = isFr ? ACRONYMS_FR : isId ? ACRONYMS_ID : ACRONYMS_EN;
+  const regex = isFr ? REGEX_FR : isId ? REGEX_ID : REGEX_EN;
   regex.lastIndex = 0;
 
   const segments: TextSegment[] = [];

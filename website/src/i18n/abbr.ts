@@ -59,9 +59,18 @@ const ACRONYMS_FR: Record<string, string> = {
   UI: 'Interface Utilisateur',
 };
 
+const ACRONYMS_ID: Record<string, string> = {
+  ...ACRONYMS_EN,
+  AI: 'Kecerdasan Buatan',
+  CLI: 'Antarmuka Baris Perintah',
+  GUI: 'Antarmuka Pengguna Grafis',
+  UI: 'Antarmuka Pengguna',
+};
+
 const MAPS: Record<Locale, Record<string, string>> = {
   en: ACRONYMS_EN,
   fr: ACRONYMS_FR,
+  id: ACRONYMS_ID,
 };
 
 function buildRegex(map: Record<string, string>): RegExp {
@@ -74,6 +83,7 @@ function buildRegex(map: Record<string, string>): RegExp {
 const REGEXES: Record<Locale, RegExp> = {
   en: buildRegex(ACRONYMS_EN),
   fr: buildRegex(ACRONYMS_FR),
+  id: buildRegex(ACRONYMS_ID),
 };
 
 function escapeHtml(input: string): string {

@@ -1,18 +1,26 @@
 import type { Translations } from 'fumadocs-ui/i18n';
 import enMessages from './en.json';
 import frMessages from './fr.json';
+import idMessages from './id.json';
 
 type MessageTree = {
   [key: string]: string | MessageTree;
 };
 
-export const SUPPORTED_LOCALES = ['en', 'fr'] as const;
+export const SUPPORTED_LOCALES = ['en', 'fr', 'id'] as const;
 export type Locale = (typeof SUPPORTED_LOCALES)[number];
 export const defaultLocale: Locale = 'en';
+
+export const LOCALE_OPTIONS: ReadonlyArray<{ code: Locale; nativeName: string }> = [
+  { code: 'en', nativeName: 'English' },
+  { code: 'fr', nativeName: 'Français' },
+  { code: 'id', nativeName: 'Bahasa Indonesia' },
+];
 
 const catalogs: Record<Locale, MessageTree> = {
   en: enMessages as MessageTree,
   fr: frMessages as MessageTree,
+  id: idMessages as MessageTree,
 };
 
 function lookup(tree: MessageTree, path: string): string | undefined {
@@ -32,6 +40,19 @@ export function resolveLocale(locale?: string): Locale {
     return locale as Locale;
   }
   return defaultLocale;
+}
+
+export const activeBuildLocale: Locale = resolveLocale(
+  (import.meta.env?.PUBLIC_DOCS_LOCALE as string | undefined) ??
+    (typeof process !== 'undefined' ? process.env.PUBLIC_DOCS_LOCALE || process.env.DOCS_LOCALE : undefined),
+);
+
+export function docsBasePath(locale: Locale = activeBuildLocale): string {
+  return locale === defaultLocale ? '/docs' : `/${locale}/docs`;
+}
+
+export function siteHomePath(locale: Locale = activeBuildLocale): string {
+  return locale === defaultLocale ? '/' : `/${locale}/`;
 }
 
 function formatIcuTemplate(
@@ -81,7 +102,7 @@ export function t(
   params?: Record<string, string | number>,
   locale?: string,
 ): string {
-  const loc = resolveLocale(locale);
+  const loc = resolveLocale(locale ?? activeBuildLocale);
   const catalog = catalogs[loc] ?? catalogs[defaultLocale];
   const template = lookup(catalog, key) ?? lookup(catalogs[defaultLocale], key) ?? key;
   return formatIcuTemplate(template, params);

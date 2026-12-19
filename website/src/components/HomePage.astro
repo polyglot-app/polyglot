@@ -5,6 +5,7 @@ import Layout from '../layouts/Layout.astro';
 import {
   SUPPORTED_LOCALES,
   defaultLocale,
+  docsPath,
   localePath,
   t,
   tHtml,
@@ -187,7 +188,7 @@ const features = [
         <a href="#features" title={tr('nav.features_title')}>{tr('nav.features')}</a>
         <a href="#formats" title={tr('nav.targets_title')}>{tr('nav.targets')}</a>
         <a href="#downloads" title={tr('nav.downloads_title')}>{tr('nav.downloads')}</a>
-        <a href="/docs" title={tr('nav.docs_title')}>{tr('nav.docs')}</a>
+        <a href={docsPath(locale)} title={tr('nav.docs_title')}>{tr('nav.docs')}</a>
 
         <div class="theme-switcher" role="group" aria-label={tr('theme.switcher_label')}>
           <button

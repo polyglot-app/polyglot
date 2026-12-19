@@ -1,6 +1,6 @@
 ---
 import { ClientRouter } from 'astro:transitions';
-import { resolveLocale, t } from '@/i18n';
+import { activeBuildLocale, resolveLocale, t } from '@/i18n';
 import { docsRoute } from '@/lib/shared';
 import '@/styles/global.css';
 
@@ -12,7 +12,7 @@ interface Props {
 }
 
 const { title, description, image, locale } = Astro.props;
-const activeLocale = resolveLocale(locale);
+const activeLocale = resolveLocale(locale ?? activeBuildLocale);
 const brand = t('nav.brand', undefined, activeLocale);
 const fullTitle =
   title === brand ? t('meta.title', undefined, activeLocale) : t('meta.title_suffix', { title }, activeLocale);

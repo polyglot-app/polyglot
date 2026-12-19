@@ -10,11 +10,22 @@ install:
 i18n:
     pnpm run i18n
 
-# Build Fumadocs Astro site and copy static output into public/docs
+# Build Fumadocs Astro site for all supported locales (en -> public/docs, fr -> public/fr/docs, id -> public/id/docs)
 docs-build *args:
-    pnpm --filter polyglot-docs run build {{args}}
-    rm -rf public/docs
-    cp -R docs/dist public/docs
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for loc in en fr id; do
+        echo "==> Building docs (${loc})"
+        PUBLIC_DOCS_LOCALE="${loc}" pnpm --filter polyglot-docs run build {{args}}
+        if [[ "$loc" == "en" ]]; then
+            dest="public/docs"
+        else
+            dest="public/${loc}/docs"
+        fi
+        rm -rf "$dest"
+        mkdir -p "$(dirname "$dest")"
+        cp -R docs/dist "$dest"
+    done
 
 # Start Fumadocs Astro dev server directly on the local network (--host)
 docs-dev *args:

@@ -1,5 +1,6 @@
 import enMessages from './en.json';
 import frMessages from './fr.json';
+import idMessages from './id.json';
 import { abbrTitle, formatAbbrHtml } from './abbr';
 
 export { abbrTitle, formatAbbrHtml };
@@ -16,6 +17,7 @@ export interface LocaleInfo {
 export const SUPPORTED_LOCALES = [
   { code: 'en', nativeName: 'English' },
   { code: 'fr', nativeName: 'Français' },
+  { code: 'id', nativeName: 'Bahasa Indonesia' },
 ] as const;
 
 export type Locale = (typeof SUPPORTED_LOCALES)[number]['code'];
@@ -23,12 +25,17 @@ export type Locale = (typeof SUPPORTED_LOCALES)[number]['code'];
 const catalogs: Record<Locale, MessageTree> = {
   en: enMessages as MessageTree,
   fr: frMessages as MessageTree,
+  id: idMessages as MessageTree,
 };
 
 export const defaultLocale: Locale = 'en';
 
 export function localePath(locale: Locale): string {
   return `/${locale}/`;
+}
+
+export function docsPath(locale: Locale): string {
+  return locale === defaultLocale ? '/docs/' : `/${locale}/docs/`;
 }
 
 function lookup(tree: MessageTree, path: string): string | undefined {

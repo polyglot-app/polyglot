@@ -5,9 +5,12 @@ import fumadocs from '@fumadocs/astro';
 import { rehypeCodeDefaultOptions } from 'fumadocs-core/mdx-plugins';
 import { transformerMf2 } from './src/lib/mf2-highlight.ts';
 
+const docsLocale = (process.env.PUBLIC_DOCS_LOCALE || process.env.DOCS_LOCALE || 'en').trim();
+const docsBase = docsLocale === 'en' ? '/docs' : `/${docsLocale}/docs`;
+
 export default defineConfig({
   site: process.env.SITE_URL || 'https://polyglotstudio.app',
-  base: '/docs',
+  base: docsBase,
   compressHTML: true,
   integrations: [
     fumadocs({
