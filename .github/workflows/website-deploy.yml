@@ -125,15 +125,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          zip_asset="polyglot-website-${{ steps.version.outputs.version }}.zip"
+          zip_asset="polyglot-screenshots-${{ steps.version.outputs.version }}.zip"
           gh release download "${{ steps.version.outputs.tag }}" \
             --repo "$GH_REPO" \
             --pattern "$zip_asset" \
-            --dir "$RUNNER_TEMP/release-site" \
+            --dir "$RUNNER_TEMP/release-screenshots" \
             --clobber
           mkdir -p website/public/screenshots
-          unzip -oqj "$RUNNER_TEMP/release-site/${zip_asset}" "screenshots/*.png" -d website/public/screenshots
-          rm -rf "$RUNNER_TEMP/release-site"
+          unzip -oqj "$RUNNER_TEMP/release-screenshots/${zip_asset}" "*.png" -d website/public/screenshots
+          rm -rf "$RUNNER_TEMP/release-screenshots"
           ls -lh website/public/screenshots
 
       - name: Install website & docs dependencies
