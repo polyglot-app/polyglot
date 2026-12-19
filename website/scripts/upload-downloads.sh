@@ -51,10 +51,17 @@ for filepath in "${files[@]}"; do
         fi
     fi
 
+    content_type="application/octet-stream"
+    if [[ "$filename" == *.cdx.json ]]; then
+        content_type="application/vnd.cyclonedx+json; charset=utf-8"
+    elif [[ "$filename" == *.json ]]; then
+        content_type="application/json; charset=utf-8"
+    fi
+
     echo "Uploading ${filename} -> r2://${bucket}/${tag}/${filename}..."
     run_wrangler r2 object put "${bucket}/${tag}/${filename}" \
         --file "$filepath" \
-        --content-type "application/octet-stream" \
+        --content-type "$content_type" \
         --cache-control "public, max-age=31536000, immutable" \
         --remote
     uploaded=$((uploaded + 1))

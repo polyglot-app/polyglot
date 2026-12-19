@@ -20,7 +20,7 @@ if [[ "$force" -eq 0 && -f "$stamp_file" && "$(cat "$stamp_file")" == "$stamp_ke
     all_present=1
     while read -r _hash filename; do
         [[ -z "${filename:-}" ]] && continue
-        [[ "$filename" == *-ce || "$filename" == *-ce.* ]] || continue
+        [[ "$filename" == *-ce || "$filename" == *-ce.* || "$filename" == *.cdx.json ]] || continue
         if [[ ! -f "public/downloads/${filename}" ]]; then
             all_present=0
             break
@@ -41,6 +41,7 @@ gh release download "${tag}" \
     --dir public/downloads \
     --pattern '*-ce' \
     --pattern '*-ce.*' \
+    --pattern '*.cdx.json' \
     --pattern 'SHA256SUMS.txt' \
     --clobber
 rm -f public/downloads/polyglot-website-*.zip
