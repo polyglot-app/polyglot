@@ -1,5 +1,0 @@
-[tool_alias]
-polyglot = "github:polyglot-app/polyglot"
-
-[tools]
-polyglot = { version = "latest", matching = "polyglot-cli" }
