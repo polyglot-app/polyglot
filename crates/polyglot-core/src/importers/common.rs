@@ -838,6 +838,7 @@ fn flush_text(buf: &mut String, out: &mut Vec<PatternElement>) {
     }
 }
 
+/// Merges adjacent [`PatternElement::Text`] nodes into a single [`Pattern`].
 pub fn merge_text_elements(elements: Vec<PatternElement>) -> Pattern {
     let mut merged: Vec<PatternElement> = Vec::with_capacity(elements.len());
     for el in elements {

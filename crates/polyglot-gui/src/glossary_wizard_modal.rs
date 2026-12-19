@@ -20,9 +20,13 @@ const MODAL_WIDTH_PX: f32 = 600.0;
 /// Events emitted by [`GlossaryWizardModal`] back to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GlossaryWizardEvent {
+    /// Emitted when the modal is dismissed without creating a glossary.
     Closed,
+    /// Emitted after a new glossary is successfully persisted.
     Created {
+        /// Root directory of the project that initiated creation.
         project_root: PathBuf,
+        /// Identifier of the newly created glossary.
         glossary_id: String,
     },
 }
@@ -49,6 +53,7 @@ impl Focusable for GlossaryWizardModal {
 impl EventEmitter<GlossaryWizardEvent> for GlossaryWizardModal {}
 
 impl GlossaryWizardModal {
+    /// Creates a new [`GlossaryWizardModal`] with default form state.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         let name_input = cx.new(|cx| {
@@ -70,6 +75,7 @@ impl GlossaryWizardModal {
         }
     }
 
+    /// Opens the modal for a project, resetting form fields and focusing the name input.
     pub fn open_for_project(
         &mut self,
         project_root: PathBuf,

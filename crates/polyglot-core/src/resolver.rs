@@ -1,3 +1,5 @@
+//! Reference resolution and target-compatibility lowering for message patterns.
+
 use crate::config::TargetFormat;
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::ir::{
@@ -8,12 +10,19 @@ use std::collections::HashSet;
 
 /// Context passed when resolving Fluent references and checking target compatibility.
 pub struct ResolveContext<'a> {
+    /// Locale resource used to resolve message and term references.
     pub resource: &'a LocaleResource,
+    /// Identifier of the target currently being compiled.
     pub target_id: &'a str,
+    /// Output format of the target currently being compiled.
     pub target_format: TargetFormat,
+    /// Locale tag of the resource being resolved.
     pub locale: &'a str,
+    /// Identifier of the message currently being resolved.
     pub message_id: &'a str,
+    /// Source span of the message currently being resolved.
     pub span: &'a SpanInfo,
+    /// Collector for compiler warnings emitted during resolution.
     pub diagnostics: &'a mut Vec<CompilerDiagnostic>,
 }
 

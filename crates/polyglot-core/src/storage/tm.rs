@@ -28,16 +28,24 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum TranslationStateKind {
+    /// Key exists in the source locale but is absent from the target locale.
     Missing,
+    /// Key exists in the target locale but is empty or identical to the source text.
     Untranslated,
+    /// Preliminary translation that has not yet been finalized.
     Draft,
+    /// Translated entry that matches the current source revision.
     Translated,
+    /// Target translation whose source text has changed since it was last translated.
     Stale,
+    /// Translation flagged for human review.
     NeedsReview,
+    /// Translation explicitly approved during review.
     Approved,
 }
 
 impl TranslationStateKind {
+    /// Returns the snake_case string representation of this translation state.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Missing => "missing",
@@ -50,6 +58,7 @@ impl TranslationStateKind {
         }
     }
 
+    /// Parses a translation state from its snake_case string representation.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "missing" => Some(Self::Missing),
@@ -68,14 +77,19 @@ impl TranslationStateKind {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TranslationOrigin {
+    /// Authored or edited manually by a human translator.
     #[default]
     Human,
+    /// Generated or suggested by an AI assistant.
     Ai,
+    /// Imported from an external file or localization tool.
     Import,
+    /// Seeded automatically during initial project ingestion.
     Seed,
 }
 
 impl TranslationOrigin {
+    /// Returns the snake_case string representation of this translation origin.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Human => "human",
@@ -89,48 +103,75 @@ impl TranslationOrigin {
 /// Suggested translation from `tm_segments`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TmSuggestion {
+    /// Source-locale text stored in Translation Memory.
     pub source_text: String,
+    /// Target-locale translation stored in Translation Memory.
     pub target_text: String,
+    /// Whether this suggestion matched the exact source hash rather than a fuzzy query.
     pub exact_match: bool,
+    /// Origin label recorded for this TM segment.
     pub origin: String,
+    /// Number of times this TM segment has been recorded or reused.
     pub usage_count: i64,
 }
 
 /// Single key requiring translation attention in a [`SemanticDiffReport`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SemanticDiffItem {
+    /// Message key requiring attention.
     pub key: String,
+    /// Current translation lifecycle state of the key.
     pub state: TranslationStateKind,
+    /// Current source-locale raw body text.
     pub source_body: String,
+    /// Previous source-locale body text when `state` is [`TranslationStateKind::Stale`].
     pub previous_source_body: Option<String>,
+    /// Existing target-locale body text, if present.
     pub current_target_body: Option<String>,
+    /// Translator comment from the source locale, if present.
     pub source_comment: Option<String>,
+    /// Relative path of the source file defining this key, if known.
     pub target_file: Option<String>,
+    /// Unresolved review annotations attached to this key.
     pub annotations: Vec<AnnotationRecord>,
+    /// Top Translation Memory suggestions for this source text.
     pub tm_suggestions: Vec<TmSuggestion>,
 }
 
 /// Token-efficient semantic diff report for one target locale.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SemanticDiffReport {
+    /// Project ID in SQLite.
     pub project_id: i64,
+    /// Project source locale tag.
     pub source_locale: String,
+    /// Target locale tag being compared.
     pub target_locale: String,
+    /// Total number of message keys in the source locale.
     pub total_source_keys: usize,
+    /// Total number of keys matching the requested state filter before pagination.
     pub total_matching_items: usize,
+    /// Count of keys in [`TranslationStateKind::Missing`] state.
     pub missing_count: usize,
+    /// Count of keys in [`TranslationStateKind::Untranslated`] state.
     pub untranslated_count: usize,
+    /// Count of keys in [`TranslationStateKind::Stale`] state.
     pub stale_count: usize,
+    /// Paginated list of matching diff items.
     pub items: Vec<SemanticDiffItem>,
 }
 
 /// Single entry update passed to [`TranslationStore::upsert_entries`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EntryUpsert {
+    /// Message key to insert or update.
     pub key: String,
+    /// Raw `.mf2` or `.ftl` body text for the entry.
     pub body: String,
+    /// Optional attributes map for the entry.
     #[serde(default)]
     pub attributes: IndexMap<String, String>,
+    /// Optional translator comment for the entry.
     #[serde(default)]
     pub comment: Option<String>,
     /// Optional target file relative path; defaults to the source key's file or primary locale file.

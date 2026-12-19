@@ -22,11 +22,17 @@ use walkdir::WalkDir;
 /// Full compilation report returned by [`compile_project`].
 #[derive(Debug, Clone, Serialize)]
 pub struct BuildReport {
+    /// Configured project name.
     pub project_name: String,
+    /// Primary source locale identifier.
     pub source_locale: String,
+    /// All locales included in the build.
     pub locales: Vec<String>,
+    /// Diagnostics emitted while loading and validating the source catalog.
     pub catalog_diagnostics: Vec<CompilerDiagnostic>,
+    /// Compilation results for each selected target.
     pub targets: Vec<TargetCompileResult>,
+    /// Per-locale translation coverage and status summary.
     pub status: ProjectStatusSummary,
 }
 

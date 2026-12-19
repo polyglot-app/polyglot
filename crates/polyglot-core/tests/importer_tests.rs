@@ -1,3 +1,5 @@
+//! Integration tests: importer_tests.
+
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use polyglot_core::{

@@ -26,6 +26,7 @@ pub struct ProtectedTermMatcher {
 }
 
 impl ProtectedTermMatcher {
+    /// Creates an empty [`ProtectedTermMatcher`].
     pub fn new() -> Self {
         Self::default()
     }
@@ -43,6 +44,7 @@ impl ProtectedTermMatcher {
         }
     }
 
+    /// Returns `true` if no protected terms have been registered.
     pub fn is_empty(&self) -> bool {
         self.exact_sensitive.is_empty() && self.exact_insensitive.is_empty()
     }
@@ -66,11 +68,26 @@ impl ProtectedTermMatcher {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum LocaleItemState {
     /// Key exists in target locale with a non-empty value whose canonical hash differs from source.
-    Translated { hash: u64, span: SpanInfo },
+    Translated {
+        /// Canonical 64-bit hash of the target pattern.
+        hash: u64,
+        /// Source span of the target entry.
+        span: SpanInfo,
+    },
     /// Key's source value exactly matches an active Protected Term and the target keeps it verbatim.
-    Protected { hash: u64, span: SpanInfo },
+    Protected {
+        /// Canonical 64-bit hash of the target pattern.
+        hash: u64,
+        /// Source span of the target entry.
+        span: SpanInfo,
+    },
     /// Key exists in target locale, but its value is empty or hashes equal to the source value.
-    Untranslated { hash: u64, span: SpanInfo },
+    Untranslated {
+        /// Canonical 64-bit hash of the target pattern.
+        hash: u64,
+        /// Source span of the target entry.
+        span: SpanInfo,
+    },
     /// Key exists in source locale but is absent in this target locale.
     Missing,
 }
@@ -86,18 +103,22 @@ impl LocaleItemState {
         }
     }
 
+    /// Returns `true` if this state is [`LocaleItemState::Translated`].
     pub fn is_translated(&self) -> bool {
         matches!(self, Self::Translated { .. })
     }
 
+    /// Returns `true` if this state is [`LocaleItemState::Protected`].
     pub fn is_protected(&self) -> bool {
         matches!(self, Self::Protected { .. })
     }
 
+    /// Returns `true` if this state is [`LocaleItemState::Untranslated`].
     pub fn is_untranslated(&self) -> bool {
         matches!(self, Self::Untranslated { .. })
     }
 
+    /// Returns `true` if this state is [`LocaleItemState::Missing`].
     pub fn is_missing(&self) -> bool {
         matches!(self, Self::Missing)
     }
@@ -106,6 +127,7 @@ impl LocaleItemState {
 /// Per-locale status for one source message key, including any duplicate occurrences in that locale.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LocaleItemStatus {
+    /// Translation state for this key in the locale.
     pub state: LocaleItemState,
     /// Additional duplicate spans recorded for this key in this locale (empty when unique).
     pub duplicates: Vec<SpanInfo>,
@@ -114,9 +136,13 @@ pub struct LocaleItemStatus {
 /// Status entry for a single translatable key defined in the source locale.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MessageStatusEntry {
+    /// Flattened message key (`msg` or `msg.attr`).
     pub key: String,
+    /// Single-line preview of the source locale value.
     pub source_preview: String,
+    /// Canonical 64-bit hash of the source locale pattern.
     pub source_hash: u64,
+    /// Source span where the key is defined in the source locale.
     pub source_span: SpanInfo,
     /// True when the source message's literal text exactly matches an active Protected Term.
     #[serde(default)]
@@ -128,6 +154,7 @@ pub struct MessageStatusEntry {
 }
 
 impl MessageStatusEntry {
+    /// Returns the number of target locales missing this key.
     pub fn missing_count(&self) -> usize {
         self.locales
             .values()
@@ -135,6 +162,7 @@ impl MessageStatusEntry {
             .count()
     }
 
+    /// Returns the number of target locales where this key is untranslated.
     pub fn untranslated_count(&self) -> usize {
         self.locales
             .values()
@@ -142,6 +170,7 @@ impl MessageStatusEntry {
             .count()
     }
 
+    /// Returns the number of target locales where this key is marked protected.
     pub fn protected_count(&self) -> usize {
         self.locales
             .values()
@@ -149,6 +178,7 @@ impl MessageStatusEntry {
             .count()
     }
 
+    /// Returns the total number of duplicate occurrences across source and target locales.
     pub fn duplicate_count(&self) -> usize {
         self.source_duplicates.len()
             + self
@@ -158,6 +188,7 @@ impl MessageStatusEntry {
                 .sum::<usize>()
     }
 
+    /// Returns `true` if this key has any missing, untranslated or duplicate occurrences.
     pub fn has_issues(&self) -> bool {
         self.missing_count() > 0 || self.untranslated_count() > 0 || self.duplicate_count() > 0
     }
@@ -166,29 +197,47 @@ impl MessageStatusEntry {
 /// Extraneous key present in a target locale but missing from the source locale.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExtraKeyEntry {
+    /// Flattened message key (`msg` or `msg.attr`).
     pub key: String,
+    /// Target locale tag containing the extra key.
     pub locale: String,
+    /// Single-line preview of the extraneous entry's value.
     pub preview: String,
+    /// Canonical 64-bit hash of the extraneous entry's pattern.
     pub hash: u64,
+    /// Source span of the extraneous entry.
     pub span: SpanInfo,
 }
 
 /// Aggregated statistics and issue lists for one locale in the project.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LocaleStatusSummary {
+    /// BCP 47 locale tag.
     pub locale: String,
+    /// Whether this locale is the project's source locale.
     pub is_source: bool,
+    /// Total number of translatable keys in the source locale.
     pub total_source_keys: usize,
+    /// Number of source keys translated in this locale.
     pub translated_count: usize,
+    /// Number of source keys kept verbatim as protected terms in this locale.
     #[serde(default)]
     pub protected_count: usize,
+    /// Number of source keys present but untranslated in this locale.
     pub untranslated_count: usize,
+    /// Number of source keys missing from this locale.
     pub missing_count: usize,
+    /// Number of duplicate key occurrences in this locale.
     pub duplicate_count: usize,
+    /// Number of extraneous target-only keys in this locale.
     pub extra_count: usize,
+    /// Keys missing from this locale.
     pub missing_keys: Vec<String>,
+    /// Keys present in this locale that are empty or identical to the source.
     pub untranslated_keys: Vec<String>,
+    /// Duplicate key occurrences recorded in this locale.
     pub duplicate_keys: Vec<DuplicateKeyOccurrence>,
+    /// Extraneous target-only keys present in this locale.
     pub extra_keys: Vec<ExtraKeyEntry>,
 }
 
@@ -206,19 +255,32 @@ impl LocaleStatusSummary {
 /// Complete, serializable project-wide translation status snapshot.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectStatusSummary {
+    /// BCP 47 tag of the project's source locale.
     pub source_locale: String,
+    /// Configured target locale tags in project order.
     pub target_locales: Vec<String>,
+    /// Total number of translatable keys in the source locale.
     pub total_messages: usize,
+    /// Total translated entries across all target locales.
     pub total_translated: usize,
+    /// Total protected-term entries across all target locales.
     #[serde(default)]
     pub total_protected: usize,
+    /// Total missing key entries across all target locales.
     pub total_missing_keys: usize,
+    /// Total untranslated entries across all target locales.
     pub total_untranslated: usize,
+    /// Total duplicate key occurrences across all locales.
     pub total_duplicate_keys: usize,
+    /// Total extraneous target-only keys across all target locales.
     pub total_extra_keys: usize,
+    /// Per-locale status summaries with the source locale first.
     pub locales: Vec<LocaleStatusSummary>,
+    /// Per-key status rows in source catalog order.
     pub items: Vec<MessageStatusEntry>,
+    /// All extraneous target-only keys across all target locales.
     pub extra_items: Vec<ExtraKeyEntry>,
+    /// All duplicate key occurrences across source and target locales.
     pub duplicates: Vec<DuplicateKeyOccurrence>,
 }
 
@@ -226,12 +288,16 @@ pub struct ProjectStatusSummary {
 /// from the source text (excluding `Missing` and already-`Protected` entries).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EnforceableProtectedStats {
+    /// Number of target locale translations that differ from their protected source text.
     pub translations: usize,
+    /// Number of distinct protected messages with at least one differing translation.
     pub messages: usize,
+    /// Number of distinct target locales containing differing protected translations.
     pub locales: usize,
 }
 
 impl EnforceableProtectedStats {
+    /// Returns `true` if there are no differing protected translations.
     pub fn is_empty(self) -> bool {
         self.translations == 0
     }
@@ -275,16 +341,21 @@ pub fn enforceable_protected_stats_for_summaries<'a>(
 /// Counts how many target locale keys are missing from or extraneous relative to the source locale.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SyncKeysStats {
+    /// Total number of missing target locale keys.
     pub missing_keys: usize,
+    /// Total number of extraneous target-only keys.
     pub extra_keys: usize,
+    /// Number of distinct target locales with missing or extra keys.
     pub locales: usize,
 }
 
 impl SyncKeysStats {
+    /// Returns the total number of missing and extra keys.
     pub fn total_changes(self) -> usize {
         self.missing_keys + self.extra_keys
     }
 
+    /// Returns `true` if there are no missing or extra keys.
     pub fn is_empty(self) -> bool {
         self.missing_keys == 0 && self.extra_keys == 0
     }
@@ -322,11 +393,14 @@ pub fn sync_keys_stats_for_summaries<'a>(
 /// Counts stale (target-only) keys that do not exist in the source locale.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StaleKeysStats {
+    /// Total number of stale target-only keys.
     pub stale_keys: usize,
+    /// Number of distinct target locales containing stale keys.
     pub locales: usize,
 }
 
 impl StaleKeysStats {
+    /// Returns `true` if there are no stale keys.
     pub fn is_empty(self) -> bool {
         self.stale_keys == 0
     }

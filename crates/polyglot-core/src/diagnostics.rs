@@ -1,3 +1,5 @@
+//! Compiler diagnostic types, severity levels and machine-readable warning codes.
+
 use crate::config::TargetFormat;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -7,7 +9,9 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
+    /// Non-fatal diagnostic indicating a lossy conversion or potential issue.
     Warning,
+    /// Fatal diagnostic that prevents successful compilation.
     Error,
 }
 
@@ -84,15 +88,25 @@ impl WarningCode {
 /// Structured compiler warning or error emitted during parsing or target compilation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CompilerDiagnostic {
+    /// Diagnostic severity level.
     pub severity: Severity,
+    /// Machine-readable diagnostic code.
     pub code: WarningCode,
+    /// Identifier of the target being compiled, if applicable.
     pub target_id: Option<String>,
+    /// Output format of the target being compiled, if applicable.
     pub target_format: Option<TargetFormat>,
+    /// Locale tag associated with this diagnostic, if applicable.
     pub locale: Option<String>,
+    /// Message or term identifier associated with this diagnostic, if applicable.
     pub message_id: Option<String>,
+    /// Source file path where the issue occurred, if known.
     pub file: Option<PathBuf>,
+    /// 1-based line number in the source file, if known.
     pub line: Option<usize>,
+    /// 1-based column number in the source file, if known.
     pub column: Option<usize>,
+    /// Human-readable diagnostic description.
     pub message: String,
 }
 
@@ -129,22 +143,26 @@ impl CompilerDiagnostic {
         }
     }
 
+    /// Attaches a target identifier and format to this diagnostic.
     pub fn with_target(mut self, target_id: impl Into<String>, format: TargetFormat) -> Self {
         self.target_id = Some(target_id.into());
         self.target_format = Some(format);
         self
     }
 
+    /// Attaches a locale tag to this diagnostic.
     pub fn with_locale(mut self, locale: impl Into<String>) -> Self {
         self.locale = Some(locale.into());
         self
     }
 
+    /// Attaches a message identifier to this diagnostic.
     pub fn with_message_id(mut self, message_id: impl Into<String>) -> Self {
         self.message_id = Some(message_id.into());
         self
     }
 
+    /// Attaches a source file path, line and column to this diagnostic.
     pub fn with_location(
         mut self,
         file: Option<PathBuf>,

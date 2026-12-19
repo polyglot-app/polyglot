@@ -14,16 +14,27 @@ use uuid::Uuid;
 /// Review annotation or threaded reply attached to a message key.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AnnotationRecord {
+    /// Stable UUIDv4 identifier for the annotation.
     pub id: String,
+    /// Owning project ID in SQLite.
     pub project_id: i64,
+    /// Target locale tag, or `None` when attached to the project source.
     pub locale: Option<String>,
+    /// Message or term key this annotation references.
     pub entry_key: String,
+    /// Parent annotation ID when this record is a threaded reply.
     pub parent_id: Option<String>,
+    /// Person UUID of the author, when linked to a recorded person.
     pub author_person_id: Option<String>,
+    /// Display name of the annotation author.
     pub author_label: String,
+    /// Body text of the review comment.
     pub body: String,
+    /// Whether this annotation thread has been marked resolved.
     pub resolved: bool,
+    /// Creation timestamp in Unix epoch milliseconds.
     pub created_at: i64,
+    /// Last modification timestamp in Unix epoch milliseconds.
     pub updated_at: i64,
 }
 

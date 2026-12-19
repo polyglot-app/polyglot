@@ -1,17 +1,26 @@
 //! Core parser, intermediate representation, diagnostics, and format emitters for Polyglot.
 
+/// Project discovery, catalog loading and target compilation.
 pub mod compiler;
+/// Configuration types and manifest loading for `polyglot.toml`.
 pub mod config;
+/// Compiler diagnostic severity, warning codes and reporting types.
 pub mod diagnostics;
+/// Target format emitters for compiled localization artifacts.
 pub mod emitters;
+/// Error types returned by core Polyglot operations.
 pub mod error;
 pub mod importers;
+/// Language-neutral intermediate representation for localization catalogs.
 pub mod ir;
 pub mod locales;
 pub mod lock;
+/// Source parsers and formatters for MF2 and Fluent files.
 pub mod parser;
 pub mod preview;
+/// Cross-reference resolution for message and term graphs.
 pub mod resolver;
+/// Runtime localization helpers for evaluating compiled Fluent bundles.
 pub mod runtime;
 pub mod status;
 pub mod storage;

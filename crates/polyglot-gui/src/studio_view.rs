@@ -110,8 +110,11 @@ const APP_ICON_PNG: &[u8] = include_bytes!("../../../icons/logo.png");
 #[cfg(debug_assertions)]
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AiModelFixture {
+    /// Display name of the AI provider.
     pub provider_label: String,
+    /// Model identifier shown in the picker.
     pub model: String,
+    /// Namespaced `provider::model` specification string.
     pub spec: String,
 }
 
@@ -119,7 +122,9 @@ pub struct AiModelFixture {
 #[cfg(debug_assertions)]
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AiModelGroupFixture {
+    /// Section header label for the provider group.
     pub title: String,
+    /// Models belonging to this provider group.
     pub items: Vec<AiModelFixture>,
 }
 
@@ -128,25 +133,39 @@ pub struct AiModelGroupFixture {
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AiChatEntryFixture {
+    /// Message authored by the user.
     User {
+        /// Prompt text submitted by the user.
         content: String,
     },
+    /// Tool invocation card displayed in the chat transcript.
     ToolCall {
+        /// Unique identifier for the tool call.
         call_id: String,
+        /// Name of the invoked tool.
         name: String,
+        /// Short summary of the tool invocation.
         summary: String,
+        /// Execution status label such as `"running"`, `"done"` or `"error"`.
         #[serde(default)]
         status: String,
+        /// Optional expanded detail output for the tool call.
         #[serde(default)]
         detail: Option<String>,
     },
+    /// Response authored by the AI assistant.
     Assistant {
+        /// Display name of the provider that generated the response.
         provider_label: String,
+        /// Markdown response body.
         content: String,
     },
+    /// Informational or error notice shown inline in the transcript.
     Notice {
+        /// Whether this notice represents an error condition.
         #[serde(default)]
         is_error: bool,
+        /// Notice message text.
         content: String,
     },
 }
@@ -155,8 +174,11 @@ pub enum AiChatEntryFixture {
 #[cfg(debug_assertions)]
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AiChatStateFixture {
+    /// Currently selected `provider::model` specification string.
     pub selected_model: String,
+    /// Provider groups populated in the model selector.
     pub groups: Vec<AiModelGroupFixture>,
+    /// Chat transcript entries rendered in the AI panel.
     pub entries: Vec<AiChatEntryFixture>,
 }
 
@@ -593,6 +615,7 @@ pub struct PolyglotStudio {
 }
 
 impl PolyglotStudio {
+    /// Creates a studio window, loads saved settings and restores the previous session alongside `initial_paths`.
     pub fn new(initial_paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = GuiSettings::load();
         let mut studio = Self::build_studio(settings, false, window, cx);
@@ -615,6 +638,7 @@ impl PolyglotStudio {
         studio
     }
 
+    /// Creates an isolated studio window with default settings and persistence disabled for tests.
     #[cfg(debug_assertions)]
     pub fn new_isolated(
         initial_paths: Vec<PathBuf>,
@@ -624,6 +648,7 @@ impl PolyglotStudio {
         Self::new_isolated_with_settings(GuiSettings::default(), initial_paths, window, cx)
     }
 
+    /// Creates an isolated studio window using custom `settings` with persistence disabled for tests.
     #[cfg(debug_assertions)]
     pub fn new_isolated_with_settings(
         settings: GuiSettings,
@@ -644,64 +669,79 @@ impl PolyglotStudio {
         studio
     }
 
+    /// Returns the number of currently open projects in this window.
     pub fn open_project_count(&self) -> usize {
         self.model.projects.len()
     }
 
+    /// Returns whether the command palette modal is currently open.
     pub fn is_command_palette_open(&self) -> bool {
         self.command_palette_open
     }
 
+    /// Returns whether the project action modal is currently open.
     pub fn is_project_action_modal_open(&self) -> bool {
         self.project_action_modal_open
     }
 
+    /// Returns whether the project action modal is currently on its project selection step.
     pub fn is_project_action_modal_selecting_project(&self, cx: &App) -> bool {
         self.project_action_modal.read(cx).is_selecting_project()
     }
 
+    /// Returns whether the message preview modal is currently open.
     pub fn is_message_preview_modal_open(&self) -> bool {
         self.message_preview_modal_open
     }
 
+    /// Returns a handle to the message preview modal entity.
     pub fn message_preview_modal(&self) -> Entity<MessagePreviewModal> {
         self.message_preview_modal.clone()
     }
 
+    /// Returns whether the import wizard modal is currently open.
     pub fn is_import_wizard_open(&self) -> bool {
         self.import_wizard_open
     }
 
+    /// Returns a handle to the import wizard modal entity.
     pub fn import_wizard(&self) -> Entity<ImportWizardModal> {
         self.import_wizard.clone()
     }
 
+    /// Returns whether the diagnostics panel is currently visible.
     pub fn is_diagnostics_visible(&self) -> bool {
         self.show_diagnostics
     }
 
+    /// Returns whether the AI assistant chat panel is currently visible.
     pub fn is_ai_chat_visible(&self) -> bool {
         self.show_ai_chat
     }
 
+    /// Returns the logical scroll top `(item_index, offset_px)` of the AI chat list.
     pub fn ai_chat_scroll_top(&self) -> (usize, f32) {
         let off = self.ai_chat_list_state.logical_scroll_top();
         (off.item_ix, f32::from(off.offset_in_item))
     }
 
+    /// Returns the logical scroll top `(item_index, offset_px)` of the toolbar search results list.
     pub fn toolbar_search_scroll_top(&self) -> (usize, f32) {
         let off = self.toolbar_search_list_state.logical_scroll_top();
         (off.item_ix, f32::from(off.offset_in_item))
     }
 
+    /// Returns whether a background translation database sync job is currently active.
     pub fn is_db_syncing(&self) -> bool {
         self.db_sync_progress.active
     }
 
+    /// Returns whether newly added languages are configured to auto-translate via AI.
     pub fn auto_translate_new_language(&self) -> bool {
         self.settings.auto_translate_new_language
     }
 
+    /// Returns the most recent user prompt in the active AI chat session, if any.
     pub fn last_ai_user_prompt(&self) -> Option<&str> {
         self.active_ai_session()
             .entries
@@ -713,14 +753,17 @@ impl PolyglotStudio {
             })
     }
 
+    /// Returns the identifier of the command most recently selected in the command palette.
     pub fn last_selected_command_id(&self, cx: &App) -> Option<&'static str> {
         self.command_palette.read(cx).last_selected_command_id()
     }
 
+    /// Returns the number of commands currently matching the command palette filter.
     pub fn command_palette_filtered_count(&self, cx: &App) -> usize {
         self.command_palette.read(cx).filtered_count()
     }
 
+    /// Opens or closes the command palette modal.
     pub fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.command_palette_open {
             self.close_command_palette(window, cx);
@@ -816,6 +859,7 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Focuses the toolbar search input and reopens results if a non-empty query is present.
     pub fn focus_toolbar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toolbar_search_focused = true;
         if !self.toolbar_search_query.trim().is_empty() {
@@ -1823,6 +1867,7 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Opens the project action modal directly for the project at `project_ix`.
     pub fn open_project_action_modal_for_project(
         &mut self,
         kind: ProjectActionKind,
@@ -1875,6 +1920,7 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Opens the interactive message preview modal for `key` in `project_ix` or the active project.
     pub fn open_message_preview(
         &mut self,
         project_ix: Option<usize>,
@@ -2084,6 +2130,7 @@ impl PolyglotStudio {
         }
     }
 
+    /// Opens the project import wizard modal and closes other conflicting overlays.
     pub fn open_import_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.command_palette_open = false;
         self.project_action_modal_open = false;
@@ -3650,6 +3697,7 @@ impl PolyglotStudio {
         });
     }
 
+    /// Opens a project or workspace at `path` in this window, focusing an existing window if already open elsewhere.
     pub fn open_project_path(
         &mut self,
         path: &Path,
@@ -7327,6 +7375,7 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Enables or disables automatic AI translation when adding a new language.
     pub fn set_auto_translate_new_language(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.settings.auto_translate_new_language == enabled {
             return;
@@ -7340,6 +7389,7 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Sets the maximum number of tool-calling rounds allowed per AI assistant turn.
     pub fn set_ai_max_tool_rounds(&mut self, rounds: usize, cx: &mut Context<Self>) {
         let clamped = crate::ai::clamp_tool_rounds(rounds);
         if self.settings.ai_max_tool_rounds == clamped {
@@ -8189,6 +8239,7 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Shows or hides the AI assistant chat panel and updates menu checkmarks and persisted layout.
     pub fn set_ai_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_ai_chat = visible;
         self.sync_app_menus(cx);

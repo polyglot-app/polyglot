@@ -30,8 +30,11 @@ const LIST_OVERDRAW_PX: f32 = 400.0;
 /// Cumulative target locales available for each glossary scope.
 #[derive(Debug, Clone, Default)]
 pub struct GlossaryScopeLocales {
+    /// Target locales configured for the active project.
     pub project: Vec<String>,
+    /// Target locales aggregated across projects in the active workspace.
     pub workspace: Vec<String>,
+    /// Target locales available globally across known projects.
     pub global: Vec<String>,
 }
 
@@ -81,7 +84,9 @@ fn collect_scope_target_locales(
 /// Events emitted by [`GlossaryView`] back to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GlossaryViewEvent {
+    /// Emitted when a glossary or its terms are created, updated or deleted.
     GlossariesChanged,
+    /// Emitted when the user requests creating a new glossary.
     RequestNewGlossary,
 }
 
@@ -114,6 +119,7 @@ impl Focusable for GlossaryView {
 impl EventEmitter<GlossaryViewEvent> for GlossaryView {}
 
 impl GlossaryView {
+    /// Creates a new [`GlossaryView`] with empty state and initialized inputs.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         let filter_input = cx.new(|cx| {
@@ -150,6 +156,7 @@ impl GlossaryView {
         }
     }
 
+    /// Loads the glossary with `glossary_id` and its terms from the translation store.
     pub fn load_glossary(
         &mut self,
         project_root: Option<PathBuf>,
@@ -285,6 +292,7 @@ impl GlossaryView {
         }
     }
 
+    /// Reloads the currently displayed glossary and its terms from the store.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if let Some(g) = self.glossary.clone() {
             self.load_glossary(

@@ -10,21 +10,33 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemePalette {
+    /// Default Polyglot brand palette.
     #[default]
     Polyglot,
+    /// Tokyo Night palette family.
     TokyoNight,
+    /// Catppuccin palette family.
     Catppuccin,
+    /// Atom One palette family.
     One,
+    /// GitHub palette family.
     GitHub,
+    /// Solarized palette family.
     Solarized,
+    /// Gruvbox palette family.
     Gruvbox,
+    /// Rose Pine palette family.
     RosePine,
+    /// Nord palette family.
     Nord,
+    /// Ayu palette family.
     Ayu,
+    /// Everforest palette family.
     Everforest,
 }
 
 impl ThemePalette {
+    /// All built-in theme palettes in display order.
     pub const ALL: [Self; 11] = [
         Self::Polyglot,
         Self::TokyoNight,
@@ -39,6 +51,7 @@ impl ThemePalette {
         Self::Everforest,
     ];
 
+    /// Returns the stable serialized slug for this palette.
     pub fn slug(self) -> &'static str {
         match self {
             Self::Polyglot => "polyglot",
@@ -55,6 +68,7 @@ impl ThemePalette {
         }
     }
 
+    /// Parses a palette from its serialized slug, falling back to [`Self::Polyglot`].
     pub fn from_slug(raw: &str) -> Self {
         Self::ALL
             .iter()
@@ -63,6 +77,7 @@ impl ThemePalette {
             .unwrap_or_default()
     }
 
+    /// Returns the localized display name for this palette.
     pub fn display_name(self) -> String {
         let key = match self {
             Self::Polyglot => keys::PALETTE_POLYGLOT,
@@ -80,10 +95,12 @@ impl ThemePalette {
         t(key)
     }
 
+    /// Returns the registered theme name for this palette's dark variant.
     pub fn dark_theme_name(self) -> &'static str {
         self.spec().dark.name
     }
 
+    /// Returns the registered theme name for this palette's light variant.
     pub fn light_theme_name(self) -> &'static str {
         self.spec().light.name
     }

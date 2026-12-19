@@ -1,30 +1,57 @@
+//! Target format emitters and compilation dispatch.
+
+/// Android XML (`strings.xml`) emitter.
 pub mod android;
+/// Apple localization emitters (`.xcstrings`, `.strings`, `.stringsdict` and `.plist`).
 pub mod apple;
 pub mod common;
+/// Compose Multiplatform XML resources emitter.
 pub mod compose;
+/// Project Fluent (`.ftl`) and Rust key constants emitters.
 pub mod fluent;
+/// Flutter ARB (`.arb`) emitter.
 pub mod flutter;
+/// GNU Gettext (`.po` and `.pot`) emitters.
 pub mod gettext;
+/// Go `go-i18n` JSON and TOML emitters.
 pub mod go_i18n;
+/// i18next JSON emitter.
 pub mod i18next;
+/// ICU MessageFormat v1 and v2 JSON emitters.
 pub mod icu;
+/// Java `.properties` emitter.
 pub mod java_properties;
+/// Laravel JSON emitter.
 pub mod laravel_json;
 pub mod mf2_source;
+/// Mozilla DTD (`.dtd`) emitter.
 pub mod mozilla_dtd;
+/// `next-intl` nested JSON emitter.
 pub mod next_intl;
+/// PHP associative array emitter.
 pub mod php;
+/// Qt Linguist TS (`.ts`) emitters.
 pub mod qt_ts;
+/// Windows ResJSON (`.resjson`) emitter.
 pub mod resjson;
+/// .NET ResX (`.resx`) and Windows ResW (`.resw`) emitters.
 pub mod resx;
+/// Delimited tabular (CSV and TSV) emitter.
 pub mod tabular;
+/// Vue I18n JSON and YAML emitters.
 pub mod vue_i18n;
 pub mod web_formats;
+/// Windows resource script (`.rc`) emitter.
 pub mod windows_rc;
+/// WiX localization (`.wxl`) emitter.
 pub mod wix;
+/// WPF XAML `ResourceDictionary` emitter.
 pub mod xaml;
+/// Apple Xcode Localization Catalog (`.xcloc`) emitter.
 pub mod xcloc;
+/// XLIFF 1.2, 2.0, 2.1 and 2.2 emitters.
 pub mod xliff;
+/// Generic YAML and Ruby i18n YAML emitters.
 pub mod yaml;
 
 use crate::config::{TargetConfig, TargetFormat};

@@ -1,3 +1,5 @@
+//! Integration tests: parser_and_config_tests.
+
 use polyglot_core::config::{
     AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat,
 };

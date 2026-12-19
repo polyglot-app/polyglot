@@ -12,16 +12,24 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchDocType {
+    /// Localized message value.
     Message,
+    /// Localized Fluent term value.
     Term,
+    /// Message or term attribute value.
     Attribute,
+    /// Translator comment attached to an entry.
     Comment,
+    /// File-level resource comment.
     ResourceComment,
+    /// Review annotation or threaded reply.
     Annotation,
+    /// Glossary term entry.
     GlossaryTerm,
 }
 
 impl SearchDocType {
+    /// Returns the snake_case string representation of this document type.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Message => "message",
@@ -34,6 +42,7 @@ impl SearchDocType {
         }
     }
 
+    /// Parses a document type from its snake_case string representation.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "message" => Some(Self::Message),
@@ -51,11 +60,17 @@ impl SearchDocType {
 /// Single search match returned by [`TranslationStore::search_project`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SearchHit {
+    /// Kind of indexed document that matched.
     pub doc_type: SearchDocType,
+    /// Locale tag associated with the match.
     pub locale: String,
+    /// Message, term or glossary key that matched.
     pub entry_key: String,
+    /// Internal reference identifying the backing row or glossary term.
     pub source_ref: String,
+    /// Matched text content.
     pub content: String,
+    /// Relevance score (BM25 rank from FTS5, or `0.0` for `LIKE` fallback).
     pub rank: f64,
     /// Resolved absolute path to the source file containing this definition, if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]

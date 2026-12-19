@@ -1,3 +1,5 @@
+//! Build script compiling Polyglot GUI `.mf2` catalogs into Fluent and Rust keys.
+
 use polyglot_core::{TargetFormat, compile_project};
 use std::path::{Path, PathBuf};
 

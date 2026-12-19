@@ -1,3 +1,5 @@
+//! Polyglot headless_launch.
+
 mod common;
 
 use gpui_kit::test::TestWindowExt as _;

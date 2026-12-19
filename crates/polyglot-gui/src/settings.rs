@@ -9,15 +9,20 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemePreference {
+    /// Follows the operating system light or dark appearance.
     #[default]
     System,
+    /// Forces light mode regardless of the system appearance.
     Light,
+    /// Forces dark mode regardless of the system appearance.
     Dark,
 }
 
 impl ThemePreference {
+    /// All supported appearance preferences in display order.
     pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
 
+    /// Returns the stable serialized slug for this appearance preference.
     pub fn slug(self) -> &'static str {
         match self {
             Self::System => "system",
@@ -26,6 +31,7 @@ impl ThemePreference {
         }
     }
 
+    /// Returns the localized display label for this appearance preference.
     pub fn label(self) -> String {
         let key = match self {
             Self::System => keys::THEME_SYSTEM_LABEL,
@@ -35,6 +41,7 @@ impl ThemePreference {
         t(key)
     }
 
+    /// Returns the localized description for this appearance preference.
     pub fn description(self) -> String {
         let key = match self {
             Self::System => keys::THEME_SYSTEM_DESC,
@@ -44,6 +51,7 @@ impl ThemePreference {
         t(key)
     }
 
+    /// Returns the zero-based index of this preference in [`Self::ALL`].
     pub fn index(self) -> usize {
         match self {
             Self::System => 0,
@@ -52,6 +60,7 @@ impl ThemePreference {
         }
     }
 
+    /// Converts a zero-based index into a [`ThemePreference`], defaulting to [`Self::System`].
     pub fn from_index(ix: usize) -> Self {
         match ix {
             1 => Self::Light,
@@ -78,8 +87,10 @@ pub const MAX_RECENT_PROJECTS: usize = 10;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfigEditorMode {
+    /// Structured form-based configuration editor.
     #[default]
     Gui,
+    /// Raw TOML text editor.
     Toml,
 }
 
@@ -90,10 +101,15 @@ pub enum SavedActiveDocument {
     /// Project-wide translation status overview.
     ProjectSummary,
     /// Editable source file (`.mf2`, `.ftl`) or `polyglot.toml`.
-    Source { path: PathBuf },
+    Source {
+        /// Path to the active source or configuration file.
+        path: PathBuf,
+    },
     /// Read-only compiled output asset identified stably by target ID and relative path.
     Output {
+        /// Configured target identifier that produced the output file.
         target_id: String,
+        /// Path of the output file relative to the target output directory.
         relative_path: PathBuf,
     },
 }
@@ -114,15 +130,21 @@ pub struct SavedProjectSession {
 /// Persisted main window bounds & maximized state.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SavedWindowBounds {
+    /// Window horizontal origin in logical pixels.
     pub x: f32,
+    /// Window vertical origin in logical pixels.
     pub y: f32,
+    /// Window width in logical pixels.
     pub width: f32,
+    /// Window height in logical pixels.
     pub height: f32,
+    /// Whether the window was maximized or fullscreen.
     #[serde(default)]
     pub maximized: bool,
 }
 
 impl SavedWindowBounds {
+    /// Creates a [`SavedWindowBounds`] from GPUI [`WindowBounds`].
     pub fn from_window_bounds(wb: WindowBounds) -> Self {
         let (bounds, maximized) = match wb {
             WindowBounds::Windowed(b) => (b, false),
@@ -137,6 +159,7 @@ impl SavedWindowBounds {
         }
     }
 
+    /// Converts these saved bounds back into GPUI [`WindowBounds`] if the dimensions are valid.
     pub fn to_window_bounds(self) -> Option<WindowBounds> {
         if !self.x.is_finite()
             || !self.y.is_finite()
@@ -176,16 +199,22 @@ fn default_ai_max_tool_rounds() -> usize {
 /// Persisted panel visibility, split sizes, and window geometry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedLayoutState {
+    /// Whether the bottom diagnostics panel is visible.
     #[serde(default = "default_true")]
     pub show_diagnostics: bool,
+    /// Whether the right AI chat panel is visible.
     #[serde(default = "default_true")]
     pub show_ai_chat: bool,
+    /// Saved width of the left sidebar in logical pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_sidebar_width: Option<f32>,
+    /// Saved width of the right AI panel in logical pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_panel_width: Option<f32>,
+    /// Saved height of the bottom diagnostics panel in logical pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics_height: Option<f32>,
+    /// Saved main window position, size and maximized state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<SavedWindowBounds>,
 }
@@ -224,8 +253,10 @@ pub struct SavedWorkspaceSession {
 /// (never stores secrets or API keys).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GuiSettings {
+    /// Selected light, dark or system appearance mode.
     #[serde(default)]
     pub theme: ThemePreference,
+    /// Selected color palette family.
     #[serde(default)]
     pub palette: ThemePalette,
     /// Last selected `genai` namespaced model specification (`"provider::model"`).

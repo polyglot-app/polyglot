@@ -1,3 +1,5 @@
+//! Polyglot cli_tests.
+
 use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;

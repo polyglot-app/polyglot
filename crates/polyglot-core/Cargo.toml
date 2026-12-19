@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+description = "Core localization parser, IR and target compiler for ICU MessageFormat v2 and Project Fluent"
+homepage = "https://polyglotstudio.app"
+readme = "../../README.md"
+keywords = ["i18n", "l10n", "fluent", "messageformat", "localization"]
+categories = ["internationalization", "localization", "compilers"]
 
 [dependencies]
 automerge.workspace = true

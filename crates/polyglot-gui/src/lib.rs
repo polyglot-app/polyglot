@@ -1,5 +1,9 @@
+//! Desktop GUI for the Polyglot localization studio built with `gpui-kit`.
+
 mod ai;
+/// Native application menu bar definitions, keyboard shortcuts and global action handlers.
 pub mod app_menu;
+/// Quick-open command palette modal and shortcut registry.
 pub mod command_palette;
 mod config_editor;
 pub mod glossary_view;
@@ -8,10 +12,14 @@ mod highlighter;
 mod i18n;
 pub mod import_wizard_modal;
 pub mod message_preview_modal;
+/// Multi-step modal for project-scoped actions such as creating files, adding languages or adding targets.
 pub mod project_action_modal;
 mod project_summary;
+/// Persisted GUI preferences, layout geometry and session state.
 pub mod settings;
+/// Main Polyglot studio window view and workspace orchestration.
 pub mod studio_view;
+/// Built-in color palettes and theme switching helpers.
 pub mod themes;
 pub mod toolbar_search;
 mod workspace_config_editor;
@@ -132,8 +140,11 @@ fn default_startup(
 /// Snapshot of an open window for rendering inside the native Window menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowMenuEntry {
+    /// Numeric identifier of the open window.
     pub window_id: u64,
+    /// Display title shown for the window in the menu.
     pub title: String,
+    /// Whether this window is currently the active window.
     pub is_active: bool,
 }
 
@@ -427,6 +438,7 @@ pub fn init_gui_kit(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", NoAction, Some("Dialog"))]);
 }
 
+/// Launches the Polyglot desktop GUI application and opens the initial studio window.
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())

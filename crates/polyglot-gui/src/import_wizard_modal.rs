@@ -38,12 +38,19 @@ const LIST_OVERDRAW_PX: f32 = 300.0;
 /// Events emitted by [`ImportWizardModal`] back to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportWizardEvent {
+    /// Emitted when the modal is closed or cancelled.
     Closed,
+    /// Emitted when the user requests a folder picker for the source directory.
     PickSourceFolder,
+    /// Emitted when the user requests a folder picker for the destination directory.
     PickDestFolder,
+    /// Emitted after localization files are imported into a new project.
     ImportCompleted {
+        /// Path to the generated `polyglot.toml` configuration file.
         config_path: PathBuf,
+        /// Number of imported localization files written.
         file_count: usize,
+        /// Display name of the newly created project.
         project_name: String,
     },
 }
@@ -92,6 +99,7 @@ impl Focusable for ImportWizardModal {
 }
 
 impl ImportWizardModal {
+    /// Creates a new [`ImportWizardModal`] positioned at the initial folder-selection step.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let project_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t(keys::IMPORT_WIZARD_PROJECT_NAME_PLACEHOLDER))
@@ -201,10 +209,12 @@ impl ImportWizardModal {
         cx.notify();
     }
 
+    /// Returns the current project name entered in the wizard.
     pub fn project_name(&self, cx: &App) -> String {
         self.project_name_input.read(cx).value().to_string()
     }
 
+    /// Sets the project name input value and clears any validation error.
     pub fn set_project_name(
         &mut self,
         name: impl Into<String>,
@@ -227,37 +237,45 @@ impl ImportWizardModal {
         Some(dest_dir.join(folder_name))
     }
 
+    /// Returns the total number of localization files discovered during the scan.
     pub fn discovered_file_count(&self) -> usize {
         self.files.len()
     }
 
+    /// Returns the number of discovered files currently selected for import.
     pub fn selected_file_count(&self) -> usize {
         self.files.iter().filter(|f| f.selected).count()
     }
 
+    /// Returns the currently selected source locale, if any.
     pub fn selected_source_locale(&self) -> Option<&str> {
         self.source_locale.as_deref()
     }
 
+    /// Sets the source locale used for the imported project.
     pub fn set_source_locale(&mut self, locale: String, cx: &mut Context<Self>) {
         self.source_locale = Some(locale);
         self.error_message = None;
         cx.notify();
     }
 
+    /// Sets the output source format for the imported project.
     pub fn set_output_format(&mut self, format: SourceFormat, cx: &mut Context<Self>) {
         self.output_format = format;
         cx.notify();
     }
 
+    /// Returns the total number of duplicate keys found in the selected files.
     pub fn duplicate_count(&self) -> usize {
         self.duplicate_analysis.total_count()
     }
 
+    /// Returns the number of duplicate keys whose values conflict across files.
     pub fn conflicting_duplicate_count(&self) -> usize {
         self.duplicate_analysis.conflicting_count()
     }
 
+    /// Sets the global strategy for handling duplicate keys and clears per-key overrides.
     pub fn set_duplicate_strategy(
         &mut self,
         strategy: DuplicateKeyStrategy,
@@ -269,6 +287,7 @@ impl ImportWizardModal {
         cx.notify();
     }
 
+    /// Records a per-key conflict resolution for `key`.
     pub fn set_key_resolution(
         &mut self,
         key: String,
@@ -329,6 +348,7 @@ impl ImportWizardModal {
             .collect()
     }
 
+    /// Executes the import using the configured options and emits [`ImportWizardEvent::ImportCompleted`] on success.
     pub fn execute_import(&mut self, cx: &mut Context<Self>) {
         let project_name = self.project_name_input.read(cx).value().trim().to_string();
         if project_name.is_empty() {

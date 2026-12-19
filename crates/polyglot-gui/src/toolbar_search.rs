@@ -8,8 +8,11 @@ use std::collections::{HashMap, HashSet};
 /// A single FTS5 search hit scoped to an open project tab in the current window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScopedSearchHit {
+    /// Index of the open project tab that produced this hit.
     pub project_ix: usize,
+    /// Display name of the project.
     pub project_name: String,
+    /// Underlying FTS5 search hit.
     pub hit: SearchHit,
 }
 
@@ -18,14 +21,20 @@ pub struct ScopedSearchHit {
 pub enum FlatSearchRow {
     /// Non-selectable header emitted when 2+ hits share the same `(project_ix, entry_key)`.
     GroupHeader {
+        /// Index of the project containing the grouped hits.
         project_ix: usize,
+        /// Display name of the project.
         project_name: String,
+        /// Shared message, term or entry key for the group.
         entry_key: String,
+        /// Number of child hits belonging to this group.
         hit_count: usize,
     },
     /// Selectable hit row (indented when `indented == true`, i.e. child of a `GroupHeader`).
     Hit {
+        /// Scoped search hit rendered by this row.
         item: ScopedSearchHit,
+        /// Whether this row is visually indented under a [`FlatSearchRow::GroupHeader`].
         indented: bool,
     },
 }

@@ -14,15 +14,20 @@ use unic_langid::LanguageIdentifier;
 /// Broad value kind inferred for a message variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VariableKind {
+    /// Free-form text value.
     Text,
+    /// Numeric value used for counts, plurals or number formatting.
     Number,
 }
 
 /// Metadata and sensible default value inferred for a single message variable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageVariableSpec {
+    /// Variable name without leading `$`.
     pub name: String,
+    /// Inferred value kind for the variable.
     pub kind: VariableKind,
+    /// Sensible default sample value for live previews.
     pub default_value: String,
     /// Non-plural selector keys discovered for this variable (e.g. `["male", "female"]`).
     pub variant_hints: Vec<String>,
@@ -31,27 +36,39 @@ pub struct MessageVariableSpec {
 /// Translation state of a locale entry inside a [`MessagePreviewSnapshot`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewLocaleStatus {
+    /// Entry belongs to the project's source locale.
     Source,
+    /// Target locale has a non-empty translation that differs from the source.
     Translated,
+    /// Target locale entry is empty or identical to the source.
     Untranslated,
+    /// Message key is absent in this target locale.
     Missing,
 }
 
 /// Snapshot of a single locale's message resource ready for live preview rendering.
 #[derive(Debug, Clone)]
 pub struct PreviewLocaleEntry {
+    /// BCP 47 locale tag.
     pub locale: String,
+    /// Whether this entry is the project's source locale.
     pub is_source: bool,
+    /// Translation status of the previewed key in this locale.
     pub status: PreviewLocaleStatus,
+    /// Parsed [`LocaleResource`] used to evaluate the message.
     pub resource: LocaleResource,
 }
 
 /// Complete preview context for a single message key across a project's locales.
 #[derive(Debug, Clone)]
 pub struct MessagePreviewSnapshot {
+    /// Flattened message key (`msg` or `msg.attr`) being previewed.
     pub key: String,
+    /// BCP 47 tag of the project's source locale.
     pub source_locale: String,
+    /// Discovered message variables with inferred kinds and defaults.
     pub variables: Vec<MessageVariableSpec>,
+    /// Per-locale preview entries with the source locale first.
     pub locales: Vec<PreviewLocaleEntry>,
 }
 

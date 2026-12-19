@@ -17,51 +17,77 @@ pub const COMPACTION_THRESHOLD: i64 = 64;
 /// File-level metadata stored under `files.<rel_path>` in a locale Automerge document.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FileDocMeta {
+    /// Whether this file uses a flat `<locale>.<ext>` layout rather than a locale subdirectory.
     pub is_flat_file: bool,
+    /// File-level resource comments (`### ...`) preserved in order.
     pub resource_comments: Vec<String>,
+    /// Ordered list of message and term keys as they appear in the file.
     pub entry_order: Vec<String>,
 }
 
 /// Entry payload stored under `messages.<id>` or `terms.<id>` in a locale Automerge document.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EntryDocValue {
+    /// Relative path of the source file containing this entry.
     pub file: String,
+    /// Raw `.mf2` or `.ftl` body text of the entry.
     pub body: String,
+    /// Ordered map of attribute names to raw attribute values.
     pub attributes: IndexMap<String, String>,
+    /// Optional translator comment attached to the entry.
     pub comment: Option<String>,
 }
 
 /// Annotation payload stored under `annotations.<id>` in a locale Automerge document.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AnnotationDocValue {
+    /// Stable UUIDv4 identifier for the annotation.
     pub id: String,
+    /// Message or term key this annotation references.
     pub entry_key: String,
+    /// Parent annotation ID when this record is a threaded reply.
     pub parent_id: Option<String>,
+    /// Person UUID of the author, when linked to a recorded person.
     pub author_person_id: Option<String>,
+    /// Display name of the annotation author.
     pub author_label: String,
+    /// Body text of the review comment.
     pub body: String,
+    /// Whether this annotation has been marked resolved.
     pub resolved: bool,
+    /// Creation timestamp in Unix epoch milliseconds.
     pub created_at: i64,
 }
 
 /// Summary of an Automerge change stored in `automerge_changes`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChangeSummary {
+    /// Locale tag of the document that changed.
     pub locale: String,
+    /// Lowercase hexadecimal representation of the Automerge change hash.
     pub change_hash_hex: String,
+    /// Hex-encoded Automerge actor ID that produced the change.
     pub actor_id: String,
+    /// Person UUID of the author, if recorded.
     pub author_person_id: Option<String>,
+    /// Display label of the author, if recorded.
     pub author_label: Option<String>,
+    /// Optional commit message describing the change.
     pub message: Option<String>,
+    /// Timestamp when the change was recorded in Unix epoch milliseconds.
     pub created_at: i64,
 }
 
 /// Result of committing pending edits in a [`LocaleDoc`].
 #[derive(Debug, Clone)]
 pub struct IncrementalCommit {
+    /// Raw 32-byte Automerge change hash.
     pub change_hash: Vec<u8>,
+    /// Serialized incremental Automerge change bytes.
     pub change_bytes: Vec<u8>,
+    /// Encoded document head hashes after the commit.
     pub heads: Vec<u8>,
+    /// Hex-encoded Automerge actor ID that authored the commit.
     pub actor_id: String,
 }
 

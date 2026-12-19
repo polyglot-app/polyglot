@@ -1,3 +1,5 @@
+//! Integration tests: emitter_snapshot_tests.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::cognitive_complexity)]
 
 use polyglot_core::config::{

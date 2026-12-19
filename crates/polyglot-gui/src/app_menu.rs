@@ -16,38 +16,71 @@ use std::path::{Path, PathBuf};
 gpui_kit::actions!(
     polyglot,
     [
+        /// Opens a new empty studio window.
         NewWindow,
+        /// Cycles focus to the next open studio window.
         SwitchWindow,
+        /// Opens a project or workspace from disk.
         OpenProject,
+        /// Creates a new Polyglot project.
         NewProject,
+        /// Opens the project import wizard.
         ImportProject,
+        /// Closes the active project tab.
         CloseProjectTab,
+        /// Closes the active studio window.
         CloseWindow,
+        /// Clears the list of recently opened projects.
         ClearRecentProjects,
+        /// Placeholder disabled action shown when no recent projects exist.
         NoRecentProjects,
+        /// Builds all configured targets for the active project.
         BuildProject,
+        /// Reveals the active project summary view.
         ShowProject,
+        /// Opens the modal to create a new source file.
         NewSourceFile,
+        /// Opens the modal to add a new target language.
         AddLanguage,
+        /// Opens the wizard to create a new glossary.
         NewGlossary,
+        /// Opens the wizard to import an existing glossary.
         ImportGlossary,
+        /// Enforces protected glossary terms across translations.
         EnforceProtectedTerms,
+        /// Synchronizes missing translation keys from the source locale.
         SyncMissingKeys,
+        /// Removes stale translation keys no longer present in the source locale.
         RemoveStaleKeys,
+        /// Opens the modal to add a new output target.
         AddTarget,
+        /// Opens the About Polyglot dialog.
         OpenAbout,
+        /// Opens the application settings dialog.
         OpenSettings,
+        /// Focuses the toolbar search input.
         FocusSearch,
+        /// Toggles the command palette modal.
         ToggleCommandPalette,
+        /// Toggles the diagnostics panel visibility.
         ToggleDiagnosticsPanel,
+        /// Toggles the AI assistant chat panel visibility.
         ToggleAiChatPanel,
+        /// Switches to the next open project tab.
         NextProjectTab,
+        /// Switches to the previous open project tab.
         PrevProjectTab,
+        /// Minimizes the active studio window.
         MinimizeWindow,
+        /// Toggles window zoom for the active studio window.
         ZoomWindow,
+        /// Hides the Polyglot application.
         HideApp,
+        /// Hides all other running applications.
         HideOthers,
+        /// Unhides all hidden applications.
         ShowAll,
+        /// Quits the Polyglot application.
         Quit,
     ]
 );
@@ -56,6 +89,7 @@ gpui_kit::actions!(
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = polyglot, no_json)]
 pub struct OpenRecentProject {
+    /// Path to the recent project directory or configuration file.
     pub path: PathBuf,
 }
 
@@ -63,6 +97,7 @@ pub struct OpenRecentProject {
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = polyglot, no_json)]
 pub struct FocusWindow {
+    /// Numeric identifier of the window to activate.
     pub window_id: u64,
 }
 

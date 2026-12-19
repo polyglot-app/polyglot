@@ -1,3 +1,5 @@
+//! Shared output types, diagnostics helpers and pattern-rendering utilities for target emitters.
+
 use crate::config::{TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::ir::{
@@ -13,7 +15,9 @@ use unic_langid::LanguageIdentifier;
 /// Single compiled output artifact produced by a target emitter.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct CompiledFile {
+    /// Output path relative to the target output directory.
     pub relative_path: PathBuf,
+    /// UTF-8 encoded file contents.
     pub content: String,
 }
 
@@ -51,19 +55,28 @@ pub fn generated_preamble() -> String {
 /// Output and diagnostics produced for one configured target.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct TargetCompileResult {
+    /// Configured identifier of the compiled target.
     pub target_id: String,
+    /// Target format produced by this compilation.
     pub format: TargetFormat,
+    /// Compiled files generated for the target.
     pub files: Vec<CompiledFile>,
+    /// Warnings and errors emitted while compiling the target.
     pub diagnostics: Vec<CompilerDiagnostic>,
 }
 
 /// Resolved message or flattened attribute ready for target emission.
 #[derive(Debug, Clone)]
 pub struct FlattenedEntry {
+    /// Message key or flattened `<message><separator><attribute>` key.
     pub key: String,
+    /// Optional translator comment attached to the entry.
     pub comment: Option<String>,
+    /// Target-resolved message pattern.
     pub pattern: Pattern,
+    /// Source location of the originating message or attribute.
     pub span: SpanInfo,
+    /// Whether this entry was flattened from a Fluent attribute.
     pub is_attribute: bool,
 }
 

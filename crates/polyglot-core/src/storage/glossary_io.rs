@@ -19,13 +19,18 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum GlossaryExchangeFormat {
+    /// TermBase eXchange v3 (ISO 30042 / TBX-Basic) XML format.
     Tbx,
+    /// Comma-separated values format.
     Csv,
+    /// Tab-separated values format.
     Tsv,
+    /// Polyglot JSON glossary format.
     Json,
 }
 
 impl GlossaryExchangeFormat {
+    /// Detects the glossary exchange format from a file path's extension.
     pub fn from_path(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
@@ -37,6 +42,7 @@ impl GlossaryExchangeFormat {
         }
     }
 
+    /// Returns the canonical lowercase file extension for this format.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Tbx => "tbx",
@@ -50,10 +56,15 @@ impl GlossaryExchangeFormat {
 /// Parsed preview of a glossary file before committing it into SQLite.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GlossaryImportPreview {
+    /// Detected or specified interchange format of the source payload.
     pub format: GlossaryExchangeFormat,
+    /// Suggested glossary name extracted from the payload or file stem.
     pub suggested_name: Option<String>,
+    /// Suggested glossary kind inferred from the parsed contents.
     pub suggested_kind: GlossaryKind,
+    /// Source locale tag for the glossary terms.
     pub source_locale: String,
+    /// Parsed term entries ready to be upserted.
     pub terms: Vec<GlossaryTermUpsert>,
 }
 

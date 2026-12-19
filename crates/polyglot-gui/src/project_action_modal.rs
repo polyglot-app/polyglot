@@ -152,40 +152,60 @@ pub fn render_new_file_form_footer(
 /// Which project action flow the floating modal is hosting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectActionKind {
+    /// Create a new localization source file in the source locale.
     NewSourceFile,
+    /// Add a new target locale to a project or workspace.
     AddLanguage,
+    /// Add a new output target format to a project.
     AddTarget,
+    /// Revert altered protected glossary terms back to their canonical form.
     EnforceProtectedTerms,
+    /// Copy missing source keys into target locales.
     SyncMissingKeys,
+    /// Delete target-only keys that no longer exist in the source locale.
     RemoveStaleKeys,
 }
 
 /// Snapshot of an open project (or workspace scope) presented in [`ProjectActionModal`].
 #[derive(Clone, Debug)]
 pub struct ProjectOption {
+    /// Index of the project in the studio's open project list.
     pub project_ix: usize,
+    /// Index of the enclosing workspace when this option represents a workspace scope.
     pub workspace_ix: Option<usize>,
     /// Visual tree nesting level (`0` for workspaces and standalone projects, `1` for workspace members).
     pub indent_level: u8,
+    /// Human-readable project or workspace name shown in the picker.
     pub display_name: String,
+    /// BCP 47 tag of the project's source locale.
     pub source_locale: String,
+    /// Whether the project has a valid configuration.
     pub is_configured: bool,
+    /// Whether the project is currently locked against modifications.
     pub is_locked: bool,
+    /// File extension used for new source files in this project.
     pub source_ext: String,
+    /// Output target formats already configured for this project.
     pub used_targets: HashSet<TargetFormat>,
+    /// Lowercased BCP 47 locale tags already present in this project or workspace.
     pub used_locales: HashSet<String>,
+    /// Summary of protected glossary term violations that can be reverted.
     pub enforceable_protected: EnforceableProtectedStats,
+    /// Summary of missing keys that can be synced from the source locale.
     pub sync_keys: SyncKeysStats,
+    /// Summary of stale target-only keys that can be removed.
     pub stale_keys: StaleKeysStats,
     /// Up to a few sample stale target-only key names that would be deleted.
     pub extra_key_samples: Vec<String>,
 }
 
 impl ProjectOption {
+    /// Returns `true` if the project is configured and not locked.
     pub fn is_selectable(&self) -> bool {
         self.is_configured && !self.is_locked
     }
 
+    /// Returns `true` if this option can be selected for the given `kind`.
     pub fn is_selectable_for(&self, kind: ProjectActionKind) -> bool {
         self.is_selectable()
             && match kind {
@@ -202,33 +222,56 @@ impl ProjectOption {
 /// Events emitted by [`ProjectActionModal`] to [`crate::PolyglotStudio`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectActionModalEvent {
+    /// Emitted when the modal is dismissed without completing an action.
     Closed,
+    /// Emitted when the user chooses to open an existing project from the empty state.
     OpenProject,
+    /// Emitted when the user chooses to create a new project from the empty state.
     NewProject,
+    /// Emitted when the user submits a new source file name.
     SubmitNewSourceFile {
+        /// Index of the target project.
         project_ix: usize,
+        /// Source locale tag where the file will be created.
         locale: String,
+        /// Unnormalized file name entered by the user.
         raw_name: String,
     },
+    /// Emitted when the user selects a locale to add.
     SelectLanguage {
+        /// Index of the target project.
         project_ix: usize,
+        /// Optional workspace index when adding a language across a workspace.
         workspace_ix: Option<usize>,
+        /// Selected BCP 47 locale tag.
         tag: String,
     },
+    /// Emitted when the user selects an output target format to add.
     SelectOutputTarget {
+        /// Index of the target project.
         project_ix: usize,
+        /// Selected output target format.
         format: TargetFormat,
     },
+    /// Emitted when the user confirms enforcing protected glossary terms.
     ConfirmEnforceProtectedTerms {
+        /// Index of the target project.
         project_ix: usize,
+        /// Optional workspace index when acting on a workspace.
         workspace_ix: Option<usize>,
     },
+    /// Emitted when the user confirms syncing missing keys.
     ConfirmSyncMissingKeys {
+        /// Index of the target project.
         project_ix: usize,
+        /// Optional workspace index when acting on a workspace.
         workspace_ix: Option<usize>,
     },
+    /// Emitted when the user confirms removing stale target-only keys.
     ConfirmRemoveStaleKeys {
+        /// Index of the target project.
         project_ix: usize,
+        /// Optional workspace index when acting on a workspace.
         workspace_ix: Option<usize>,
     },
 }
@@ -271,6 +314,7 @@ impl Focusable for ProjectActionModal {
 }
 
 impl ProjectActionModal {
+    /// Creates a new project action modal with initialized input and list states.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let file_name_input = cx.new(|cx| InputState::new(window, cx));
         let file_sub = cx.subscribe_in(&file_name_input, window, Self::on_file_input_event);

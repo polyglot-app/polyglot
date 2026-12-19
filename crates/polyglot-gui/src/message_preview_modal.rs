@@ -31,6 +31,7 @@ const LIST_OVERDRAW_PX: f32 = 300.0;
 /// Events emitted by [`MessagePreviewModal`] to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessagePreviewModalEvent {
+    /// Emitted when the preview modal is dismissed.
     Closed,
 }
 
@@ -60,6 +61,7 @@ impl Focusable for MessagePreviewModal {
 }
 
 impl MessagePreviewModal {
+    /// Creates an empty [`MessagePreviewModal`] ready to be populated via [`Self::open`].
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),

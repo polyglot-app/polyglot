@@ -1,3 +1,5 @@
+//! Polyglot desktop_launch.
+
 mod common;
 
 use common::driver::DriverSession;

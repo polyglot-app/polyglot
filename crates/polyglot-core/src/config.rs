@@ -7,9 +7,12 @@ use unic_langid::LanguageIdentifier;
 /// Root configuration loaded from `polyglot.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PolyglotConfig {
+    /// Configuration schema version (currently `1`).
     #[serde(default = "default_version")]
     pub version: u32,
+    /// Project metadata and source discovery settings.
     pub project: ProjectConfig,
+    /// Output targets to compile.
     #[serde(default)]
     pub targets: Vec<TargetConfig>,
 }
@@ -18,8 +21,10 @@ pub struct PolyglotConfig {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceFormat {
+    /// ICU MessageFormat v2 (`.mf2`).
     #[default]
     IcuV2,
+    /// Project Fluent (`.ftl`).
     Fluent,
 }
 
@@ -52,16 +57,23 @@ impl SourceFormat {
 /// Project-level localization metadata and source discovery settings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectConfig {
+    /// Human-readable project name.
     pub name: String,
+    /// Source localization file format.
     #[serde(default)]
     pub source_format: SourceFormat,
+    /// Primary source locale identifier (BCP-47).
     pub source_locale: String,
+    /// All configured locale identifiers (BCP-47).
     #[serde(default)]
     pub locales: Vec<String>,
+    /// Root directory containing locale source files.
     #[serde(default = "default_source_dir")]
     pub source_dir: PathBuf,
+    /// Optional glob patterns restricting discovered source files.
     #[serde(default)]
     pub include: Vec<String>,
+    /// Whether compiler warnings should be treated as build errors.
     #[serde(default)]
     pub strict: bool,
 }
@@ -80,11 +92,16 @@ impl ProjectConfig {
 /// Output target definition in `polyglot.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TargetConfig {
+    /// Unique identifier for this target.
     pub id: String,
+    /// Output format to emit.
     pub format: TargetFormat,
+    /// Output file or directory path relative to the project root.
     pub output: PathBuf,
+    /// Plural formatting strategy used by Android XML targets.
     #[serde(default)]
     pub plural_style: AndroidPluralStyle,
+    /// Whether to emit translator comments in supported target formats.
     #[serde(default = "default_true")]
     pub include_comments: bool,
 }
@@ -93,49 +110,93 @@ pub struct TargetConfig {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetFormat {
+    /// Project Fluent (`.ftl`).
     Fluent,
+    /// Generated Rust key constants (`.rs`).
     RustKeys,
+    /// Apple String Catalog (`.xcstrings`).
     AppleXcstrings,
+    /// Apple `.strings` and `.stringsdict` files.
     AppleStrings,
+    /// Apple Xcode Localization Catalog (`.xcloc`).
     AppleXcloc,
+    /// Apple Property List (`.plist`).
     ApplePlist,
+    /// Android `strings.xml` resources.
     AndroidXml,
+    /// Flutter Application Resource Bundle (`.arb`).
     FlutterArb,
+    /// Comma-separated values (`.csv`).
     Csv,
+    /// Tab-separated values (`.tsv`).
     Tsv,
+    /// ICU MessageFormat v1.
     IcuV1,
+    /// ICU MessageFormat v2.
     IcuV2,
+    /// i18next JSON (`.json`).
     I18next,
+    /// next-intl JSON (`.json`).
     NextIntl,
+    /// GNU gettext portable object (`.po`).
     GettextPo,
+    /// XLIFF 1.2 (`.xlf`).
     XliffV1,
+    /// XLIFF 2.0 (`.xlf`).
     XliffV2,
+    /// XLIFF 2.1 (`.xlf`).
     XliffV21,
+    /// XLIFF 2.2 (`.xlf`).
     XliffV22,
+    /// Qt Linguist ID-based translation source (`.ts`).
     QtTsId,
+    /// Qt Linguist context-based translation source (`.ts`).
     QtTsContext,
+    /// Windows RESJSON (`.resjson`).
     WindowsResjson,
+    /// Windows Resource Compiler script (`.rc`).
     WindowsRc,
+    /// WiX Localization XML (`.wxl`).
     WixWxl,
+    /// WPF XAML resource dictionary (`.xaml`).
     WpfXaml,
+    /// .NET XML resource file (`.resx`).
     DotnetResx,
+    /// Windows UWP/WinUI XML resource file (`.resw`).
     WindowsResw,
+    /// Mozilla DTD (`.dtd`).
     MozillaDtd,
+    /// Go `go-i18n` JSON (`.json`).
     GoI18nJson,
+    /// Go `go-i18n` TOML (`.toml`).
     GoI18nToml,
+    /// JetBrains Compose Multiplatform XML resources.
     ComposeResources,
+    /// Vue I18n JSON (`.json`).
     VueI18nJson,
+    /// Vue I18n YAML (`.yaml`).
     VueI18nYaml,
+    /// Java `.properties` resource bundles.
     JavaProperties,
+    /// Generic YAML key-value files (`.yaml`/`.yml`).
     Yaml,
+    /// Ruby on Rails i18n YAML (`.yml`).
     RubyI18n,
+    /// PHP associative array files (`.php`).
     PhpArray,
+    /// Laravel JSON translation files (`.json`).
     LaravelJson,
+    /// GNU gettext portable object template (`.pot`).
     GettextPot,
+    /// Generic TOML key-value files (`.toml`).
     Toml,
+    /// Chrome Extension `messages.json`.
     ChromeJson,
+    /// React Intl JSON (`.json`).
     ReactIntlJson,
+    /// Angular Translate JSON (`.json`).
     AngularTranslateJson,
+    /// Nette NEON (`.neon`).
     NetteNeon,
 }
 
@@ -571,9 +632,12 @@ impl PolyglotConfig {
 /// have been selected.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PolyglotConfigDraft {
+    /// Configuration schema version.
     #[serde(default = "default_version")]
     pub version: u32,
+    /// Partially configured project settings.
     pub project: ProjectConfigDraft,
+    /// Output targets configured so far.
     #[serde(default)]
     pub targets: Vec<TargetConfig>,
 }
@@ -581,18 +645,25 @@ pub struct PolyglotConfigDraft {
 /// Partially configured `[project]` table inside [`PolyglotConfigDraft`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectConfigDraft {
+    /// Project name.
     #[serde(default)]
     pub name: String,
+    /// Selected source localization format if configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_format: Option<SourceFormat>,
+    /// Selected primary source locale if configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_locale: Option<String>,
+    /// Configured locale identifiers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locales: Vec<String>,
+    /// Root directory containing locale source files.
     #[serde(default = "default_source_dir")]
     pub source_dir: PathBuf,
+    /// Optional glob patterns for source file discovery.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub include: Vec<String>,
+    /// Whether compiler warnings should be treated as build errors.
     #[serde(default)]
     pub strict: bool,
 }
@@ -768,25 +839,33 @@ pub fn parse_langid(raw: &str) -> Result<LanguageIdentifier, PolyglotError> {
 /// Nested workspaces are explicitly disallowed.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkspaceConfig {
+    /// Configuration schema version (currently `1`).
     #[serde(default = "default_version")]
     pub version: u32,
+    /// Workspace table defining member sub-projects.
     pub workspace: WorkspaceTable,
 }
 
 /// `[workspace]` table inside a workspace `polyglot.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkspaceTable {
+    /// Optional human-readable workspace name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Relative or absolute paths to member sub-project directories or manifests.
     pub members: Vec<PathBuf>,
 }
 
 /// Validated, resolved Polyglot workspace ready to open or compile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedWorkspace {
+    /// Resolved display name for the workspace.
     pub name: String,
+    /// Directory containing the workspace `polyglot.toml`.
     pub root_dir: PathBuf,
+    /// Path to the workspace `polyglot.toml` file.
     pub config_path: PathBuf,
+    /// Parsed workspace configuration.
     pub config: WorkspaceConfig,
     /// Resolved `polyglot.toml` paths for each member sub-project (guaranteed non-nested).
     pub member_configs: Vec<PathBuf>,
@@ -795,7 +874,9 @@ pub struct ResolvedWorkspace {
 /// Parsed top-level `polyglot.toml` manifest: either a single project or a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolyglotManifest {
+    /// Single-project manifest.
     Project(PolyglotConfigDraft),
+    /// Multi-project workspace manifest.
     Workspace(ResolvedWorkspace),
 }
 

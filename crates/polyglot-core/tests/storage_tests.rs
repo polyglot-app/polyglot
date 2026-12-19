@@ -1,3 +1,5 @@
+//! Integration tests: storage_tests.
+
 use indexmap::IndexMap;
 use polyglot_core::{
     EntryUpsert, PolyglotConfig, ProjectConfig, SearchDocType, SourceFormat, TargetConfig,

@@ -23,15 +23,22 @@ const LIST_OVERDRAW_PX: f32 = 300.0;
 /// Visual section grouping for commands in the command palette.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandGroup {
+    /// Translation, locale and terminology commands.
     Translate,
+    /// AI-assisted translation commands.
     AiAssistant,
+    /// Project, file and build management commands.
     Projects,
+    /// Panel visibility and project tab navigation commands.
     View,
+    /// Application window management commands.
     Windows,
+    /// Unheaded footer commands displayed below a divider.
     Footer,
 }
 
 impl CommandGroup {
+    /// Returns the localization key for this group's heading, or `None` for the footer group.
     pub fn heading_key(self) -> Option<&'static str> {
         match self {
             Self::Translate => Some(keys::COMMAND_GROUP_TRANSLATE),
@@ -47,11 +54,17 @@ impl CommandGroup {
 /// Descriptor for a mocked command entry displayed in the command palette.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommandSpec {
+    /// Unique stable identifier for the command.
     pub id: &'static str,
+    /// Visual section in which the command appears.
     pub group: CommandGroup,
+    /// Localization key for the command's display label.
     pub label_key: &'static str,
+    /// Additional English search keywords matched during filtering.
     pub keywords: &'static [&'static str],
+    /// Platform-formatted GPUI shortcut string displayed alongside the command.
     pub shortcut: &'static str,
+    /// Leading icon rendered in the command row.
     pub icon: IconName,
 }
 
@@ -69,29 +82,53 @@ macro_rules! primary_shortcut {
     };
 }
 
+/// Shortcut to open application settings.
 pub const OPEN_SETTINGS_SHORTCUT: &str = primary_shortcut!(",");
+/// Shortcut to open an existing project.
 pub const OPEN_PROJECT_SHORTCUT: &str = primary_shortcut!("o");
+/// Shortcut to open a new application window.
 pub const NEW_WINDOW_SHORTCUT: &str = primary_shortcut!("n");
+/// Shortcut to create a new project.
 pub const NEW_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-n");
+/// Shortcut to import localizations into a project.
 pub const IMPORT_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-i");
+/// Shortcut to close the active project tab.
 pub const CLOSE_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("w");
+/// Shortcut to close the current application window.
 pub const CLOSE_WINDOW_SHORTCUT: &str = primary_shortcut!("shift-w");
+/// Shortcut to build the active project.
 pub const BUILD_PROJECT_SHORTCUT: &str = primary_shortcut!("b");
+/// Shortcut to focus the toolbar search input.
 pub const FOCUS_SEARCH_SHORTCUT: &str = primary_shortcut!("k");
+/// Shortcut to open the command palette.
 pub const COMMAND_PALETTE_SHORTCUT: &str = primary_shortcut!("shift-p");
+/// Shortcut to add a language to a project.
 pub const ADD_LANGUAGE_SHORTCUT: &str = primary_shortcut!("alt-l");
+/// Shortcut to create a new glossary.
 pub const NEW_GLOSSARY_SHORTCUT: &str = primary_shortcut!("alt-g");
+/// Shortcut to import an existing glossary.
 pub const IMPORT_GLOSSARY_SHORTCUT: &str = primary_shortcut!("alt-shift-g");
+/// Shortcut to enforce protected glossary terms.
 pub const ENFORCE_PROTECTED_TERMS_SHORTCUT: &str = primary_shortcut!("alt-shift-p");
+/// Shortcut to sync missing keys from the source locale.
 pub const SYNC_MISSING_KEYS_SHORTCUT: &str = primary_shortcut!("alt-shift-s");
+/// Shortcut to remove stale target-only keys.
 pub const REMOVE_STALE_KEYS_SHORTCUT: &str = primary_shortcut!("alt-shift-r");
+/// Shortcut to show the project summary view.
 pub const SHOW_PROJECT_SHORTCUT: &str = primary_shortcut!("alt-p");
+/// Shortcut to create a new source file.
 pub const NEW_SOURCE_FILE_SHORTCUT: &str = primary_shortcut!("alt-n");
+/// Shortcut to add an output target.
 pub const ADD_TARGET_SHORTCUT: &str = primary_shortcut!("alt-b");
+/// Shortcut to toggle the diagnostics panel.
 pub const TOGGLE_DIAGNOSTICS_SHORTCUT: &str = primary_shortcut!("shift-m");
+/// Shortcut to toggle the AI assistant panel.
 pub const TOGGLE_AI_ASSISTANT_SHORTCUT: &str = primary_shortcut!("alt-a");
+/// Shortcut to switch to the next project tab.
 pub const NEXT_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("shift-]");
+/// Shortcut to switch to the previous project tab.
 pub const PREV_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("shift-[");
+/// Shortcut to cycle focus to the next application window.
 pub const SWITCH_WINDOW_SHORTCUT: &str = primary_shortcut!("`");
 
 /// Returns the mocked catalog of commands shown in the command palette.
@@ -386,8 +423,13 @@ pub fn kbd_for_shortcut(shortcut: &'static str) -> Kbd {
 /// Events emitted by [`CommandPaletteView`] to its parent studio view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandPaletteEvent {
+    /// Emitted when the palette is dismissed without selecting a command.
     Closed,
-    Selected { command_id: &'static str },
+    /// Emitted when the user confirms a command.
+    Selected {
+        /// Identifier of the selected [`CommandSpec`].
+        command_id: &'static str,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -433,17 +475,22 @@ fn build_palette_rows(commands: &[CommandSpec], filtered_indices: &[usize]) -> V
     rows
 }
 
-/// Centered modal floating panel displaying a filterable list of mocked commands.
 /// Snapshot of enabled/disabled command availability passed when opening [`CommandPaletteView`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CommandPaletteContext {
+    /// Whether AI assistant commands are enabled.
     pub ai_available: bool,
+    /// Whether enforcing protected glossary terms is currently available.
     pub can_enforce_protected: bool,
+    /// Whether syncing missing keys is currently available.
     pub can_sync_keys: bool,
+    /// Whether removing stale keys is currently available.
     pub can_remove_stale_keys: bool,
+    /// Whether formatting source files is currently available.
     pub can_format_files: bool,
 }
 
+/// Centered modal floating panel displaying a filterable list of commands.
 pub struct CommandPaletteView {
     focus_handle: FocusHandle,
     filter_input: Entity<InputState>,
@@ -466,6 +513,7 @@ impl Focusable for CommandPaletteView {
 }
 
 impl CommandPaletteView {
+    /// Creates a new command palette view with an empty filter and default context.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = t(keys::COMMAND_PALETTE_PLACEHOLDER);
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));

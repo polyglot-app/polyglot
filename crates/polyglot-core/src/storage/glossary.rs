@@ -29,6 +29,7 @@ pub enum GlossaryKind {
 }
 
 impl GlossaryKind {
+    /// Returns the snake_case string representation of this glossary kind.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Protected => "protected",
@@ -37,6 +38,7 @@ impl GlossaryKind {
         }
     }
 
+    /// Parses a glossary kind from a case-insensitive string or common alias.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "protected" | "dnt" | "do_not_translate" | "non_translatable" => Some(Self::Protected),
@@ -61,6 +63,7 @@ pub enum GlossaryScope {
 }
 
 impl GlossaryScope {
+    /// Returns the snake_case string representation of this glossary scope.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Project => "project",
@@ -69,6 +72,7 @@ impl GlossaryScope {
         }
     }
 
+    /// Parses a glossary scope from a case-insensitive string.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "project" => Some(Self::Project),
@@ -82,15 +86,25 @@ impl GlossaryScope {
 /// Top-level glossary metadata stored in `glossaries`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GlossaryRecord {
+    /// Stable UUIDv4 identifier for the glossary.
     pub id: String,
+    /// Human-readable glossary name.
     pub name: String,
+    /// Category determining how terms in this glossary are enforced.
     pub kind: GlossaryKind,
+    /// Source locale tag of the terms in this glossary.
     pub source_locale: String,
+    /// Optional description of the glossary's purpose.
     pub description: Option<String>,
+    /// Whether this glossary applies globally to all projects.
     pub is_global: bool,
+    /// Canonical workspace root path when scoped to a workspace.
     pub workspace_root: Option<String>,
+    /// Number of terms currently stored in this glossary.
     pub term_count: usize,
+    /// Creation timestamp in Unix epoch milliseconds.
     pub created_at: i64,
+    /// Last modification timestamp in Unix epoch milliseconds.
     pub updated_at: i64,
 }
 
@@ -110,44 +124,67 @@ impl GlossaryRecord {
 /// Per-locale target translation for a glossary term.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GlossaryTranslationRecord {
+    /// Target locale tag for this translation.
     pub locale: String,
+    /// Approved target-locale rendering of the term.
     pub translation: String,
+    /// Optional usage notes for this locale translation.
     pub notes: Option<String>,
 }
 
 /// Single glossary entry with optional per-locale translations.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GlossaryTermRecord {
+    /// Stable UUIDv4 identifier for the term.
     pub id: String,
+    /// UUID of the parent glossary.
     pub glossary_id: String,
+    /// Source-locale term text.
     pub term: String,
+    /// Whether matching against this term is case-sensitive.
     pub case_sensitive: bool,
+    /// Whether matching requires whole-word or exact boundaries.
     pub exact_match: bool,
+    /// Optional grammatical part of speech.
     pub part_of_speech: Option<String>,
+    /// Optional definition explaining the term's meaning.
     pub definition: Option<String>,
+    /// Optional translator notes or usage guidance.
     pub notes: Option<String>,
+    /// Optional preferred replacement when the glossary kind is [`GlossaryKind::Forbidden`].
     pub replacement: Option<String>,
+    /// Per-locale approved translations keyed by locale tag.
     pub translations: IndexMap<String, GlossaryTranslationRecord>,
+    /// Creation timestamp in Unix epoch milliseconds.
     pub created_at: i64,
+    /// Last modification timestamp in Unix epoch milliseconds.
     pub updated_at: i64,
 }
 
 /// Input payload for creating or updating a glossary term.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GlossaryTermUpsert {
+    /// Source-locale term text.
     pub term: String,
+    /// Whether matching against this term is case-sensitive.
     #[serde(default = "default_true")]
     pub case_sensitive: bool,
+    /// Whether matching requires whole-word or exact boundaries.
     #[serde(default = "default_true")]
     pub exact_match: bool,
+    /// Optional grammatical part of speech.
     #[serde(default)]
     pub part_of_speech: Option<String>,
+    /// Optional definition explaining the term's meaning.
     #[serde(default)]
     pub definition: Option<String>,
+    /// Optional translator notes or usage guidance.
     #[serde(default)]
     pub notes: Option<String>,
+    /// Optional preferred replacement for forbidden terms.
     #[serde(default)]
     pub replacement: Option<String>,
+    /// Map of target locale tags to approved translations.
     #[serde(default)]
     pub translations: IndexMap<String, String>,
 }
@@ -159,10 +196,15 @@ fn default_true() -> bool {
 /// Compact summary of active glossaries injected into the AI assistant system prompt.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GlossaryPromptSummary {
+    /// Sample of active protected (do-not-translate) terms.
     pub protected_terms: Vec<String>,
+    /// Total number of active protected terms across attached glossaries.
     pub total_protected_count: usize,
+    /// Active forbidden terms paired with their optional preferred replacements.
     pub forbidden_terms: Vec<(String, Option<String>)>,
+    /// Number of active terminology glossaries.
     pub terminology_glossary_count: usize,
+    /// Total number of terms across active terminology glossaries.
     pub terminology_term_count: usize,
 }
 

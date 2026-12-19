@@ -1,3 +1,5 @@
+//! Integration tests: glossary_tests.
+
 use indexmap::IndexMap;
 use polyglot_core::{
     GlossaryExchangeFormat, GlossaryKind, GlossaryTermUpsert, PolyglotConfig, ProjectConfig,

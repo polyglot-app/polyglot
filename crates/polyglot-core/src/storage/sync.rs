@@ -25,54 +25,83 @@ use std::time::UNIX_EPOCH;
 /// Registered project metadata stored in SQLite `projects` table.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectRecord {
+    /// Primary key of the project row in SQLite.
     pub id: i64,
+    /// Canonicalized filesystem path to the project root directory.
     pub canonical_root: String,
+    /// Human-readable project name from `polyglot.toml`.
     pub name: String,
+    /// Source message format configured for the project.
     pub source_format: SourceFormat,
+    /// Source locale tag configured for the project.
     pub source_locale: String,
+    /// Relative path to the localization source directory.
     pub source_dir: String,
+    /// Whether strict compiler diagnostics are enabled for the project.
     pub strict: bool,
+    /// Schema version of serialized IR blobs stored for this project.
     pub ir_schema_version: i64,
+    /// Creation timestamp in Unix epoch milliseconds.
     pub created_at: i64,
+    /// Last modification timestamp in Unix epoch milliseconds.
     pub updated_at: i64,
 }
 
 /// Summary of a disk-to-DB synchronization pass.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SyncReport {
+    /// Project ID that was synchronized.
     pub project_id: i64,
+    /// Total number of on-disk source files inspected.
     pub files_checked: usize,
+    /// Number of modified or new files parsed and ingested.
     pub files_ingested: usize,
+    /// Number of locales with changes committed.
     pub locales_updated: usize,
+    /// Number of message and term entries upserted into SQLite.
     pub entries_upserted: usize,
+    /// Number of target translations marked stale due to source changes.
     pub entries_marked_stale: usize,
 }
 
 /// Summary of a DB-to-disk materialization pass.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MaterializeReport {
+    /// Project ID that was materialized.
     pub project_id: i64,
+    /// Absolute paths of source files written to disk.
     pub files_written: Vec<PathBuf>,
 }
 
 /// Per-locale database summary returned by [`TranslationStore::db_project_status`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DbLocaleSummary {
+    /// Locale tag summarized by this row.
     pub locale: String,
+    /// Whether this locale is the project's source locale.
     pub is_source: bool,
+    /// Total number of entries stored for this locale.
     pub entry_count: usize,
+    /// Number of recorded Automerge changes for this locale.
     pub change_count: usize,
+    /// Count of translated entries in this locale.
     pub translated_count: usize,
+    /// Count of untranslated entries in this locale.
     pub untranslated_count: usize,
+    /// Count of stale entries in this locale.
     pub stale_count: usize,
+    /// Count of missing source keys in this locale.
     pub missing_count: usize,
 }
 
 /// Project-level database status summary.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DbProjectStatus {
+    /// Filesystem path of the backing SQLite database.
     pub db_path: String,
+    /// Registered project metadata.
     pub project: ProjectRecord,
+    /// Per-locale entry and translation state summaries.
     pub locales: Vec<DbLocaleSummary>,
 }
 

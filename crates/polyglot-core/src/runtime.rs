@@ -1,3 +1,5 @@
+//! Runtime Fluent message formatting helper backed by `fluent-bundle`.
+
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use unic_langid::LanguageIdentifier;
@@ -5,7 +7,9 @@ use unic_langid::LanguageIdentifier;
 /// Argument passed when formatting a localized Fluent message.
 #[derive(Debug, Clone)]
 pub enum MessageArg {
+    /// String argument value.
     Text(String),
+    /// Signed 64-bit integer argument value.
     Number(i64),
 }
 

@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "CLI localization compiler for ICU MessageFormat v2 and Project Fluent"
+homepage = "https://polyglotstudio.app"
+readme = "../../README.md"
+keywords = ["i18n", "l10n", "fluent", "messageformat", "cli"]
+categories = ["command-line-utilities", "internationalization", "localization"]
 
 [[bin]]
 name = "polyglot"

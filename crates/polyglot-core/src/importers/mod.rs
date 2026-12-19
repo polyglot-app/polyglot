@@ -51,9 +51,13 @@ const IGNORED_DIRS: &[&str] = &[
 /// A single localization file (or `.xcloc` bundle) discovered by [`scan_directory_for_imports`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DiscoveredImportFile {
+    /// Full filesystem path to the discovered file or `.xcloc` bundle.
     pub path: PathBuf,
+    /// Path relative to the scanned root directory.
     pub relative_path: PathBuf,
+    /// Detected localization format.
     pub format: TargetFormat,
+    /// Inferred logical file stem used to group related locale files.
     pub logical_stem: String,
     /// Canonical BCP 47 locale tags detected in this file or its path (empty if default/unknown).
     pub detected_locales: Vec<String>,
@@ -66,7 +70,9 @@ pub struct DiscoveredImportFile {
 /// Summary returned by [`scan_directory_for_imports`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScanResult {
+    /// Root directory that was scanned.
     pub root_dir: PathBuf,
+    /// All supported localization files discovered under `root_dir`.
     pub files: Vec<DiscoveredImportFile>,
     /// All unique canonical BCP 47 locales discovered across `files`.
     pub candidate_locales: Vec<String>,
@@ -77,9 +83,13 @@ pub struct ScanResult {
 /// User-selected file to import (allowing format or locale override from the wizard/CLI).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportSelection {
+    /// Filesystem path to the localization file or `.xcloc` bundle.
     pub path: PathBuf,
+    /// Format used to parse the selected file.
     pub format: TargetFormat,
+    /// Optional logical file stem override; inferred from `path` when `None`.
     pub logical_stem: Option<String>,
+    /// Optional BCP 47 locale override for single-locale files.
     pub locale_override: Option<String>,
 }
 
@@ -108,38 +118,50 @@ pub enum KeyConflictResolution {
 /// One candidate definition of a duplicate key discovered before writing an imported project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateKeyCandidate {
+    /// Logical stem where this candidate definition originates.
     pub stem: String,
+    /// Source format of the file defining this candidate.
     pub format: TargetFormat,
+    /// Representative source file path for this stem.
     pub source_path: PathBuf,
+    /// Short human-readable preview of the message pattern.
     pub preview: String,
+    /// Optional translator comment attached to the candidate message.
     pub comment: Option<String>,
+    /// Canonical BCP 47 locale tags containing this key in `stem`.
     pub locales: Vec<String>,
 }
 
 /// Report for a single message key defined in more than one imported logical stem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateKeyReport {
+    /// Colliding message identifier.
     pub key: String,
     /// `true` when at least two stems have different message patterns in the same language.
     pub has_value_conflict: bool,
+    /// Candidate definitions found across stems.
     pub candidates: Vec<DuplicateKeyCandidate>,
 }
 
 /// Summary of all cross-stem duplicate keys detected prior to writing an import.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImportDuplicateAnalysis {
+    /// Duplicate key reports ordered with conflicting keys first.
     pub duplicates: Vec<DuplicateKeyReport>,
 }
 
 impl ImportDuplicateAnalysis {
+    /// Returns `true` if no cross-stem duplicate keys were detected.
     pub fn is_empty(&self) -> bool {
         self.duplicates.is_empty()
     }
 
+    /// Returns the total number of duplicate keys across all stems.
     pub fn total_count(&self) -> usize {
         self.duplicates.len()
     }
 
+    /// Returns the number of duplicate keys whose patterns differ across stems.
     pub fn conflicting_count(&self) -> usize {
         self.duplicates
             .iter()
@@ -147,6 +169,7 @@ impl ImportDuplicateAnalysis {
             .count()
     }
 
+    /// Returns the number of duplicate keys whose patterns match across stems.
     pub fn identical_count(&self) -> usize {
         self.duplicates
             .iter()
@@ -158,12 +181,19 @@ impl ImportDuplicateAnalysis {
 /// Configuration for [`import_sources`].
 #[derive(Debug, Clone)]
 pub struct ImportOptions {
+    /// Display name written into the generated `polyglot.toml`.
     pub project_name: String,
+    /// BCP 47 tag of the project's source locale.
     pub source_locale: String,
+    /// Source format (`.mf2` or `.ftl`) to emit for imported files.
     pub output_format: SourceFormat,
+    /// Whether to preserve translator comments in emitted source files and target configs.
     pub include_comments: bool,
+    /// Whether to add compiler targets matching the imported formats to `polyglot.toml`.
     pub add_imported_targets: bool,
+    /// Files selected for import.
     pub selected_files: Vec<ImportSelection>,
+    /// Default policy for resolving cross-stem duplicate keys.
     pub duplicate_strategy: DuplicateKeyStrategy,
     /// Optional per-key conflict overrides taking precedence over `duplicate_strategy`.
     pub key_resolutions: BTreeMap<String, KeyConflictResolution>,
@@ -172,11 +202,15 @@ pub struct ImportOptions {
 /// Output produced by [`import_sources`], ready to be inspected or written via [`write_imported_project`].
 #[derive(Debug, Clone)]
 pub struct ImportResult {
+    /// Generated project configuration for `polyglot.toml`.
     pub config: PolyglotConfig,
+    /// Merged in-memory catalog across all imported stems and locales.
     pub catalog: ProjectCatalog,
     /// Emitted Polyglot source files relative to the project root (e.g. `locales/en/strings.mf2`).
     pub files: Vec<CompiledFile>,
+    /// Warnings and diagnostics emitted during import.
     pub diagnostics: Vec<CompilerDiagnostic>,
+    /// Distinct target formats imported from the selected files.
     pub imported_formats: Vec<TargetFormat>,
 }
 

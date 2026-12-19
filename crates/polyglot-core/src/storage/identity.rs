@@ -9,11 +9,17 @@ use uuid::Uuid;
 /// A person recorded in the Polyglot database.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PersonRecord {
+    /// Stable UUIDv4 identifier for the person.
     pub id: String,
+    /// Human-readable display name.
     pub display_name: String,
+    /// Optional email address.
     pub email: Option<String>,
+    /// Whether this record represents the local user on this machine.
     pub is_local: bool,
+    /// Creation timestamp in Unix epoch milliseconds.
     pub created_at: i64,
+    /// Last modification timestamp in Unix epoch milliseconds.
     pub updated_at: i64,
 }
 
@@ -21,14 +27,19 @@ pub struct PersonRecord {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TeamRole {
+    /// Team owner with full administrative privileges.
     Owner,
+    /// Team maintainer who can manage members and projects.
     Maintainer,
+    /// Contributor who authors and edits translations.
     #[default]
     Translator,
+    /// Reviewer who inspects and approves translations.
     Reviewer,
 }
 
 impl TeamRole {
+    /// Returns the snake_case string representation of this role.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Owner => "owner",
@@ -38,6 +49,7 @@ impl TeamRole {
         }
     }
 
+    /// Parses a role string, defaulting to [`TeamRole::Translator`] for unrecognized values.
     pub fn parse(raw: &str) -> Self {
         match raw {
             "owner" => Self::Owner,
@@ -51,19 +63,28 @@ impl TeamRole {
 /// A team recorded in the Polyglot database.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TeamRecord {
+    /// Stable UUIDv4 identifier for the team.
     pub id: String,
+    /// Team display name.
     pub name: String,
+    /// Optional description of the team.
     pub description: Option<String>,
+    /// Creation timestamp in Unix epoch milliseconds.
     pub created_at: i64,
+    /// Last modification timestamp in Unix epoch milliseconds.
     pub updated_at: i64,
 }
 
 /// Membership binding a person to a team with a role.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TeamMemberRecord {
+    /// UUID of the team.
     pub team_id: String,
+    /// UUID of the member person.
     pub person_id: String,
+    /// Role assigned to the person in this team.
     pub role: TeamRole,
+    /// Timestamp when the person joined the team in Unix epoch milliseconds.
     pub joined_at: i64,
 }
 

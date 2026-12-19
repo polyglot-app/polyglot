@@ -13,7 +13,7 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/polyglot-app/polyglot"
 
 [workspace.dependencies]
-polyglot-core = { path = "crates/polyglot-core" }
+polyglot-core = { path = "crates/polyglot-core", version = "0.4.0" }
 
 # Fluent & locale handling
 fluent-syntax = "0.12.0"
@@ -76,6 +76,7 @@ predicates = "3.1.4"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+missing_docs = "deny"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

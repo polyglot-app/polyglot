@@ -1,3 +1,5 @@
+//! Integration tests: status_summary_tests.
+
 #![allow(clippy::cognitive_complexity)]
 
 use polyglot_core::config::{PolyglotConfig, SourceFormat};

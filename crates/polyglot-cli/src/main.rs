@@ -1,3 +1,5 @@
+//! Polyglot main.
+
 mod i18n;
 
 use anyhow::{Result, bail};
