@@ -8,6 +8,7 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "justfile"
       - "deny.toml"
       - "clippy.toml"
       - "THIRD_PARTY_LICENSES"
@@ -22,6 +23,7 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "justfile"
       - "deny.toml"
       - "clippy.toml"
       - "THIRD_PARTY_LICENSES"
@@ -83,17 +85,19 @@ jobs:
         run: just third-party-licenses --check
 
   test-core:
-    name: Core Tests
+    name: Core Tests & Coverage
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
-          tool: just
-      - name: Run polyglot-lib tests
-        run: just test-core
+          tool: just,cargo-llvm-cov
+      - name: Run polyglot-lib tests with >= 95% line coverage
+        run: just coverage-core-check
 
   clippy:
     name: Clippy

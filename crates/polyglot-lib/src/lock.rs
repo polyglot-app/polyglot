@@ -74,7 +74,8 @@ impl ProjectBuildLock {
         &self.lock_path
     }
 
-    fn acquire_in(
+    /// Acquires an exclusive build lock for `project_root` inside an explicit `lock_dir`.
+    pub fn acquire_in(
         lock_dir: &Path,
         project_root: &Path,
         on_waiting: impl FnOnce(&Path),
@@ -100,7 +101,12 @@ impl ProjectBuildLock {
         Ok(Self { file, lock_path })
     }
 
-    fn try_acquire_in(lock_dir: &Path, project_root: &Path) -> Result<Option<Self>, PolyglotError> {
+    /// Non-blocking attempt to acquire an exclusive build lock for `project_root` inside an
+    /// explicit `lock_dir`.
+    pub fn try_acquire_in(
+        lock_dir: &Path,
+        project_root: &Path,
+    ) -> Result<Option<Self>, PolyglotError> {
         let (mut file, lock_path, canonical_root) = open_lock_file(lock_dir, project_root)?;
         match file.try_lock() {
             Ok(()) => {
@@ -219,7 +225,8 @@ fn write_lock_metadata(file: &mut File, canonical_root: &Path) {
     );
 }
 
-fn lock_file_path_in(lock_dir: &Path, canonical_root: &Path) -> PathBuf {
+/// Resolves the deterministic lock file path for a canonicalized project root inside `lock_dir`.
+pub fn lock_file_path_in(lock_dir: &Path, canonical_root: &Path) -> PathBuf {
     let slug = sanitize_slug(
         canonical_root
             .file_name()
@@ -261,135 +268,4 @@ fn hash_path_128(path: &Path) -> String {
         h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{h1:016x}{h2:016x}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::Duration;
-    use tempfile::TempDir;
-
-    #[test]
-    fn acquire_and_drop_releases_lock() {
-        let lock_dir = TempDir::new().unwrap();
-        let project_dir = TempDir::new().unwrap();
-
-        let guard = ProjectBuildLock::try_acquire_in(lock_dir.path(), project_dir.path())
-            .unwrap()
-            .expect("initial lock should succeed");
-        assert!(guard.lock_path().is_file());
-
-        // Second non-blocking attempt while held must report WouldBlock (Ok(None)).
-        let contended =
-            ProjectBuildLock::try_acquire_in(lock_dir.path(), project_dir.path()).unwrap();
-        assert!(contended.is_none());
-
-        drop(guard);
-
-        // Immediately re-acquirable after drop.
-        let reacquired = ProjectBuildLock::try_acquire_in(lock_dir.path(), project_dir.path())
-            .unwrap()
-            .expect("lock should be free after drop");
-        drop(reacquired);
-    }
-
-    #[test]
-    fn contended_acquire_invokes_wait_callback_and_unblocks_on_release() {
-        let lock_dir = TempDir::new().unwrap();
-        let project_dir = TempDir::new().unwrap();
-
-        let guard = ProjectBuildLock::acquire_in(lock_dir.path(), project_dir.path(), |_| {})
-            .expect("initial lock");
-
-        let waited = Arc::new(AtomicBool::new(false));
-        let waited_clone = Arc::clone(&waited);
-        let lock_dir_path = lock_dir.path().to_path_buf();
-        let proj_path = project_dir.path().to_path_buf();
-
-        let handle = std::thread::spawn(move || {
-            let g = ProjectBuildLock::acquire_in(&lock_dir_path, &proj_path, |_| {
-                waited_clone.store(true, Ordering::SeqCst);
-            })
-            .expect("second lock after release");
-            drop(g);
-        });
-
-        // Give the waiter thread time to hit WouldBlock and invoke on_waiting.
-        for _ in 0..100 {
-            if waited.load(Ordering::SeqCst) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            waited.load(Ordering::SeqCst),
-            "contended waiter should invoke on_waiting callback"
-        );
-
-        drop(guard);
-        handle.join().expect("waiter thread should unblock cleanly");
-    }
-
-    async fn run_locked_task(
-        lock_dir_path: PathBuf,
-        proj_path: PathBuf,
-        active: Arc<AtomicUsize>,
-        max_concurrent: Arc<AtomicUsize>,
-    ) {
-        let _guard = tokio::task::spawn_blocking(move || {
-            ProjectBuildLock::acquire_in(&lock_dir_path, &proj_path, |_| {})
-        })
-        .await
-        .unwrap()
-        .unwrap();
-
-        let now = active.fetch_add(1, Ordering::SeqCst) + 1;
-        max_concurrent.fetch_max(now, Ordering::SeqCst);
-        tokio::time::sleep(Duration::from_millis(15)).await;
-        active.fetch_sub(1, Ordering::SeqCst);
-    }
-
-    #[tokio::test]
-    async fn async_acquire_serializes_concurrent_tasks() {
-        let lock_dir = TempDir::new().unwrap();
-        let project_dir = TempDir::new().unwrap();
-
-        let active = Arc::new(AtomicUsize::new(0));
-        let max_concurrent = Arc::new(AtomicUsize::new(0));
-
-        let mut handles = Vec::new();
-        for _ in 0..4 {
-            handles.push(tokio::spawn(run_locked_task(
-                lock_dir.path().to_path_buf(),
-                project_dir.path().to_path_buf(),
-                Arc::clone(&active),
-                Arc::clone(&max_concurrent),
-            )));
-        }
-
-        for h in handles {
-            h.await.unwrap();
-        }
-        assert_eq!(
-            max_concurrent.load(Ordering::SeqCst),
-            1,
-            "at most one task may hold the project build lock at a time"
-        );
-    }
-
-    #[test]
-    fn lock_file_path_is_deterministic_and_distinct_per_project() {
-        let dir_a = TempDir::new().unwrap();
-        let dir_b = TempDir::new().unwrap();
-        let lock_dir = TempDir::new().unwrap();
-
-        let p1 = lock_file_path_in(lock_dir.path(), &canonical_project_root(dir_a.path()));
-        let p2 = lock_file_path_in(lock_dir.path(), &canonical_project_root(dir_a.path()));
-        let p3 = lock_file_path_in(lock_dir.path(), &canonical_project_root(dir_b.path()));
-
-        assert_eq!(p1, p2);
-        assert_ne!(p1, p3);
-    }
 }

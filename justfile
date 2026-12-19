@@ -22,6 +22,18 @@ test:
 test-core:
     cargo test -p polyglot-lib --locked
 
+# Run polyglot-lib test suite and print line/region/function coverage summary
+coverage-core *args:
+    cargo llvm-cov --package polyglot-lib --locked --summary-only {{args}}
+
+# Generate and open an HTML coverage report for polyglot-lib
+coverage-core-html *args:
+    cargo llvm-cov --package polyglot-lib --locked --html --open {{args}}
+
+# Run polyglot-lib tests and fail if line coverage is below 95%
+coverage-core-check *args:
+    cargo llvm-cov --package polyglot-lib --locked --summary-only --fail-under-lines 95 {{args}}
+
 # Run tests for polyglot-cli only
 test-cli:
     cargo test -p polyglot-cli --locked
