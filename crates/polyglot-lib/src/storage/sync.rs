@@ -403,16 +403,21 @@ impl TranslationStore {
         let existing_files = load_source_file_fingerprints(&self.conn, project.id, locale)?;
         let mut seen_rel_paths = HashSet::new();
         let mut files_to_ingest = Vec::new();
+        let now_ms = now_epoch_ms();
 
         for path in paths {
             report.files_checked += 1;
             let (rel_path, is_flat) = compute_rel_path(source_root, locale, path);
             seen_rel_paths.insert(rel_path.clone());
-            let mtime_ms = file_mtime_ms(path);
+            let (mtime_ms, size_bytes) = file_stat(path).unwrap_or((0, 0));
 
+            // Fast O(1) stat() pre-check with 1s racy-git guard: skip reading unchanged files
+            // when both mtime and byte size match SQLite and the file is at least 1s old.
             if let Some(prev) = existing_files.get(&rel_path)
-                && prev.disk_mtime_ms == Some(mtime_ms)
                 && prev.disk_hash.is_some()
+                && prev.disk_mtime_ms == Some(mtime_ms)
+                && prev.disk_size == Some(size_bytes)
+                && now_ms.saturating_sub(mtime_ms) >= 1_000
             {
                 continue;
             }
@@ -421,11 +426,12 @@ impl TranslationStore {
                 path: path.clone(),
                 source,
             })?;
+            let content_size = content.len() as i64;
             let content_hash = fnv1a_hash_i64(content.as_bytes());
             if let Some(prev) = existing_files.get(&rel_path)
                 && prev.disk_hash == Some(content_hash)
             {
-                update_file_mtime(&self.conn, prev.id, mtime_ms)?;
+                update_file_stat(&self.conn, prev.id, mtime_ms, content_size)?;
                 continue;
             }
 
@@ -436,6 +442,7 @@ impl TranslationStore {
                 content,
                 content_hash,
                 mtime_ms,
+                size_bytes: content_size,
             });
         }
 
@@ -580,22 +587,25 @@ impl TranslationStore {
             let out_path =
                 resolve_disk_path(&source_root, &sf.locale, &sf.rel_path, sf.is_flat_file);
             let content = render_source_file(&self.conn, &project, &sf)?;
-            if let Some(parent) = out_path.parent() {
-                std::fs::create_dir_all(parent).map_err(|source| PolyglotError::Io {
-                    path: parent.to_path_buf(),
-                    source,
-                })?;
-            }
-            std::fs::write(&out_path, &content).map_err(|source| PolyglotError::Io {
-                path: out_path.clone(),
-                source,
-            })?;
             let hash = fnv1a_hash_i64(content.as_bytes());
-            let mtime = file_mtime_ms(&out_path);
+            let size_bytes = content.len() as i64;
+
+            // Skip rewriting files whose rendered content and on-disk fingerprint are unchanged.
+            if sf.disk_hash == Some(hash)
+                && let Some((disk_mtime, disk_size)) = file_stat(&out_path)
+                && sf.disk_mtime_ms == Some(disk_mtime)
+                && sf.disk_size == Some(disk_size)
+                && disk_size == size_bytes
+            {
+                continue;
+            }
+
+            let mtime = write_source_file_atomic(&out_path, content.as_bytes())?;
             self.conn.execute(
-                "UPDATE source_files SET disk_hash = ?1, disk_mtime_ms = ?2, updated_at = ?3
-                 WHERE id = ?4",
-                params![hash, mtime, now_epoch_ms(), sf.id],
+                "UPDATE source_files
+                 SET disk_hash = ?1, disk_mtime_ms = ?2, disk_size = ?3, updated_at = ?4
+                 WHERE id = ?5",
+                params![hash, mtime, size_bytes, now_epoch_ms(), sf.id],
             )?;
             written.push(out_path);
         }
@@ -715,6 +725,7 @@ struct SourceFileFingerprint {
     id: i64,
     disk_hash: Option<i64>,
     disk_mtime_ms: Option<i64>,
+    disk_size: Option<i64>,
 }
 
 struct StoredSourceFile {
@@ -724,6 +735,9 @@ struct StoredSourceFile {
     is_flat_file: bool,
     resource_comments: Vec<String>,
     entry_order: Vec<String>,
+    disk_hash: Option<i64>,
+    disk_mtime_ms: Option<i64>,
+    disk_size: Option<i64>,
 }
 
 struct PendingDiskFile {
@@ -733,6 +747,7 @@ struct PendingDiskFile {
     content: String,
     content_hash: i64,
     mtime_ms: i64,
+    size_bytes: i64,
 }
 
 struct ParsedEntryRecord {
@@ -776,7 +791,7 @@ fn load_source_file_fingerprints(
     locale: &str,
 ) -> Result<HashMap<String, SourceFileFingerprint>, PolyglotError> {
     let mut stmt = conn.prepare(
-        "SELECT id, rel_path, disk_hash, disk_mtime_ms
+        "SELECT id, rel_path, disk_hash, disk_mtime_ms, disk_size
          FROM source_files WHERE project_id = ?1 AND locale = ?2",
     )?;
     let rows = stmt.query_map(params![project_id, locale], |row| {
@@ -786,6 +801,7 @@ fn load_source_file_fingerprints(
                 id: row.get(0)?,
                 disk_hash: row.get(2)?,
                 disk_mtime_ms: row.get(3)?,
+                disk_size: row.get(4)?,
             },
         ))
     })?;
@@ -797,10 +813,15 @@ fn load_source_file_fingerprints(
     Ok(out)
 }
 
-fn update_file_mtime(conn: &Connection, file_id: i64, mtime_ms: i64) -> Result<(), PolyglotError> {
+fn update_file_stat(
+    conn: &Connection,
+    file_id: i64,
+    mtime_ms: i64,
+    size_bytes: i64,
+) -> Result<(), PolyglotError> {
     conn.execute(
-        "UPDATE source_files SET disk_mtime_ms = ?1 WHERE id = ?2",
-        params![mtime_ms, file_id],
+        "UPDATE source_files SET disk_mtime_ms = ?1, disk_size = ?2 WHERE id = ?3",
+        params![mtime_ms, size_bytes, file_id],
     )?;
     Ok(())
 }
@@ -825,13 +846,39 @@ fn resolve_disk_path(source_root: &Path, locale: &str, rel_path: &str, is_flat: 
     }
 }
 
-fn file_mtime_ms(path: &Path) -> i64 {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+fn file_stat(path: &Path) -> Option<(i64, i64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let dur = modified.duration_since(UNIX_EPOCH).ok()?;
+    Some((dur.as_millis() as i64, meta.len() as i64))
+}
+
+fn write_source_file_atomic(path: &Path, bytes: &[u8]) -> Result<i64, PolyglotError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|source| PolyglotError::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp_name = format!(
+        ".polyglot-source-{}-{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    );
+    let tmp_path = parent.join(tmp_name);
+    std::fs::write(&tmp_path, bytes).map_err(|source| PolyglotError::Io {
+        path: tmp_path.clone(),
+        source,
+    })?;
+    if let Err(source) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(PolyglotError::Io {
+            path: path.to_path_buf(),
+            source,
+        });
+    }
+    Ok(file_stat(path).map(|(m, _)| m).unwrap_or_else(now_epoch_ms))
 }
 
 fn parse_disk_file(format: SourceFormat, locale: &str, file: &PendingDiskFile) -> ParsedDiskBundle {
@@ -1112,14 +1159,15 @@ fn upsert_source_file_row(
         "INSERT INTO source_files (
             project_id, locale, rel_path, is_flat_file,
             resource_comments_json, entry_order_json,
-            disk_hash, disk_mtime_ms, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            disk_hash, disk_mtime_ms, disk_size, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(project_id, locale, rel_path) DO UPDATE SET
             is_flat_file = excluded.is_flat_file,
             resource_comments_json = excluded.resource_comments_json,
             entry_order_json = excluded.entry_order_json,
             disk_hash = excluded.disk_hash,
             disk_mtime_ms = excluded.disk_mtime_ms,
+            disk_size = excluded.disk_size,
             updated_at = excluded.updated_at",
         params![
             project_id,
@@ -1130,6 +1178,7 @@ fn upsert_source_file_row(
             order_json,
             file.content_hash,
             file.mtime_ms,
+            file.size_bytes,
             now
         ],
     )?;
@@ -1649,7 +1698,8 @@ fn load_all_source_files(
     locale_filter: Option<&str>,
 ) -> Result<Vec<StoredSourceFile>, PolyglotError> {
     let mut stmt = conn.prepare(
-        "SELECT id, locale, rel_path, is_flat_file, resource_comments_json, entry_order_json
+        "SELECT id, locale, rel_path, is_flat_file, resource_comments_json, entry_order_json,
+                disk_hash, disk_mtime_ms, disk_size
          FROM source_files
          WHERE project_id = ?1 AND (?2 IS NULL OR locale = ?2)
          ORDER BY locale ASC, rel_path ASC",
@@ -1664,6 +1714,9 @@ fn load_all_source_files(
             is_flat_file: row.get::<_, i64>(3)? != 0,
             resource_comments: serde_json::from_str(&rc_json).unwrap_or_default(),
             entry_order: serde_json::from_str(&order_json).unwrap_or_default(),
+            disk_hash: row.get(6)?,
+            disk_mtime_ms: row.get(7)?,
+            disk_size: row.get(8)?,
         })
     })?;
     let mut out = Vec::new();

@@ -96,6 +96,7 @@ CREATE TABLE source_files (
     entry_order_json        TEXT    NOT NULL DEFAULT '[]',
     disk_hash               INTEGER,
     disk_mtime_ms           INTEGER,
+    disk_size               INTEGER,
     updated_at              INTEGER NOT NULL,
     UNIQUE (project_id, locale, rel_path)
 );

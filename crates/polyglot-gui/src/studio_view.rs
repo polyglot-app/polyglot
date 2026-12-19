@@ -103,6 +103,7 @@ use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
 const COMPILE_DEBOUNCE_MS: u64 = 250;
+const SOURCE_SAVE_DEBOUNCE_MS: u64 = 300;
 const AI_WATCH_GRACE_MS: u64 = 600;
 const SESSION_SAVE_DEBOUNCE_MS: u64 = 300;
 const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
@@ -627,6 +628,8 @@ pub struct PolyglotStudio {
     sandbox_task: Option<Task<()>>,
     _sandbox_size_task: Option<Task<()>>,
     last_self_save: Option<(PathBuf, Instant)>,
+    pending_source_save: Option<(PathBuf, String, usize)>,
+    source_save_task: Option<Task<()>>,
     window_id: u64,
     persist_empty_session: bool,
     _subscriptions: Vec<Subscription>,
@@ -2705,6 +2708,7 @@ impl PolyglotStudio {
     }
 
     fn build_all_targets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_source_save();
         let indices: Vec<usize> = (0..self.model.projects.len()).collect();
         self.build_projects_with_notification(indices, window, cx);
     }
@@ -3298,6 +3302,8 @@ impl PolyglotStudio {
             sandbox_task: None,
             _sandbox_size_task: None,
             last_self_save: None,
+            pending_source_save: None,
+            source_save_task: None,
             window_id,
             persist_empty_session: true,
             _subscriptions: vec![
@@ -3948,6 +3954,7 @@ impl PolyglotStudio {
     }
 
     fn switch_project_tab(&mut self, proj_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_source_save();
         if self.model.active_project_ix == Some(proj_ix) {
             return;
         }
@@ -3978,6 +3985,7 @@ impl PolyglotStudio {
     }
 
     fn close_project_tab(&mut self, proj_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_source_save();
         if let Some(proj) = self.model.projects.get(proj_ix) {
             let key = canonical_config_key(&proj.config_path);
             if self.ai_session.streaming && self.ai_session.active_target_keys.contains(&key) {
@@ -4017,6 +4025,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.flush_pending_source_save();
         if let Some(ws) = self.model.workspaces.get(workspace_ix) {
             let ws_key = format!("ws:{}", canonical_config_key(&ws.root_dir).display());
             self.tree_expanded_state.remove(&ws_key);
@@ -4064,6 +4073,7 @@ impl PolyglotStudio {
 
     /// Closes all open workspaces and projects and resets project-scoped UI views and tasks.
     fn close_all_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_source_save();
         if self.ai_session.streaming {
             self.finish_ai_session(true, window, cx);
         }
@@ -4608,6 +4618,7 @@ impl PolyglotStudio {
     }
 
     fn load_file_into_editor(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_source_save();
         self.model.clear_workspace_summary();
         let content = std::fs::read_to_string(path).unwrap_or_else(|err| {
             tf(
@@ -5317,21 +5328,21 @@ impl PolyglotStudio {
             return;
         }
         self.last_synced_source_text = Some((active_file.clone(), text.clone()));
-        self.last_self_save = Some((active_file.clone(), Instant::now()));
-        if let Err(err) = self.model.save_file(&active_file, &text) {
-            error!(error = %err, file = %active_file.display(), "auto-save failed");
-            if let Some(proj) = self.model.projects.get_mut(project_ix) {
-                proj.last_compile_error = Some(err.to_string());
-                proj.status = CompileStatus::Errors(1);
-            }
-            cx.notify();
-            return;
-        }
 
         if active_file
             .file_name()
             .is_some_and(|n| n == "polyglot.toml")
         {
+            self.last_self_save = Some((active_file.clone(), Instant::now()));
+            if let Err(err) = self.model.save_file(&active_file, &text) {
+                error!(error = %err, file = %active_file.display(), "auto-save failed");
+                if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                    proj.last_compile_error = Some(err.to_string());
+                    proj.status = CompileStatus::Errors(1);
+                }
+                cx.notify();
+                return;
+            }
             if let Err(err) = self.model.reload_project(project_ix) {
                 if let Some(proj) = self.model.projects.get_mut(project_ix) {
                     proj.last_compile_error = Some(err.to_string());
@@ -5342,28 +5353,109 @@ impl PolyglotStudio {
             }
             self.refresh_tree(cx);
             self.rebuild_watchers(window, cx);
+            if self
+                .model
+                .projects
+                .get(project_ix)
+                .is_some_and(|p| p.is_configured)
+            {
+                if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                    proj.status = CompileStatus::Dirty;
+                }
+                self.schedule_compile(
+                    project_ix,
+                    Duration::from_millis(COMPILE_DEBOUNCE_MS),
+                    window,
+                    cx,
+                );
+                self.schedule_db_sync(&[project_ix], window, cx);
+            }
+            cx.notify();
+            return;
         }
 
-        let is_configured = self
+        if let Some(proj) = self.model.projects.get_mut(project_ix)
+            && proj.is_configured
+        {
+            proj.status = CompileStatus::Dirty;
+        }
+        self.schedule_debounced_source_save(active_file, text, project_ix, window, cx);
+        cx.notify();
+    }
+
+    fn flush_pending_source_save(&mut self) {
+        self.source_save_task = None;
+        let Some((path, text, _proj_ix)) = self.pending_source_save.take() else {
+            return;
+        };
+        self.last_self_save = Some((path.clone(), Instant::now()));
+        if let Err(err) = write_text_file_atomic(&path, &text) {
+            error!(error = %err, file = %path.display(), "failed to flush pending source save");
+        }
+    }
+
+    fn schedule_debounced_source_save(
+        &mut self,
+        path: PathBuf,
+        text: String,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_source_save = Some((path, text, project_ix));
+        self.source_save_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(SOURCE_SAVE_DEBOUNCE_MS))
+                .await;
+            let pending = this
+                .update(cx, |studio, _| {
+                    let item = studio.pending_source_save.take()?;
+                    studio.last_self_save = Some((item.0.clone(), Instant::now()));
+                    Some(item)
+                })
+                .ok()
+                .flatten();
+            let Some((save_path, save_text, proj_ix)) = pending else {
+                return;
+            };
+            let write_path = save_path.clone();
+            let write_res = cx
+                .background_executor()
+                .spawn(async move { write_text_file_atomic(&write_path, &save_text) })
+                .await;
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_debounced_source_save(save_path, proj_ix, write_res, window, cx);
+            });
+        }));
+    }
+
+    fn finish_debounced_source_save(
+        &mut self,
+        path: PathBuf,
+        project_ix: usize,
+        write_res: std::io::Result<()>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) = write_res {
+            error!(error = %err, file = %path.display(), "auto-save failed");
+            if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                proj.last_compile_error = Some(err.to_string());
+                proj.status = CompileStatus::Errors(1);
+            }
+            cx.notify();
+            return;
+        }
+        if self
             .model
             .projects
             .get(project_ix)
-            .is_some_and(|p| p.is_configured);
-        if is_configured {
-            if let Some(proj) = self.model.projects.get_mut(project_ix) {
-                proj.status = CompileStatus::Dirty;
-            }
-            cx.notify();
-            self.schedule_compile(
-                project_ix,
-                Duration::from_millis(COMPILE_DEBOUNCE_MS),
-                window,
-                cx,
-            );
+            .is_some_and(|p| p.is_configured)
+        {
+            self.schedule_compile(project_ix, Duration::ZERO, window, cx);
             self.schedule_db_sync(&[project_ix], window, cx);
-        } else {
-            cx.notify();
         }
+        cx.notify();
     }
 
     fn schedule_compile(
@@ -12585,6 +12677,12 @@ impl PolyglotStudio {
     }
 }
 
+impl Drop for PolyglotStudio {
+    fn drop(&mut self) {
+        self.flush_pending_source_save();
+    }
+}
+
 impl Focusable for PolyglotStudio {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -13420,6 +13518,28 @@ fn forward_watched_event(
             let _ = tx.send(p);
         }
     }
+}
+
+fn write_text_file_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp_name = format!(
+        ".polyglot-edit-{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let tmp_path = parent.join(tmp_name);
+    std::fs::write(&tmp_path, text)?;
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn run_workspace_glossary_sync_batch(

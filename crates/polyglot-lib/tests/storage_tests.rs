@@ -625,3 +625,66 @@ fn delete_workspace_data_purges_projects_tm_glossaries_and_fts_indexes() -> Test
     assert_eq!(stale_tm_fts, 0);
     Ok(())
 }
+
+#[test]
+fn materialize_project_skips_unchanged_files_and_tracks_disk_size() -> TestResult {
+    let tmp = TempDir::new()?;
+    let proj_dir = tmp.path().join("multi-file-app");
+    std::fs::create_dir_all(&proj_dir)?;
+    let cfg = write_sample_mf2_project(&proj_dir)?;
+    // Add a second file to `fr` so we can verify only the modified file is rewritten.
+    std::fs::write(
+        proj_dir.join("locales/en/errors.mf2"),
+        "not-found = Not found\n",
+    )?;
+    std::fs::write(
+        proj_dir.join("locales/fr/errors.mf2"),
+        "not-found = Introuvable\n",
+    )?;
+
+    let db_path = tmp.path().join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path)?;
+    store.sync_project_from_disk(&proj_dir, &cfg)?;
+
+    // First materialization of `fr` writes normalized files and updates disk_size.
+    let first = store.materialize_project_to_disk(&proj_dir, &cfg, Some("fr"))?;
+    assert!(!first.files_written.is_empty());
+
+    // Immediate second materialization with no changes must skip every file.
+    let second = store.materialize_project_to_disk(&proj_dir, &cfg, Some("fr"))?;
+    assert!(
+        second.files_written.is_empty(),
+        "unchanged source files should be skipped during materialization"
+    );
+
+    // Updating only `app.mf2` must rewrite ONLY `app.mf2` and skip `errors.mf2`.
+    let written = store.upsert_entries(
+        &proj_dir,
+        &cfg,
+        "fr",
+        &[EntryUpsert {
+            key: "greeting".to_string(),
+            body: "Bonjour le monde".to_string(),
+            attributes: IndexMap::new(),
+            comment: None,
+            file: Some("app.mf2".to_string()),
+        }],
+        TranslationOrigin::Human,
+        None,
+        Some("update greeting"),
+    )?;
+    assert_eq!(written.len(), 1);
+    assert!(written[0].ends_with("locales/fr/app.mf2"));
+
+    // Verify `disk_size` was recorded in `source_files`.
+    drop(store);
+    let conn = rusqlite::Connection::open(&db_path)?;
+    let recorded_size: Option<i64> = conn.query_row(
+        "SELECT disk_size FROM source_files WHERE locale = 'fr' AND rel_path = 'app.mf2'",
+        [],
+        |row| row.get(0),
+    )?;
+    let actual_size = std::fs::metadata(proj_dir.join("locales/fr/app.mf2"))?.len() as i64;
+    assert_eq!(recorded_size, Some(actual_size));
+    Ok(())
+}
