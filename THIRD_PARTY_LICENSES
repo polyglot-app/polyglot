@@ -5,16 +5,16 @@ respective licenses. This file is generated from `Cargo.lock` via
 `just third-party-licenses` and must be kept in sync whenever dependencies are
 added, updated or removed.
 
-Total third-party crate versions: 956
+Total third-party crate versions: 961
 
 ## License Summary
 
 | License Expression | Crates |
 | --- | ---: |
-| `MIT OR Apache-2.0` | 431 |
-| `MIT` | 211 |
+| `MIT OR Apache-2.0` | 432 |
+| `MIT` | 213 |
 | `Apache-2.0 OR MIT` | 74 |
-| `Apache-2.0` | 52 |
+| `Apache-2.0` | 53 |
 | `MIT/Apache-2.0` | 40 |
 | `Unicode-3.0` | 22 |
 | `Zlib OR Apache-2.0 OR MIT` | 21 |
@@ -37,6 +37,7 @@ Total third-party crate versions: 956
 | `BSD-2-Clause OR MIT OR Apache-2.0` | 2 |
 | `BSD-3-Clause OR Apache-2.0` | 2 |
 | `CC0-1.0` | 2 |
+| `CC0-1.0 OR MIT-0 OR Apache-2.0` | 2 |
 | `MIT / Apache-2.0` | 2 |
 | `MIT OR Apache-2.0 OR LGPL-2.1-or-later` | 2 |
 | `MIT OR Zlib OR Apache-2.0` | 2 |
@@ -49,7 +50,6 @@ Total third-party crate versions: 956
 | `Apache-2.0 OR GPL-2.0-only` | 1 |
 | `BSL-1.0` | 1 |
 | `CC0-1.0 OR Apache-2.0` | 1 |
-| `CC0-1.0 OR MIT-0 OR Apache-2.0` | 1 |
 | `CDLA-Permissive-2.0` | 1 |
 | `ISC AND (Apache-2.0 OR ISC)` | 1 |
 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | 1 |
@@ -187,6 +187,7 @@ Total third-party crate versions: 956
 - **const-oid 0.10.3** — `Apache-2.0 OR MIT` — https://github.com/RustCrypto/formats
 - **const-random 0.1.20** — `MIT OR Apache-2.0` — https://github.com/tkaitchuck/constrandom
 - **const-random-macro 0.1.18** — `MIT OR Apache-2.0` — https://github.com/tkaitchuck/constrandom
+- **constant_time_eq 0.6.2** — `CC0-1.0 OR MIT-0 OR Apache-2.0` — https://codeberg.org/cesarb/constant_time_eq
 - **convert_case 0.10.0** — `MIT` — https://github.com/rutrum/convert-case
 - **convert_case 0.11.0** — `MIT` — https://github.com/rutrum/convert-case
 - **core-foundation 0.10.1** — `MIT OR Apache-2.0` — https://github.com/servo/core-foundation-rs
@@ -500,6 +501,7 @@ Total third-party crate versions: 956
 - **naga-types 31.0.1** — `MIT OR Apache-2.0` — https://github.com/gfx-rs/wgpu
 - **ndk-sys 0.6.0+11769913** — `MIT OR Apache-2.0` — https://github.com/rust-mobile/ndk
 - **new_debug_unreachable 1.0.6** — `MIT` — https://github.com/mbrubeck/rust-debug-unreachable
+- **nix 0.32.0** — `MIT` — https://github.com/nix-rust/nix
 - **no_std_io2 0.9.4** — `Apache-2.0 OR MIT` — https://github.com/wcampbell0x2a/no-std-io2
 - **nohash-hasher 0.2.0** — `Apache-2.0 OR MIT` — https://github.com/paritytech/nohash-hasher
 - **nom 8.0.0** — `MIT` — https://github.com/rust-bakery/nom
@@ -817,6 +819,7 @@ Total third-party crate versions: 956
 - **try-lock 0.2.5** — `MIT` — https://github.com/seanmonstar/try-lock
 - **ttf-parser 0.25.1** — `MIT OR Apache-2.0` — https://github.com/harfbuzz/ttf-parser
 - **type-map 0.5.1** — `MIT/Apache-2.0` — https://github.com/kardeiz/type-map
+- **typed-path 0.13.0** — `MIT OR Apache-2.0` — https://github.com/chipsenkbeil/typed-path
 - **typenum 1.20.1** — `MIT OR Apache-2.0` — https://github.com/paholg/typenum
 - **uds_windows 1.2.1** — `MIT` — https://github.com/haraldh/rust_uds_windows
 - **unarray 0.1.4** — `MIT OR Apache-2.0` — https://github.com/cameron1024/unarray
@@ -1002,9 +1005,11 @@ Total third-party crate versions: 956
 - **zerovec-derive 0.11.7** — `Unicode-3.0` — https://github.com/unicode-org/icu4x
 - **zgvariant 2.0.0** — `MIT` — https://github.com/z-galaxy/zgvariant/
 - **zgvariant_derive 2.0.0** — `MIT` — https://github.com/z-galaxy/zgvariant/
+- **zip 9.10.0** — `MIT` — https://github.com/zip-rs/zip2
 - **zlib-rs 0.6.9** — `Zlib` — https://github.com/trifectatechfoundation/zlib-rs
 - **zmij 1.0.23** — `MIT` — https://github.com/dtolnay/zmij
 - **zocket 0.2.1** — `MIT` — https://github.com/z-galaxy/zocket
+- **zopfli 0.8.4** — `Apache-2.0` — https://github.com/zopfli-rs/zopfli
 - **zruntime 0.2.5** — `MIT` — https://github.com/z-galaxy/zruntime
 - **zune-core 0.5.4** — `MIT OR Apache-2.0 OR Zlib` — https://github.com/etemesi254/zune-image
 - **zune-inflate 0.2.54** — `MIT OR Apache-2.0 OR Zlib` — https://github.com/etemesi254/zune-image/tree/main/zune-inflate

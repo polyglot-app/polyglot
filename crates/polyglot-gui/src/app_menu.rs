@@ -26,6 +26,8 @@ gpui_kit::actions!(
         NewProject,
         /// Opens the project import wizard.
         ImportProject,
+        /// Opens or downloads the built-in sandbox workspace.
+        OpenSandbox,
         /// Closes the active project tab.
         CloseProjectTab,
         /// Closes the active studio window.
@@ -202,6 +204,7 @@ pub fn set_app_menus(
             MenuItem::action(t(keys::MENU_NEW_PROJECT), NewProject),
             MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
             MenuItem::action(t(keys::MENU_IMPORT_PROJECT), ImportProject),
+            MenuItem::action(t(keys::MENU_OPEN_SANDBOX), OpenSandbox),
             MenuItem::submenu(Menu::new(t(keys::MENU_OPEN_RECENT)).items(recent_items)),
             MenuItem::separator(),
             MenuItem::action(t(keys::MENU_CLOSE_PROJECT_TAB), CloseProjectTab),

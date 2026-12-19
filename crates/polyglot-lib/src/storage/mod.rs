@@ -34,8 +34,8 @@ pub use glossary_io::{
 pub use identity::{PersonRecord, TeamMemberRecord, TeamRecord, TeamRole, detect_os_display_name};
 pub use search::{SearchDocType, SearchHit};
 pub use sync::{
-    DbLocaleSummary, DbProjectStatus, MaterializeReport, ProjectRecord, SyncReport,
-    canonicalize_project_root,
+    DbLocaleSummary, DbProjectStatus, DeleteWorkspaceDataReport, MaterializeReport, ProjectRecord,
+    SyncReport, canonicalize_project_root,
 };
 pub use tm::{
     EnforceProtectedReport, EntryUpsert, RemoveStaleKeysReport, SemanticDiffItem,

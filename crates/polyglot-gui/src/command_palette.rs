@@ -280,6 +280,33 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             icon: IconName::FolderOpen,
         },
         CommandSpec {
+            id: "open-sandbox",
+            group: CommandGroup::Projects,
+            label_key: keys::COMMAND_OPEN_SANDBOX,
+            keywords: &["sandbox", "sample", "demo", "example", "try", "explore"],
+            shortcut: "",
+            icon: IconName::Boxes,
+        },
+        CommandSpec {
+            id: "reset-sandbox",
+            group: CommandGroup::Projects,
+            label_key: keys::COMMAND_RESET_SANDBOX,
+            keywords: &["sandbox", "sample", "reset", "fresh", "redownload"],
+            shortcut: "",
+            icon: IconName::RefreshCw,
+        },
+        CommandSpec {
+            id: "manage-database",
+            group: CommandGroup::Projects,
+            label_key: keys::COMMAND_MANAGE_DATABASE,
+            keywords: &[
+                "database", "sqlite", "storage", "purge", "delete", "clean", "fts", "index",
+                "cache",
+            ],
+            shortcut: "",
+            icon: IconName::Trash,
+        },
+        CommandSpec {
             id: "show-project",
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_SHOW_PROJECT,
@@ -815,7 +842,9 @@ impl CommandPaletteView {
                     }))
                     .child(div().text_sm().truncate().child(label)),
             )
-            .child(kbd_for_shortcut(cmd.shortcut))
+            .when(!cmd.shortcut.is_empty(), |row| {
+                row.child(kbd_for_shortcut(cmd.shortcut))
+            })
     }
 
     fn render_virtual_palette_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1032,6 +1061,9 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         seen.insert(COMMAND_PALETTE_SHORTCUT);
         for cmd in mock_commands() {
+            if cmd.shortcut.is_empty() {
+                continue;
+            }
             assert!(
                 Keystroke::parse(cmd.shortcut).is_ok(),
                 "command `{}` shortcut `{}` must parse",

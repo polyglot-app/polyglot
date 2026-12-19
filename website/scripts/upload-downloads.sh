@@ -56,6 +56,8 @@ for filepath in "${files[@]}"; do
         content_type="application/vnd.cyclonedx+json; charset=utf-8"
     elif [[ "$filename" == *.json ]]; then
         content_type="application/json; charset=utf-8"
+    elif [[ "$filename" == *.zip ]]; then
+        content_type="application/zip"
     fi
 
     echo "Uploading ${filename} -> r2://${bucket}/${tag}/${filename}..."

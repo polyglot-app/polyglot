@@ -73,6 +73,19 @@ pub struct MaterializeReport {
     pub files_written: Vec<PathBuf>,
 }
 
+/// Summary of database rows purged by [`TranslationStore::delete_workspace_data`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeleteWorkspaceDataReport {
+    /// Number of project records removed (along with their Automerge docs, entries, state and annotations).
+    pub projects_deleted: usize,
+    /// Number of workspace-scoped or orphaned project glossaries removed.
+    pub glossaries_deleted: usize,
+    /// Number of translation memory segments removed (and purged from `tm_segments_fts`).
+    pub tm_segments_deleted: usize,
+    /// Number of search documents removed (and purged from `search_index_fts`).
+    pub search_documents_deleted: usize,
+}
+
 /// Per-locale database summary returned by [`TranslationStore::db_project_status`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DbLocaleSummary {
@@ -264,6 +277,56 @@ impl TranslationStore {
             )
             .optional()?;
         Ok(row)
+    }
+
+    /// Purges all SQLite data for a project or workspace rooted at `root`.
+    ///
+    /// Deletes every registered project whose `canonical_root` equals or lives under `root`,
+    /// along with its Automerge documents/changes, source files, entries, translation states,
+    /// annotations, translation memory segments (`tm_segments` + `tm_segments_fts`), search
+    /// index documents (`search_documents` + `search_index_fts`), workspace-scoped glossaries
+    /// and project-only glossaries not attached to any remaining project.
+    ///
+    /// Source files on disk are never modified.
+    pub fn delete_workspace_data(
+        &mut self,
+        root: &Path,
+    ) -> Result<DeleteWorkspaceDataReport, PolyglotError> {
+        let canon_root = canonicalize_project_root(root);
+        let root_path = Path::new(&canon_root);
+        let tx = self.conn.transaction()?;
+
+        let matched_project_ids = collect_project_ids_under_root(&tx, root_path)?;
+        let matched_glossary_ids =
+            collect_glossary_ids_for_purge(&tx, root_path, &matched_project_ids)?;
+
+        let mut report = DeleteWorkspaceDataReport::default();
+
+        for &project_id in &matched_project_ids {
+            report.search_documents_deleted += tx.execute(
+                "DELETE FROM search_documents WHERE project_id = ?1",
+                params![project_id],
+            )?;
+            report.tm_segments_deleted += tx.execute(
+                "DELETE FROM tm_segments WHERE project_id = ?1",
+                params![project_id],
+            )?;
+            report.projects_deleted +=
+                tx.execute("DELETE FROM projects WHERE id = ?1", params![project_id])?;
+        }
+
+        for glossary_id in &matched_glossary_ids {
+            report.search_documents_deleted += tx.execute(
+                "DELETE FROM search_documents
+                 WHERE scope_key = 'glossary' AND doc_type = 'glossary_term' AND source_ref LIKE ?1",
+                params![format!("glossary:{glossary_id}:%")],
+            )?;
+            report.glossaries_deleted +=
+                tx.execute("DELETE FROM glossaries WHERE id = ?1", params![glossary_id])?;
+        }
+
+        tx.commit()?;
+        Ok(report)
     }
 
     /// Initializes or reconciles a project in SQLite from its on-disk `.mf2`/`.ftl` files.
@@ -1753,6 +1816,73 @@ fn write_rendered_entry(
             }
         }
     }
+}
+
+fn collect_project_ids_under_root(
+    conn: &Connection,
+    root_path: &Path,
+) -> Result<Vec<i64>, PolyglotError> {
+    let mut stmt = conn.prepare("SELECT id, canonical_root FROM projects")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut matched = Vec::new();
+    for row in rows {
+        let (id, canon) = row?;
+        if Path::new(&canon).starts_with(root_path) {
+            matched.push(id);
+        }
+    }
+    Ok(matched)
+}
+
+fn collect_glossary_ids_for_purge(
+    conn: &Connection,
+    root_path: &Path,
+    matched_project_ids: &[i64],
+) -> Result<Vec<String>, PolyglotError> {
+    let matched_set: HashSet<i64> = matched_project_ids.iter().copied().collect();
+    let mut glossary_ids = Vec::new();
+    let mut seen = HashSet::new();
+
+    let mut ws_stmt = conn.prepare(
+        "SELECT id, workspace_root FROM glossaries
+         WHERE is_global = 0 AND workspace_root IS NOT NULL",
+    )?;
+    let ws_rows = ws_stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in ws_rows {
+        let (id, ws_root) = row?;
+        if Path::new(&ws_root).starts_with(root_path) && seen.insert(id.clone()) {
+            glossary_ids.push(id);
+        }
+    }
+
+    if matched_set.is_empty() {
+        return Ok(glossary_ids);
+    }
+
+    let mut proj_stmt =
+        conn.prepare("SELECT id FROM glossaries WHERE is_global = 0 AND workspace_root IS NULL")?;
+    let candidate_ids: Vec<String> = proj_stmt
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut link_stmt =
+        conn.prepare("SELECT project_id FROM project_glossaries WHERE glossary_id = ?1")?;
+    for gid in candidate_ids {
+        let attached: Vec<i64> = link_stmt
+            .query_map(params![&gid], |row| row.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let has_matched = attached.iter().any(|pid| matched_set.contains(pid));
+        let has_other = attached.iter().any(|pid| !matched_set.contains(pid));
+        if has_matched && !has_other && seen.insert(gid.clone()) {
+            glossary_ids.push(gid);
+        }
+    }
+
+    Ok(glossary_ids)
 }
 
 fn count_locale_states(

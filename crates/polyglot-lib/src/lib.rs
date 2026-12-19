@@ -77,9 +77,9 @@ pub use status::{
 };
 pub use storage::{
     AnnotationRecord, ChangeSummary, DATA_DIR_ENV, DbLocaleSummary, DbProjectStatus,
-    EnforceProtectedReport, EntryDocValue, EntryUpsert, FileDocMeta, GlossaryDoc,
-    GlossaryExchangeFormat, GlossaryImportPreview, GlossaryKind, GlossaryPromptSummary,
-    GlossaryRecord, GlossaryScope, GlossaryTermRecord, GlossaryTermUpsert,
+    DeleteWorkspaceDataReport, EnforceProtectedReport, EntryDocValue, EntryUpsert, FileDocMeta,
+    GlossaryDoc, GlossaryExchangeFormat, GlossaryImportPreview, GlossaryKind,
+    GlossaryPromptSummary, GlossaryRecord, GlossaryScope, GlossaryTermRecord, GlossaryTermUpsert,
     GlossaryTranslationRecord, LocaleDoc, MaterializeReport, PersonRecord, ProjectRecord,
     RemoveStaleKeysReport, SearchDocType, SearchHit, SemanticDiffItem, SemanticDiffReport,
     SyncReport, SyncTargetKeysReport, TeamMemberRecord, TeamRecord, TeamRole, TmSuggestion,

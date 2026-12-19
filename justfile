@@ -144,6 +144,10 @@ package-macos:
 package-linux:
     ./scripts/packaging/linux/package-linux.sh
 
+# Package Polyglot's 4-project localization workspace into dist/polyglot-sandbox-<version>.zip
+package-sandbox *args:
+    ./scripts/package-sandbox.sh {{args}}
+
 # Remove Cargo build artifacts
 clean:
     cargo clean

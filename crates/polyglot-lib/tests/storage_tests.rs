@@ -2,9 +2,9 @@
 
 use indexmap::IndexMap;
 use polyglot_lib::{
-    EntryUpsert, PolyglotConfig, ProjectConfig, SearchDocType, SourceFormat, TargetConfig,
-    TargetFormat, TeamRole, TranslationOrigin, TranslationStateKind, TranslationStore,
-    compile_project, compile_project_with_store, storage_app_identifier,
+    EntryUpsert, GlossaryKind, GlossaryTermUpsert, PolyglotConfig, ProjectConfig, SearchDocType,
+    SourceFormat, TargetConfig, TargetFormat, TeamRole, TranslationOrigin, TranslationStateKind,
+    TranslationStore, compile_project, compile_project_with_store, storage_app_identifier,
 };
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -428,5 +428,195 @@ fn remove_stale_keys_deletes_only_target_only_keys_and_leaves_missing_untouched(
     let after_status = polyglot_lib::compute_project_status(&after_catalog);
     assert!(after_status.stale_keys_stats().is_empty());
     assert_eq!(after_status.total_missing_keys, 1);
+    Ok(())
+}
+
+#[test]
+fn delete_workspace_data_purges_projects_tm_glossaries_and_fts_indexes() -> TestResult {
+    let tmp = TempDir::new()?;
+    let ws_root = tmp.path().join("my-workspace");
+    let proj_a = ws_root.join("app-a");
+    let proj_b = ws_root.join("app-b");
+    let other_proj = tmp.path().join("unrelated-app");
+    std::fs::create_dir_all(&proj_a)?;
+    std::fs::create_dir_all(&proj_b)?;
+    std::fs::create_dir_all(&other_proj)?;
+
+    let cfg_a = write_sample_mf2_project(&proj_a)?;
+    let cfg_b = write_sample_mf2_project(&proj_b)?;
+    let cfg_other = write_sample_mf2_project(&other_proj)?;
+
+    let db_path = tmp.path().join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path)?;
+
+    store.sync_project_from_disk(&proj_a, &cfg_a)?;
+    store.sync_project_from_disk(&proj_b, &cfg_b)?;
+    store.sync_project_from_disk(&other_proj, &cfg_other)?;
+
+    let rec_a = store
+        .get_project_by_root(&proj_a)?
+        .ok_or("missing project A")?;
+    let rec_other = store
+        .get_project_by_root(&other_proj)?
+        .ok_or("missing unrelated project")?;
+
+    // Add annotation and TM-producing edit in project A.
+    store.add_annotation(
+        rec_a.id,
+        SourceFormat::IcuV2,
+        "en",
+        Some("fr"),
+        "greeting",
+        None,
+        None,
+        "Check tone",
+    )?;
+    store.upsert_entries(
+        &proj_a,
+        &cfg_a,
+        "fr",
+        &[EntryUpsert {
+            key: "greeting".to_string(),
+            body: "Salut le monde".to_string(),
+            attributes: IndexMap::new(),
+            comment: None,
+            file: Some("app.mf2".to_string()),
+        }],
+        TranslationOrigin::Human,
+        None,
+        Some("test edit"),
+    )?;
+
+    // Create workspace-scoped glossary, project-only glossary and global glossary.
+    let ws_glossary = store.create_glossary_with_workspace(
+        "Workspace Terms",
+        GlossaryKind::Terminology,
+        "en",
+        None,
+        false,
+        Some(&ws_root),
+        None,
+    )?;
+    store.upsert_glossary_terms(
+        &ws_glossary.id,
+        &[GlossaryTermUpsert {
+            term: "SandboxWidget".to_string(),
+            case_sensitive: true,
+            exact_match: true,
+            part_of_speech: None,
+            definition: Some("Workspace-only term".to_string()),
+            notes: None,
+            replacement: None,
+            translations: IndexMap::new(),
+        }],
+        Some("test"),
+    )?;
+
+    let proj_glossary = store.create_glossary(
+        "Project A Only",
+        GlossaryKind::Protected,
+        "en",
+        None,
+        false,
+        None,
+    )?;
+    store.attach_glossary_to_project(rec_a.id, &proj_glossary.id)?;
+    store.upsert_glossary_terms(
+        &proj_glossary.id,
+        &[GlossaryTermUpsert {
+            term: "ProjectAToken".to_string(),
+            case_sensitive: true,
+            exact_match: true,
+            part_of_speech: None,
+            definition: None,
+            notes: None,
+            replacement: None,
+            translations: IndexMap::new(),
+        }],
+        Some("test"),
+    )?;
+
+    let global_glossary = store.create_glossary(
+        "Global Terms",
+        GlossaryKind::Protected,
+        "en",
+        None,
+        true,
+        None,
+    )?;
+    store.upsert_glossary_terms(
+        &global_glossary.id,
+        &[GlossaryTermUpsert {
+            term: "PolyglotGlobal".to_string(),
+            case_sensitive: true,
+            exact_match: true,
+            part_of_speech: None,
+            definition: None,
+            notes: None,
+            replacement: None,
+            translations: IndexMap::new(),
+        }],
+        Some("test"),
+    )?;
+
+    // Purge the entire workspace from SQLite.
+    let report = store.delete_workspace_data(&ws_root)?;
+    assert_eq!(report.projects_deleted, 2);
+    assert_eq!(report.glossaries_deleted, 2);
+    assert!(report.search_documents_deleted > 0);
+    assert!(report.tm_segments_deleted > 0);
+
+    // Workspace projects & glossaries are gone; unrelated project & global glossary remain.
+    assert!(store.get_project_by_root(&proj_a)?.is_none());
+    assert!(store.get_project_by_root(&proj_b)?.is_none());
+    assert!(store.get_project_by_root(&other_proj)?.is_some());
+    assert!(store.get_glossary(&ws_glossary.id)?.is_none());
+    assert!(store.get_glossary(&proj_glossary.id)?.is_none());
+    assert!(store.get_glossary(&global_glossary.id)?.is_some());
+
+    // Source files on disk must be untouched.
+    assert!(proj_a.join("locales/en/app.mf2").is_file());
+    assert!(proj_b.join("locales/en/app.mf2").is_file());
+
+    // Search hits for purged workspace terms must be empty; global & unrelated hits remain.
+    assert!(
+        store
+            .search_project(rec_other.id, "SandboxWidget", None, None, 10)?
+            .is_empty()
+    );
+    assert!(
+        store
+            .search_project(rec_other.id, "ProjectAToken", None, None, 10)?
+            .is_empty()
+    );
+    assert!(
+        !store
+            .search_project(rec_other.id, "PolyglotGlobal", None, None, 10)?
+            .is_empty()
+    );
+
+    // Drop store and inspect raw SQLite FTS5 tables + run FTS5 integrity-check directly.
+    drop(store);
+    let conn = rusqlite::Connection::open(&db_path)?;
+    conn.execute(
+        "INSERT INTO search_index_fts(search_index_fts) VALUES('integrity-check')",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO tm_segments_fts(tm_segments_fts) VALUES('integrity-check')",
+        [],
+    )?;
+    let stale_fts: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM search_index_fts WHERE search_index_fts MATCH '\"Salut le monde\"'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(stale_fts, 0);
+    let stale_tm_fts: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tm_segments WHERE project_id = ?1",
+        rusqlite::params![rec_a.id],
+        |row| row.get(0),
+    )?;
+    assert_eq!(stale_tm_fts, 0);
     Ok(())
 }

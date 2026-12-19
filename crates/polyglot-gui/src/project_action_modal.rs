@@ -164,6 +164,8 @@ pub enum ProjectActionKind {
     SyncMissingKeys,
     /// Delete target-only keys that no longer exist in the source locale.
     RemoveStaleKeys,
+    /// Purge stored SQLite database records and FTS5 indexes for a project or workspace.
+    ManageDatabase,
 }
 
 /// Snapshot of an open project (or workspace scope) presented in [`ProjectActionModal`].
@@ -207,6 +209,9 @@ impl ProjectOption {
 
     /// Returns `true` if this option can be selected for the given `kind`.
     pub fn is_selectable_for(&self, kind: ProjectActionKind) -> bool {
+        if kind == ProjectActionKind::ManageDatabase {
+            return true;
+        }
         self.is_selectable()
             && match kind {
                 ProjectActionKind::EnforceProtectedTerms => !self.enforceable_protected.is_empty(),
@@ -214,7 +219,8 @@ impl ProjectOption {
                 ProjectActionKind::RemoveStaleKeys => !self.stale_keys.is_empty(),
                 ProjectActionKind::NewSourceFile
                 | ProjectActionKind::AddLanguage
-                | ProjectActionKind::AddTarget => true,
+                | ProjectActionKind::AddTarget
+                | ProjectActionKind::ManageDatabase => true,
             }
     }
 }
@@ -269,6 +275,13 @@ pub enum ProjectActionModalEvent {
     },
     /// Emitted when the user confirms removing stale target-only keys.
     ConfirmRemoveStaleKeys {
+        /// Index of the target project.
+        project_ix: usize,
+        /// Optional workspace index when acting on a workspace.
+        workspace_ix: Option<usize>,
+    },
+    /// Emitted when the user confirms purging SQLite database data for a project or workspace.
+    ConfirmManageDatabase {
         /// Index of the target project.
         project_ix: usize,
         /// Optional workspace index when acting on a workspace.
@@ -494,7 +507,8 @@ impl ProjectActionModal {
             }
             ProjectActionKind::EnforceProtectedTerms
             | ProjectActionKind::SyncMissingKeys
-            | ProjectActionKind::RemoveStaleKeys => {
+            | ProjectActionKind::RemoveStaleKeys
+            | ProjectActionKind::ManageDatabase => {
                 self.focus_handle.focus(window, cx);
             }
         }
@@ -641,7 +655,8 @@ impl ProjectActionModal {
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile)
             | (ModalStep::Action(_), ProjectActionKind::EnforceProtectedTerms)
             | (ModalStep::Action(_), ProjectActionKind::SyncMissingKeys)
-            | (ModalStep::Action(_), ProjectActionKind::RemoveStaleKeys) => {}
+            | (ModalStep::Action(_), ProjectActionKind::RemoveStaleKeys)
+            | (ModalStep::Action(_), ProjectActionKind::ManageDatabase) => {}
         }
     }
 
@@ -752,6 +767,9 @@ impl ProjectActionModal {
             (ModalStep::SelectProject, ProjectActionKind::RemoveStaleKeys) => {
                 t(keys::MODAL_SELECT_PROJECT_REMOVE_STALE)
             }
+            (ModalStep::SelectProject, ProjectActionKind::ManageDatabase) => {
+                t(keys::MODAL_SELECT_PROJECT_MANAGE_DATABASE)
+            }
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {
                 let locale = self
                     .current_project()
@@ -800,6 +818,16 @@ impl ProjectActionModal {
                     .unwrap_or_default();
                 tf(
                     keys::MODAL_REMOVE_STALE_TITLE,
+                    &[("project", project.into())],
+                )
+            }
+            (ModalStep::Action(_), ProjectActionKind::ManageDatabase) => {
+                let project = self
+                    .current_project()
+                    .map(|p| p.display_name.as_str())
+                    .unwrap_or_default();
+                tf(
+                    keys::MODAL_MANAGE_DATABASE_TITLE,
                     &[("project", project.into())],
                 )
             }
@@ -1637,6 +1665,78 @@ impl ProjectActionModal {
             )
             .into_any_element()
     }
+    fn confirm_manage_database(&mut self, cx: &mut Context<Self>) {
+        let Some(proj) = self.current_project().cloned() else {
+            return;
+        };
+        cx.emit(ProjectActionModalEvent::ConfirmManageDatabase {
+            project_ix: proj.project_ix,
+            workspace_ix: proj.workspace_ix,
+        });
+    }
+
+    fn render_manage_database_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(proj) = self.current_project() else {
+            return div().into_any_element();
+        };
+        let body = tf(
+            keys::MODAL_MANAGE_DATABASE_CONFIRM_BODY,
+            &[("project", proj.display_name.as_str().into())],
+        );
+
+        v_flex()
+            .id("project-action-manage-database-step")
+            .accessibility_id("project-action-modal.manage-database.step")
+            .p_4()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(body),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::MODAL_MANAGE_DATABASE_CONFIRM_NOTE)),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap_2()
+                    .pt_2()
+                    .child(with_tooltip(
+                        "manage-database-cancel-tip",
+                        t(keys::TOOLTIP_DIALOG_CANCEL),
+                        Button::new("manage-database-cancel-btn")
+                            .accessibility_id("project-action-modal.manage-database.cancel")
+                            .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                            .small()
+                            .outline()
+                            .label(t(keys::DIALOG_CANCEL_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cancel(cx);
+                            })),
+                    ))
+                    .child(with_tooltip(
+                        "manage-database-confirm-tip",
+                        t(keys::TOOLTIP_MODAL_MANAGE_DATABASE_CONFIRM),
+                        Button::new("manage-database-confirm-btn")
+                            .accessibility_id("project-action-modal.manage-database.confirm")
+                            .accessibility_label(t(keys::MODAL_MANAGE_DATABASE_CONFIRM_BTN))
+                            .small()
+                            .danger()
+                            .icon(IconName::Trash)
+                            .label(t(keys::MODAL_MANAGE_DATABASE_CONFIRM_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_manage_database(cx);
+                            })),
+                    )),
+            )
+            .into_any_element()
+    }
 }
 
 fn format_sync_keys_confirm_body(stats: SyncKeysStats, project_name: &str) -> String {
@@ -1758,6 +1858,9 @@ impl Render for ProjectActionModal {
             }
             (ModalStep::Action(_), ProjectActionKind::RemoveStaleKeys) => {
                 self.render_remove_stale_keys_step(cx)
+            }
+            (ModalStep::Action(_), ProjectActionKind::ManageDatabase) => {
+                self.render_manage_database_step(cx)
             }
         };
 

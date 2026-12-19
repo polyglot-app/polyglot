@@ -62,6 +62,8 @@ gpui-kit = "1.0.0"
 
 # AI assistant & OS credential storage
 genai = "0.7.7"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 keyring-core = "1.1.0"
 apple-native-keyring-store = { version = "1.0.3", features = ["protected"] }
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }

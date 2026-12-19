@@ -16,8 +16,9 @@ use crate::app_menu::{
     AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, CloseWindow,
     EnforceProtectedTerms, FocusSearch, ImportGlossary, ImportProject, MinimizeWindow, NewGlossary,
     NewProject, NewSourceFile, NextProjectTab, OpenAbout, OpenProject, OpenRecentProject,
-    OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject, SyncMissingKeys, ToggleAiChatPanel,
-    ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home, set_app_menus,
+    OpenSandbox, OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject, SyncMissingKeys,
+    ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home,
+    set_app_menus,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, FOCUS_SEARCH_SHORTCUT,
@@ -35,6 +36,10 @@ use crate::project_action_modal::{
     render_new_file_form_body, render_new_file_form_footer,
 };
 use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView, WorkspaceProjectSlice};
+use crate::sandbox::{
+    FALLBACK_SANDBOX_SIZE_BYTES, SandboxProgress, download_and_extract_sandbox,
+    format_download_size, probe_sandbox_size, sandbox_dir, sandbox_exists,
+};
 use crate::settings::{
     ConfigEditorMode, GuiSettings, SavedActiveDocument, SavedProjectSession, SavedWindowBounds,
     ThemePreference,
@@ -515,6 +520,14 @@ struct DbSyncJob {
     config: polyglot_lib::PolyglotConfig,
 }
 
+enum SandboxChannelMsg {
+    Progress(SandboxProgress),
+    Done {
+        result: anyhow::Result<PathBuf>,
+        force_reset: bool,
+    },
+}
+
 #[derive(Clone, Debug, Default)]
 struct DbSyncProgress {
     active: bool,
@@ -608,6 +621,10 @@ pub struct PolyglotStudio {
     db_sync_queue: VecDeque<DbSyncJob>,
     db_sync_progress: DbSyncProgress,
     db_sync_task: Option<Task<()>>,
+    sandbox_progress: SandboxProgress,
+    sandbox_download_bytes: Option<u64>,
+    sandbox_task: Option<Task<()>>,
+    _sandbox_size_task: Option<Task<()>>,
     last_self_save: Option<(PathBuf, Instant)>,
     window_id: u64,
     persist_empty_session: bool,
@@ -622,6 +639,7 @@ impl PolyglotStudio {
         studio.init_default_database_watcher(window, cx);
         studio.refresh_ai_models(window, cx);
         studio.restore_saved_session(initial_paths, window, cx);
+        studio.probe_sandbox_download_size(window, cx);
         studio.sync_window_title_and_menus(window, cx);
         studio
     }
@@ -1844,6 +1862,7 @@ impl PolyglotStudio {
                 | ProjectActionKind::EnforceProtectedTerms
                 | ProjectActionKind::SyncMissingKeys
                 | ProjectActionKind::RemoveStaleKeys
+                | ProjectActionKind::ManageDatabase
         );
         let options: Vec<ProjectOption> = if supports_workspace {
             self.build_add_language_tree_options()
@@ -2306,7 +2325,71 @@ impl PolyglotStudio {
                 self.close_project_action_modal(window, cx);
                 self.remove_stale_keys_for_scope(*project_ix, *workspace_ix, window, cx);
             }
+            ProjectActionModalEvent::ConfirmManageDatabase {
+                project_ix,
+                workspace_ix,
+            } => {
+                self.close_project_action_modal(window, cx);
+                self.delete_database_data_for_scope(*project_ix, *workspace_ix, window, cx);
+            }
         }
+    }
+
+    fn delete_database_data_for_scope(
+        &mut self,
+        project_ix: usize,
+        workspace_ix: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = if let Some(ws_ix) = workspace_ix {
+            self.model
+                .workspaces
+                .get(ws_ix)
+                .map(|ws| (ws.root_dir.clone(), ws.name.clone()))
+        } else {
+            self.model
+                .projects
+                .get(project_ix)
+                .map(|p| (p.root_dir.clone(), p.config.project.name.clone()))
+        };
+        let Some((root, display_name)) = target else {
+            return;
+        };
+
+        self.close_loaded_items_under_root(&root, window, cx);
+
+        let result = self
+            .open_translation_store()
+            .and_then(|mut store| store.delete_workspace_data(&root));
+        let note = match result {
+            Ok(report) => {
+                let any_deleted = report.projects_deleted > 0
+                    || report.glossaries_deleted > 0
+                    || report.tm_segments_deleted > 0
+                    || report.search_documents_deleted > 0;
+                if any_deleted {
+                    Notification::success(tf(
+                        keys::NOTIFICATION_MANAGE_DATABASE_SUCCESS,
+                        &[("project", display_name.as_str().into())],
+                    ))
+                    .title(t(keys::NOTIFICATION_MANAGE_DATABASE_TITLE))
+                } else {
+                    Notification::info(tf(
+                        keys::NOTIFICATION_MANAGE_DATABASE_NOOP,
+                        &[("project", display_name.as_str().into())],
+                    ))
+                    .title(t(keys::NOTIFICATION_MANAGE_DATABASE_TITLE))
+                }
+            }
+            Err(err) => Notification::error(tf(
+                keys::NOTIFICATION_MANAGE_DATABASE_FAILED,
+                &[("error", err.to_string().into())],
+            ))
+            .title(t(keys::NOTIFICATION_MANAGE_DATABASE_TITLE)),
+        };
+        window.push_notification(note, cx);
+        cx.notify();
     }
 
     fn remove_stale_keys_for_scope(
@@ -2883,6 +2966,15 @@ impl PolyglotStudio {
             "import-localizations" => {
                 self.open_import_wizard(window, cx);
             }
+            "open-sandbox" => {
+                self.open_or_download_sandbox(false, window, cx);
+            }
+            "reset-sandbox" => {
+                self.open_or_download_sandbox(true, window, cx);
+            }
+            "manage-database" => {
+                self.open_project_action_modal(ProjectActionKind::ManageDatabase, window, cx);
+            }
             "show-project" => {
                 self.show_active_project_summary(window, cx);
             }
@@ -3200,6 +3292,10 @@ impl PolyglotStudio {
             db_sync_queue: VecDeque::new(),
             db_sync_progress: DbSyncProgress::default(),
             db_sync_task: None,
+            sandbox_progress: SandboxProgress::Idle,
+            sandbox_download_bytes: None,
+            sandbox_task: None,
+            _sandbox_size_task: None,
             last_self_save: None,
             window_id,
             persist_empty_session: true,
@@ -10396,6 +10492,7 @@ impl PolyglotStudio {
                                     )),
                             )
                         })
+                        .child(self.render_empty_sandbox_cta(cx))
                         .into_any_element()
                 },
             )
@@ -10456,6 +10553,411 @@ impl PolyglotStudio {
                             }),
                     ),
             )
+    }
+
+    fn probe_sandbox_download_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if sandbox_exists() {
+            return;
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Option<u64>>();
+        let handle = self.tokio_rt.spawn(async move {
+            let size = probe_sandbox_size(env!("CARGO_PKG_VERSION")).await;
+            let _ = tx.send(size);
+        });
+        let abort_guard = AbortOnDrop(handle.abort_handle());
+        self._sandbox_size_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let _abort_guard = abort_guard;
+            if let Some(Some(bytes)) = rx.recv().await {
+                let _ = this.update(cx, |studio, cx| {
+                    studio.sandbox_download_bytes = Some(bytes);
+                    cx.notify();
+                });
+            }
+        }));
+    }
+
+    fn open_or_download_sandbox(
+        &mut self,
+        force_reset: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sandbox_progress.is_busy() {
+            return;
+        }
+        let dest_dir = match sandbox_dir() {
+            Ok(dir) => dir,
+            Err(err) => {
+                Self::open_error_dialog(
+                    t(keys::DIALOG_SANDBOX_ERROR_TITLE),
+                    err.to_string(),
+                    window,
+                    cx,
+                );
+                return;
+            }
+        };
+
+        if !force_reset && dest_dir.join("polyglot.toml").is_file() {
+            if let Err(err) = self.open_project_path(&dest_dir, window, cx) {
+                Self::open_error_dialog(
+                    t(keys::DIALOG_SANDBOX_ERROR_TITLE),
+                    err.to_string(),
+                    window,
+                    cx,
+                );
+            }
+            return;
+        }
+
+        self.sandbox_progress = SandboxProgress::Downloading {
+            downloaded: 0,
+            total: self.sandbox_download_bytes,
+        };
+        cx.notify();
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<SandboxChannelMsg>();
+        let (prog_tx, mut prog_rx) = tokio::sync::mpsc::unbounded_channel::<SandboxProgress>();
+        let tx_fwd = tx.clone();
+        let fwd_handle = self.tokio_rt.spawn(async move {
+            while let Some(p) = prog_rx.recv().await {
+                let _ = tx_fwd.send(SandboxChannelMsg::Progress(p));
+            }
+        });
+        let dl_handle = self.tokio_rt.spawn(async move {
+            let result =
+                download_and_extract_sandbox(env!("CARGO_PKG_VERSION"), dest_dir, prog_tx).await;
+            let _ = tx.send(SandboxChannelMsg::Done {
+                result,
+                force_reset,
+            });
+        });
+        let abort_fwd = AbortOnDrop(fwd_handle.abort_handle());
+        let abort_dl = AbortOnDrop(dl_handle.abort_handle());
+
+        self.sandbox_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let (_a1, _a2) = (abort_fwd, abort_dl);
+            while let Some(msg) = rx.recv().await {
+                let done = this
+                    .update_in(cx, |studio, window, cx| {
+                        studio.handle_sandbox_msg(msg, window, cx)
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn handle_sandbox_msg(
+        &mut self,
+        msg: SandboxChannelMsg,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match msg {
+            SandboxChannelMsg::Progress(progress) => {
+                self.sandbox_progress = progress;
+                cx.notify();
+                false
+            }
+            SandboxChannelMsg::Done {
+                result,
+                force_reset,
+            } => {
+                self.handle_sandbox_ready(result, force_reset, window, cx);
+                true
+            }
+        }
+    }
+
+    fn open_translation_store(&self) -> Result<TranslationStore, polyglot_lib::PolyglotError> {
+        match self.db_path.as_deref() {
+            Some(path) => TranslationStore::open_at(path),
+            None => TranslationStore::open_default(),
+        }
+    }
+
+    fn close_loaded_items_under_root(
+        &mut self,
+        root: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let canon = PathBuf::from(polyglot_lib::storage::canonicalize_project_root(root));
+        self.db_sync_task = None;
+        self.db_sync_queue.retain(|job| {
+            let job_canon = PathBuf::from(polyglot_lib::storage::canonicalize_project_root(
+                &job.root_dir,
+            ));
+            !job_canon.starts_with(&canon)
+        });
+        self.toolbar_search_task = None;
+        self.toolbar_search_open = false;
+        self.toolbar_search_rows.clear();
+        self.toolbar_search_selected_ix = None;
+
+        let ws_indices: Vec<usize> = self
+            .model
+            .workspaces
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, ws)| {
+                let ws_canon = PathBuf::from(polyglot_lib::storage::canonicalize_project_root(
+                    &ws.root_dir,
+                ));
+                ws_canon.starts_with(&canon).then_some(ix)
+            })
+            .collect();
+        for ws_ix in ws_indices.into_iter().rev() {
+            self.close_workspace(ws_ix, window, cx);
+        }
+        let proj_indices: Vec<usize> = self
+            .model
+            .projects
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, proj)| {
+                let p_canon = PathBuf::from(polyglot_lib::storage::canonicalize_project_root(
+                    &proj.root_dir,
+                ));
+                p_canon.starts_with(&canon).then_some(ix)
+            })
+            .collect();
+        for proj_ix in proj_indices.into_iter().rev() {
+            self.close_project_tab(proj_ix, window, cx);
+        }
+
+        if self.db_sync_queue.is_empty() {
+            self.db_sync_progress = DbSyncProgress::default();
+        } else {
+            self.db_sync_progress = DbSyncProgress {
+                active: true,
+                completed: 0,
+                total: self.db_sync_queue.len(),
+                current_project: None,
+            };
+            self.pump_db_sync_queue(window, cx);
+        }
+    }
+
+    fn handle_sandbox_ready(
+        &mut self,
+        res: anyhow::Result<PathBuf>,
+        force_reset: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sandbox_progress = SandboxProgress::Idle;
+        self.sandbox_task = None;
+        match res {
+            Ok(path) => {
+                if force_reset {
+                    self.close_loaded_items_under_root(&path, window, cx);
+                    match self
+                        .open_translation_store()
+                        .and_then(|mut store| store.delete_workspace_data(&path))
+                    {
+                        Ok(report) => {
+                            info!(
+                                projects = report.projects_deleted,
+                                glossaries = report.glossaries_deleted,
+                                tm_segments = report.tm_segments_deleted,
+                                search_docs = report.search_documents_deleted,
+                                "purged SQLite data for reset sandbox"
+                            );
+                        }
+                        Err(err) => {
+                            warn!(error = %err, "failed to purge SQLite data while resetting sandbox");
+                        }
+                    }
+                }
+                if let Err(err) = self.open_project_path(&path, window, cx) {
+                    Self::open_error_dialog(
+                        t(keys::DIALOG_SANDBOX_ERROR_TITLE),
+                        err.to_string(),
+                        window,
+                        cx,
+                    );
+                }
+            }
+            Err(err) => {
+                Self::open_error_dialog(
+                    t(keys::DIALOG_SANDBOX_ERROR_TITLE),
+                    err.to_string(),
+                    window,
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_empty_sandbox_cta(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.sandbox_progress.is_busy() {
+            return self.render_sandbox_progress_bar(cx);
+        }
+
+        if sandbox_exists() {
+            return h_flex()
+                .mt_3()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(with_tooltip(
+                    "empty-sandbox-open-tip",
+                    t(keys::TOOLTIP_EMPTY_SANDBOX_OPEN),
+                    Button::new("empty-sandbox-open-btn")
+                        .accessibility_id("editor.empty.open-sandbox")
+                        .small()
+                        .ghost()
+                        .text_xs()
+                        .icon(IconName::Boxes)
+                        .label(t(keys::EDITOR_EMPTY_SANDBOX_OPEN))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_or_download_sandbox(false, window, cx);
+                        })),
+                ))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("·"),
+                )
+                .child(with_tooltip(
+                    "empty-sandbox-reset-tip",
+                    t(keys::TOOLTIP_EMPTY_SANDBOX_RESET),
+                    Button::new("empty-sandbox-reset-btn")
+                        .accessibility_id("editor.empty.reset-sandbox")
+                        .small()
+                        .ghost()
+                        .text_xs()
+                        .label(t(keys::EDITOR_EMPTY_SANDBOX_RESET))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_or_download_sandbox(true, window, cx);
+                        })),
+                ))
+                .into_any_element();
+        }
+
+        let size_label = match self.sandbox_download_bytes {
+            Some(bytes) => format!("({})", format_download_size(bytes)),
+            None => format!("(~{})", format_download_size(FALLBACK_SANDBOX_SIZE_BYTES)),
+        };
+
+        h_flex()
+            .mt_3()
+            .items_center()
+            .justify_center()
+            .gap_1p5()
+            .child(with_tooltip(
+                "empty-sandbox-download-tip",
+                t(keys::TOOLTIP_EMPTY_SANDBOX_DOWNLOAD),
+                Button::new("empty-sandbox-download-btn")
+                    .accessibility_id("editor.empty.open-sandbox")
+                    .small()
+                    .ghost()
+                    .text_xs()
+                    .icon(IconName::Boxes)
+                    .label(t(keys::EDITOR_EMPTY_SANDBOX_DOWNLOAD))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_or_download_sandbox(false, window, cx);
+                    })),
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(size_label),
+            )
+            .into_any_element()
+    }
+
+    fn cancel_sandbox_download(&mut self, cx: &mut Context<Self>) {
+        self.sandbox_task = None;
+        self.sandbox_progress = SandboxProgress::Idle;
+        cx.notify();
+    }
+
+    fn render_sandbox_progress_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let frac = self.sandbox_progress.fraction();
+        let is_downloading = matches!(self.sandbox_progress, SandboxProgress::Downloading { .. });
+        let label = match self.sandbox_progress {
+            SandboxProgress::Downloading {
+                downloaded,
+                total: Some(total),
+            } if total > 0 => {
+                let pct = ((downloaded as f64 / total as f64) * 100.0)
+                    .round()
+                    .clamp(0.0, 100.0) as u64;
+                tf(
+                    keys::EDITOR_EMPTY_SANDBOX_DOWNLOADING,
+                    &[("percent", pct.to_string().into())],
+                )
+            }
+            SandboxProgress::Downloading { .. } => {
+                t(keys::EDITOR_EMPTY_SANDBOX_DOWNLOADING_INDETERMINATE)
+            }
+            SandboxProgress::Extracting { current, total } => tf(
+                keys::EDITOR_EMPTY_SANDBOX_EXTRACTING,
+                &[
+                    ("current", current.to_string().into()),
+                    ("total", total.to_string().into()),
+                ],
+            ),
+            SandboxProgress::Idle => String::new(),
+        };
+
+        v_flex()
+            .w(px(380.))
+            .max_w_full()
+            .mt_3()
+            .gap_1p5()
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(label),
+                    )
+                    .when(is_downloading, |row| {
+                        row.child(with_tooltip(
+                            "empty-sandbox-cancel-tip",
+                            t(keys::TOOLTIP_EMPTY_SANDBOX_CANCEL),
+                            Button::new("empty-sandbox-cancel-btn")
+                                .accessibility_id("editor.empty.cancel-sandbox")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .xsmall()
+                                .ghost()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_sandbox_download(cx);
+                                })),
+                        ))
+                    }),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(6.))
+                    .overflow_hidden()
+                    .rounded(px(3.))
+                    .bg(cx.theme().secondary)
+                    .child(
+                        div()
+                            .h_full()
+                            .w(gpui_kit::relative(frac))
+                            .rounded(px(3.))
+                            .bg(cx.theme().primary),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn render_empty_recent_project_row(
@@ -11924,6 +12426,9 @@ impl Render for PolyglotStudio {
             }))
             .on_action(cx.listener(|this, _: &ImportProject, window, cx| {
                 this.open_import_wizard(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSandbox, window, cx| {
+                this.open_or_download_sandbox(false, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseProjectTab, window, cx| {
                 if let Some(ix) = this.model.active_project_ix {

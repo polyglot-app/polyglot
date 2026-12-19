@@ -209,6 +209,14 @@ jobs:
           (cd screenshots-staging && zip -r "../release-assets/polyglot-screenshots-${VERSION}.zip" .)
           ls -lh "release-assets/polyglot-screenshots-${VERSION}.zip"
 
+      - name: Package sandbox workspace archive
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          VERSION="${VERSION:-$(./scripts/workspace-version.sh)}"
+          ./scripts/package-sandbox.sh "$VERSION" "release-assets"
+
       - name: Generate CycloneDX SBOM
         env:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}

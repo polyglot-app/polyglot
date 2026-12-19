@@ -1648,3 +1648,123 @@ fn opening_project_syncs_database_asynchronously_with_progress_indicator(cx: &mu
         "background sync should have indexed the project into SQLite"
     );
 }
+
+#[gpui_kit::test]
+fn manage_database_closes_tabs_purges_db_and_reopening_reinitializes_db(cx: &mut TestAppContext) {
+    let dir = TempTestDir::new("manage-db-roundtrip");
+    let ws_dir = dir.path().join("my-workspace");
+    let proj_a = ws_dir.join("app-a");
+    let proj_b = ws_dir.join("app-b");
+    std::fs::create_dir_all(proj_a.join("locales/en")).unwrap();
+    std::fs::create_dir_all(proj_b.join("locales/en")).unwrap();
+    std::fs::write(
+        ws_dir.join("polyglot.toml"),
+        "version = 1\n\n[workspace]\nname = \"My Workspace\"\nmembers = [\"app-a\", \"app-b\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        proj_a.join("polyglot.toml"),
+        "version = 1\n\n[project]\nname = \"App A\"\nsource_format = \"icu_v2\"\nsource_locale = \"en\"\nlocales = [\"en\"]\nsource_dir = \"locales\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        proj_b.join("polyglot.toml"),
+        "version = 1\n\n[project]\nname = \"App B\"\nsource_format = \"icu_v2\"\nsource_locale = \"en\"\nlocales = [\"en\"]\nsource_dir = \"locales\"\n",
+    )
+    .unwrap();
+    std::fs::write(proj_a.join("locales/en/ui.mf2"), "hello = Hello A\n").unwrap();
+    std::fs::write(proj_b.join("locales/en/ui.mf2"), "hello = Hello B\n").unwrap();
+
+    let db_path = dir.path().join("app-data").join("polyglot.db");
+    let (handle, studio) = common::open_studio_window(cx, size(px(1280.), px(800.)), Vec::new());
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    // 1. Open workspace and wait for background DB initialization.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+            s.open_project_path(&ws_dir, window, cx)
+                .expect("workspace should open");
+        });
+    });
+    vcx.run_until_parked();
+
+    {
+        let store =
+            polyglot_lib::TranslationStore::open_at(&db_path).expect("SQLite store should open");
+        assert!(store.get_project_by_root(&proj_a).unwrap().is_some());
+        assert!(store.get_project_by_root(&proj_b).unwrap().is_some());
+    }
+
+    // 2. Open Manage Database modal via Command Palette, select workspace and confirm.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.toggle_command_palette(window, cx);
+        });
+        window.render_frame(cx);
+    });
+    vcx.simulate_input("manage database");
+    vcx.simulate_keystrokes("enter");
+    let mut ws_row_center = point(px(0.), px(0.));
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            studio.read(cx).is_project_action_modal_open(),
+            "Manage database should open the project/workspace selection modal"
+        );
+        ws_row_center = window.find("project-action-project-0").bounds().center();
+    });
+    vcx.simulate_click(ws_row_center, Modifiers::default());
+    let mut confirm_center = point(px(0.), px(0.));
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio
+                .read(cx)
+                .is_project_action_modal_selecting_project(cx),
+            "selecting workspace should advance to the Manage Database confirmation step"
+        );
+        let confirm_btn = window.find("manage-database-confirm-btn");
+        assert!(confirm_btn.visible());
+        confirm_center = confirm_btn.bounds().center();
+    });
+    vcx.simulate_click(confirm_center, Modifiers::default());
+    vcx.run_until_parked();
+
+    // 3. Verify all workspace tabs were closed, DB rows were purged and source files remain on disk.
+    vcx.update(|_window, cx| {
+        assert_eq!(
+            studio.read(cx).open_project_count(),
+            0,
+            "purging workspace DB data must close all open tabs for that workspace"
+        );
+    });
+    {
+        let store = polyglot_lib::TranslationStore::open_at(&db_path)
+            .expect("SQLite store should open after purge");
+        assert!(store.get_project_by_root(&proj_a).unwrap().is_none());
+        assert!(store.get_project_by_root(&proj_b).unwrap().is_none());
+    }
+    assert!(proj_a.join("locales/en/ui.mf2").is_file());
+    assert!(proj_b.join("locales/en/ui.mf2").is_file());
+
+    // 4. Re-opening the workspace must re-initialize the SQLite DB for all member projects.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_project_path(&ws_dir, window, cx)
+                .expect("re-opening workspace should succeed");
+        });
+    });
+    vcx.run_until_parked();
+
+    let store = polyglot_lib::TranslationStore::open_at(&db_path)
+        .expect("SQLite store should open after re-open");
+    assert!(
+        store.get_project_by_root(&proj_a).unwrap().is_some(),
+        "re-opening workspace should re-initialize App A in SQLite"
+    );
+    assert!(
+        store.get_project_by_root(&proj_b).unwrap().is_some(),
+        "re-opening workspace should re-initialize App B in SQLite"
+    );
+}

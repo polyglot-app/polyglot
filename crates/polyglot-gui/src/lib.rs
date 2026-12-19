@@ -15,6 +15,8 @@ pub mod message_preview_modal;
 /// Multi-step modal for project-scoped actions such as creating files, adding languages or adding targets.
 pub mod project_action_modal;
 mod project_summary;
+/// Download and extraction helpers for Polyglot's built-in sandbox workspace.
+pub mod sandbox;
 /// Persisted GUI preferences, layout geometry and session state.
 pub mod settings;
 /// Main Polyglot studio window view and workspace orchestration.
