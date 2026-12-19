@@ -10,6 +10,11 @@ on:
       - "deny.toml"
       - "clippy.toml"
       - "THIRD_PARTY_LICENSES"
+      - "polyglot.toml"
+      - "website/polyglot.toml"
+      - "website/locales/**"
+      - "website/docs/polyglot.toml"
+      - "website/docs/locales/**"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
@@ -19,6 +24,11 @@ on:
       - "deny.toml"
       - "clippy.toml"
       - "THIRD_PARTY_LICENSES"
+      - "polyglot.toml"
+      - "website/polyglot.toml"
+      - "website/locales/**"
+      - "website/docs/polyglot.toml"
+      - "website/docs/locales/**"
       - ".github/workflows/ci.yml"
 
 permissions:
@@ -32,6 +42,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  translations:
+    name: Check Translations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: polyglot-app/polyglot-action@main
+        with:
+          command: check
+          strict: true
+          working-directory: "."
+
   fmt:
     name: Format
     runs-on: ubuntu-latest
