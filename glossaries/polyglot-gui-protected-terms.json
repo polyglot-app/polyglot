@@ -1,0 +1,960 @@
+{
+  "schema_version": 1,
+  "id": "4794376a-a41c-44b6-9cde-4f2a49e28d86",
+  "name": "Polyglot GUI — Protected Terms",
+  "kind": "protected",
+  "source_locale": "en",
+  "description": "Keywords that must never be translated, transliterated or inflected in any target locale: product/brand names, localization tool & framework names, format/standard acronyms, language names and file/config tokens appearing in Polyglot GUI source messages. Curated from suggest_protected_terms with ordinary translatable words removed.",
+  "terms": [
+    {
+      "term": ".arb",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Flutter ARB file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".csv",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "File extension token.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".dtd",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Mozilla DTD file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".ftl",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Fluent file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".json",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "File extension token.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".mf2",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "ICU MessageFormat 2 file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".neon",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Nette NEON file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".php",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "PHP array file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".plist",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Apple Property List file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".po",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "GNU gettext file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".pot",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "GNU gettext template file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".properties",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Java Properties file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".rc",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Windows RC file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".resjson",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Windows RESJSON file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".resw",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Windows RESW file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".rs",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Rust Keys file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".toml",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "File extension token.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".ts",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Qt Linguist file extension token.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".tsv",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "File extension token.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".wxl",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "WiX localization file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".xaml",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "WPF XAML file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".xcloc",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Apple Xcode Catalog file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".xcstrings",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Apple String Catalog file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".xlf",
+      "case_sensitive": false,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "TechnicalToken (4x in source)",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".xml",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "File extension token.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".yaml",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "File extension token.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".yml",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Ruby i18n file extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "AI",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Technical acronym used for the AI Assistant feature. Keep verbatim.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "All",
+      "case_sensitive": false,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "ProperNoun (9x in source)",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Android",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Google platform brand.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "API",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Technical acronym (API keys). Keep verbatim.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Apple",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Company/platform brand.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "ARB",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Flutter ARB format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Assistant",
+      "case_sensitive": false,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "ProperNoun (9x in source)",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "BCP",
+      "case_sensitive": false,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Acronym (3x in source)",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "BCP 47",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "BCP 47 locale-tag standard name, including the space and number.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Chrome",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Google Chrome browser brand (Chrome Extension JSON).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Compose",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Kotlin/Jetpack Compose framework name.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Configuration",
+      "case_sensitive": false,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "ProperNoun (3x in source)",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "CSV",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "CSV file format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "DB",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Database acronym (Indexing DB status). Keep verbatim.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "DTD",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Mozilla DTD format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "es-MX",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Example BCP 47 locale tag in AI assistant quick prompts. Keep exact tag and casing.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Esc",
+      "case_sensitive": false,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "ProperNoun (3x in source)",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Fluent",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Project Fluent localization format name. Keep verbatim; do not translate as the adjective 'fluent'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Flutter",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Framework brand (Flutter ARB).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "gettext",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "GNU gettext tool/format name; case-insensitive so both 'gettext' and 'Gettext' stay verbatim.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "GitHub",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Brand / service name.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "GNU",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "GNU Project name (GNU gettext).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Go",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Go programming-language name (Go go-i18n). Exact-word, case-sensitive so ordinary uses of 'go' are unaffected.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "GUI",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Technical acronym (mode toggle). Keep verbatim.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "i18n",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Internationalization shorthand token used in format/framework names (Vue I18n, Ruby i18n, go-i18n). Case-insensitive.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "i18next",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "i18next framework brand.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "ICU",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "International Components for Unicode; format/standard acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "ID",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Identifier acronym (Target ID). Keep verbatim.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Java",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Programming-language name (Java Properties).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "JSON",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "JSON file format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Kotlin",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Programming-language name.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Laravel",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Laravel framework brand (Laravel JSON).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Linguist",
+      "case_sensitive": false,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "ProperNoun (2x in source)",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "macOS",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Apple platform name. Keep the exact lowercase-m / uppercase-OS casing.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "MessageFormat",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "ICU MessageFormat format name; keep verbatim (ICU MessageFormat v1/v2).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "messages.json",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Chrome Extension JSON output file name.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "MF2",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "ICU MessageFormat 2 shorthand acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Mozilla",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Organization brand (Mozilla Project Fluent, Mozilla DTD).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "NEON",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Nette NEON format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Nette",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Nette framework brand (Nette NEON).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "next-intl",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "next-intl library brand, including the hyphen.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "OS",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Operating-system acronym (OS credential store). Keep verbatim; do not confuse with lowercase 'os'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "PHP",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "PHP language name (PHP Arrays).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "PO",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Gettext PO format identifier.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Polyglot",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Product/application name (Polyglot GUI). Never translate, transliterate or inflect, even in possessives.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "polyglot.toml",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Project configuration file name. Keep the literal file name with extension.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Project Fluent",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Full format name (Mozilla Project Fluent).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Qt",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Qt framework brand (Qt Linguist).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Qt Linguist",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Qt translation tool name.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "RC",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Windows RC resource format identifier.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "React Intl",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "React Intl library brand.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "RESJSON",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Windows RESJSON resource format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "RESW",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Windows RESW resource format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Ruby",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Ruby programming-language name (Ruby i18n).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Rust",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Rust programming-language name (Rust Keys).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "SQLite",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Embedded database engine name.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "strings.xml",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Android XML output file name.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "TOML",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "TOML file format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "TSV",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "TSV file format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Vue",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Vue.js framework brand (Vue I18n).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Windows",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Microsoft platform brand. Do not confuse with the common noun 'window'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "WiX",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "WiX Toolset brand (WiX Localization).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "WPF",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Windows Presentation Foundation acronym (WPF XAML).",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "XAML",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "XAML markup format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Xcode",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "Apple IDE brand (e.g. 'Apple Xcode Catalog').",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "XLIFF",
+      "case_sensitive": true,
+      "exact_match": false,
+      "part_of_speech": null,
+      "definition": "XLIFF localization interchange format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "XML",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "XML file format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "YAML",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "YAML file format acronym.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    }
+  ]
+}
