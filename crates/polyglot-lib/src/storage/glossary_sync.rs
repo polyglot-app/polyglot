@@ -41,6 +41,13 @@ enum SyncGlossaryTarget<'a> {
     Workspace { root: &'a Path },
 }
 
+struct TrackedGlossaryFile {
+    id: String,
+    hash: Option<i64>,
+    mtime_ms: Option<i64>,
+    size_bytes: Option<i64>,
+}
+
 /// Converts a glossary display name into a clean lowercase filename stem.
 pub(crate) fn slugify_glossary_name(name: &str) -> String {
     let mut slug = String::new();
@@ -62,11 +69,15 @@ pub(crate) fn slugify_glossary_name(name: &str) -> String {
     }
 }
 
-fn file_mtime_ms(path: &Path) -> Option<i64> {
+fn file_stat(path: &Path) -> Option<(i64, i64)> {
     let meta = std::fs::metadata(path).ok()?;
     let modified = meta.modified().ok()?;
     let dur = modified.duration_since(UNIX_EPOCH).ok()?;
-    Some(dur.as_millis() as i64)
+    Some((dur.as_millis() as i64, meta.len() as i64))
+}
+
+fn file_mtime_ms(path: &Path) -> Option<i64> {
+    file_stat(path).map(|(mtime, _)| mtime)
 }
 
 fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<i64, PolyglotError> {
@@ -183,13 +194,14 @@ impl TranslationStore {
         let terms = self.list_glossary_terms(glossary_id, None)?;
         let json = serialize_glossary_materialized_json(&glossary, &terms)?;
         let hash = fnv1a_hash_i64(json.as_bytes());
+        let size_bytes = json.len() as i64;
         let mtime_ms = write_file_atomic(&target_path, json.as_bytes())?;
         let canon_target = canonicalize_project_root(&target_path);
 
         self.conn.execute(
-            "UPDATE glossaries SET disk_path = ?1, disk_hash = ?2, disk_mtime_ms = ?3
-             WHERE id = ?4",
-            params![canon_target, hash, mtime_ms, glossary_id],
+            "UPDATE glossaries SET disk_path = ?1, disk_hash = ?2, disk_mtime_ms = ?3, disk_size = ?4
+             WHERE id = ?5",
+            params![canon_target, hash, mtime_ms, size_bytes, glossary_id],
         )?;
 
         if let Some(prev) = old_path {
@@ -374,30 +386,51 @@ impl TranslationStore {
         report: &mut GlossarySyncReport,
     ) -> Result<(), PolyglotError> {
         let canon_path = canonicalize_project_root(file_path);
+        let by_path = self.find_glossary_by_disk_path(&canon_path)?;
+
+        // Fast O(1) stat() pre-check (with classic racy-git 1s guard): skip reading and hashing
+        // unchanged files when both mtime and byte size match SQLite and the file was not modified
+        // within the last second.
+        let stat = file_stat(file_path);
+        let now_ms = now_epoch_ms();
+        if let (Some(tracked), Some((mtime_ms, size_bytes))) = (&by_path, stat)
+            && tracked.hash.is_some()
+            && tracked.mtime_ms == Some(mtime_ms)
+            && tracked.size_bytes == Some(size_bytes)
+            && now_ms.saturating_sub(mtime_ms) >= 1_000
+        {
+            seen_ids.insert(tracked.id.clone());
+            report.files_unchanged += 1;
+            return Ok(());
+        }
+
         let bytes = match std::fs::read(file_path) {
             Ok(b) => b,
             Err(err) => {
                 report
                     .errors
                     .push((file_path.to_path_buf(), err.to_string()));
-                if let Some((gid, _)) = self.find_glossary_by_disk_path(&canon_path)? {
-                    seen_ids.insert(gid);
+                if let Some(tracked) = by_path {
+                    seen_ids.insert(tracked.id);
                 }
                 return Ok(());
             }
         };
+        let size_bytes = bytes.len() as i64;
         let hash = fnv1a_hash_i64(&bytes);
-        let mtime_ms = file_mtime_ms(file_path).unwrap_or_else(now_epoch_ms);
+        let mtime_ms = stat
+            .map(|(m, _)| m)
+            .or_else(|| file_mtime_ms(file_path))
+            .unwrap_or_else(now_epoch_ms);
 
-        let by_path = self.find_glossary_by_disk_path(&canon_path)?;
-        if let Some((ref gid, stored_hash)) = by_path
-            && stored_hash == Some(hash)
+        if let Some(ref tracked) = by_path
+            && tracked.hash == Some(hash)
         {
             let _ = self.conn.execute(
-                "UPDATE glossaries SET disk_mtime_ms = ?1 WHERE id = ?2",
-                params![mtime_ms, gid],
+                "UPDATE glossaries SET disk_mtime_ms = ?1, disk_size = ?2 WHERE id = ?3",
+                params![mtime_ms, size_bytes, tracked.id],
             );
-            seen_ids.insert(gid.clone());
+            seen_ids.insert(tracked.id.clone());
             report.files_unchanged += 1;
             return Ok(());
         }
@@ -408,8 +441,8 @@ impl TranslationStore {
                 report
                     .errors
                     .push((file_path.to_path_buf(), err.to_string()));
-                if let Some((gid, _)) = by_path {
-                    seen_ids.insert(gid);
+                if let Some(tracked) = by_path {
+                    seen_ids.insert(tracked.id);
                 }
                 return Ok(());
             }
@@ -420,15 +453,15 @@ impl TranslationStore {
                 report
                     .errors
                     .push((file_path.to_path_buf(), err.to_string()));
-                if let Some((gid, _)) = by_path {
-                    seen_ids.insert(gid);
+                if let Some(tracked) = by_path {
+                    seen_ids.insert(tracked.id);
                 }
                 return Ok(());
             }
         };
 
         let existing_id = match by_path {
-            Some((gid, _)) => Some(gid),
+            Some(tracked) => Some(tracked.id),
             None => self.find_existing_glossary_by_payload_id(payload.id.as_deref())?,
         };
 
@@ -441,13 +474,20 @@ impl TranslationStore {
                     &canon_path,
                     hash,
                     mtime_ms,
+                    size_bytes,
                 )?;
                 report.glossaries_updated += 1;
                 gid
             }
             None => {
-                let gid =
-                    self.apply_disk_glossary_insert(target, &payload, &canon_path, hash, mtime_ms)?;
+                let gid = self.apply_disk_glossary_insert(
+                    target,
+                    &payload,
+                    &canon_path,
+                    hash,
+                    mtime_ms,
+                    size_bytes,
+                )?;
                 report.glossaries_created += 1;
                 gid
             }
@@ -460,12 +500,19 @@ impl TranslationStore {
     fn find_glossary_by_disk_path(
         &self,
         canon_path: &str,
-    ) -> Result<Option<(String, Option<i64>)>, PolyglotError> {
+    ) -> Result<Option<TrackedGlossaryFile>, PolyglotError> {
         self.conn
             .query_row(
-                "SELECT id, disk_hash FROM glossaries WHERE disk_path = ?1",
+                "SELECT id, disk_hash, disk_mtime_ms, disk_size FROM glossaries WHERE disk_path = ?1",
                 params![canon_path],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?)),
+                |row| {
+                    Ok(TrackedGlossaryFile {
+                        id: row.get(0)?,
+                        hash: row.get(1)?,
+                        mtime_ms: row.get(2)?,
+                        size_bytes: row.get(3)?,
+                    })
+                },
             )
             .optional()
             .map_err(Into::into)
@@ -495,6 +542,7 @@ impl TranslationStore {
         canon_path: &str,
         hash: i64,
         mtime_ms: i64,
+        size_bytes: i64,
     ) -> Result<String, PolyglotError> {
         let preferred_id = payload.id.as_deref().filter(|id| {
             self.conn
@@ -523,9 +571,9 @@ impl TranslationStore {
             proj_id,
         )?;
         self.conn.execute(
-            "UPDATE glossaries SET disk_path = ?1, disk_hash = ?2, disk_mtime_ms = ?3
-             WHERE id = ?4",
-            params![canon_path, hash, mtime_ms, created.id],
+            "UPDATE glossaries SET disk_path = ?1, disk_hash = ?2, disk_mtime_ms = ?3, disk_size = ?4
+             WHERE id = ?5",
+            params![canon_path, hash, mtime_ms, size_bytes, created.id],
         )?;
         if !payload.terms.is_empty() {
             self.upsert_glossary_terms_db_only(
@@ -537,6 +585,7 @@ impl TranslationStore {
         Ok(created.id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_disk_glossary_update(
         &mut self,
         glossary_id: &str,
@@ -545,6 +594,7 @@ impl TranslationStore {
         canon_path: &str,
         hash: i64,
         mtime_ms: i64,
+        size_bytes: i64,
     ) -> Result<(), PolyglotError> {
         let canon_ws = match target {
             SyncGlossaryTarget::Project { .. } => None,
@@ -560,6 +610,7 @@ impl TranslationStore {
             canon_path,
             hash,
             mtime_ms,
+            size_bytes,
         )?;
         if let SyncGlossaryTarget::Project { project_id } = target {
             self.attach_glossary_to_project(*project_id, glossary_id)?;

@@ -724,3 +724,73 @@ fn materialized_glossaries_scope_moves_purge_and_deletions() -> TestResult {
     )?;
     Ok(())
 }
+
+#[test]
+fn deferred_glossary_edits_batch_materialization_and_record_disk_size() -> TestResult {
+    let dir = TempDir::new()?;
+    let ws_root = dir.path().join("suite");
+    std::fs::create_dir_all(&ws_root)?;
+    std::fs::write(
+        ws_root.join("polyglot.toml"),
+        "version = 1\n\n[workspace]\nname = \"Suite\"\nmembers = []\n",
+    )?;
+    let ws_dir = PathBuf::from(polyglot_lib::DEFAULT_GLOSSARIES_DIR);
+
+    let db_path = dir.path().join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path)?;
+    let g = store.create_glossary_with_workspace(
+        "Large Glossary",
+        GlossaryKind::Protected,
+        "en",
+        None,
+        false,
+        Some(&ws_root),
+        None,
+    )?;
+    let json_path = ws_root.join("glossaries/large-glossary.json");
+    let initial_disk = std::fs::read_to_string(&json_path)?;
+
+    // Deferred edits commit to SQLite immediately without rewriting the disk file yet.
+    store.upsert_glossary_terms_deferred(
+        &g.id,
+        &[
+            GlossaryTermUpsert {
+                term: "TermOne".to_string(),
+                ..GlossaryTermUpsert::default()
+            },
+            GlossaryTermUpsert {
+                term: "TermTwo".to_string(),
+                ..GlossaryTermUpsert::default()
+            },
+        ],
+        None,
+    )?;
+    store.delete_glossary_terms_deferred(&g.id, &["TermOne".to_string()], None)?;
+    assert_eq!(store.list_glossary_terms(&g.id, None)?.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(&json_path)?,
+        initial_disk,
+        "deferred mutations must not rewrite the JSON file before materialize_glossary()"
+    );
+
+    // Flushing materialization writes once, updates disk_size and makes sync O(1) unchanged.
+    store.materialize_glossary(&g.id)?;
+    let flushed_disk = std::fs::read_to_string(&json_path)?;
+    assert!(flushed_disk.contains("TermTwo"));
+    assert!(!flushed_disk.contains("TermOne"));
+
+    let sync_report = store.sync_workspace_glossaries_from_disk(&ws_root, &ws_dir)?;
+    assert_eq!(sync_report.files_scanned, 1);
+    assert_eq!(sync_report.files_unchanged, 1);
+    assert_eq!(sync_report.glossaries_updated, 0);
+
+    drop(store);
+    let conn = rusqlite::Connection::open(&db_path)?;
+    let stored_size: Option<i64> = conn.query_row(
+        "SELECT disk_size FROM glossaries WHERE id = ?1",
+        rusqlite::params![g.id],
+        |row| row.get(0),
+    )?;
+    assert_eq!(stored_size, Some(flushed_disk.len() as i64));
+    Ok(())
+}

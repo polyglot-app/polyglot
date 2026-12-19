@@ -396,7 +396,7 @@ impl TranslationStore {
 
         if is_global {
             self.conn.execute(
-                "UPDATE glossaries SET disk_path = NULL, disk_hash = NULL, disk_mtime_ms = NULL
+                "UPDATE glossaries SET disk_path = NULL, disk_hash = NULL, disk_mtime_ms = NULL, disk_size = NULL
                  WHERE id = ?1",
                 params![glossary_id],
             )?;
@@ -488,7 +488,7 @@ impl TranslationStore {
         )?;
         if is_global {
             self.conn.execute(
-                "UPDATE glossaries SET disk_path = NULL, disk_hash = NULL, disk_mtime_ms = NULL
+                "UPDATE glossaries SET disk_path = NULL, disk_hash = NULL, disk_mtime_ms = NULL, disk_size = NULL
                  WHERE id = ?1",
                 params![glossary_id],
             )?;
@@ -514,6 +514,7 @@ impl TranslationStore {
         disk_path: &str,
         disk_hash: i64,
         disk_mtime_ms: i64,
+        disk_size: i64,
     ) -> Result<(), PolyglotError> {
         let trimmed = name.trim();
         let effective_name = if trimmed.is_empty() {
@@ -537,8 +538,8 @@ impl TranslationStore {
             "UPDATE glossaries
              SET name = ?1, kind = ?2, source_locale = ?3, description = ?4,
                  is_global = 0, workspace_root = ?5,
-                 disk_path = ?6, disk_hash = ?7, disk_mtime_ms = ?8, updated_at = ?9
-             WHERE id = ?10",
+                 disk_path = ?6, disk_hash = ?7, disk_mtime_ms = ?8, disk_size = ?9, updated_at = ?10
+             WHERE id = ?11",
             params![
                 effective_name,
                 kind.as_str(),
@@ -548,6 +549,7 @@ impl TranslationStore {
                 disk_path,
                 disk_hash,
                 disk_mtime_ms,
+                disk_size,
                 now,
                 glossary_id
             ],
@@ -732,6 +734,18 @@ impl TranslationStore {
         Ok(saved)
     }
 
+    /// Upserts one or more terms into SQLite, Automerge and FTS5 without rewriting the
+    /// materialized JSON file on disk yet. Call [`Self::materialize_glossary`] afterwards
+    /// (for example on a debounced background task) to persist the on-disk file.
+    pub fn upsert_glossary_terms_deferred(
+        &mut self,
+        glossary_id: &str,
+        upserts: &[GlossaryTermUpsert],
+        author_label_override: Option<&str>,
+    ) -> Result<Vec<GlossaryTermRecord>, PolyglotError> {
+        self.upsert_glossary_terms_db_only(glossary_id, upserts, author_label_override)
+    }
+
     pub(crate) fn upsert_glossary_terms_db_only(
         &mut self,
         glossary_id: &str,
@@ -888,6 +902,18 @@ impl TranslationStore {
             self.materialize_glossary(glossary_id)?;
         }
         Ok(deleted)
+    }
+
+    /// Deletes terms by exact term text from SQLite, Automerge and FTS5 without rewriting the
+    /// materialized JSON file on disk yet. Call [`Self::materialize_glossary`] afterwards
+    /// (for example on a debounced background task) to persist the on-disk file.
+    pub fn delete_glossary_terms_deferred(
+        &mut self,
+        glossary_id: &str,
+        terms: &[String],
+        author_label_override: Option<&str>,
+    ) -> Result<usize, PolyglotError> {
+        self.delete_glossary_terms_db_only(glossary_id, terms, author_label_override)
     }
 
     pub(crate) fn delete_glossary_terms_db_only(

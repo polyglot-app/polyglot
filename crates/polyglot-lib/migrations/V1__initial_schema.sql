@@ -221,6 +221,10 @@ CREATE TABLE glossaries (
     description    TEXT,
     is_global      INTEGER NOT NULL DEFAULT 0,
     workspace_root TEXT,
+    disk_path      TEXT,
+    disk_hash      INTEGER,
+    disk_mtime_ms  INTEGER,
+    disk_size      INTEGER,
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL
 );
@@ -228,6 +232,10 @@ CREATE TABLE glossaries (
 CREATE INDEX idx_glossaries_workspace_root
     ON glossaries (workspace_root)
     WHERE workspace_root IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_glossaries_disk_path
+    ON glossaries (disk_path)
+    WHERE disk_path IS NOT NULL;
 
 -- Per-glossary Automerge CRDT snapshots and incremental change logs (for history & future P2P sync)
 CREATE TABLE glossary_automerge_docs (

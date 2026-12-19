@@ -15,17 +15,21 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, list, px,
+    Subscription, Task, Window, div, list, px,
 };
 use polyglot_lib::{
     GlossaryKind, GlossaryRecord, GlossaryScope, GlossaryTermRecord, GlossaryTermUpsert,
     TranslationStore,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// Vertical overdraw (in pixels) pre-rendered above and below the visible viewport.
 const LIST_OVERDRAW_PX: f32 = 400.0;
+
+/// Debounce delay before materializing inline glossary edits to `glossaries/*.json` on disk.
+const MATERIALIZE_DEBOUNCE_MS: u64 = 300;
 
 /// Cumulative target locales available for each glossary scope.
 #[derive(Debug, Clone, Default)]
@@ -107,7 +111,27 @@ pub struct GlossaryView {
     filter_query: String,
     highlighted_term_id: Option<String>,
     status_message: Option<String>,
+    pending_materialize: HashSet<String>,
+    materialize_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
+}
+
+fn materialize_glossary_ids(ids: impl IntoIterator<Item = String>) {
+    let ids: Vec<String> = ids.into_iter().collect();
+    if ids.is_empty() {
+        return;
+    }
+    if let Ok(mut store) = TranslationStore::open_default() {
+        for gid in ids {
+            let _ = store.materialize_glossary(&gid);
+        }
+    }
+}
+
+impl Drop for GlossaryView {
+    fn drop(&mut self) {
+        materialize_glossary_ids(self.pending_materialize.drain());
+    }
 }
 
 impl Focusable for GlossaryView {
@@ -152,6 +176,8 @@ impl GlossaryView {
             filter_query: String::new(),
             highlighted_term_id: None,
             status_message: None,
+            pending_materialize: HashSet::new(),
+            materialize_task: None,
             _subscriptions: vec![filter_sub, term_sub],
         }
     }
@@ -480,10 +506,11 @@ impl GlossaryView {
 
         if let Ok(mut store) = TranslationStore::open_default() {
             if original_term != new_term {
-                let _ = store.delete_glossary_terms(&glossary.id, &[original_term], None);
+                let _ = store.delete_glossary_terms_deferred(&glossary.id, &[original_term], None);
             }
-            match store.upsert_glossary_terms(&glossary.id, &[upsert], None) {
+            match store.upsert_glossary_terms_deferred(&glossary.id, &[upsert], None) {
                 Ok(_) => {
+                    self.schedule_glossary_materialize(glossary.id.clone(), cx);
                     self.editing = None;
                     self.reload(cx);
                     cx.emit(GlossaryViewEvent::GlossariesChanged);
@@ -494,6 +521,28 @@ impl GlossaryView {
                 }
             }
         }
+    }
+
+    fn schedule_glossary_materialize(&mut self, glossary_id: String, cx: &mut Context<Self>) {
+        self.pending_materialize.insert(glossary_id);
+        self.materialize_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(MATERIALIZE_DEBOUNCE_MS))
+                .await;
+            let ids: Vec<String> = this
+                .update(cx, |view, _| {
+                    view.pending_materialize.drain().collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if ids.is_empty() {
+                return;
+            }
+            cx.background_executor()
+                .spawn(async move {
+                    materialize_glossary_ids(ids);
+                })
+                .await;
+        }));
     }
 
     fn sync_editing_locales_for_scope(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -602,9 +651,10 @@ impl GlossaryView {
         };
 
         if let Ok(mut store) = TranslationStore::open_default() {
-            if let Err(err) = store.upsert_glossary_terms(&glossary.id, &[upsert], None) {
+            if let Err(err) = store.upsert_glossary_terms_deferred(&glossary.id, &[upsert], None) {
                 self.status_message = Some(err.to_string());
             } else {
+                self.schedule_glossary_materialize(glossary.id.clone(), cx);
                 self.new_term_input
                     .update(cx, |i, cx| i.set_value("", window, cx));
                 self.new_def_input
@@ -626,7 +676,8 @@ impl GlossaryView {
         let prev_len = self.list_state.item_count();
         let removed_ix = self.terms.iter().position(|t| t.term == term_text);
         if let Ok(mut store) = TranslationStore::open_default() {
-            let _ = store.delete_glossary_terms(&glossary.id, &[term_text], None);
+            let _ = store.delete_glossary_terms_deferred(&glossary.id, &[term_text], None);
+            self.schedule_glossary_materialize(glossary.id.clone(), cx);
             self.terms = store
                 .list_glossary_terms(
                     &glossary.id,
@@ -649,6 +700,7 @@ impl GlossaryView {
         let Ok(mut store) = TranslationStore::open_default() else {
             return;
         };
+        self.pending_materialize.remove(&glossary.id);
         let project_id = if scope == GlossaryScope::Project {
             self.project_root
                 .as_deref()
