@@ -285,7 +285,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             label_key: keys::COMMAND_OPEN_SANDBOX,
             keywords: &["sandbox", "sample", "demo", "example", "try", "explore"],
             shortcut: "",
-            icon: IconName::Boxes,
+            icon: IconName::FlaskConical,
         },
         CommandSpec {
             id: "reset-sandbox",

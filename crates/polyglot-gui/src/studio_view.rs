@@ -9217,11 +9217,11 @@ impl PolyglotStudio {
                                     .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                     .items_center()
                                     .child(
-                                        Tag::secondary().small().outline().child(
+                                        Tag::warning().small().outline().child(
                                             h_flex()
                                                 .items_center()
                                                 .gap_1()
-                                                .child(Icon::new(IconName::Boxes).size_3())
+                                                .child(Icon::new(IconName::FlaskConical).size_3())
                                                 .child(t(keys::STATUS_SANDBOX)),
                                         ),
                                     ),
@@ -9680,9 +9680,9 @@ impl PolyglotStudio {
                                     )
                                     .when(is_sandbox, |tab| {
                                         tab.child(
-                                            Icon::new(IconName::Boxes)
+                                            Icon::new(IconName::FlaskConical)
                                                 .size_3()
-                                                .text_color(cx.theme().muted_foreground),
+                                                .text_color(cx.theme().warning),
                                         )
                                     })
                                     .when(is_ai_running, |tab| {
@@ -9919,6 +9919,7 @@ impl PolyglotStudio {
                                 active_workspace_summary_ix,
                                 is_missing_project,
                                 has_config_error,
+                                is_sandbox_node,
                             ) = {
                                 let studio = view.read(cx);
                                 let node_kind = studio.node_meta.get(&item_id).cloned();
@@ -9944,12 +9945,26 @@ impl PolyglotStudio {
                                         .is_some_and(|w| w.config_error.is_some()),
                                     _ => false,
                                 };
+                                let is_sandbox = match node_kind {
+                                    Some(TreeNodeKind::ProjectRoot { project_ix }) => studio
+                                        .model
+                                        .projects
+                                        .get(project_ix)
+                                        .is_some_and(|p| is_in_sandbox(&p.root_dir)),
+                                    Some(TreeNodeKind::WorkspaceRoot { workspace_ix }) => studio
+                                        .model
+                                        .workspaces
+                                        .get(workspace_ix)
+                                        .is_some_and(|w| is_in_sandbox(&w.root_dir)),
+                                    _ => false,
+                                };
                                 (
                                     node_kind,
                                     studio.model.active_project_ix,
                                     studio.model.active_workspace_summary_ix,
                                     missing,
                                     config_error,
+                                    is_sandbox,
                                 )
                             };
                             let kind = kind.as_ref();
@@ -10051,6 +10066,26 @@ impl PolyglotStudio {
                                                 .truncate()
                                                 .child(entry.item().label.clone()),
                                         )
+                                        .when(is_sandbox_node, |row| {
+                                            row.child(
+                                                div()
+                                                    .id(("tree-sandbox-badge", ix))
+                                                    .test_support()
+                                                    .accessibility_id(format!(
+                                                        "sidebar.tree.item.{item_id}.sandbox"
+                                                    ))
+                                                    .tooltip(text_tooltip(t(
+                                                        keys::TOOLTIP_TOOLBAR_SANDBOX,
+                                                    )))
+                                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                                    .flex_shrink_0()
+                                                    .child(
+                                                        Icon::new(IconName::FlaskConical)
+                                                            .size_3p5()
+                                                            .text_color(cx.theme().warning),
+                                                    ),
+                                            )
+                                        })
                                         .when(is_missing_project, |row| {
                                             row.child(
                                                 div()
@@ -10854,7 +10889,7 @@ impl PolyglotStudio {
                         .small()
                         .ghost()
                         .text_xs()
-                        .icon(IconName::Boxes)
+                        .icon(IconName::FlaskConical)
                         .label(t(keys::EDITOR_EMPTY_SANDBOX_OPEN))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_or_download_sandbox(false, window, cx);
@@ -10900,7 +10935,7 @@ impl PolyglotStudio {
                     .small()
                     .ghost()
                     .text_xs()
-                    .icon(IconName::Boxes)
+                    .icon(IconName::FlaskConical)
                     .label(t(keys::EDITOR_EMPTY_SANDBOX_DOWNLOAD))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_or_download_sandbox(false, window, cx);
