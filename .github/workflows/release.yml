@@ -78,3 +78,16 @@ jobs:
     permissions:
       contents: read
       id-token: write
+
+  deploy-staging:
+    name: Deploy Website to Staging
+    needs: [publish-crates]
+    if: ${{ startsWith(github.ref, 'refs/tags/') || inputs.tag }}
+    uses: ./.github/workflows/website-deploy.yml
+    with:
+      environment: staging
+      release_version: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+      capture_screenshots: false
+    secrets: inherit
+    permissions:
+      contents: read

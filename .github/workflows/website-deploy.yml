@@ -1,6 +1,23 @@
 name: Website Deploy
 
 on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "Target Cloudflare environment (staging or production)"
+        type: string
+        required: false
+        default: staging
+      release_version:
+        description: "Release version for downloads (e.g. 0.3.0). Leave blank to use [workspace.package].version from root Cargo.toml."
+        type: string
+        required: false
+        default: ""
+      capture_screenshots:
+        description: "Recapture screenshots from source on macOS instead of downloading from the GitHub Release"
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       environment:
