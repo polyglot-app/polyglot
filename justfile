@@ -117,6 +117,10 @@ build-docs-i18n:
 capture-website-screenshots *args:
     cargo test --locked -p polyglot-gui --test capture_screenshots -- {{args}}
 
+# Capture website screenshots in release mode, reusing an existing release target directory
+capture-website-screenshots-release target="aarch64-apple-darwin" *args:
+    cargo test --locked --release --target "{{target}}" -p polyglot-gui --test capture_screenshots -- {{args}}
+
 # Capture real app screenshots headlessly for the repository README (no visible windows)
 capture-readme-screenshots *args:
     cargo test --locked -p polyglot-gui --test capture_screenshots -- --scene overview --out-dir docs/screenshots {{args}}
