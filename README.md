@@ -1,6 +1,13 @@
-# Polyglot
+<div align="center">
+  <img src="icons/logo.png" alt="Polyglot logo" width="96" height="96" />
+  <h1>Polyglot</h1>
+  <p>
+    <a href="https://polyglotstudio.app">Website</a> &middot;
+    <a href="https://polyglotstudio.app/docs">Documentation</a>
+  </p>
+</div>
 
-Polyglot is a cross-platform localization studio and CLI inspired by [langcodec](https://github.com/oops-rs/langcodec). Keep your translations in **ICU MessageFormat v2** (`.mf2`, default) or **Project Fluent** (`.ftl`), then compile them into native formats for Apple, Android, web, desktop, and backend apps—with clear compiler warnings whenever a feature cannot convert cleanly.
+Polyglot is a cross-platform localization studio and CLI inspired by [langcodec](https://github.com/oops-rs/langcodec). Keep your translations in **ICU MessageFormat v2** (`.mf2`, default) or **Project Fluent** (`.ftl`), then compile them into native formats for Apple, Android, web, desktop and backend apps—with clear compiler warnings whenever a feature cannot convert cleanly.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/studio-overview-dark.png" />
@@ -32,16 +39,6 @@ One source catalog compiles to 29 native output formats:
 - **ICU & Fluent**: ICU MessageFormat v2, ICU MessageFormat v1, and Project Fluent (`.ftl`)
 - **Mozilla**: Legacy Mozilla DTD (`.dtd`)
 - **Exchange & Tabular**: XLIFF 1.2 & 2.0 (`.xlf`), GNU gettext (`.po`), CSV (`.csv`), and TSV (`.tsv`)
-
-## CLI
-
-```bash
-polyglot init          # Scaffold polyglot.toml and starter localization files
-polyglot check         # Validate sources and target compatibility without writing files
-polyglot build         # Compile configured output targets
-polyglot inspect       # Inspect locales, source files, and configured targets
-polyglot watch         # Watch sources and rebuild automatically on changes
-```
 
 ## Development
 
