@@ -179,6 +179,7 @@ pub struct ProjectSummaryView {
     search_query: String,
     filter: SummaryFilter,
     locale_filter: Option<String>,
+    has_protected_glossary: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -207,8 +208,14 @@ impl ProjectSummaryView {
             search_query: String::new(),
             filter: SummaryFilter::All,
             locale_filter: None,
+            has_protected_glossary: false,
             _subscriptions: vec![search_sub],
         }
+    }
+
+    /// Sets whether an active Protected glossary (project, workspace or global) applies to this scope.
+    pub fn set_has_protected_glossary(&mut self, has_protected: bool) {
+        self.has_protected_glossary = has_protected;
     }
 
     /// Synchronizes metadata and the latest cached [`ProjectStatusSummary`] into this view.
@@ -1302,18 +1309,21 @@ impl ProjectSummaryView {
                         Some(SummaryFilter::Untranslated),
                         cx,
                     ))
-                    .when(summary.total_protected > 0, |row| {
-                        row.child(self.render_stat_tile(
-                            "stat-protected",
-                            "summary.stat.protected",
-                            t(keys::SUMMARY_STAT_PROTECTED),
-                            summary.total_protected.to_string(),
-                            t(keys::TOOLTIP_SUMMARY_STAT_PROTECTED),
-                            Some(cx.theme().info),
-                            Some(SummaryFilter::Protected),
-                            cx,
-                        ))
-                    })
+                    .when(
+                        summary.total_protected > 0 || self.has_protected_glossary,
+                        |row| {
+                            row.child(self.render_stat_tile(
+                                "stat-protected",
+                                "summary.stat.protected",
+                                t(keys::SUMMARY_STAT_PROTECTED),
+                                summary.total_protected.to_string(),
+                                t(keys::TOOLTIP_SUMMARY_STAT_PROTECTED),
+                                (summary.total_protected > 0).then(|| cx.theme().info),
+                                Some(SummaryFilter::Protected),
+                                cx,
+                            ))
+                        },
+                    )
                     .child(self.render_stat_tile(
                         "stat-duplicates",
                         "summary.stat.duplicates",

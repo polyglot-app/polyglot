@@ -1495,9 +1495,12 @@ impl PolyglotStudio {
         if targets.is_empty() {
             return;
         }
+        let db_path = self.db_path.clone();
         cx.spawn_in(window, async move |this, cx| {
             let updated = cx
-                .background_spawn(async move { recompute_statuses_with_protected(targets) })
+                .background_spawn(async move {
+                    recompute_statuses_with_protected(db_path.as_deref(), targets)
+                })
                 .await;
 
             let _ = this.update_in(cx, |studio, window, cx| {
@@ -4155,6 +4158,16 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    fn has_active_protected_glossary(&self, root: &Path) -> bool {
+        if self.database_missing || (self.is_persist_disabled() && self.db_path.is_none()) {
+            return false;
+        }
+        self.open_translation_store()
+            .ok()
+            .and_then(|store| store.protected_term_matcher_for_project(root).ok())
+            .is_some_and(|matcher| !matcher.is_empty())
+    }
+
     fn sync_project_summary_view(
         &mut self,
         reset_filters: bool,
@@ -4171,7 +4184,9 @@ impl PolyglotStudio {
         let target_count = proj.config.targets.len();
         let compile_status = proj.status;
         let summary = self.model.active_status_summary().cloned();
+        let has_protected = self.has_active_protected_glossary(&root_dir);
         self.project_summary.update(cx, |view, cx| {
+            view.set_has_protected_glossary(has_protected);
             view.sync_project(
                 name,
                 root_dir,
@@ -4225,7 +4240,9 @@ impl PolyglotStudio {
             });
         }
 
+        let has_protected = self.has_active_protected_glossary(&ws_root);
         self.project_summary.update(cx, |view, cx| {
+            view.set_has_protected_glossary(has_protected);
             view.sync_workspace(ws_name, ws_root, slices, reset_filters, window, cx);
         });
 
@@ -5798,6 +5815,7 @@ impl PolyglotStudio {
             self.db_sync_task = None;
             self.refresh_tree(cx);
             self.glossary_view.update(cx, |view, cx| view.reload(cx));
+            self.refresh_statuses_for_glossary_change(window, cx);
             cx.notify();
             return;
         };
@@ -6174,8 +6192,8 @@ impl PolyglotStudio {
                     run_workspace_glossary_sync_batch(db_path.as_deref(), targets)
                 })
                 .await;
-            let _ = this.update_in(cx, |studio, _window, cx| {
-                studio.finish_workspace_glossary_sync(errors, cx);
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_workspace_glossary_sync(errors, window, cx);
             });
         })
         .detach();
@@ -6184,6 +6202,7 @@ impl PolyglotStudio {
     fn finish_workspace_glossary_sync(
         &mut self,
         errors: Vec<(PathBuf, String)>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         for (path, err) in errors {
@@ -6191,6 +6210,7 @@ impl PolyglotStudio {
         }
         self.refresh_tree(cx);
         self.glossary_view.update(cx, |view, cx| view.reload(cx));
+        self.refresh_statuses_for_glossary_change(window, cx);
         cx.notify();
     }
 
@@ -14295,9 +14315,13 @@ fn enforce_protected_terms_batch(
 }
 
 fn recompute_statuses_with_protected(
+    db_path: Option<&Path>,
     targets: Vec<(PathBuf, PathBuf, polyglot_lib::PolyglotConfig)>,
 ) -> Vec<(PathBuf, polyglot_lib::ProjectStatusSummary)> {
-    let store = TranslationStore::open_default().ok();
+    let store = match db_path {
+        Some(path) => TranslationStore::open_at(path).ok(),
+        None => TranslationStore::open_default().ok(),
+    };
     let mut out = Vec::with_capacity(targets.len());
     for (key, root_dir, config) in targets {
         let protected = store

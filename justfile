@@ -6,6 +6,10 @@ default:
 version:
     @./scripts/workspace-version.sh
 
+# Bump the workspace version in Cargo.toml and sync workspace entries in Cargo.lock
+bump-version version:
+    ./scripts/bump-version.sh {{version}}
+
 # Type-check all workspace targets with Cargo.lock locked
 check:
     cargo check --workspace --locked --all-targets
