@@ -4779,6 +4779,109 @@ impl PolyglotStudio {
         }
     }
 
+    fn save_project_draft_config(
+        &mut self,
+        project_ix: usize,
+        config_path: &Path,
+        draft: &polyglot_core::PolyglotConfigDraft,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let toml_text = match draft.to_toml_string() {
+            Ok(text) => text,
+            Err(err) => {
+                error!(error = %err, file = %config_path.display(), "failed to serialize polyglot.toml");
+                if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                    proj.last_compile_error = Some(err.to_string());
+                    proj.status = CompileStatus::Errors(1);
+                }
+                cx.notify();
+                return None;
+            }
+        };
+
+        self.last_self_save = Some((config_path.to_path_buf(), Instant::now()));
+        if let Err(err) = self.model.save_file(config_path, &toml_text) {
+            error!(error = %err, file = %config_path.display(), "failed to save polyglot.toml");
+            if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                proj.last_compile_error = Some(err.to_string());
+                proj.status = CompileStatus::Errors(1);
+            }
+            cx.notify();
+            return None;
+        }
+        Some(toml_text)
+    }
+
+    fn sync_open_config_file_editor(
+        &mut self,
+        config_path: &Path,
+        toml_text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.active_file().is_some_and(|p| p == config_path) {
+            self.last_synced_source_text = Some((config_path.to_path_buf(), toml_text.clone()));
+            self.source_editor.update(cx, |editor, cx| {
+                editor.set_highlighter(PolyglotLanguage::Toml.as_str(), cx);
+                editor.set_value(toml_text, window, cx);
+            });
+            self.config_editor.update(cx, |cfg, cx| {
+                cfg.load_from_path(config_path, window, cx);
+            });
+            self.sync_config_editor_readonly(cx);
+        }
+    }
+
+    fn notify_language_added(
+        &self,
+        project_ix: usize,
+        locale: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project_name = self
+            .build_project_option(project_ix, 0)
+            .map(|p| p.display_name)
+            .unwrap_or_default();
+        let language_label = format_language_notification_label(locale);
+        window.push_notification(
+            Notification::success(tf(
+                keys::NOTIFICATION_LANGUAGE_ADDED_BODY,
+                &[
+                    ("language", language_label.as_str().into()),
+                    ("project", project_name.as_str().into()),
+                ],
+            ))
+            .title(t(keys::NOTIFICATION_LANGUAGE_ADDED_TITLE)),
+            cx,
+        );
+    }
+
+    fn schedule_post_locale_compile(
+        &mut self,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .model
+            .projects
+            .get(project_ix)
+            .is_some_and(|p| p.is_configured)
+        {
+            if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                proj.status = CompileStatus::Dirty;
+            }
+            if self.model.active_project_ix == Some(project_ix) {
+                self.sync_project_summary_view(false, window, cx);
+            }
+            cx.notify();
+            self.schedule_compile(project_ix, Duration::ZERO, window, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     fn add_target_locale_inner(
         &mut self,
         project_ix: usize,
@@ -4815,29 +4918,10 @@ impl PolyglotStudio {
 
         draft.project.locales.push(locale.clone());
 
-        let toml_text = match draft.to_toml_string() {
-            Ok(text) => text,
-            Err(err) => {
-                error!(error = %err, file = %config_path.display(), "failed to serialize polyglot.toml");
-                if let Some(proj) = self.model.projects.get_mut(project_ix) {
-                    proj.last_compile_error = Some(err.to_string());
-                    proj.status = CompileStatus::Errors(1);
-                }
-                cx.notify();
-                return false;
-            }
-        };
-
-        self.last_self_save = Some((config_path.clone(), Instant::now()));
-        if let Err(err) = self.model.save_file(&config_path, &toml_text) {
-            error!(error = %err, file = %config_path.display(), "failed to save polyglot.toml");
-            if let Some(proj) = self.model.projects.get_mut(project_ix) {
-                proj.last_compile_error = Some(err.to_string());
-                proj.status = CompileStatus::Errors(1);
-            }
-            cx.notify();
+        let Some(toml_text) = self.save_project_draft_config(project_ix, &config_path, &draft, cx)
+        else {
             return false;
-        }
+        };
 
         if let Ok(validated_cfg) = draft.try_into_config()
             && let Err(err) = seed_target_locale_from_source(&project_root, &validated_cfg, &locale)
@@ -4849,58 +4933,16 @@ impl PolyglotStudio {
             );
         }
 
-        if self.model.active_file().is_some_and(|p| p == &config_path) {
-            self.last_synced_source_text = Some((config_path.clone(), toml_text.clone()));
-            self.source_editor.update(cx, |editor, cx| {
-                editor.set_highlighter(PolyglotLanguage::Toml.as_str(), cx);
-                editor.set_value(toml_text, window, cx);
-            });
-            self.config_editor.update(cx, |cfg, cx| {
-                cfg.load_from_path(&config_path, window, cx);
-            });
-            self.sync_config_editor_readonly(cx);
-        }
-
+        self.sync_open_config_file_editor(&config_path, toml_text, window, cx);
         let _ = self.model.reload_project(project_ix);
         self.refresh_tree(cx);
         self.rebuild_watchers(window, cx);
 
         if notify_user {
-            let project_name = self
-                .build_project_option(project_ix, 0)
-                .map(|p| p.display_name)
-                .unwrap_or_default();
-            let language_label = format_language_notification_label(&locale);
-            window.push_notification(
-                Notification::success(tf(
-                    keys::NOTIFICATION_LANGUAGE_ADDED_BODY,
-                    &[
-                        ("language", language_label.as_str().into()),
-                        ("project", project_name.as_str().into()),
-                    ],
-                ))
-                .title(t(keys::NOTIFICATION_LANGUAGE_ADDED_TITLE)),
-                cx,
-            );
+            self.notify_language_added(project_ix, &locale, window, cx);
         }
 
-        if self
-            .model
-            .projects
-            .get(project_ix)
-            .is_some_and(|p| p.is_configured)
-        {
-            if let Some(proj) = self.model.projects.get_mut(project_ix) {
-                proj.status = CompileStatus::Dirty;
-            }
-            if self.model.active_project_ix == Some(project_ix) {
-                self.sync_project_summary_view(false, window, cx);
-            }
-            cx.notify();
-            self.schedule_compile(project_ix, Duration::ZERO, window, cx);
-        } else {
-            cx.notify();
-        }
+        self.schedule_post_locale_compile(project_ix, window, cx);
         true
     }
 
@@ -5913,25 +5955,37 @@ impl PolyglotStudio {
         .detach();
     }
 
+    fn scaffold_new_project_if_missing(
+        &mut self,
+        dir: &Path,
+        config_path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        if config_path.exists() {
+            return Some(false);
+        }
+        match create_empty_project(dir) {
+            Ok(_) => Some(true),
+            Err(err) => {
+                warn!(error = %err, dir = %dir.display(), "failed to scaffold new project");
+                Self::open_error_dialog(
+                    t(keys::DIALOG_NEW_PROJECT_ERROR_TITLE),
+                    err.to_string(),
+                    window,
+                    cx,
+                );
+                cx.notify();
+                None
+            }
+        }
+    }
+
     fn handle_new_project_dir(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let config_path = dir.join("polyglot.toml");
-        let created_new = if !config_path.exists() {
-            match create_empty_project(dir) {
-                Ok(_) => true,
-                Err(err) => {
-                    warn!(error = %err, dir = %dir.display(), "failed to scaffold new project");
-                    Self::open_error_dialog(
-                        t(keys::DIALOG_NEW_PROJECT_ERROR_TITLE),
-                        err.to_string(),
-                        window,
-                        cx,
-                    );
-                    cx.notify();
-                    return;
-                }
-            }
-        } else {
-            false
+        let Some(created_new) = self.scaffold_new_project_if_missing(dir, &config_path, window, cx)
+        else {
+            return;
         };
 
         // Always drop the user into the GUI editor for a newly created project
@@ -5946,14 +6000,15 @@ impl PolyglotStudio {
                 window,
                 cx,
             );
-        } else {
-            if self.model.active_file() != Some(&config_path) {
-                self.load_file_into_editor(&config_path, window, cx);
-                self.refresh_tree(cx);
-            }
-            if created_new {
-                info!(dir = %dir.display(), "created new Polyglot project");
-            }
+            cx.notify();
+            return;
+        }
+        if self.model.active_file() != Some(&config_path) {
+            self.load_file_into_editor(&config_path, window, cx);
+            self.refresh_tree(cx);
+        }
+        if created_new {
+            info!(dir = %dir.display(), "created new Polyglot project");
         }
         cx.notify();
     }
