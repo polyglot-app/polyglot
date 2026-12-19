@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="icons/logo.png" alt="Polyglot logo" width="96" height="96" />
-  <h1>Polyglot</h1>
+  <img src="icons/logo.png" alt="Polyglot logo" width="144" height="144" />
+  <h3>Polyglot</h3>
   <p>
     <a href="https://polyglotstudio.app">Website</a> &middot;
     <a href="https://polyglotstudio.app/docs">Documentation</a>
