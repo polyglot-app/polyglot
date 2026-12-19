@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use i18n::{count, keys, source_format_label, t, target_format_label, tf};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
-use polyglot_core::{
+use polyglot_lib::{
     BuildReport, DuplicateKeyStrategy, GlossaryExchangeFormat, GlossaryKind, ImportOptions,
     ImportSelection, PolyglotConfig, PolyglotManifest, ProjectBuildLock, Severity, SourceFormat,
     TranslationStore, compile_project_async, discover_source_files, import_sources,
@@ -964,7 +964,7 @@ fn cmd_glossary_import(
     if let Some(ws) = ws_root {
         glossary = store.set_glossary_scope(
             &glossary.id,
-            polyglot_core::GlossaryScope::Workspace,
+            polyglot_lib::GlossaryScope::Workspace,
             None,
             Some(&ws),
         )?;

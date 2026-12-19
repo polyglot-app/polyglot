@@ -157,13 +157,13 @@ struct OpenWindowEntry {
 }
 
 /// Process-wide RAII guard holding both exclusive in-memory AI write locks and cross-process
-/// OS kernel [`polyglot_core::ProjectBuildLock`]s for one or more canonical project
+/// OS kernel [`polyglot_lib::ProjectBuildLock`]s for one or more canonical project
 /// `polyglot.toml` paths. Automatically releases all held locks when dropped.
 #[derive(Debug)]
 pub struct ProjectLockGuard {
     owner_window_id: u64,
     keys: Vec<PathBuf>,
-    _build_locks: Vec<polyglot_core::ProjectBuildLock>,
+    _build_locks: Vec<polyglot_lib::ProjectBuildLock>,
 }
 
 impl Drop for ProjectLockGuard {
@@ -184,7 +184,7 @@ fn project_lock_table() -> &'static Mutex<HashMap<PathBuf, u64>> {
 }
 
 /// Atomically acquires exclusive in-memory AI write locks and cross-process OS kernel
-/// [`polyglot_core::ProjectBuildLock`]s for all canonical project paths in `keys`.
+/// [`polyglot_lib::ProjectBuildLock`]s for all canonical project paths in `keys`.
 ///
 /// All-or-nothing: if any path is already locked in memory or by another OS process (such as
 /// `polyglot-cli`), no locks are kept and the first conflicting path is returned in `Err`.
@@ -209,8 +209,8 @@ pub fn try_acquire_project_locks(
 
     let mut build_locks = Vec::with_capacity(unique.len());
     for key in &unique {
-        let (project_root, _) = polyglot_core::resolve_config_path(key);
-        match polyglot_core::ProjectBuildLock::try_acquire(&project_root) {
+        let (project_root, _) = polyglot_lib::resolve_config_path(key);
+        match polyglot_lib::ProjectBuildLock::try_acquire(&project_root) {
             Ok(Some(lock)) => build_locks.push(lock),
             Ok(None) => return Err(key.clone()),
             Err(err) => {
@@ -551,9 +551,9 @@ mod tests {
         );
 
         // Dropping guard1 releases both p_a and p_b immediately (both in-memory and OS locks).
-        let (root_a, _) = polyglot_core::resolve_config_path(&p_a);
+        let (root_a, _) = polyglot_lib::resolve_config_path(&p_a);
         assert!(
-            polyglot_core::ProjectBuildLock::try_acquire(&root_a)
+            polyglot_lib::ProjectBuildLock::try_acquire(&root_a)
                 .unwrap()
                 .is_none(),
             "OS build lock must be held while ProjectLockGuard is alive"
@@ -562,7 +562,7 @@ mod tests {
         assert!(!is_project_locked_globally(&p_a));
         assert!(!is_project_locked_globally(&p_b));
         assert!(
-            polyglot_core::ProjectBuildLock::try_acquire(&root_a)
+            polyglot_lib::ProjectBuildLock::try_acquire(&root_a)
                 .unwrap()
                 .is_some(),
             "OS build lock must be released when ProjectLockGuard is dropped"

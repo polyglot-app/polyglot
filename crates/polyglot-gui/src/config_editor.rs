@@ -19,7 +19,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, px,
 };
-use polyglot_core::{
+use polyglot_lib::{
     AndroidPluralStyle, PolyglotConfigDraft, SUPPORTED_LOCALES, SourceFormat, TargetConfig,
     TargetFormat, find_supported_locale,
 };

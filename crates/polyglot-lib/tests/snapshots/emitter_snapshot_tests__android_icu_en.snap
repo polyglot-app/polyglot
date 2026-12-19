@@ -1,5 +1,5 @@
 ---
-source: crates/polyglot-core/tests/emitter_snapshot_tests.rs
+source: crates/polyglot-lib/tests/emitter_snapshot_tests.rs
 expression: "report_android_icu_snapshot(&cfg, &catalog)"
 ---
 <?xml version="1.0" encoding="utf-8"?>

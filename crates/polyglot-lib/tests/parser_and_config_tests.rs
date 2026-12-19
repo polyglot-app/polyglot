@@ -1,10 +1,10 @@
 //! Integration tests: parser_and_config_tests.
 
-use polyglot_core::config::{
+use polyglot_lib::config::{
     AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat,
 };
-use polyglot_core::diagnostics::{Severity, WarningCode};
-use polyglot_core::{build_catalog_from_sources, compile_catalog};
+use polyglot_lib::diagnostics::{Severity, WarningCode};
+use polyglot_lib::{build_catalog_from_sources, compile_catalog};
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -152,7 +152,7 @@ fn bundle_validation_errors_on_duplicate_ids_across_files() {
         .iter()
         .find(|d| d.code == WarningCode::BundleValidation)
         .expect("expected BundleValidation error for duplicate key across files");
-    assert_eq!(dup_diag.severity, polyglot_core::Severity::Error);
+    assert_eq!(dup_diag.severity, polyglot_lib::Severity::Error);
     assert_eq!(dup_diag.message_id.as_deref(), Some("hello"));
     assert_eq!(
         dup_diag.file.as_deref(),
@@ -216,13 +216,13 @@ after-error = Still recovered!
 #[test]
 fn empty_project_draft_defaults_to_mf2_and_host_locale_with_no_targets() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg_path = polyglot_core::scaffold_empty_project(dir.path(), Some("Fresh App")).unwrap();
+    let cfg_path = polyglot_lib::scaffold_empty_project(dir.path(), Some("Fresh App")).unwrap();
     let raw = std::fs::read_to_string(&cfg_path).unwrap();
     assert!(raw.contains(r#"source_format = "icu_v2""#));
     assert!(!raw.contains("[[targets]]"));
 
-    let expected_locale = polyglot_core::detect_host_locale();
-    let draft = polyglot_core::PolyglotConfigDraft::load(&cfg_path).unwrap();
+    let expected_locale = polyglot_lib::detect_host_locale();
+    let draft = polyglot_lib::PolyglotConfigDraft::load(&cfg_path).unwrap();
     assert_eq!(draft.project.name, "Fresh App");
     assert_eq!(draft.project.source_format, Some(SourceFormat::IcuV2));
     assert_eq!(
@@ -240,7 +240,7 @@ fn empty_project_draft_defaults_to_mf2_and_host_locale_with_no_targets() {
     assert!(cfg.targets.is_empty());
 
     // Blank drafts still validate cleanly once format & locale are filled in.
-    let mut blank = polyglot_core::PolyglotConfigDraft::new_blank("Blank App");
+    let mut blank = polyglot_lib::PolyglotConfigDraft::new_blank("Blank App");
     assert!(!blank.is_complete());
     assert!(blank.try_into_config().is_err());
     blank.project.source_format = Some(SourceFormat::IcuV2);
@@ -255,8 +255,8 @@ fn workspace_manifest_resolves_members_and_rejects_nested_workspaces() {
     let dir = tempfile::tempdir().unwrap();
     let app_dir = dir.path().join("app");
     let web_dir = dir.path().join("web");
-    polyglot_core::scaffold_empty_project(&app_dir, Some("App")).unwrap();
-    polyglot_core::scaffold_empty_project(&web_dir, Some("Web")).unwrap();
+    polyglot_lib::scaffold_empty_project(&app_dir, Some("App")).unwrap();
+    polyglot_lib::scaffold_empty_project(&web_dir, Some("Web")).unwrap();
 
     let ws_cfg = dir.path().join("polyglot.toml");
     std::fs::write(
@@ -271,8 +271,8 @@ members = ["app", "web"]
     )
     .unwrap();
 
-    let manifest = polyglot_core::PolyglotManifest::load(dir.path()).unwrap();
-    let polyglot_core::PolyglotManifest::Workspace(ws) = manifest else {
+    let manifest = polyglot_lib::PolyglotManifest::load(dir.path()).unwrap();
+    let polyglot_lib::PolyglotManifest::Workspace(ws) = manifest else {
         panic!("expected Workspace manifest");
     };
     assert_eq!(ws.name, "Mono");
@@ -299,7 +299,7 @@ members = ["app", "nested"]
 "#,
     )
     .unwrap();
-    let err = polyglot_core::PolyglotManifest::load(&ws_cfg)
+    let err = polyglot_lib::PolyglotManifest::load(&ws_cfg)
         .unwrap_err()
         .to_string();
     assert!(
@@ -320,7 +320,7 @@ source_locale = "en"
 "#,
     )
     .unwrap();
-    let both_err = polyglot_core::PolyglotManifest::load(&ws_cfg)
+    let both_err = polyglot_lib::PolyglotManifest::load(&ws_cfg)
         .unwrap_err()
         .to_string();
     assert!(

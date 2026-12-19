@@ -18,13 +18,13 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 notify.workspace = true
-polyglot-core.workspace = true
+polyglot-lib.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [build-dependencies]
-polyglot-core.workspace = true
+polyglot-lib.workspace = true
 
 [dev-dependencies]
 assert_cmd.workspace = true

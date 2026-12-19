@@ -23,7 +23,7 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 
 ## Workspace Architecture & Rules
 
-- `crates/polyglot-core`: Core Fluent parser (`fluent-syntax`), IR, compiler warnings/diagnostics, TOML config (`polyglot.toml`), and target format emitters. Must remain independent of `clap` and `gpui-kit`.
+- `crates/polyglot-lib`: Core Fluent parser (`fluent-syntax`), IR, compiler warnings/diagnostics, TOML config (`polyglot.toml`), and target format emitters. Must remain independent of `clap` and `gpui-kit`.
 - `crates/polyglot-cli`: Command-line interface using `clap` and `tokio`.
 - `crates/polyglot-gui`: Cross-platform desktop GUI using Longbridge `gpui-kit`.
 - **Source of Truth**: Project Fluent (`.ftl`) is always the source of truth. Emit explicit compiler warnings whenever a Fluent feature is unsupported or lossily represented in a target format.
@@ -36,7 +36,7 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 ## Documentation
 
 - **Canonical Location**: `website/docs` (served at `/docs` on the website) is the canonical location for all project documentation.
-- **Canonical Automerge Document Structure**: `website/docs/content/docs/technical/document-structure.mdx` (and its localized `.mf2` source files under `website/docs/locales/*/technical-document-structure.mf2`) is the canonical reference for Polyglot's per-locale Automerge document structure. Whenever `crates/polyglot-core/src/storage/automerge_doc.rs` changes the document schema, you MUST update this documentation in the same change so it stays in sync.
+- **Canonical Automerge Document Structure**: `website/docs/content/docs/technical/document-structure.mdx` (and its localized `.mf2` source files under `website/docs/locales/*/technical-document-structure.mf2`) is the canonical reference for Polyglot's per-locale Automerge document structure. Whenever `crates/polyglot-lib/src/storage/automerge_doc.rs` changes the document schema, you MUST update this documentation in the same change so it stays in sync.
 - **Polyglot Message Strings**: All documentation copy (page titles, descriptions, navigation labels, headings, prose, lists and table text) MUST be stored in the Polyglot `.mf2` source files under `website/docs/locales/` so it can be localized. Never hardcode user-facing strings directly in `.mdx` files or `meta.json`.
 - **Simplified Technical English (STE)**: Write all technical documentation source copy in Simplified Technical English (STE) — short, direct, unambiguous sentences in active voice and present tense, imperative mood for instructions and consistent terminology.
 - **Website Acronyms (`<abbr>`)**: On the website (`website/` and `website/docs/`), always wrap acronyms in `<abbr title="...">` elements with the full expansion of the acronym (for example, `<abbr title="Command-Line Interface">CLI</abbr>`). For navigation menu links that display an acronym, put the expansion in the link's `title` attribute instead of nesting an `<abbr>` element.

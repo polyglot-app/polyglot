@@ -33,7 +33,7 @@ allow = [
 
 # Allow AGPL-3.0-or-later only for Polyglot's own workspace crates, never third-party dependencies.
 [[licenses.exceptions]]
-name = "polyglot-core"
+name = "polyglot-lib"
 allow = ["AGPL-3.0-or-later"]
 
 [[licenses.exceptions]]

@@ -459,7 +459,7 @@ mod tests {
     use super::*;
     use crate::workspace_model::create_sample_project_with_format;
     use genai::chat::{MessageContent, StreamChunk, StreamEnd, ToolChunk};
-    use polyglot_core::SourceFormat;
+    use polyglot_lib::SourceFormat;
     use serde_json::json;
     use std::collections::VecDeque;
     use std::path::PathBuf;

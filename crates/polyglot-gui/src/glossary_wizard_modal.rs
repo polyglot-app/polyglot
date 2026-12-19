@@ -12,7 +12,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use polyglot_core::{GlossaryKind, GlossaryScope, TranslationStore};
+use polyglot_lib::{GlossaryKind, GlossaryScope, TranslationStore};
 use std::path::PathBuf;
 
 const MODAL_WIDTH_PX: f32 = 600.0;

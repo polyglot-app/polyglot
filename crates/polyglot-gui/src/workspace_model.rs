@@ -1,13 +1,13 @@
 use crate::i18n::{keys, t, tf};
 use anyhow::{Context, Result, bail};
-use polyglot_core::{
+use polyglot_lib::{
     BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, PolyglotConfigDraft,
     PolyglotManifest, ProjectBuildLock, ProjectConfig, ProjectStatusSummary, SourceFormat,
     TargetCompileResult, TargetFormat, TranslationStore, compile_project_async_with_protected,
     discover_source_files, resolve_config_path, scaffold_empty_project, write_build_outputs_async,
 };
 #[cfg(test)]
-use polyglot_core::{TargetConfig, scaffold_sample_project};
+use polyglot_lib::{TargetConfig, scaffold_sample_project};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -880,7 +880,7 @@ impl WorkspaceModel {
         let config_path = proj.config_path.clone();
         let mut draft = proj.draft.clone();
 
-        let removed_configs: Vec<polyglot_core::TargetConfig> = draft
+        let removed_configs: Vec<polyglot_lib::TargetConfig> = draft
             .targets
             .iter()
             .filter(|t| id_set.contains(t.id.as_str()))
@@ -1018,7 +1018,7 @@ impl WorkspaceModel {
         let source_root = proj.root_dir.join(&proj.config.project.source_dir);
         let target_dir = if old_path.parent() == Some(source_root.as_path()) {
             // Flat `<source_dir>/<locale>.<ext>` file: move into `<source_dir>/<locale>/` so
-            // polyglot-core still discovers the renamed file under this locale.
+            // polyglot-lib still discovers the renamed file under this locale.
             let dir = source_root.join(locale);
             std::fs::create_dir_all(&dir)
                 .with_context(|| format!("failed to create {}", dir.display()))?;
@@ -1651,7 +1651,7 @@ fn extract_raw_name(raw: &str, root_dir: &Path) -> String {
 /// Collects all generated output file paths and output root directories for removed targets.
 fn collect_removed_target_files(
     root_dir: &Path,
-    removed_configs: &[polyglot_core::TargetConfig],
+    removed_configs: &[polyglot_lib::TargetConfig],
     report: Option<&BuildReport>,
 ) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut files_to_delete = Vec::new();
@@ -1669,7 +1669,7 @@ fn collect_removed_target_files(
             continue;
         };
         for file in &compiled.files {
-            let path = polyglot_core::resolve_output_file_path(root_dir, target_cfg, file);
+            let path = polyglot_lib::resolve_output_file_path(root_dir, target_cfg, file);
             if !files_to_delete.contains(&path) {
                 files_to_delete.push(path);
             }
@@ -1681,7 +1681,7 @@ fn collect_removed_target_files(
 /// Builds alphabetically sorted output-file tree nodes for one output target group.
 fn build_output_group_files(
     project_ix: usize,
-    group_targets: &[(usize, &polyglot_core::TargetCompileResult)],
+    group_targets: &[(usize, &polyglot_lib::TargetCompileResult)],
     active_out_target: Option<usize>,
     node_lookup: &mut HashMap<String, TreeNodeKind>,
 ) -> (Vec<TreeDescriptor>, bool) {
@@ -1792,7 +1792,7 @@ pub fn normalize_locale_file_name(raw: &str, expected_ext: &str) -> Result<Strin
     Ok(format!("{stem}.{expected_ext}"))
 }
 
-/// Runs async `polyglot-core` compilation and writes generated targets on a Tokio runtime.
+/// Runs async `polyglot-lib` compilation and writes generated targets on a Tokio runtime.
 ///
 /// When `write_to_disk` is `true`, acquires the cross-process [`ProjectBuildLock`] before
 /// compiling and holds it until all output artifacts are atomically written.
@@ -1817,7 +1817,7 @@ pub async fn compile_and_write_async(
     compile_and_write_without_lock_async(config_path, write_to_disk).await
 }
 
-/// Runs async `polyglot-core` compilation and writes generated targets without acquiring
+/// Runs async `polyglot-lib` compilation and writes generated targets without acquiring
 /// [`ProjectBuildLock`].
 ///
 /// Only call this when the caller already holds [`ProjectBuildLock`] for `config_path` (for
@@ -1920,13 +1920,13 @@ mod tests {
             report
                 .targets
                 .iter()
-                .any(|t| t.format == polyglot_core::TargetFormat::FlutterArb)
+                .any(|t| t.format == polyglot_lib::TargetFormat::FlutterArb)
         );
         assert!(
             report
                 .targets
                 .iter()
-                .any(|t| t.format == polyglot_core::TargetFormat::Fluent)
+                .any(|t| t.format == polyglot_lib::TargetFormat::Fluent)
         );
         assert!(tmp1.0.join("build/arb/app_en.arb").exists());
         assert!(tmp1.0.join("build/fluent/en.ftl").exists());
@@ -2007,7 +2007,7 @@ mod tests {
         let mut model = WorkspaceModel::new();
         let ix = model.open_project(&tmp.0).unwrap();
         let proj = &model.projects[ix];
-        let expected_locale = polyglot_core::detect_host_locale();
+        let expected_locale = polyglot_lib::detect_host_locale();
         assert!(proj.is_configured);
         assert_eq!(proj.status, CompileStatus::Dirty);
         assert_eq!(proj.draft.project.source_format, Some(SourceFormat::IcuV2));

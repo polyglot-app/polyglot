@@ -3,7 +3,7 @@
 # Metadata halaman
 docs.ir.title = IR Kompilator
 docs.ir.description = Model data representasi antara, normalisasi, dan pipeline resolusi di Polyglot.
-docs.ir.intro = Polyglot menurunkan setiap format sumber yang didukung (`.mf2` dan `.ftl`) menjadi satu Representasi Antara (IR) bersama yang didefinisikan di `crates/polyglot-core/src/ir.rs`. Emitter target membaca IR, bukan sintaks sumber mentah.
+docs.ir.intro = Polyglot menurunkan setiap format sumber yang didukung (`.mf2` dan `.ftl`) menjadi satu Representasi Antara (IR) bersama yang didefinisikan di `crates/polyglot-lib/src/ir.rs`. Emitter target membaca IR, bukan sintaks sumber mentah.
 
 # Ikhtisar pipeline
 docs.ir.pipeline.heading = Pipeline kompilasi

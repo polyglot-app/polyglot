@@ -43,17 +43,17 @@ jobs:
         id: auth
         uses: rust-lang/crates-io-auth-action@v1
 
-      - name: Publish polyglot-core
+      - name: Publish polyglot-lib
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.dry_run }}" == "true" ]]; then
-            cargo publish --locked --dry-run -p polyglot-core
+            cargo publish --locked --dry-run -p polyglot-lib
           else
-            cargo publish --locked -p polyglot-core
+            cargo publish --locked -p polyglot-lib
           fi
 
-      - name: Wait for polyglot-core to appear on crates.io
+      - name: Wait for polyglot-lib to appear on crates.io
         if: ${{ github.event_name == 'push' || !inputs.dry_run }}
         run: sleep 25
 
@@ -62,7 +62,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.dry_run }}" == "true" ]]; then
-            echo "Verifying polyglot-cli package layout (full dry-run requires polyglot-core to be published on crates.io)."
+            echo "Verifying polyglot-cli package layout (full dry-run requires polyglot-lib to be published on crates.io)."
             cargo package --locked --no-verify -p polyglot-cli
           else
             cargo publish --locked -p polyglot-cli

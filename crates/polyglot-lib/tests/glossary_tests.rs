@@ -1,7 +1,7 @@
 //! Integration tests: glossary_tests.
 
 use indexmap::IndexMap;
-use polyglot_core::{
+use polyglot_lib::{
     GlossaryExchangeFormat, GlossaryKind, GlossaryTermUpsert, PolyglotConfig, ProjectConfig,
     SearchDocType, SourceFormat, TranslationStore, parse_glossary_str,
 };
@@ -193,7 +193,7 @@ fn tbx_csv_tsv_and_json_round_trip() -> TestResult {
 #[test]
 fn workspace_scope_inherits_across_members_and_switches_cleanly()
 -> Result<(), Box<dyn std::error::Error>> {
-    use polyglot_core::GlossaryScope;
+    use polyglot_lib::GlossaryScope;
 
     let tmp = TempDir::new()?;
     let ws_root = tmp.path().join("monorepo");
@@ -326,8 +326,8 @@ fn protected_term_matcher_classifies_exact_matches_as_protected_not_untranslated
     )?;
 
     let matcher = store.protected_term_matcher_for_project(&project_dir)?;
-    let catalog = polyglot_core::load_catalog(&project_dir, &config)?;
-    let status = polyglot_core::compute_project_status_with_protected(&catalog, &matcher);
+    let catalog = polyglot_lib::load_catalog(&project_dir, &config)?;
+    let status = polyglot_lib::compute_project_status_with_protected(&catalog, &matcher);
 
     assert_eq!(status.total_protected, 2);
     assert_eq!(status.total_untranslated, 1); // only `hello`
@@ -435,9 +435,9 @@ fn enforce_protected_terms_reverts_translated_exact_matches_without_filling_miss
     )?;
 
     let matcher = store.protected_term_matcher_for_project(&project_dir)?;
-    let before_catalog = polyglot_core::load_catalog(&project_dir, &config)?;
+    let before_catalog = polyglot_lib::load_catalog(&project_dir, &config)?;
     let before_status =
-        polyglot_core::compute_project_status_with_protected(&before_catalog, &matcher);
+        polyglot_lib::compute_project_status_with_protected(&before_catalog, &matcher);
     let stats = before_status.enforceable_protected_stats();
     assert_eq!(stats.translations, 3); // fr.brand, de.brand, de.format
     assert_eq!(stats.messages, 2); // brand, format
@@ -465,9 +465,9 @@ fn enforce_protected_terms_reverts_translated_exact_matches_without_filling_miss
     assert!(!de_disk.contains("missing-brand"));
 
     // After enforcement, enforceable stats should drop to 0 and all existing protected slots are Protected.
-    let after_catalog = polyglot_core::load_catalog(&project_dir, &config)?;
+    let after_catalog = polyglot_lib::load_catalog(&project_dir, &config)?;
     let after_status =
-        polyglot_core::compute_project_status_with_protected(&after_catalog, &matcher);
+        polyglot_lib::compute_project_status_with_protected(&after_catalog, &matcher);
     assert!(after_status.enforceable_protected_stats().is_empty());
     assert_eq!(after_status.total_protected, 4); // fr/de x brand/format
     assert_eq!(after_status.total_missing_keys, 2); // fr/de x missing-brand

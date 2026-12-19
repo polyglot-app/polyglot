@@ -19,7 +19,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
     px,
 };
-use polyglot_core::{
+use polyglot_lib::{
     DuplicateKeyOccurrence, ExtraKeyEntry, LocaleItemState, LocaleStatusSummary,
     MessageStatusEntry, ProjectStatusSummary, SourceFormat, SpanInfo,
 };
@@ -652,7 +652,7 @@ impl ProjectSummaryView {
         let source_loc_label = Self::format_span_for(project_root, &item.source_span);
         let source_dup_span = item.source_duplicates.first().cloned();
 
-        let visible_locales: Vec<(String, polyglot_core::LocaleItemStatus)> =
+        let visible_locales: Vec<(String, polyglot_lib::LocaleItemStatus)> =
             if let Some(ref active_loc) = self.locale_filter {
                 item.locales
                     .get(active_loc)
@@ -2066,7 +2066,7 @@ fn item_matches_filters(
     let source_dup =
         locale_filter.is_none_or(|l| l == source_locale) && !item.source_duplicates.is_empty();
 
-    let check_locales = |pred: &dyn Fn(&polyglot_core::LocaleItemStatus) -> bool| -> bool {
+    let check_locales = |pred: &dyn Fn(&polyglot_lib::LocaleItemStatus) -> bool| -> bool {
         if let Some(loc) = locale_filter {
             item.locales.get(loc).is_some_and(pred)
         } else {
@@ -2466,7 +2466,7 @@ pub fn resolve_span_path(project_root: &Path, span: &SpanInfo) -> Option<PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
-    use polyglot_core::LocaleItemStatus;
+    use polyglot_lib::LocaleItemStatus;
 
     fn sample_span(line: usize) -> SpanInfo {
         SpanInfo {

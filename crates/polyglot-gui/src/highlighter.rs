@@ -4,7 +4,7 @@ use gpui_kit::component::input::{
     InputHighlighterFactory, Rope,
 };
 use gpui_kit::{Context, HighlightStyle, SharedString, Window};
-use polyglot_core::TargetFormat;
+use polyglot_lib::TargetFormat;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;

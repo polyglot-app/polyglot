@@ -1,9 +1,9 @@
-//! Error types for `polyglot-core`.
+//! Error types for `polyglot-lib`.
 
 use std::path::PathBuf;
 use thiserror::Error;
 
-/// Top-level error type for `polyglot-core`.
+/// Top-level error type for `polyglot-lib`.
 #[derive(Debug, Error)]
 pub enum PolyglotError {
     /// Filesystem I/O failure.

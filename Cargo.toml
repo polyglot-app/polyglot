@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/polyglot-core",
+    "crates/polyglot-lib",
     "crates/polyglot-cli",
     "crates/polyglot-gui",
 ]
@@ -13,7 +13,7 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/polyglot-app/polyglot"
 
 [workspace.dependencies]
-polyglot-core = { path = "crates/polyglot-core", version = "0.4.0" }
+polyglot-lib = { path = "crates/polyglot-lib", version = "0.4.0" }
 
 # Fluent & locale handling
 fluent-syntax = "0.12.0"

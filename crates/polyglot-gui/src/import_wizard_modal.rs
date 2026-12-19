@@ -21,7 +21,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, list, px,
 };
-use polyglot_core::{
+use polyglot_lib::{
     DiscoveredImportFile, DuplicateKeyCandidate, DuplicateKeyReport, DuplicateKeyStrategy,
     ImportDuplicateAnalysis, ImportOptions, ImportSelection, KeyConflictResolution, ScanResult,
     SourceFormat, analyze_import_duplicates, import_sources, scan_directory_for_imports,

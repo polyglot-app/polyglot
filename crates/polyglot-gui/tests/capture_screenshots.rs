@@ -35,13 +35,13 @@ mod headless {
         AppContext as _, HeadlessAppContext, Size, assets::AllAssets, base::Root, px, size,
         test::TestWindowExt as _,
     };
-    use polyglot_core::{GlossaryKind, GlossaryTermUpsert, TranslationStore};
     use polyglot_gui::{
         PolyglotStudio,
         settings::{ConfigEditorMode, GuiSettings, ThemePreference},
         studio_view::{AiChatEntryFixture, AiChatStateFixture, AiModelGroupFixture},
         themes::ThemePalette,
     };
+    use polyglot_lib::{GlossaryKind, GlossaryTermUpsert, TranslationStore};
     use serde::Deserialize;
     use std::{
         collections::HashMap,
@@ -318,8 +318,8 @@ mod headless {
     fn build_demo_glossary(
         workspace_root: &Path,
     ) -> Result<(
-        polyglot_core::GlossaryRecord,
-        Vec<polyglot_core::GlossaryTermRecord>,
+        polyglot_lib::GlossaryRecord,
+        Vec<polyglot_lib::GlossaryTermRecord>,
     )> {
         let mut store = TranslationStore::open_in_memory()?;
         let glossary = store.create_glossary_with_workspace(

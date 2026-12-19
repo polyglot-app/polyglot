@@ -3,7 +3,7 @@ pub mod keys {
     include!(concat!(env!("OUT_DIR"), "/i18n/keys_items.rs"));
 }
 
-use polyglot_core::{FluentLocalizer, MessageArg, SourceFormat, TargetFormat};
+use polyglot_lib::{FluentLocalizer, MessageArg, SourceFormat, TargetFormat};
 use std::sync::OnceLock;
 
 const EN_FTL: &str = include_str!(concat!(env!("OUT_DIR"), "/i18n/fluent/en.ftl"));
@@ -96,7 +96,7 @@ mod tests {
     fn generated_fluent_matches_mf2_source_and_resolves_plurals() {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let config_path = manifest_dir.join("polyglot.toml");
-        let (_, _, report) = polyglot_core::compile_project(&config_path, None)
+        let (_, _, report) = polyglot_lib::compile_project(&config_path, None)
             .expect("polyglot-gui polyglot.toml must compile cleanly");
         assert_eq!(report.error_count(), 0);
         assert_eq!(report.warning_count(), 0);

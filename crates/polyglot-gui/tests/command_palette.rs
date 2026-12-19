@@ -521,7 +521,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
             previews[0],
             (
                 "en".to_string(),
-                polyglot_core::PreviewLocaleStatus::Source,
+                polyglot_lib::PreviewLocaleStatus::Source,
                 Some("3 items for Alex".to_string())
             )
         );
@@ -529,7 +529,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
             previews[1],
             (
                 "fr".to_string(),
-                polyglot_core::PreviewLocaleStatus::Translated,
+                polyglot_lib::PreviewLocaleStatus::Translated,
                 Some("3 éléments pour Alex".to_string())
             )
         );
@@ -537,7 +537,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
             previews[2],
             (
                 "de".to_string(),
-                polyglot_core::PreviewLocaleStatus::Missing,
+                polyglot_lib::PreviewLocaleStatus::Missing,
                 None
             )
         );
@@ -927,12 +927,12 @@ fn import_wizard_resolves_duplicate_key_conflicts_interactively(cx: &mut TestApp
         wizard.update(cx, |w, cx| {
             w.set_key_resolution(
                 "cta-save".to_string(),
-                polyglot_core::KeyConflictResolution::KeepStem("localizable".to_string()),
+                polyglot_lib::KeyConflictResolution::KeepStem("localizable".to_string()),
                 cx,
             );
             w.set_key_resolution(
                 "welcome".to_string(),
-                polyglot_core::KeyConflictResolution::PrefixWithStem,
+                polyglot_lib::KeyConflictResolution::PrefixWithStem,
                 cx,
             );
             w.set_dest_folder(dest_root.clone(), cx);
@@ -953,7 +953,7 @@ fn import_wizard_resolves_duplicate_key_conflicts_interactively(cx: &mut TestApp
     let cfg_path = project_dir.join("polyglot.toml");
     assert!(cfg_path.exists());
     let (_, _, report) =
-        polyglot_core::compile_project(&cfg_path, None).expect("compile resolved project");
+        polyglot_lib::compile_project(&cfg_path, None).expect("compile resolved project");
     assert_eq!(
         report.error_count(),
         0,
@@ -1387,7 +1387,7 @@ fn deleting_sqlite_database_closes_projects_and_offers_reinitialize(cx: &mut Tes
 
     let db_dir = dir.path().join("app-data");
     let db_path = db_dir.join("polyglot.db");
-    let store = polyglot_core::TranslationStore::open_at(&db_path)
+    let store = polyglot_lib::TranslationStore::open_at(&db_path)
         .expect("initial SQLite store should open");
     drop(store);
     assert!(db_path.is_file(), "initial database file should exist");
@@ -1638,7 +1638,7 @@ fn opening_project_syncs_database_asynchronously_with_progress_indicator(cx: &mu
     });
 
     // Verify the project was actually indexed into the SQLite database.
-    let store = polyglot_core::TranslationStore::open_at(&db_path)
+    let store = polyglot_lib::TranslationStore::open_at(&db_path)
         .expect("temp SQLite store should open after async sync");
     let proj_record = store
         .get_project_by_root(&proj_dir)

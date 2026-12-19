@@ -2,7 +2,7 @@
 //! search autocomplete dropdown.
 
 use gpui_kit::assets::IconName;
-use polyglot_core::{SearchDocType, SearchHit};
+use polyglot_lib::{SearchDocType, SearchHit};
 use std::collections::{HashMap, HashSet};
 
 /// A single FTS5 search hit scoped to an open project tab in the current window.

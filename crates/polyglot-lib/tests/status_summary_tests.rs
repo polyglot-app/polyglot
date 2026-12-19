@@ -2,9 +2,9 @@
 
 #![allow(clippy::cognitive_complexity)]
 
-use polyglot_core::config::{PolyglotConfig, SourceFormat};
-use polyglot_core::diagnostics::{Severity, WarningCode};
-use polyglot_core::{
+use polyglot_lib::config::{PolyglotConfig, SourceFormat};
+use polyglot_lib::diagnostics::{Severity, WarningCode};
+use polyglot_lib::{
     LocaleItemState, Pattern, PatternElement, build_catalog_from_sources, compile_catalog,
     hash_pattern,
 };
@@ -260,17 +260,17 @@ fn seed_target_locale_from_source_copies_files_and_marks_all_keys_untranslated()
     )
     .unwrap();
 
-    let created = polyglot_core::seed_target_locale_from_source(root, &cfg, "fr").unwrap();
+    let created = polyglot_lib::seed_target_locale_from_source(root, &cfg, "fr").unwrap();
     assert_eq!(created, vec![root.join("locales/fr/nested/checkout.mf2")]);
     assert!(root.join("locales/fr/nested/checkout.mf2").is_file());
 
     // Now seed a completely fresh locale `ja` — all source files are copied.
     cfg.project.locales.push("ja".to_string());
     std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
-    let created_ja = polyglot_core::seed_target_locale_from_source(root, &cfg, "ja").unwrap();
+    let created_ja = polyglot_lib::seed_target_locale_from_source(root, &cfg, "ja").unwrap();
     assert_eq!(created_ja.len(), 2);
 
-    let (_, _, report) = polyglot_core::compile_project(&root.join("polyglot.toml"), None).unwrap();
+    let (_, _, report) = polyglot_lib::compile_project(&root.join("polyglot.toml"), None).unwrap();
     assert_eq!(report.error_count(), 0);
     let status = &report.status;
     assert_eq!(status.total_messages, 3);

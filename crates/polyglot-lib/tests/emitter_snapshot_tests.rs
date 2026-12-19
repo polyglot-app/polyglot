@@ -2,18 +2,18 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::cognitive_complexity)]
 
-use polyglot_core::config::{
+use polyglot_lib::config::{
     AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat,
 };
-use polyglot_core::diagnostics::WarningCode;
-use polyglot_core::{build_catalog_from_sources, compile_catalog};
+use polyglot_lib::diagnostics::WarningCode;
+use polyglot_lib::{build_catalog_from_sources, compile_catalog};
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn sample_catalog_and_config(
     targets: Vec<TargetConfig>,
-) -> (PolyglotConfig, polyglot_core::ProjectCatalog) {
+) -> (PolyglotConfig, polyglot_lib::ProjectCatalog) {
     let mut cfg =
         PolyglotConfig::default_sample_with_format("PolyglotFixture", SourceFormat::Fluent);
     cfg.project.locales = vec!["en".to_string(), "es".to_string()];
@@ -390,7 +390,7 @@ fn emits_valid_gettext_po_parseable_by_polib() {
 
 fn report_android_icu_snapshot(
     _cfg: &PolyglotConfig,
-    catalog: &polyglot_core::ProjectCatalog,
+    catalog: &polyglot_lib::ProjectCatalog,
 ) -> String {
     let mut cfg2 = PolyglotConfig::default_sample("Snap");
     cfg2.project.locales = vec!["en".to_string()];
@@ -439,7 +439,7 @@ fn is_rfc3339_utc(s: &str) -> bool {
 
 #[test]
 fn all_targets_emit_rfc3339_utc_preamble_comment() {
-    use polyglot_core::emitters::common::format_rfc3339_utc;
+    use polyglot_lib::emitters::common::format_rfc3339_utc;
 
     assert_eq!(format_rfc3339_utc(0), "1970-01-01T00:00:00Z");
     assert_eq!(format_rfc3339_utc(1_709_251_199), "2024-02-29T23:59:59Z");
@@ -688,7 +688,7 @@ notify =
             .content
             .contains("welcome = Welcome, { $user }!")
     );
-    let ftl_roundtrip = polyglot_core::parser::parse_ftl(
+    let ftl_roundtrip = polyglot_lib::parser::parse_ftl(
         &ftl_res.files[0].content,
         Path::new("build/fluent/en.ftl"),
         "en",
@@ -697,7 +697,7 @@ notify =
         ftl_roundtrip
             .diagnostics
             .iter()
-            .all(|d| d.severity != polyglot_core::Severity::Error),
+            .all(|d| d.severity != polyglot_lib::Severity::Error),
         "emitted .ftl had parse errors: {:#?}\n{}",
         ftl_roundtrip.diagnostics,
         ftl_res.files[0].content
@@ -712,7 +712,7 @@ fn emits_valid_xliff_v2_with_placeholders_groups_notes_and_untranslated_units() 
     // Remove `special-chars` from `es` to also exercise untranslated `state="initial"` units.
     catalog
         .locales
-        .get_mut(&polyglot_core::config::parse_langid("es").unwrap())
+        .get_mut(&polyglot_lib::config::parse_langid("es").unwrap())
         .unwrap()
         .messages
         .shift_remove("special-chars");
@@ -872,7 +872,7 @@ fn emits_valid_xliff_v1_with_placeholders_groups_notes_and_untranslated_units() 
     // Remove `special-chars` from `es` to also exercise untranslated `state="needs-translation"` units.
     catalog
         .locales
-        .get_mut(&polyglot_core::config::parse_langid("es").unwrap())
+        .get_mut(&polyglot_lib::config::parse_langid("es").unwrap())
         .unwrap()
         .messages
         .shift_remove("special-chars");

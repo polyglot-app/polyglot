@@ -6130,7 +6130,7 @@ dependencies = [
  "clap",
  "insta",
  "notify",
- "polyglot-core",
+ "polyglot-lib",
  "predicates",
  "tempfile",
  "tokio",
@@ -6139,7 +6139,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "polyglot-core"
+name = "polyglot-gui"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "apple-native-keyring-store",
+ "futures",
+ "genai",
+ "gpui-kit",
+ "keyring-core",
+ "notify",
+ "polyglot-lib",
+ "postcard",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows-native-keyring-store",
+ "zbus-secret-service-keyring-store",
+ "zeroize",
+]
+
+[[package]]
+name = "polyglot-lib"
 version = "0.4.0"
 dependencies = [
  "automerge",
@@ -6173,29 +6196,6 @@ dependencies = [
  "uuid",
  "walkdir 3.1.1",
  "whoami",
-]
-
-[[package]]
-name = "polyglot-gui"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "apple-native-keyring-store",
- "futures",
- "genai",
- "gpui-kit",
- "keyring-core",
- "notify",
- "polyglot-core",
- "postcard",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "windows-native-keyring-store",
- "zbus-secret-service-keyring-store",
- "zeroize",
 ]
 
 [[package]]

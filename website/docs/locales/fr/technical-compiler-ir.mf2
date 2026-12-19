@@ -3,7 +3,7 @@
 # Métadonnées de page
 docs.ir.title = IR du compilateur
 docs.ir.description = Modèle de données de la représentation intermédiaire, normalisation et pipeline de résolution dans Polyglot.
-docs.ir.intro = Polyglot abaisse chaque format source pris en charge (`.mf2` et `.ftl`) vers une représentation intermédiaire (IR) commune, définie dans `crates/polyglot-core/src/ir.rs`. Les émetteurs de cibles lisent l'IR au lieu de la syntaxe source brute.
+docs.ir.intro = Polyglot abaisse chaque format source pris en charge (`.mf2` et `.ftl`) vers une représentation intermédiaire (IR) commune, définie dans `crates/polyglot-lib/src/ir.rs`. Les émetteurs de cibles lisent l'IR au lieu de la syntaxe source brute.
 
 # Vue d'ensemble du pipeline
 docs.ir.pipeline.heading = Pipeline de compilation

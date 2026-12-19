@@ -3,7 +3,7 @@
 # Page metadata
 docs.ir.title = Compiler IR
 docs.ir.description = Intermediate representation data model, normalization, and resolution pipeline in Polyglot.
-docs.ir.intro = Polyglot lowers every supported source format (`.mf2` and `.ftl`) into one shared Intermediate Representation (IR) defined in `crates/polyglot-core/src/ir.rs`. Target emitters read the IR instead of raw source syntax.
+docs.ir.intro = Polyglot lowers every supported source format (`.mf2` and `.ftl`) into one shared Intermediate Representation (IR) defined in `crates/polyglot-lib/src/ir.rs`. Target emitters read the IR instead of raw source syntax.
 
 # Pipeline overview
 docs.ir.pipeline.heading = Compilation pipeline

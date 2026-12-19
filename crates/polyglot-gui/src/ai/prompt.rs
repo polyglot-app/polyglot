@@ -1,6 +1,6 @@
 //! Source-format-aware system prompt generation for the AI localization assistant.
 
-use polyglot_core::{GlossaryPromptSummary, SourceFormat, TargetFormat};
+use polyglot_lib::{GlossaryPromptSummary, SourceFormat, TargetFormat};
 
 /// Snapshot of the currently focused Polyglot project used to construct the LLM system prompt.
 #[derive(Debug, Clone)]
@@ -151,7 +151,7 @@ and run `compile_project` to verify zero errors."
 }
 
 fn format_locale_for_prompt(tag: &str) -> String {
-    if let Some(info) = polyglot_core::find_supported_locale(tag) {
+    if let Some(info) = polyglot_lib::find_supported_locale(tag) {
         format!("{} (`{}`)", info.english_name, info.tag)
     } else {
         format!("`{tag}`")

@@ -3,7 +3,7 @@
 use crate::i18n::{keys, t, tf};
 use crate::workspace_model::compile_and_write_without_lock_async;
 use genai::chat::{Tool, ToolCall};
-use polyglot_core::{
+use polyglot_lib::{
     BuildReport, EntryUpsert, GlossaryKind, GlossaryTermUpsert, PolyglotConfig, SearchDocType,
     Severity, SourceFormat, TranslationOrigin, TranslationStateKind, TranslationStore,
     compile_project_with_protected, discover_source_files, find_supported_locale,
@@ -741,7 +741,7 @@ fn error_outcome(summary: impl Into<String>, err: impl Into<String>) -> ToolOutc
 
 struct ComputedProjectStatus {
     project_name: String,
-    summary: polyglot_core::ProjectStatusSummary,
+    summary: polyglot_lib::ProjectStatusSummary,
     error_count: usize,
     warning_count: usize,
 }

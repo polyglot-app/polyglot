@@ -85,7 +85,7 @@ use gpui_kit::{
     list, px, rgb,
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
-use polyglot_core::{
+use polyglot_lib::{
     AndroidPluralStyle, GlossaryExchangeFormat, GlossaryKind, GlossaryScope, GlossaryTermUpsert,
     SUPPORTED_LOCALES, SearchDocType, Severity, SpanInfo, TargetConfig, TargetFormat,
     TranslationStore, seed_target_locale_from_source,
@@ -486,8 +486,8 @@ fn canonical_config_key(path: &Path) -> PathBuf {
 /// or the workspace config plus all member project configs).
 fn manifest_config_keys(path: &Path) -> Vec<PathBuf> {
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    match polyglot_core::PolyglotManifest::load(&abs) {
-        Ok(polyglot_core::PolyglotManifest::Project(_)) => {
+    match polyglot_lib::PolyglotManifest::load(&abs) {
+        Ok(polyglot_lib::PolyglotManifest::Project(_)) => {
             let cfg = if abs.is_file() {
                 abs
             } else {
@@ -495,7 +495,7 @@ fn manifest_config_keys(path: &Path) -> Vec<PathBuf> {
             };
             vec![canonical_config_key(&cfg)]
         }
-        Ok(polyglot_core::PolyglotManifest::Workspace(ws)) => {
+        Ok(polyglot_lib::PolyglotManifest::Workspace(ws)) => {
             let mut keys = Vec::with_capacity(1 + ws.member_configs.len());
             keys.push(canonical_config_key(&ws.config_path));
             for member in &ws.member_configs {
@@ -512,7 +512,7 @@ struct DbSyncJob {
     project_key: PathBuf,
     project_name: String,
     root_dir: PathBuf,
-    config: polyglot_core::PolyglotConfig,
+    config: polyglot_lib::PolyglotConfig,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1321,8 +1321,8 @@ impl PolyglotStudio {
     /// project without touching the user's default SQLite store.
     pub fn open_glossary_fixture(
         &mut self,
-        glossary: polyglot_core::GlossaryRecord,
-        terms: Vec<polyglot_core::GlossaryTermRecord>,
+        glossary: polyglot_lib::GlossaryRecord,
+        terms: Vec<polyglot_lib::GlossaryTermRecord>,
         cx: &mut Context<Self>,
     ) {
         self.model.clear_workspace_summary();
@@ -1457,7 +1457,7 @@ impl PolyglotStudio {
         if self.is_persist_disabled() || self.database_missing {
             return;
         }
-        let targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)> = self
+        let targets: Vec<(PathBuf, PathBuf, polyglot_lib::PolyglotConfig)> = self
             .model
             .projects
             .iter()
@@ -1487,7 +1487,7 @@ impl PolyglotStudio {
 
     fn apply_refreshed_statuses(
         &mut self,
-        updated: Vec<(PathBuf, polyglot_core::ProjectStatusSummary)>,
+        updated: Vec<(PathBuf, polyglot_lib::ProjectStatusSummary)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1713,17 +1713,17 @@ impl PolyglotStudio {
             enforceable_protected: proj
                 .status_summary
                 .as_ref()
-                .map(polyglot_core::ProjectStatusSummary::enforceable_protected_stats)
+                .map(polyglot_lib::ProjectStatusSummary::enforceable_protected_stats)
                 .unwrap_or_default(),
             sync_keys: proj
                 .status_summary
                 .as_ref()
-                .map(polyglot_core::ProjectStatusSummary::sync_keys_stats)
+                .map(polyglot_lib::ProjectStatusSummary::sync_keys_stats)
                 .unwrap_or_default(),
             stale_keys: proj
                 .status_summary
                 .as_ref()
-                .map(polyglot_core::ProjectStatusSummary::stale_keys_stats)
+                .map(polyglot_lib::ProjectStatusSummary::stale_keys_stats)
                 .unwrap_or_default(),
             extra_key_samples: proj
                 .status_summary
@@ -1774,13 +1774,13 @@ impl PolyglotStudio {
             source_ext: String::new(),
             used_targets: HashSet::new(),
             used_locales: common_locales.unwrap_or_default(),
-            enforceable_protected: polyglot_core::enforceable_protected_stats_for_summaries(
+            enforceable_protected: polyglot_lib::enforceable_protected_stats_for_summaries(
                 member_summaries.iter().copied(),
             ),
-            sync_keys: polyglot_core::sync_keys_stats_for_summaries(
+            sync_keys: polyglot_lib::sync_keys_stats_for_summaries(
                 member_summaries.iter().copied(),
             ),
-            stale_keys: polyglot_core::stale_keys_stats_for_summaries(
+            stale_keys: polyglot_lib::stale_keys_stats_for_summaries(
                 member_summaries.iter().copied(),
             ),
             extra_key_samples: collect_extra_key_samples(member_summaries, 5),
@@ -1934,10 +1934,10 @@ impl PolyglotStudio {
         let Some(proj) = proj else {
             return;
         };
-        let Ok(catalog) = polyglot_core::load_catalog(&proj.root_dir, &proj.config) else {
+        let Ok(catalog) = polyglot_lib::load_catalog(&proj.root_dir, &proj.config) else {
             return;
         };
-        let Some(snapshot) = polyglot_core::build_message_preview(&catalog, key) else {
+        let Some(snapshot) = polyglot_lib::build_message_preview(&catalog, key) else {
             return;
         };
         self.command_palette_open = false;
@@ -2064,7 +2064,7 @@ impl PolyglotStudio {
             )
         };
 
-        match polyglot_core::delete_message_from_project_files(&all_files, key, source_format) {
+        match polyglot_lib::delete_message_from_project_files(&all_files, key, source_format) {
             Ok(removed) if removed > 0 => {
                 if let Some(open_path) = active_file_in_proj
                     && all_files.contains(&open_path)
@@ -2081,13 +2081,13 @@ impl PolyglotStudio {
                     self.load_file_into_editor(&open_path, window, cx);
                 }
 
-                if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
+                if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
                     let protected = TranslationStore::open_default()
                         .ok()
                         .and_then(|s| s.protected_term_matcher_for_project(&root_dir).ok())
                         .unwrap_or_default();
                     let fresh_status =
-                        polyglot_core::compute_project_status_with_protected(&catalog, &protected);
+                        polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
                     self.model
                         .status_cache
                         .insert(canonical_config_key(&config_path), fresh_status.clone());
@@ -2470,7 +2470,7 @@ impl PolyglotStudio {
         &self,
         project_ix: usize,
         workspace_ix: Option<usize>,
-    ) -> Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)> {
+    ) -> Vec<(PathBuf, PathBuf, polyglot_lib::PolyglotConfig)> {
         let project_indices: Vec<usize> = if let Some(ws_ix) = workspace_ix {
             self.model.workspace_member_project_indices(ws_ix)
         } else {
@@ -2509,7 +2509,7 @@ impl PolyglotStudio {
             vec![project_ix]
         };
 
-        let targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)> = project_indices
+        let targets: Vec<(PathBuf, PathBuf, polyglot_lib::PolyglotConfig)> = project_indices
             .into_iter()
             .filter_map(|ix| {
                 let proj = self.model.projects.get(ix)?;
@@ -2626,7 +2626,7 @@ impl PolyglotStudio {
     }
 
     fn format_all_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let targets: Vec<(PathBuf, polyglot_core::PolyglotConfig)> = self
+        let targets: Vec<(PathBuf, polyglot_lib::PolyglotConfig)> = self
             .model
             .projects
             .iter()
@@ -2758,7 +2758,7 @@ impl PolyglotStudio {
         &mut self,
         results: Vec<(
             PathBuf,
-            anyhow::Result<(polyglot_core::PolyglotConfig, polyglot_core::BuildReport)>,
+            anyhow::Result<(polyglot_lib::PolyglotConfig, polyglot_lib::BuildReport)>,
         )>,
         elapsed: Duration,
         window: &mut Window,
@@ -4831,7 +4831,7 @@ impl PolyglotStudio {
         &mut self,
         project_ix: usize,
         config_path: &Path,
-        draft: &polyglot_core::PolyglotConfigDraft,
+        draft: &polyglot_lib::PolyglotConfigDraft,
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let toml_text = match draft.to_toml_string() {
@@ -5322,7 +5322,7 @@ impl PolyglotStudio {
     fn apply_compile_task_result(
         &mut self,
         project_key: &Path,
-        result: anyhow::Result<(polyglot_core::PolyglotConfig, polyglot_core::BuildReport)>,
+        result: anyhow::Result<(polyglot_lib::PolyglotConfig, polyglot_lib::BuildReport)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -5477,7 +5477,7 @@ impl PolyglotStudio {
         if self.is_persist_disabled() {
             return;
         }
-        let Ok(db_path) = polyglot_core::default_db_path() else {
+        let Ok(db_path) = polyglot_lib::default_db_path() else {
             return;
         };
         if !db_path.is_file()
@@ -10682,7 +10682,7 @@ impl PolyglotStudio {
 
     fn render_diagnostics_list_body(
         &self,
-        diagnostics: Vec<polyglot_core::CompilerDiagnostic>,
+        diagnostics: Vec<polyglot_lib::CompilerDiagnostic>,
         last_err: Option<String>,
         project_root: Option<PathBuf>,
         cx: &mut Context<Self>,
@@ -10751,7 +10751,7 @@ impl PolyglotStudio {
         &self,
         ix: usize,
         total_items: usize,
-        diagnostics: &[polyglot_core::CompilerDiagnostic],
+        diagnostics: &[polyglot_lib::CompilerDiagnostic],
         last_err: Option<&str>,
         project_root: Option<&Path>,
         cx: &mut Context<Self>,
@@ -10794,7 +10794,7 @@ impl PolyglotStudio {
     fn render_diagnostic_row(
         &self,
         ix: usize,
-        diag: &polyglot_core::CompilerDiagnostic,
+        diag: &polyglot_lib::CompilerDiagnostic,
         project_root: Option<&Path>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -12988,7 +12988,7 @@ fn collect_watcher_batch(
 
 fn seed_new_target_locales(
     project_root: &Path,
-    draft: &polyglot_core::PolyglotConfigDraft,
+    draft: &polyglot_lib::PolyglotConfigDraft,
     prev_locales: &HashSet<String>,
 ) -> Vec<String> {
     let mut newly_added = Vec::new();
@@ -13015,7 +13015,7 @@ fn seed_new_target_locales(
 
 type BatchCompileResult = (
     PathBuf,
-    anyhow::Result<(polyglot_core::PolyglotConfig, polyglot_core::BuildReport)>,
+    anyhow::Result<(polyglot_lib::PolyglotConfig, polyglot_lib::BuildReport)>,
 );
 
 fn compile_projects_batch(
@@ -13094,7 +13094,7 @@ struct WorkspaceInfoSnapshot {
 
 fn format_locale_info_label(tag: &str) -> String {
     let trimmed = tag.trim();
-    if let Some(supported) = polyglot_core::locales::find_supported_locale(trimmed) {
+    if let Some(supported) = polyglot_lib::locales::find_supported_locale(trimmed) {
         format!("{} ({})", supported.english_name, supported.tag)
     } else {
         trimmed.to_string()
@@ -13281,7 +13281,7 @@ struct FormatFilesBatchOutcome {
 }
 
 fn format_projects_batch(
-    targets: Vec<(PathBuf, polyglot_core::PolyglotConfig)>,
+    targets: Vec<(PathBuf, polyglot_lib::PolyglotConfig)>,
 ) -> Result<FormatFilesBatchOutcome, String> {
     let mut outcome = FormatFilesBatchOutcome {
         formatted_files: HashSet::new(),
@@ -13289,7 +13289,7 @@ fn format_projects_batch(
     };
     for (root_dir, config) in targets {
         let report =
-            polyglot_core::format_project_files(&root_dir, &config).map_err(|e| e.to_string())?;
+            polyglot_lib::format_project_files(&root_dir, &config).map_err(|e| e.to_string())?;
         outcome.formatted_files.extend(report.formatted_files);
         outcome.skipped_count += report.skipped_files.len();
     }
@@ -13297,7 +13297,7 @@ fn format_projects_batch(
 }
 
 fn collect_extra_key_samples<'a>(
-    summaries: impl IntoIterator<Item = &'a polyglot_core::ProjectStatusSummary>,
+    summaries: impl IntoIterator<Item = &'a polyglot_lib::ProjectStatusSummary>,
     limit: usize,
 ) -> Vec<String> {
     let mut samples = Vec::new();
@@ -13320,11 +13320,11 @@ struct RemoveStaleKeysBatchOutcome {
     affected_locales: HashSet<String>,
     written_files: HashSet<PathBuf>,
     modified_project_keys: Vec<PathBuf>,
-    updated_statuses: Vec<(PathBuf, polyglot_core::ProjectStatusSummary)>,
+    updated_statuses: Vec<(PathBuf, polyglot_lib::ProjectStatusSummary)>,
 }
 
 fn remove_stale_keys_batch(
-    targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)>,
+    targets: Vec<(PathBuf, PathBuf, polyglot_lib::PolyglotConfig)>,
 ) -> Result<RemoveStaleKeysBatchOutcome, String> {
     let mut store = TranslationStore::open_default().map_err(|e| e.to_string())?;
     let mut outcome = RemoveStaleKeysBatchOutcome {
@@ -13348,8 +13348,8 @@ fn remove_stale_keys_batch(
         let protected = store
             .protected_term_matcher_for_project(&root_dir)
             .unwrap_or_default();
-        if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
-            let status = polyglot_core::compute_project_status_with_protected(&catalog, &protected);
+        if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
+            let status = polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
             outcome.updated_statuses.push((key, status));
         }
     }
@@ -13363,11 +13363,11 @@ struct SyncKeysBatchOutcome {
     affected_locales: HashSet<String>,
     written_files: HashSet<PathBuf>,
     modified_project_keys: Vec<PathBuf>,
-    updated_statuses: Vec<(PathBuf, polyglot_core::ProjectStatusSummary)>,
+    updated_statuses: Vec<(PathBuf, polyglot_lib::ProjectStatusSummary)>,
 }
 
 fn sync_missing_keys_batch(
-    targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)>,
+    targets: Vec<(PathBuf, PathBuf, polyglot_lib::PolyglotConfig)>,
 ) -> Result<SyncKeysBatchOutcome, String> {
     let mut store = TranslationStore::open_default().map_err(|e| e.to_string())?;
     let mut outcome = SyncKeysBatchOutcome {
@@ -13393,8 +13393,8 @@ fn sync_missing_keys_batch(
         let protected = store
             .protected_term_matcher_for_project(&root_dir)
             .unwrap_or_default();
-        if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
-            let status = polyglot_core::compute_project_status_with_protected(&catalog, &protected);
+        if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
+            let status = polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
             outcome.updated_statuses.push((key, status));
         }
     }
@@ -13408,11 +13408,11 @@ struct EnforceProtectedBatchOutcome {
     affected_locales: HashSet<String>,
     written_files: HashSet<PathBuf>,
     modified_project_keys: Vec<PathBuf>,
-    updated_statuses: Vec<(PathBuf, polyglot_core::ProjectStatusSummary)>,
+    updated_statuses: Vec<(PathBuf, polyglot_lib::ProjectStatusSummary)>,
 }
 
 fn enforce_protected_terms_batch(
-    targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)>,
+    targets: Vec<(PathBuf, PathBuf, polyglot_lib::PolyglotConfig)>,
 ) -> Result<EnforceProtectedBatchOutcome, String> {
     let mut store = TranslationStore::open_default().map_err(|e| e.to_string())?;
     let mut outcome = EnforceProtectedBatchOutcome {
@@ -13438,8 +13438,8 @@ fn enforce_protected_terms_batch(
         let protected = store
             .protected_term_matcher_for_project(&root_dir)
             .unwrap_or_default();
-        if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
-            let status = polyglot_core::compute_project_status_with_protected(&catalog, &protected);
+        if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
+            let status = polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
             outcome.updated_statuses.push((key, status));
         }
     }
@@ -13448,8 +13448,8 @@ fn enforce_protected_terms_batch(
 }
 
 fn recompute_statuses_with_protected(
-    targets: Vec<(PathBuf, PathBuf, polyglot_core::PolyglotConfig)>,
-) -> Vec<(PathBuf, polyglot_core::ProjectStatusSummary)> {
+    targets: Vec<(PathBuf, PathBuf, polyglot_lib::PolyglotConfig)>,
+) -> Vec<(PathBuf, polyglot_lib::ProjectStatusSummary)> {
     let store = TranslationStore::open_default().ok();
     let mut out = Vec::with_capacity(targets.len());
     for (key, root_dir, config) in targets {
@@ -13457,8 +13457,8 @@ fn recompute_statuses_with_protected(
             .as_ref()
             .and_then(|s| s.protected_term_matcher_for_project(&root_dir).ok())
             .unwrap_or_default();
-        if let Ok(catalog) = polyglot_core::load_catalog(&root_dir, &config) {
-            let status = polyglot_core::compute_project_status_with_protected(&catalog, &protected);
+        if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
+            let status = polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
             out.push((key, status));
         }
     }
@@ -13653,7 +13653,7 @@ members = ["app", "web"]
         assert_eq!(app_info.name, "Mobile App");
         assert_eq!(
             app_info.source_format,
-            source_format_label(polyglot_core::SourceFormat::IcuV2)
+            source_format_label(polyglot_lib::SourceFormat::IcuV2)
         );
         assert_eq!(app_info.source_language, "English (en)");
         assert_eq!(
@@ -13673,7 +13673,7 @@ members = ["app", "web"]
         assert_eq!(web_info.name, "Web Portal");
         assert_eq!(
             web_info.source_format,
-            source_format_label(polyglot_core::SourceFormat::Fluent)
+            source_format_label(polyglot_lib::SourceFormat::Fluent)
         );
         assert_eq!(web_info.source_language, "English (en)");
         assert!(web_info.target_languages.is_empty());

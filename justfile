@@ -14,9 +14,9 @@ check:
 test:
     cargo test --workspace --locked
 
-# Run tests for polyglot-core only
+# Run tests for polyglot-lib only
 test-core:
-    cargo test -p polyglot-core --locked
+    cargo test -p polyglot-lib --locked
 
 # Run tests for polyglot-cli only
 test-cli:

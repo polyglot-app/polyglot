@@ -17,7 +17,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, list, px,
 };
-use polyglot_core::{
+use polyglot_lib::{
     GlossaryKind, GlossaryRecord, GlossaryScope, GlossaryTermRecord, GlossaryTermUpsert,
     TranslationStore,
 };

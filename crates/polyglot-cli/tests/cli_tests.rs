@@ -213,7 +213,7 @@ fn cli_build_waits_for_held_project_lock_and_completes_on_release() {
         .success();
 
     // Hold the cross-process project build lock in the test process before spawning `polyglot build`.
-    let lock = polyglot_core::ProjectBuildLock::try_acquire(dir)
+    let lock = polyglot_lib::ProjectBuildLock::try_acquire(dir)
         .unwrap()
         .expect("test process should acquire initial lock");
 

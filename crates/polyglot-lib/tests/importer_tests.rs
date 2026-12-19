@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use polyglot_core::{
+use polyglot_lib::{
     DuplicateKeyStrategy, ImportOptions, ImportSelection, KeyConflictResolution, SourceFormat,
     TargetFormat, analyze_import_duplicates, compile_project, import_sources,
     scan_directory_for_imports, write_imported_project,

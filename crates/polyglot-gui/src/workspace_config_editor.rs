@@ -19,7 +19,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
-use polyglot_core::{PolyglotManifest, WorkspaceConfig, WorkspaceTable};
+use polyglot_lib::{PolyglotManifest, WorkspaceConfig, WorkspaceTable};
 use std::path::{Path, PathBuf};
 
 /// Events emitted by [`WorkspaceConfigEditorView`] back to `PolyglotStudio`.

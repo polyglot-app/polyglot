@@ -17,7 +17,7 @@ genai.workspace = true
 gpui-kit.workspace = true
 keyring-core.workspace = true
 notify.workspace = true
-polyglot-core.workspace = true
+polyglot-lib.workspace = true
 postcard.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -41,7 +41,7 @@ test = false
 harness = false
 
 [build-dependencies]
-polyglot-core.workspace = true
+polyglot-lib.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store.workspace = true
