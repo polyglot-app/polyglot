@@ -184,12 +184,29 @@ jobs:
     if: ${{ startsWith(github.ref, 'refs/tags/') || inputs.tag }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
       - name: Download build artifacts from all platforms
         uses: actions/download-artifact@v4
         with:
           pattern: polyglot-*
           path: release-assets
           merge-multiple: true
+
+      - name: Generate CycloneDX SBOM
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+        run: |
+          cargo install cargo-cyclonedx --locked
+          cargo cyclonedx -f json
+          VERSION="${RELEASE_TAG#v}"
+          VERSION="${VERSION:-$(./scripts/workspace-version.sh)}"
+          shopt -s nullglob
+          for bom in crates/*/*.cdx.json *.cdx.json; do
+            base="$(basename "$bom" .cdx.json)"
+            cp "$bom" "release-assets/${base}-${VERSION}-ce.cdx.json"
+          done
 
       - name: Generate SHA256 checksums
         run: |

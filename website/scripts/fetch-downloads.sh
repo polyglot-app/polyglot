@@ -20,7 +20,7 @@ if [[ "$force" -eq 0 && -f "$stamp_file" && "$(cat "$stamp_file")" == "$stamp_ke
     all_present=1
     while read -r _hash filename; do
         [[ -z "${filename:-}" ]] && continue
-        [[ "$filename" == *-ce || "$filename" == *-ce.* ]] || continue
+        [[ "$filename" == *-ce || "$filename" == *-ce.* || "$filename" == *.cdx.json ]] || continue
         # Skip mise-only CLI archives (Linux/Windows); macOS CLI .tar.gz is linked from the website.
         [[ "$filename" == polyglot-cli-*-linux-*-ce.tar.gz || "$filename" == polyglot-cli-*-pc-windows-*-ce.zip ]] && continue
         if [[ ! -f "public/downloads/${filename}" ]]; then
@@ -43,6 +43,7 @@ gh release download "${tag}" \
     --dir public/downloads \
     --pattern '*-ce' \
     --pattern '*-ce.*' \
+    --pattern '*.cdx.json' \
     --pattern 'SHA256SUMS.txt' \
     --clobber
 rm -f public/downloads/polyglot-website-*.zip \
