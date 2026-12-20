@@ -11,4 +11,4 @@ strict = false
 [[targets]]
 id = "i18next"
 format = "i18next"
-output = "dist/i18next"
+output = "build/i18next"

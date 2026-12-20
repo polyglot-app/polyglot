@@ -30,8 +30,8 @@
 # Bundled release downloads (fetched via `just --justfile website/justfile fetch-download`)
 /website/public/downloads/
 
-# Demo fixture compiled target outputs
-/fixtures/demo/**/build/
+# Fixture compiled target outputs
+/fixtures/**/build/
 
 # Internal design & review notes
 /reviews

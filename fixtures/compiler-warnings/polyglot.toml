@@ -11,14 +11,14 @@ strict = false
 [[targets]]
 id = "android"
 format = "android_xml"
-output = "dist/android"
+output = "build/android"
 
 [[targets]]
 id = "i18next"
 format = "i18next"
-output = "dist/i18next"
+output = "build/i18next"
 
 [[targets]]
 id = "rust-keys"
 format = "rust_keys"
-output = "dist/rust"
+output = "build/rust"
