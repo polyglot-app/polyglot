@@ -305,6 +305,7 @@ impl VisibleHistoryRow {
 pub struct HistoryPanelView {
     scope: HistoryScope,
     filter: HistoryFilter,
+    edited_only: bool,
     search_input: Entity<InputState>,
     search_query: String,
     locale_items: Vec<LocaleHistoryItem>,
@@ -341,6 +342,7 @@ impl HistoryPanelView {
         Self {
             scope: HistoryScope::None,
             filter: HistoryFilter::Messages,
+            edited_only: false,
             search_input,
             search_query: String::new(),
             locale_items: Vec::new(),
@@ -366,6 +368,20 @@ impl HistoryPanelView {
     /// Returns the active [`HistoryFilter`].
     pub fn filter(&self) -> HistoryFilter {
         self.filter
+    }
+
+    /// Returns `true` when items with no subsequent edits (only an initial `Added` commit) are hidden.
+    pub fn edited_only(&self) -> bool {
+        self.edited_only
+    }
+
+    /// Toggles whether items with no subsequent edits are omitted from the list.
+    pub fn set_edited_only(&mut self, edited_only: bool, cx: &mut Context<Self>) {
+        if self.edited_only != edited_only {
+            self.edited_only = edited_only;
+            self.rebuild_filtered_rows();
+            cx.notify();
+        }
     }
 
     /// Returns `true` while a background history load or revert operation is in flight.
@@ -758,6 +774,11 @@ impl HistoryPanelView {
         let Some(item) = visible.item() else {
             return;
         };
+        let is_current_live = matches!(visible, VisibleHistoryRow::Primary { .. })
+            && item.action() != HistoryChangeAction::Deleted;
+        if is_current_live {
+            return;
+        }
         match item {
             HistoryRowItem::Locale(item) => {
                 cx.emit(HistoryPanelEvent::RevertLocaleItem {
@@ -843,6 +864,12 @@ impl HistoryPanelView {
         let mut visible = Vec::with_capacity(groups.len());
         for (group_key, mut items) in groups {
             if items.is_empty() {
+                continue;
+            }
+            if self.edited_only
+                && items.len() == 1
+                && items[0].action() == HistoryChangeAction::Added
+            {
                 continue;
             }
             let latest = items.remove(0);
@@ -1000,6 +1027,26 @@ impl HistoryPanelView {
             self.scope,
             HistoryScope::Locale { .. } | HistoryScope::Workspace { .. }
         );
+        let edited_toggle = with_tooltip(
+            "history.filter.edited-only.tip",
+            t(keys::TOOLTIP_HISTORY_FILTER_EDITED_ONLY),
+            Button::new("history.filter.edited-only")
+                .accessibility_id("history.filter.edited-only")
+                .accessibility_label(t(keys::HISTORY_FILTER_EDITED_ONLY))
+                .xsmall()
+                .label(t(keys::HISTORY_FILTER_EDITED_ONLY))
+                .map(|b| {
+                    if self.edited_only {
+                        b.primary()
+                    } else {
+                        b.ghost()
+                    }
+                })
+                .on_click(cx.listener(|this, _ev, _window, cx| {
+                    this.set_edited_only(!this.edited_only, cx);
+                })),
+        );
+
         v_flex()
             .w_full()
             .px_3()
@@ -1007,11 +1054,14 @@ impl HistoryPanelView {
             .gap_2()
             .border_b_1()
             .border_color(cx.theme().border)
-            .when(show_locale_filters, |el| {
-                el.child(
-                    h_flex()
-                        .gap_1()
-                        .child(self.render_filter_pill(
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(h_flex().gap_1().when(show_locale_filters, |el| {
+                        el.child(self.render_filter_pill(
                             "history.filter.messages",
                             keys::HISTORY_FILTER_MESSAGES,
                             keys::TOOLTIP_HISTORY_FILTER_MESSAGES,
@@ -1031,9 +1081,10 @@ impl HistoryPanelView {
                             keys::TOOLTIP_HISTORY_FILTER_ALL,
                             HistoryFilter::All,
                             cx,
-                        )),
-                )
-            })
+                        ))
+                    }))
+                    .child(edited_toggle),
+            )
             .child(
                 Input::new(&self.search_input)
                     .accessibility_id("history.search-input")
@@ -1185,7 +1236,8 @@ impl HistoryPanelView {
                 )
             });
 
-        let revert_disabled = self.is_busy || self.readonly;
+        let is_current_live = !is_child && !is_deleted;
+        let revert_disabled = self.is_busy || self.readonly || is_current_live;
         v_flex()
             .id(SharedString::from(format!("history-row-{ix}")))
             .accessibility_id(format!("history.row.{ix}"))

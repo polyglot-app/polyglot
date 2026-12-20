@@ -572,7 +572,7 @@ pub struct PolyglotStudio {
     history_panel: Entity<HistoryPanelView>,
     show_history: bool,
     history_panel_width: f32,
-    history_locale_override: Option<String>,
+    history_selected_locales: HashMap<HistoryLocaleKey, String>,
     toolbar_search_input: Entity<InputState>,
     toolbar_search_focused: bool,
     toolbar_search_open: bool,
@@ -3295,7 +3295,7 @@ impl PolyglotStudio {
             history_panel,
             show_history,
             history_panel_width,
-            history_locale_override: None,
+            history_selected_locales: HashMap::new(),
             toolbar_search_input,
             toolbar_search_focused: false,
             toolbar_search_open: false,
@@ -4608,7 +4608,6 @@ impl PolyglotStudio {
     }
 
     fn sync_tree_selection_to_active_doc(&mut self, cx: &mut Context<Self>) {
-        self.history_locale_override = None;
         if self.show_history {
             self.schedule_history_refresh(true, true, cx);
         }
@@ -8422,6 +8421,7 @@ impl PolyglotStudio {
                 path,
             } => {
                 self.focus_project_from_tree(project_ix, false, window, cx);
+                self.remember_history_locale_for_project(project_ix, locale.clone());
                 if let Some(proj) = self.model.active_project_mut() {
                     proj.set_active_source(path.clone(), Some(locale));
                 }
@@ -8457,22 +8457,15 @@ impl PolyglotStudio {
                 if self.focus_project_from_tree(project_ix, true, window, cx) {
                     self.persist_session(cx);
                 }
-                self.history_locale_override = Some(locale);
+                self.remember_history_locale_for_project(project_ix, locale);
             }
             TreeNodeKind::GlossariesRoot { project_ix }
             | TreeNodeKind::OutputRoot { project_ix }
             | TreeNodeKind::OutputGroup { project_ix, .. } => {
-                self.history_locale_override = None;
                 if self.focus_project_from_tree(project_ix, true, window, cx) {
                     self.persist_session(cx);
                 }
             }
-        }
-        if !matches!(
-            self.node_meta.get(node_id),
-            Some(TreeNodeKind::LocaleFolder { .. })
-        ) {
-            self.history_locale_override = None;
         }
         self.sync_config_editor_readonly(cx);
         self.schedule_history_refresh(true, true, cx);
@@ -8583,6 +8576,7 @@ impl PolyglotStudio {
                 path,
             } => {
                 self.focus_project_from_tree(project_ix, false, window, cx);
+                self.remember_history_locale_for_project(project_ix, locale.clone());
                 if let Some(proj) = self.model.active_project_mut() {
                     proj.set_active_source(path.clone(), Some(locale));
                 }
@@ -8622,7 +8616,7 @@ impl PolyglotStudio {
                 if self.focus_project_from_tree(project_ix, true, window, cx) {
                     self.persist_session(cx);
                 }
-                self.history_locale_override = Some(locale);
+                self.remember_history_locale_for_project(project_ix, locale);
                 self.last_observed_tree_selection = Some(node_id.to_string());
             }
             TreeNodeKind::GlossariesRoot { project_ix }
@@ -8633,12 +8627,6 @@ impl PolyglotStudio {
                 }
                 self.last_observed_tree_selection = Some(node_id.to_string());
             }
-        }
-        if !matches!(
-            self.node_meta.get(node_id),
-            Some(TreeNodeKind::LocaleFolder { .. })
-        ) {
-            self.history_locale_override = None;
         }
         self.sync_config_editor_readonly(cx);
         self.schedule_history_refresh(true, true, cx);
@@ -8741,9 +8729,10 @@ impl PolyglotStudio {
                 }
             }
         }
+        let ws_key = HistoryLocaleKey::Workspace(ws.root_dir.clone());
         let locale = self
-            .history_locale_override
-            .as_ref()
+            .history_selected_locales
+            .get(&ws_key)
             .filter(|loc| available_locales.contains(loc))
             .cloned()
             .or_else(|| available_locales.first().cloned())
@@ -8772,9 +8761,12 @@ impl PolyglotStudio {
                 glossary_id: glossary_id.clone(),
             };
         }
+        let proj_key = HistoryLocaleKey::Project(proj.root_dir.clone());
         let active_locale = self
-            .history_locale_override
-            .clone()
+            .history_selected_locales
+            .get(&proj_key)
+            .filter(|loc| proj.config.project.locales.contains(loc))
+            .cloned()
             .or_else(|| match &proj.active_doc {
                 Some(ActiveDocument::Source {
                     locale: Some(loc), ..
@@ -8788,6 +8780,27 @@ impl PolyglotStudio {
             is_source: active_locale == proj.config.project.source_locale,
             locale: active_locale,
             available_locales: proj.config.project.locales.clone(),
+        }
+    }
+
+    fn remember_history_locale_for_project(&mut self, project_ix: usize, locale: String) {
+        if let Some(proj) = self.model.projects.get(project_ix) {
+            self.history_selected_locales
+                .insert(HistoryLocaleKey::Project(proj.root_dir.clone()), locale);
+        }
+    }
+
+    fn remember_history_locale_for_current_scope(&mut self, locale: String) {
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix
+            && let Some(ws) = self.model.workspaces.get(ws_ix)
+        {
+            self.history_selected_locales
+                .insert(HistoryLocaleKey::Workspace(ws.root_dir.clone()), locale);
+            return;
+        }
+        if let Some(proj) = self.model.active_project() {
+            self.history_selected_locales
+                .insert(HistoryLocaleKey::Project(proj.root_dir.clone()), locale);
         }
     }
 
@@ -9041,7 +9054,7 @@ impl PolyglotStudio {
         match event {
             HistoryPanelEvent::Close => self.set_history_visible(false, cx),
             HistoryPanelEvent::SelectLocale(loc) => {
-                self.history_locale_override = Some(loc.clone());
+                self.remember_history_locale_for_current_scope(loc.clone());
                 self.schedule_history_refresh(true, false, cx);
             }
             HistoryPanelEvent::LoadMore => {
@@ -15318,6 +15331,12 @@ const HISTORY_CACHE_CAPACITY: usize = 8;
 
 /// Short debounce (ms) coalescing rapid tree/tab switches before spawning a SQLite/Automerge read.
 const HISTORY_SWITCH_DEBOUNCE_MS: u64 = 50;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum HistoryLocaleKey {
+    Workspace(PathBuf),
+    Project(PathBuf),
+}
 
 #[derive(Clone)]
 enum HistoryPaginationCursor {

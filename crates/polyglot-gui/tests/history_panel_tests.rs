@@ -117,6 +117,23 @@ fn sample_glossary_items() -> Vec<GlossaryHistoryItem> {
             author_label: "Carol".to_string(),
             author_person_id: None,
             actor_id: "99aabbcc".to_string(),
+            commit_message: Some("Refine translation".to_string()),
+            glossary_id: "g-1".to_string(),
+            file_label: "glossaries/product.json".to_string(),
+            term_id: "t-1".to_string(),
+            term_label: "Workspace".to_string(),
+            locale: Some("fr".to_string()),
+            kind: HistoryItemKind::GlossaryTranslation,
+            action: HistoryChangeAction::Modified,
+            previous_value: Some("Espace".to_string()),
+            value: Some("Espace de travail".to_string()),
+        },
+        GlossaryHistoryItem {
+            change_hash_hex: "d1".repeat(32),
+            created_at: 1_735_000_280_000,
+            author_label: "Carol".to_string(),
+            author_person_id: None,
+            actor_id: "99aabbcc".to_string(),
             commit_message: Some("Add translation".to_string()),
             glossary_id: "g-1".to_string(),
             file_label: "glossaries/product.json".to_string(),
@@ -126,7 +143,7 @@ fn sample_glossary_items() -> Vec<GlossaryHistoryItem> {
             kind: HistoryItemKind::GlossaryTranslation,
             action: HistoryChangeAction::Added,
             previous_value: None,
-            value: Some("Espace de travail".to_string()),
+            value: Some("Espace".to_string()),
         },
         GlossaryHistoryItem {
             change_hash_hex: "ee".repeat(32),
@@ -200,6 +217,7 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         assert!(window.find("history.filter.messages").visible());
         assert!(window.find("history.filter.comments").visible());
         assert!(window.find("history.filter.all").visible());
+        assert!(window.find("history.filter.edited-only").visible());
         assert!(window.find("history-locale-en").visible());
         assert!(window.find("history-locale-fr").visible());
 
@@ -227,6 +245,16 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
 
         panel.update(cx, |p, cx| p.set_filter(HistoryFilter::All, cx));
         window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 3);
+
+        // Edited-only omits single-commit `Added` items (the `Comment` group), keeping `greeting` (2 versions) and `save.tooltip` (Deleted).
+        panel.update(cx, |p, cx| p.set_edited_only(true, cx));
+        window.render_frame(cx);
+        assert!(panel.read(cx).edited_only());
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+        panel.update(cx, |p, cx| p.set_edited_only(false, cx));
+        window.render_frame(cx);
+        assert!(!panel.read(cx).edited_only());
         assert_eq!(panel.read(cx).visible_row_count(), 3);
 
         panel.update(cx, |p, cx| p.set_search_query("Bob", window, cx));
@@ -287,26 +315,35 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         panel.update(cx, |p, cx| p.set_readonly(false, cx));
         assert!(!panel.read(cx).is_readonly());
 
+        // Current live primary row (0) is disabled for revert; expanding reveals older child (1) which reverts,
+        // and deleted primary row (2) restores its previous version.
         panel.update(cx, |p, cx| {
-            p.trigger_revert_row(0, cx);
+            p.trigger_revert_row(0, cx); // no-op: current live version
+            p.toggle_group_at_row(0, cx);
             p.trigger_revert_row(1, cx);
+            p.trigger_revert_row(2, cx);
         });
     })
     .unwrap();
 
     // 5. Switch to Workspace scope aggregating two member projects and emit project-targeted revert.
     cx.update_window(handle.into(), |_, window, cx| {
-        let mut items = sample_locale_items();
+        let items = sample_locale_items();
         let ws_items = vec![
             WorkspaceHistoryItem {
                 project_root: PathBuf::from("/tmp/ws/app"),
                 project_name: "App".to_string(),
-                item: items.remove(0),
+                item: items[0].clone(),
             },
             WorkspaceHistoryItem {
                 project_root: PathBuf::from("/tmp/ws/web"),
                 project_name: "Web".to_string(),
-                item: items.remove(0),
+                item: items[0].clone(),
+            },
+            WorkspaceHistoryItem {
+                project_root: PathBuf::from("/tmp/ws/web"),
+                project_name: "Web".to_string(),
+                item: items[1].clone(),
             },
         ];
         panel.update(cx, |p, cx| {
@@ -326,7 +363,12 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         ));
         // Both member projects have `greeting`, kept distinct per project -> 2 primary rows.
         assert_eq!(panel.read(cx).visible_row_count(), 2);
-        panel.update(cx, |p, cx| p.trigger_revert_row(1, cx));
+        // Primary row 1 (Web's current live version) is a no-op; expanding reveals Web's older child at row 2.
+        panel.update(cx, |p, cx| {
+            p.trigger_revert_row(1, cx);
+            p.toggle_group_at_row(1, cx);
+            p.trigger_revert_row(2, cx);
+        });
     })
     .unwrap();
 
@@ -589,6 +631,38 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
             "expected real-time DB sync to refresh open History sidebar, got {} rows",
             panel.read(cx).visible_row_count()
         );
+    })
+    .unwrap();
+
+    // Select `fr` in the History locale switcher, hide & re-show History, and verify `fr` is retained.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("history-locale-fr", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert!(matches!(
+            panel.read(cx).scope(),
+            HistoryScope::Locale { locale, .. } if locale == "fr"
+        ));
+        studio.update(cx, |s, cx| {
+            s.set_history_visible(false, cx);
+            s.set_history_visible(true, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert!(matches!(
+            panel.read(cx).scope(),
+            HistoryScope::Locale { locale, .. } if locale == "fr"
+        ));
     })
     .unwrap();
 }
