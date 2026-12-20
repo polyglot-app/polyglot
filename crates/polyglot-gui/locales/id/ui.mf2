@@ -586,6 +586,7 @@ tooltip-preview-schema-toggle = Tampilkan atau sembunyikan nilai variabel untuk 
 tooltip-preview-schema-reset = Atur ulang semua nilai variabel ke default
 tooltip-preview-var-input = Coba nilai berbeda untuk {$name}
 summary-ctx-preview-message = Pratinjau
+summary-ctx-go-to-message = Buka pesan
 summary-ctx-do-not-translate = Jangan terjemahkan
 summary-ctx-delete-message = Hapus pesan
 notification-glossary-term-added = "{$term}" ditambahkan ke {$glossary}

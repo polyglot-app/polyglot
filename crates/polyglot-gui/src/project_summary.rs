@@ -706,10 +706,6 @@ impl ProjectSummaryView {
                     .collect()
             };
 
-        let source_tip = tf(
-            keys::TOOLTIP_SUMMARY_JUMP_SOURCE,
-            &[("key", item.key.as_str().into())],
-        );
         let source_dup_tip = tf(
             keys::TOOLTIP_SUMMARY_JUMP_SOURCE_DUPLICATE,
             &[("key", item.key.as_str().into())],
@@ -718,7 +714,8 @@ impl ProjectSummaryView {
         let card_border = cx.theme().border;
         let radius = cx.theme().radius;
 
-        let row_source_span = source_span.clone();
+        let row_preview_key = item.key.clone();
+        let menu_source_span = source_span.clone();
         let menu_key = item.key.clone();
         let menu_source_preview = item.source_preview.clone();
         let summary_view = cx.entity().clone();
@@ -747,9 +744,9 @@ impl ProjectSummaryView {
             .cursor_pointer()
             .hover(|s| s.bg(cx.theme().secondary.opacity(0.28)))
             .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(ProjectSummaryEvent::JumpToSpan {
+                cx.emit(ProjectSummaryEvent::PreviewMessage {
                     project_ix,
-                    span: row_source_span.clone(),
+                    key: row_preview_key.clone(),
                 });
             }))
             .child(
@@ -767,21 +764,11 @@ impl ProjectSummaryView {
                                 h_flex()
                                     .id(("summary-item-key", ix))
                                     .accessibility_id(format!("summary.item.{ix}.key"))
-                                    .aria_label(source_tip.clone())
-                                    .tooltip(text_tooltip(source_tip))
-                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                    .aria_label(item.key.clone())
                                     .flex_1()
                                     .min_w_0()
                                     .items_center()
                                     .gap_2()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.stop_propagation();
-                                        cx.emit(ProjectSummaryEvent::JumpToSpan {
-                                            project_ix,
-                                            span: source_span.clone(),
-                                        });
-                                    }))
                                     .child(
                                         div()
                                             .font_family(cx.theme().mono_font_family.clone())
@@ -955,6 +942,8 @@ impl ProjectSummaryView {
             .context_menu(move |menu, _window, _cx| {
                 let view_preview = summary_view.clone();
                 let key_preview = menu_key.clone();
+                let view_goto = summary_view.clone();
+                let span_goto = menu_source_span.clone();
                 let view_dnt = summary_view.clone();
                 let key_dnt = menu_key.clone();
                 let preview_dnt = menu_source_preview.clone();
@@ -968,6 +957,18 @@ impl ProjectSummaryView {
                                 cx.emit(ProjectSummaryEvent::PreviewMessage {
                                     project_ix,
                                     key: key_preview.clone(),
+                                });
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(t(keys::SUMMARY_CTX_GO_TO_MESSAGE))
+                        .icon(IconName::FileText)
+                        .on_click(move |_, _window, cx| {
+                            view_goto.update(cx, |_, cx| {
+                                cx.emit(ProjectSummaryEvent::JumpToSpan {
+                                    project_ix,
+                                    span: span_goto.clone(),
                                 });
                             });
                         }),

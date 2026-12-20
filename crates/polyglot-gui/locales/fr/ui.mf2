@@ -596,6 +596,7 @@ tooltip-preview-schema-toggle = Afficher ou masquer les valeurs des variables po
 tooltip-preview-schema-reset = Rétablir toutes les valeurs de variables par défaut
 tooltip-preview-var-input = Tester différentes valeurs pour {$name}
 summary-ctx-preview-message = Aperçu
+summary-ctx-go-to-message = Aller au message
 summary-ctx-do-not-translate = Ne pas traduire
 summary-ctx-delete-message = Supprimer le message
 notification-glossary-term-added = « {$term} » ajouté à {$glossary}
