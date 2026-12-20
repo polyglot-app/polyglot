@@ -351,10 +351,20 @@ fn workspace_and_multi_project_tabs_summary_and_config_editors(cx: &mut TestAppC
     vcx.simulate_click(close_btn_center, Modifiers::default());
     render_and_settle(&mut vcx);
 
-    // Close one project tab in the workspace window.
-    vcx.dispatch_action(CloseProjectTab);
+    // Right-click a project tab to exercise the tab context menu, then close other tabs.
+    let tab_1_pos = vcx.update(|window, _cx| {
+        let close_bounds = window.find(("close-proj-tab", 1usize)).bounds();
+        point(close_bounds.origin.x - px(20.), close_bounds.center().y)
+    });
+    vcx.simulate_mouse_down(tab_1_pos, MouseButton::Right, Modifiers::default());
+    vcx.simulate_mouse_up(tab_1_pos, MouseButton::Right, Modifiers::default());
     render_and_settle(&mut vcx);
-    vcx.update(|_, cx| {
+
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.close_other_project_tabs(1, window, cx);
+        });
+        window.render_frame(cx);
         assert_eq!(studio.read(cx).open_project_count(), 1);
     });
 }

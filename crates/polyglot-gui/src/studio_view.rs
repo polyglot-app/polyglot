@@ -68,7 +68,7 @@ use gpui_kit::component::input::{
     Position as EditorPosition, Textarea, TextareaState,
 };
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
@@ -4140,6 +4140,100 @@ impl PolyglotStudio {
             self._watcher = None;
             self.watch_task = None;
         }
+        self.persist_session(cx);
+        self.sync_window_title_and_menus(window, cx);
+        cx.notify();
+    }
+
+    /// Closes every open project tab except `keep_ix`, keeping that project active.
+    pub fn close_other_project_tabs(
+        &mut self,
+        keep_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let len = self.model.projects.len();
+        if keep_ix >= len || len <= 1 {
+            return;
+        }
+        self.flush_pending_source_save();
+        let closing_keys: Vec<PathBuf> = self
+            .model
+            .projects
+            .iter()
+            .enumerate()
+            .filter(|(ix, _)| *ix != keep_ix)
+            .map(|(_, proj)| canonical_config_key(&proj.config_path))
+            .collect();
+        let mut stop_ai = false;
+        for key in closing_keys {
+            if self.ai_session.streaming && self.ai_session.active_target_keys.contains(&key) {
+                stop_ai = true;
+            }
+            self.compile_tasks.remove(&key);
+            self.db_sync_queue.retain(|job| job.project_key != key);
+            self.force_gui_config_paths.remove(&key);
+            self.pending_output_restore.remove(&key);
+            self.clear_project_tree_expanded_state(&key);
+        }
+        if stop_ai {
+            self.finish_ai_session(true, window, cx);
+        }
+        for ix in (0..len).rev() {
+            if ix != keep_ix {
+                self.model.close_project(ix);
+            }
+        }
+        if !self.model.projects.is_empty() {
+            self.activate_project_ui(0, window, cx);
+        }
+        self.persist_session(cx);
+        self.sync_window_title_and_menus(window, cx);
+        cx.notify();
+    }
+
+    /// Closes all open project tabs in this window.
+    pub fn close_all_project_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let len = self.model.projects.len();
+        if len == 0 {
+            return;
+        }
+        self.flush_pending_source_save();
+        let closing_keys: Vec<PathBuf> = self
+            .model
+            .projects
+            .iter()
+            .map(|proj| canonical_config_key(&proj.config_path))
+            .collect();
+        let mut stop_ai = false;
+        for key in closing_keys {
+            if self.ai_session.streaming && self.ai_session.active_target_keys.contains(&key) {
+                stop_ai = true;
+            }
+            self.compile_tasks.remove(&key);
+            self.db_sync_queue.retain(|job| job.project_key != key);
+            self.force_gui_config_paths.remove(&key);
+            self.pending_output_restore.remove(&key);
+            self.clear_project_tree_expanded_state(&key);
+        }
+        if stop_ai {
+            self.finish_ai_session(true, window, cx);
+        }
+        for ix in (0..len).rev() {
+            self.model.close_project(ix);
+        }
+        self.last_synced_source_text = None;
+        self.refresh_tree(cx);
+        self.source_editor.update(cx, |editor, cx| {
+            editor.set_value(t(keys::EDITOR_PLACEHOLDER_OPEN), window, cx);
+            editor.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+        });
+        self.output_editor.update(cx, |editor, cx| {
+            editor.set_value(t(keys::EDITOR_PLACEHOLDER_OUTPUT), window, cx);
+            editor.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+        });
+        self._watcher = None;
+        self.watch_task = None;
         self.persist_session(cx);
         self.sync_window_title_and_menus(window, cx);
         cx.notify();
@@ -10764,12 +10858,14 @@ impl PolyglotStudio {
 
     fn render_project_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let active_ix = self.model.active_project_ix;
-        let has_projects = !self.model.projects.is_empty();
+        let project_count = self.model.projects.len();
+        let has_projects = project_count > 0;
         let tab_scroll = self.project_tabs_scroll.clone();
         let scroll_for_prepaint = self.project_tabs_scroll.clone();
         let scroll_for_menu = self.project_tabs_scroll.clone();
         let view_for_prepaint = cx.entity().downgrade();
         let view_for_menu = cx.entity().clone();
+        let view_for_tab_menu = cx.entity().clone();
         let show_overflow_btn = has_projects
             && (self.project_tabs_overflow || self.project_tabs_scroll.max_offset().x > px(1.));
 
@@ -10834,6 +10930,8 @@ impl PolyglotStudio {
                                     keys::TOOLTIP_TOOLBAR_CLOSE_PROJECT,
                                     &[("name", proj.config.project.name.as_str().into())],
                                 );
+                                let tab_menu_view = view_for_tab_menu.clone();
+                                let has_other_tabs = project_count > 1;
 
                                 h_flex()
                                     .id(("project-tab", ix))
@@ -10905,6 +11003,14 @@ impl PolyglotStudio {
                                                 this.close_project_tab(ix, window, cx);
                                             })),
                                     ))
+                                    .context_menu(move |menu, _window, _cx| {
+                                        build_project_tab_context_menu(
+                                            tab_menu_view.clone(),
+                                            ix,
+                                            has_other_tabs,
+                                            menu,
+                                        )
+                                    })
                             })),
                     )
                     .child(ScrollableMask::vertical_wheel(&self.project_tabs_scroll)),
@@ -14202,6 +14308,34 @@ impl Render for PolyglotStudio {
             })
             .into_any_element()
     }
+}
+
+fn build_project_tab_context_menu(
+    view: Entity<PolyglotStudio>,
+    ix: usize,
+    has_other_tabs: bool,
+    menu: PopupMenu,
+) -> PopupMenu {
+    let v_close = view.clone();
+    let v_close_others = view.clone();
+    let v_close_all = view;
+    menu.item(
+        PopupMenuItem::new(t(keys::TAB_CONTEXT_CLOSE)).on_click(move |_, window, cx| {
+            v_close.update(cx, |s, cx| s.close_project_tab(ix, window, cx));
+        }),
+    )
+    .item(
+        PopupMenuItem::new(t(keys::TAB_CONTEXT_CLOSE_OTHERS))
+            .disabled(!has_other_tabs)
+            .on_click(move |_, window, cx| {
+                v_close_others.update(cx, |s, cx| s.close_other_project_tabs(ix, window, cx));
+            }),
+    )
+    .item(
+        PopupMenuItem::new(t(keys::TAB_CONTEXT_CLOSE_ALL)).on_click(move |_, window, cx| {
+            v_close_all.update(cx, |s, cx| s.close_all_project_tabs(window, cx));
+        }),
+    )
 }
 
 fn build_tree_context_menu(
