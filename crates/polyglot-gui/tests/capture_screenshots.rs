@@ -35,7 +35,8 @@ fn main() {
 mod headless {
     use anyhow::{Context as _, Result, bail};
     use gpui_kit::{
-        AppContext as _, HeadlessAppContext, Size, assets::AllAssets, base::Root, px, size,
+        AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+        PlatformInput, Size, assets::AllAssets, base::Root, point, px, size,
         test::TestWindowExt as _,
     };
     use polyglot_gui::{
@@ -44,7 +45,10 @@ mod headless {
         studio_view::{AiChatEntryFixture, AiChatStateFixture, AiModelGroupFixture},
         themes::ThemePalette,
     };
-    use polyglot_lib::{GlossaryKind, GlossaryTermUpsert, TranslationStore};
+    use polyglot_lib::{
+        GlossaryKind, GlossaryTermUpsert, HistoryChangeAction, HistoryItemKind, LocaleHistoryItem,
+        TranslationStore,
+    };
     use serde::Deserialize;
     use std::{
         collections::HashMap,
@@ -78,6 +82,7 @@ mod headless {
         Editor,
         Search,
         Glossary,
+        History,
         Config,
         Import,
         Ai,
@@ -85,12 +90,13 @@ mod headless {
     }
 
     impl Scene {
-        const ALL: [Self; 9] = [
+        const ALL: [Self; 10] = [
             Self::Overview,
             Self::Summary,
             Self::Editor,
             Self::Search,
             Self::Glossary,
+            Self::History,
             Self::Config,
             Self::Import,
             Self::Ai,
@@ -104,6 +110,7 @@ mod headless {
                 | Self::Editor
                 | Self::Search
                 | Self::Glossary
+                | Self::History
                 | Self::Config
                 | Self::Import
                 | Self::Ai
@@ -136,6 +143,7 @@ mod headless {
                 "editor" | "feature-editor" => Some(Self::Editor),
                 "search" | "feature-search" => Some(Self::Search),
                 "glossary" | "glossaries" | "feature-glossary" => Some(Self::Glossary),
+                "history" | "feature-history" => Some(Self::History),
                 "config" | "feature-config" => Some(Self::Config),
                 "import" | "feature-import" => Some(Self::Import),
                 "ai" | "feature-ai" => Some(Self::Ai),
@@ -151,6 +159,7 @@ mod headless {
                 Self::Editor => "editor",
                 Self::Search => "search",
                 Self::Glossary => "glossary",
+                Self::History => "history",
                 Self::Config => "config",
                 Self::Import => "import",
                 Self::Ai => "ai",
@@ -165,6 +174,7 @@ mod headless {
                 Self::Editor => "feature-editor",
                 Self::Search => "feature-search",
                 Self::Glossary => "feature-glossary",
+                Self::History => "feature-history",
                 Self::Config => "feature-config",
                 Self::Import => "feature-import",
                 Self::Ai => "feature-ai",
@@ -179,6 +189,7 @@ mod headless {
                 | Self::Editor
                 | Self::Search
                 | Self::Glossary
+                | Self::History
                 | Self::Config
                 | Self::Import
                 | Self::Ai
@@ -222,6 +233,13 @@ mod headless {
                     settings.layout.show_ai_chat = true;
                     settings.layout.left_sidebar_width = Some(220.0);
                     settings.layout.ai_panel_width = Some(460.0);
+                }
+                Self::History => {
+                    settings.layout.show_diagnostics = false;
+                    settings.layout.show_history = true;
+                    settings.layout.show_ai_chat = false;
+                    settings.layout.left_sidebar_width = Some(220.0);
+                    settings.layout.history_panel_width = Some(390.0);
                 }
                 Self::Themes => {
                     settings.layout.show_diagnostics = false;
@@ -755,6 +773,127 @@ mod headless {
         Ok((glossary, terms))
     }
 
+    fn build_demo_history_items() -> Vec<LocaleHistoryItem> {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(1_770_000_000_000);
+        let min = 60_000i64;
+        let hr = 60 * min;
+        let day = 24 * hr;
+
+        let item = |hash: &str,
+                    offset_ms: i64,
+                    author: &str,
+                    key: &str,
+                    action: HistoryChangeAction,
+                    prev: Option<&str>,
+                    val: &str| LocaleHistoryItem {
+            change_hash_hex: hash.to_string(),
+            created_at: now_ms - offset_ms,
+            author_label: author.to_string(),
+            author_person_id: None,
+            actor_id: "demo".to_string(),
+            commit_message: None,
+            locale: "en-US".to_string(),
+            file_path: "checkout.mf2".to_string(),
+            entry_key: key.to_string(),
+            attribute_name: None,
+            kind: HistoryItemKind::Message,
+            action,
+            previous_value: prev.map(str::to_string),
+            value: Some(val.to_string()),
+        };
+
+        vec![
+            // cart.promo (3 revisions — expanded in screenshot)
+            item(
+                "a1000001",
+                14 * min,
+                "Maya Lin",
+                "cart.promo",
+                HistoryChangeAction::Modified,
+                Some("Free delivery on orders over {#strong}{$limit}{/strong}"),
+                "Free shipping on orders over {#strong}{$limit}{/strong}",
+            ),
+            item(
+                "a1000002",
+                3 * hr,
+                "Alex Rivera",
+                "cart.promo",
+                HistoryChangeAction::Modified,
+                Some("Free shipping over {$limit}"),
+                "Free delivery on orders over {#strong}{$limit}{/strong}",
+            ),
+            item(
+                "a1000003",
+                2 * day,
+                "Sam Patel",
+                "cart.promo",
+                HistoryChangeAction::Added,
+                None,
+                "Free shipping over {$limit}",
+            ),
+            // cart.greeting (2 revisions)
+            item(
+                "a1000004",
+                hr,
+                "Maya Lin",
+                "cart.greeting",
+                HistoryChangeAction::Modified,
+                Some("Ready to checkout, {$customer}?"),
+                "Ready to check out, {$customer}?",
+            ),
+            item(
+                "a1000005",
+                2 * day,
+                "Sam Patel",
+                "cart.greeting",
+                HistoryChangeAction::Added,
+                None,
+                "Ready to checkout, {$customer}?",
+            ),
+            // cart.title (2 revisions)
+            item(
+                "a1000006",
+                5 * hr,
+                "Alex Rivera",
+                "cart.title",
+                HistoryChangeAction::Modified,
+                Some("Shopping cart"),
+                "Your bag",
+            ),
+            item(
+                "a1000007",
+                3 * day,
+                "Sam Patel",
+                "cart.title",
+                HistoryChangeAction::Added,
+                None,
+                "Shopping cart",
+            ),
+            // cart.express_hint (2 revisions)
+            item(
+                "a1000008",
+                day,
+                "Maya Lin",
+                "cart.express_hint",
+                HistoryChangeAction::Modified,
+                Some("Ships tomorrow if ordered before {$cutoff}."),
+                "Arrives tomorrow if ordered before {$cutoff}.",
+            ),
+            item(
+                "a1000009",
+                3 * day,
+                "Sam Patel",
+                "cart.express_hint",
+                HistoryChangeAction::Added,
+                None,
+                "Ships tomorrow if ordered before {$cutoff}.",
+            ),
+        ]
+    }
+
     fn capture_scene(
         scene: Scene,
         theme: ThemePreference,
@@ -846,6 +985,7 @@ mod headless {
                     Scene::Overview
                     | Scene::Editor
                     | Scene::Search
+                    | Scene::History
                     | Scene::Import
                     | Scene::Ai
                     | Scene::Themes => {
@@ -874,6 +1014,68 @@ mod headless {
         .context("configure scene state")?;
 
         cx.run_until_parked();
+
+        if scene == Scene::History {
+            let items = build_demo_history_items();
+            let shop_root_buf = shop_root.to_path_buf();
+            cx.update_window(handle.into(), |_, window, cx| {
+                let panel = studio.read(cx).history_panel();
+                panel.update(cx, |p, cx| {
+                    p.set_locale_history(
+                        shop_root_buf.clone(),
+                        "ShopApp".to_string(),
+                        "en-US".to_string(),
+                        vec![
+                            "en-US".to_string(),
+                            "es".to_string(),
+                            "fr".to_string(),
+                            "de".to_string(),
+                        ],
+                        true,
+                        items,
+                        cx,
+                    );
+                    p.toggle_group_at_row(0, cx);
+                });
+                window.render_frame(cx);
+            })
+            .context("populate demo history sidebar")?;
+
+            cx.run_until_parked();
+
+            // Right-click the first older child revision to show the Revert context menu.
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let filter_bounds = window.find("history.filter.all").bounds();
+                let menu_pos = point(
+                    filter_bounds.origin.x + px(150.),
+                    filter_bounds.bottom() + px(165.),
+                );
+                let _ = window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position: menu_pos,
+                        modifiers: Modifiers::default(),
+                        button: MouseButton::Right,
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                let _ = window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position: menu_pos,
+                        modifiers: Modifiers::default(),
+                        button: MouseButton::Right,
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+                window.render_frame(cx);
+            })
+            .context("open context menu on history child row")?;
+
+            cx.run_until_parked();
+        }
 
         // Render a final settled frame before reading back pixels.
         cx.update_window(handle.into(), |_, window, cx| {

@@ -257,6 +257,8 @@ fn empty_studio_welcome_recents_about_and_panel_toggles(cx: &mut TestAppContext)
         assert!(!studio.read(cx).is_ai_chat_visible());
         assert!(studio.read(cx).all_panels_hidden());
         assert!(window.find("empty-open-btn").visible());
+        assert!(window.try_find("toolbar-search-box").is_none());
+        assert!(window.try_find("toolbar-toggle-history").is_none());
     });
 
     vcx.dispatch_action(ToggleSidebar);

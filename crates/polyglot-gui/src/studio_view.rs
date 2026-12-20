@@ -13834,7 +13834,11 @@ impl Render for PolyglotStudio {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.render_toolbar(cx))
+            .child(if self.all_panels_hidden() {
+                TitleBar::new().w_full().into_any_element()
+            } else {
+                self.render_toolbar(cx).into_any_element()
+            })
             .child(if self.all_panels_hidden() {
                 div()
                     .flex_1()
@@ -13883,9 +13887,12 @@ impl Render for PolyglotStudio {
                         ),
                 )
             })
-            .when(self.toolbar_search_open, |root| {
-                root.child(deferred(self.render_toolbar_search_dropdown(cx)).with_priority(9))
-            })
+            .when(
+                self.toolbar_search_open && !self.all_panels_hidden(),
+                |root| {
+                    root.child(deferred(self.render_toolbar_search_dropdown(cx)).with_priority(9))
+                },
+            )
             .when(self.command_palette_open, |root| {
                 root.child(
                     deferred(self.command_palette.clone().into_any_element()).with_priority(10),

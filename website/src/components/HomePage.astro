@@ -193,24 +193,29 @@ const features = [
     reverse: true,
   },
   {
+    key: 'history',
+    shot: featureScreenshot('feature-history'),
+    reverse: false,
+  },
+  {
     key: 'search',
     shot: featureScreenshot('feature-search'),
-    reverse: false,
+    reverse: true,
   },
   {
     key: 'config',
     shot: featureScreenshot('feature-config'),
-    reverse: true,
+    reverse: false,
   },
   {
     key: 'import',
     shot: featureScreenshot('feature-import'),
-    reverse: false,
+    reverse: true,
   },
   {
     key: 'themes',
     shot: featureScreenshot('feature-themes'),
-    reverse: true,
+    reverse: false,
   },
 ] as const;
 ---

@@ -28,6 +28,11 @@ x = 232
 y = 34
 width = 928
 
+[history]
+x = 420
+y = 34
+width = 740
+
 [search]
 x = 460
 y = 0
