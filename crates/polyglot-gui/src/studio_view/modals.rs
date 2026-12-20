@@ -1,0 +1,800 @@
+use super::*;
+
+impl PolyglotStudio {
+    /// Opens or closes the command palette modal.
+    pub fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.command_palette_open {
+            self.close_command_palette(window, cx);
+        } else {
+            self.project_action_modal_open = false;
+            self.message_preview_modal_open = false;
+            self.import_wizard_open = false;
+            self.command_palette_open = true;
+            let palette_ctx = crate::command_palette::CommandPaletteContext {
+                ai_available: self.is_ai_assistant_available(),
+                can_enforce_protected: self.has_enforceable_protected_terms(),
+                can_sync_keys: self.has_syncable_keys(),
+                can_remove_stale_keys: self.has_stale_keys(),
+                can_format_files: self.has_formattable_projects(),
+            };
+            self.command_palette.update(cx, |palette, cx| {
+                palette.open(palette_ctx, window, cx);
+            });
+            cx.notify();
+        }
+    }
+
+    pub(super) fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.command_palette_open {
+            return;
+        }
+        self.command_palette_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn build_project_option(
+        &self,
+        ix: usize,
+        indent_level: u8,
+    ) -> Option<ProjectOption> {
+        let proj = self.model.projects.get(ix)?;
+        Some(ProjectOption {
+            project_ix: ix,
+            workspace_ix: None,
+            indent_level,
+            display_name: if !proj.draft.project.name.trim().is_empty() {
+                proj.draft.project.name.clone()
+            } else {
+                proj.root_dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| proj.root_dir.display().to_string())
+            },
+            source_locale: proj.draft.project.source_locale.clone().unwrap_or_default(),
+            is_configured: proj.is_configured,
+            is_locked: self.is_project_ai_running(&proj.config_path),
+            source_ext: self
+                .model
+                .project_source_extension(ix)
+                .unwrap_or("mf2")
+                .to_string(),
+            used_targets: proj.draft.targets.iter().map(|t| t.format).collect(),
+            used_locales: project_used_locales(proj),
+            enforceable_protected: proj
+                .status_summary
+                .as_ref()
+                .map(polyglot_lib::ProjectStatusSummary::enforceable_protected_stats)
+                .unwrap_or_default(),
+            sync_keys: proj
+                .status_summary
+                .as_ref()
+                .map(polyglot_lib::ProjectStatusSummary::sync_keys_stats)
+                .unwrap_or_default(),
+            stale_keys: proj
+                .status_summary
+                .as_ref()
+                .map(polyglot_lib::ProjectStatusSummary::stale_keys_stats)
+                .unwrap_or_default(),
+            extra_key_samples: proj
+                .status_summary
+                .as_ref()
+                .map(|s| collect_extra_key_samples(std::iter::once(s), 5))
+                .unwrap_or_default(),
+        })
+    }
+
+    pub(super) fn build_workspace_option(&self, workspace_ix: usize) -> Option<ProjectOption> {
+        let ws = self.model.workspaces.get(workspace_ix)?;
+        let member_indices = self.model.workspace_member_project_indices(workspace_ix);
+        let mut common_locales: Option<HashSet<String>> = None;
+        let mut member_summaries = Vec::new();
+        let mut any_configured = false;
+        let mut any_unlocked_configured = false;
+
+        for proj_ix in member_indices {
+            let Some(proj) = self.model.projects.get(proj_ix) else {
+                continue;
+            };
+            if !proj.is_configured {
+                continue;
+            }
+            any_configured = true;
+            if self.is_project_ai_running(&proj.config_path) {
+                continue;
+            }
+            any_unlocked_configured = true;
+            if let Some(summary) = proj.status_summary.as_ref() {
+                member_summaries.push(summary);
+            }
+            let set = project_used_locales(proj);
+            common_locales = Some(match common_locales {
+                Some(prev) => prev.intersection(&set).cloned().collect(),
+                None => set,
+            });
+        }
+
+        Some(ProjectOption {
+            project_ix: 0,
+            workspace_ix: Some(workspace_ix),
+            indent_level: 0,
+            display_name: ws.name.clone(),
+            source_locale: String::new(),
+            is_configured: any_configured,
+            is_locked: any_configured && !any_unlocked_configured,
+            source_ext: String::new(),
+            used_targets: HashSet::new(),
+            used_locales: common_locales.unwrap_or_default(),
+            enforceable_protected: polyglot_lib::enforceable_protected_stats_for_summaries(
+                member_summaries.iter().copied(),
+            ),
+            sync_keys: polyglot_lib::sync_keys_stats_for_summaries(
+                member_summaries.iter().copied(),
+            ),
+            stale_keys: polyglot_lib::stale_keys_stats_for_summaries(
+                member_summaries.iter().copied(),
+            ),
+            extra_key_samples: collect_extra_key_samples(member_summaries, 5),
+        })
+    }
+
+    pub(super) fn build_add_language_tree_options(&self) -> Vec<ProjectOption> {
+        let mut options = Vec::new();
+        let mut claimed_projects = HashSet::new();
+
+        for workspace_ix in 0..self.model.workspaces.len() {
+            let member_indices: Vec<usize> = self
+                .model
+                .workspace_member_project_indices(workspace_ix)
+                .into_iter()
+                .filter(|&proj_ix| claimed_projects.insert(proj_ix))
+                .collect();
+            if member_indices.is_empty() {
+                continue;
+            }
+            if let Some(ws_option) = self.build_workspace_option(workspace_ix) {
+                options.push(ws_option);
+            }
+            for proj_ix in member_indices {
+                if let Some(proj_opt) = self.build_project_option(proj_ix, 1) {
+                    options.push(proj_opt);
+                }
+            }
+        }
+
+        for proj_ix in 0..self.model.projects.len() {
+            if !claimed_projects.contains(&proj_ix)
+                && let Some(proj_opt) = self.build_project_option(proj_ix, 0)
+            {
+                options.push(proj_opt);
+            }
+        }
+
+        options
+    }
+
+    pub(super) fn workspace_for_project(&self, proj_ix: usize) -> Option<usize> {
+        (0..self.model.workspaces.len()).find(|&ws_ix| {
+            self.model
+                .workspace_member_project_indices(ws_ix)
+                .contains(&proj_ix)
+        })
+    }
+
+    pub(super) fn open_project_action_modal(
+        &mut self,
+        kind: ProjectActionKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.command_palette_open = false;
+        self.message_preview_modal_open = false;
+        let supports_workspace = matches!(
+            kind,
+            ProjectActionKind::AddLanguage
+                | ProjectActionKind::EnforceProtectedTerms
+                | ProjectActionKind::SyncMissingKeys
+                | ProjectActionKind::RemoveStaleKeys
+                | ProjectActionKind::ManageDatabase
+        );
+        let options: Vec<ProjectOption> = if supports_workspace {
+            self.build_add_language_tree_options()
+        } else {
+            (0..self.model.projects.len())
+                .filter_map(|ix| self.build_project_option(ix, 0))
+                .collect()
+        };
+        let active_ix = self.model.active_project_ix;
+        let active_ws_ix = if supports_workspace {
+            self.model
+                .active_workspace_summary_ix
+                .or_else(|| active_ix.and_then(|proj_ix| self.workspace_for_project(proj_ix)))
+        } else {
+            None
+        };
+        self.project_action_modal_open = true;
+        self.project_action_modal.update(cx, |modal, cx| {
+            modal.open(kind, options, active_ix, active_ws_ix, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Opens the project action modal directly for the project at `project_ix`.
+    pub fn open_project_action_modal_for_project(
+        &mut self,
+        kind: ProjectActionKind,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(option) = self.build_project_option(project_ix, 0) else {
+            return;
+        };
+        if option.is_locked || (kind != ProjectActionKind::AddTarget && !option.is_configured) {
+            return;
+        }
+        self.command_palette_open = false;
+        self.message_preview_modal_open = false;
+        self.project_action_modal_open = true;
+        self.project_action_modal.update(cx, |modal, cx| {
+            modal.open_for_project(kind, option, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn open_add_language_modal_for_workspace(
+        &mut self,
+        workspace_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(option) = self.build_workspace_option(workspace_ix) else {
+            return;
+        };
+        if !option.is_selectable() {
+            return;
+        }
+        self.command_palette_open = false;
+        self.message_preview_modal_open = false;
+        self.project_action_modal_open = true;
+        self.project_action_modal.update(cx, |modal, cx| {
+            modal.open_for_project(ProjectActionKind::AddLanguage, option, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn close_project_action_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.project_action_modal_open {
+            return;
+        }
+        self.project_action_modal_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Opens the interactive message preview modal for `key` in `project_ix` or the active project.
+    pub fn open_message_preview(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let proj = project_ix
+            .and_then(|ix| self.model.projects.get(ix))
+            .or_else(|| self.model.active_project());
+        let Some(proj) = proj else {
+            return;
+        };
+        let Ok(catalog) = polyglot_lib::load_catalog(&proj.root_dir, &proj.config) else {
+            return;
+        };
+        let Some(snapshot) = polyglot_lib::build_message_preview(&catalog, key) else {
+            return;
+        };
+        self.command_palette_open = false;
+        self.project_action_modal_open = false;
+        self.import_wizard_open = false;
+        self.message_preview_modal_open = true;
+        self.message_preview_modal.update(cx, |modal, cx| {
+            modal.open(snapshot, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Opens a confirmation dialog before deleting `key` from all language files in the project.
+    pub fn open_delete_message_dialog(
+        &mut self,
+        project_ix: Option<usize>,
+        key: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_proj_ix) else {
+            return;
+        };
+        if self.is_project_ai_running(&proj.config_path) {
+            return;
+        }
+        let project_name = proj.config.project.name.clone();
+        let studio_entity = cx.entity().clone();
+        let body = tf(
+            keys::DIALOG_DELETE_MESSAGE_BODY,
+            &[
+                ("key", key.as_str().into()),
+                ("project", project_name.as_str().into()),
+            ],
+        );
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_delete = studio_entity.clone();
+            let key_delete = key.clone();
+            dialog
+                .title(t(keys::DIALOG_DELETE_MESSAGE_TITLE))
+                .w(px(440.))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(body.clone()),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "delete-message-cancel-tip",
+                            t(keys::TOOLTIP_DIALOG_CANCEL),
+                            Button::new("delete-message-cancel-btn")
+                                .accessibility_id("dialog.delete-message.cancel")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "delete-message-confirm-tip",
+                            t(keys::TOOLTIP_DIALOG_DELETE_MESSAGE),
+                            Button::new("delete-message-confirm-btn")
+                                .accessibility_id("dialog.delete-message.confirm")
+                                .accessibility_label(t(keys::DIALOG_DELETE_MESSAGE_BTN))
+                                .small()
+                                .danger()
+                                .label(t(keys::DIALOG_DELETE_MESSAGE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    studio_delete.update(cx, |s, cx| {
+                                        s.delete_summary_message(
+                                            Some(target_proj_ix),
+                                            &key_delete,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )),
+                )
+        });
+    }
+
+    /// Deletes `key` (including multiline declarations and attached comments) across all language
+    /// source files of the target project, refreshes the summary view, and schedules a re-compile
+    /// so all compiled output formats stay in sync.
+    pub fn delete_summary_message(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let (all_files, source_format, active_file_in_proj, root_dir, config, config_path) = {
+            let Some(proj) = self.model.projects.get(target_proj_ix) else {
+                return;
+            };
+            let files: Vec<PathBuf> = proj
+                .files_by_locale
+                .iter()
+                .flat_map(|(_, list)| list.iter().cloned())
+                .collect();
+            (
+                files,
+                proj.config.project.source_format,
+                proj.active_file.clone(),
+                proj.root_dir.clone(),
+                proj.config.clone(),
+                proj.config_path.clone(),
+            )
+        };
+
+        match polyglot_lib::delete_message_from_project_files(&all_files, key, source_format) {
+            Ok(removed) if removed > 0 => {
+                if let Some(open_path) = active_file_in_proj
+                    && all_files.contains(&open_path)
+                    && self.model.active_project_ix == Some(target_proj_ix)
+                    && self.model.active_workspace_summary_ix.is_none()
+                    && matches!(
+                        self.model
+                            .projects
+                            .get(target_proj_ix)
+                            .and_then(|p| p.active_doc.as_ref()),
+                        Some(ActiveDocument::Source { .. })
+                    )
+                {
+                    self.load_file_into_editor(&open_path, window, cx);
+                }
+
+                if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
+                    let protected = TranslationStore::open_default()
+                        .ok()
+                        .and_then(|s| s.protected_term_matcher_for_project(&root_dir).ok())
+                        .unwrap_or_default();
+                    let fresh_status =
+                        polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
+                    self.model
+                        .status_cache
+                        .insert(canonical_config_key(&config_path), fresh_status.clone());
+                    if let Some(proj) = self.model.projects.get_mut(target_proj_ix) {
+                        proj.status_summary = Some(fresh_status);
+                    }
+                }
+
+                self.sync_project_summary_view(false, window, cx);
+                self.schedule_compile(target_proj_ix, Duration::ZERO, window, cx);
+                cx.notify();
+            }
+            Ok(_) => {}
+            Err(err) => {
+                warn!(error = %err, key = key, "failed to delete message from source files");
+            }
+        }
+    }
+
+    pub(super) fn close_message_preview_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.message_preview_modal_open {
+            return;
+        }
+        self.message_preview_modal_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn on_message_preview_modal_event(
+        &mut self,
+        _modal: &Entity<MessagePreviewModal>,
+        event: &MessagePreviewModalEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MessagePreviewModalEvent::Closed => {
+                self.close_message_preview_modal(window, cx);
+            }
+        }
+    }
+
+    /// Opens the project import wizard modal and closes other conflicting overlays.
+    pub fn open_import_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.command_palette_open = false;
+        self.project_action_modal_open = false;
+        self.message_preview_modal_open = false;
+        self.import_wizard_open = true;
+        self.import_wizard.update(cx, |wizard, cx| {
+            wizard.open(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn close_import_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.import_wizard_open {
+            return;
+        }
+        self.import_wizard_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn on_import_wizard_event(
+        &mut self,
+        _modal: &Entity<ImportWizardModal>,
+        event: &ImportWizardEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ImportWizardEvent::Closed => {
+                self.close_import_wizard(window, cx);
+            }
+            ImportWizardEvent::PickSourceFolder => {
+                self.prompt_import_source_folder(window, cx);
+            }
+            ImportWizardEvent::PickDestFolder => {
+                self.prompt_import_dest_folder(window, cx);
+            }
+            ImportWizardEvent::ImportCompleted {
+                config_path,
+                file_count,
+                project_name,
+            } => {
+                self.close_import_wizard(window, cx);
+                let open_res = self.open_project_path(config_path, window, cx);
+                if open_res.is_ok() {
+                    window.push_notification(
+                        Notification::success(tf(
+                            keys::NOTIFICATION_IMPORT_COMPLETE_BODY,
+                            &[
+                                ("count", (*file_count).into()),
+                                ("project", project_name.as_str().into()),
+                            ],
+                        ))
+                        .title(t(keys::NOTIFICATION_IMPORT_COMPLETE_TITLE)),
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
+    pub(super) fn prompt_import_source_folder(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        let wizard = self.import_wizard.clone();
+        cx.spawn_in(window, async move |_this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(folder) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = wizard.update_in(cx, |w, window, cx| {
+                w.load_source_folder(&folder, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn prompt_import_dest_folder(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        let wizard = self.import_wizard.clone();
+        cx.spawn_in(window, async move |_this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(folder) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = wizard.update_in(cx, |w, _window, cx| {
+                w.set_dest_folder(folder, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn on_project_action_modal_event(
+        &mut self,
+        _modal: &Entity<ProjectActionModal>,
+        event: &ProjectActionModalEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ProjectActionModalEvent::Closed => {
+                self.close_project_action_modal(window, cx);
+            }
+            ProjectActionModalEvent::OpenProject => {
+                self.close_project_action_modal(window, cx);
+                self.on_open_project_click(window, cx);
+            }
+            ProjectActionModalEvent::NewProject => {
+                self.close_project_action_modal(window, cx);
+                self.on_new_project_click(window, cx);
+            }
+            ProjectActionModalEvent::SubmitNewSourceFile {
+                project_ix,
+                locale,
+                raw_name,
+            } => {
+                self.submit_new_locale_file(*project_ix, locale, raw_name, window, cx);
+                if let Some(err) = self.file_dialog_error.clone() {
+                    self.project_action_modal.update(cx, |modal, cx| {
+                        modal.set_file_error(Some(err), cx);
+                    });
+                } else {
+                    self.close_project_action_modal(window, cx);
+                }
+            }
+            ProjectActionModalEvent::SelectLanguage {
+                project_ix,
+                workspace_ix,
+                tag,
+            } => {
+                self.close_project_action_modal(window, cx);
+                if let Some(ws_ix) = workspace_ix {
+                    self.add_target_locale_to_workspace(*ws_ix, tag.clone(), window, cx);
+                } else {
+                    self.add_target_locale(*project_ix, tag.clone(), window, cx);
+                }
+            }
+            ProjectActionModalEvent::SelectOutputTarget { project_ix, format } => {
+                self.close_project_action_modal(window, cx);
+                self.add_output_target(*project_ix, *format, window, cx);
+            }
+            ProjectActionModalEvent::ConfirmEnforceProtectedTerms {
+                project_ix,
+                workspace_ix,
+            } => {
+                self.close_project_action_modal(window, cx);
+                self.enforce_protected_terms_for_scope(*project_ix, *workspace_ix, window, cx);
+            }
+            ProjectActionModalEvent::ConfirmSyncMissingKeys {
+                project_ix,
+                workspace_ix,
+            } => {
+                self.close_project_action_modal(window, cx);
+                self.sync_missing_keys_for_scope(*project_ix, *workspace_ix, window, cx);
+            }
+            ProjectActionModalEvent::ConfirmRemoveStaleKeys {
+                project_ix,
+                workspace_ix,
+            } => {
+                self.close_project_action_modal(window, cx);
+                self.remove_stale_keys_for_scope(*project_ix, *workspace_ix, window, cx);
+            }
+            ProjectActionModalEvent::ConfirmManageDatabase {
+                project_ix,
+                workspace_ix,
+            } => {
+                self.close_project_action_modal(window, cx);
+                self.delete_database_data_for_scope(*project_ix, *workspace_ix, window, cx);
+            }
+        }
+    }
+
+    pub(super) fn on_command_palette_event(
+        &mut self,
+        _palette: &Entity<CommandPaletteView>,
+        event: &CommandPaletteEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            CommandPaletteEvent::Closed => {
+                self.close_command_palette(window, cx);
+            }
+            CommandPaletteEvent::Selected { command_id } => {
+                self.close_command_palette(window, cx);
+                self.execute_command_palette_item(command_id, window, cx);
+            }
+        }
+    }
+
+    pub(super) fn execute_command_palette_item(
+        &mut self,
+        command_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command_id {
+            "add-language" => {
+                self.open_project_action_modal(ProjectActionKind::AddLanguage, window, cx);
+            }
+            "add-translation" => {
+                self.submit_ai_quick_prompt(t(keys::AI_CHAT_QUICK_PROMPT_5), window, cx);
+            }
+            "new-glossary" => {
+                self.open_new_glossary(window, cx);
+            }
+            "import-glossary" => {
+                self.prompt_import_glossary(cx);
+            }
+            "enforce-protected-terms" => {
+                self.open_project_action_modal(
+                    ProjectActionKind::EnforceProtectedTerms,
+                    window,
+                    cx,
+                );
+            }
+            "sync-missing-keys" => {
+                self.open_project_action_modal(ProjectActionKind::SyncMissingKeys, window, cx);
+            }
+            "remove-stale-keys" => {
+                self.open_project_action_modal(ProjectActionKind::RemoveStaleKeys, window, cx);
+            }
+            "new-project" => {
+                self.on_new_project_click(window, cx);
+            }
+            "open-project" => {
+                self.on_open_project_click(window, cx);
+            }
+            "import-localizations" => {
+                self.open_import_wizard(window, cx);
+            }
+            "open-sandbox" => {
+                self.open_or_download_sandbox(false, window, cx);
+            }
+            "reset-sandbox" => {
+                self.open_or_download_sandbox(true, window, cx);
+            }
+            "manage-database" => {
+                self.open_project_action_modal(ProjectActionKind::ManageDatabase, window, cx);
+            }
+            "show-project" => {
+                self.show_active_project_summary(window, cx);
+            }
+            "build-project" => {
+                self.build_all_targets(window, cx);
+            }
+            "format-files" => {
+                self.format_all_project_files(window, cx);
+            }
+            "new-source-file" => {
+                self.open_project_action_modal(ProjectActionKind::NewSourceFile, window, cx);
+            }
+            "add-target" => {
+                self.open_project_action_modal(ProjectActionKind::AddTarget, window, cx);
+            }
+            "toggle-sidebar" => {
+                self.set_sidebar_visible(!self.show_sidebar, cx);
+            }
+            "toggle-editor" => {
+                self.set_editor_visible(!self.show_editor, cx);
+            }
+            "toggle-diagnostics" => {
+                self.set_diagnostics_visible(!self.show_diagnostics, cx);
+            }
+            "toggle-history" => {
+                self.set_history_visible(!self.show_history, cx);
+            }
+            "toggle-ai-assistant" => {
+                self.set_ai_chat_visible(!self.show_ai_chat, cx);
+            }
+            "next-project" => {
+                self.select_adjacent_project_tab(1, window, cx);
+            }
+            "prev-project" => {
+                self.select_adjacent_project_tab(-1, window, cx);
+            }
+            "new-window" => {
+                crate::open_new_studio_window(cx);
+            }
+            "switch-window" => {
+                crate::switch_to_next_window(cx);
+            }
+            _ => {}
+        }
+    }
+}

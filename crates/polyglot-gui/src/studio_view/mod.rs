@@ -1,0 +1,1317 @@
+mod ai_chat;
+mod ai_panel;
+mod context_menus;
+mod diagnostics;
+mod dialogs;
+mod editor;
+mod glossary;
+mod history;
+mod modals;
+mod project_ops;
+mod sandbox;
+mod session;
+mod settings_dialog;
+mod sidebar;
+mod toolbar;
+mod toolbar_search;
+mod watchers;
+
+#[cfg(debug_assertions)]
+pub use ai_chat::{AiChatEntryFixture, AiChatStateFixture, AiModelFixture, AiModelGroupFixture};
+pub use dialogs::{ProjectInfoSnapshot, WorkspaceInfoSnapshot, build_workspace_info_snapshot};
+pub use project_ops::{format_build_notification_summary, format_compile_duration};
+pub use watchers::{db_watch_target_set, forward_db_watched_event};
+
+use crate::ai::agent::{
+    AgentEvent, TokenUsage, format_compact_tokens, format_exact_tokens, format_turn_duration,
+    run_turn_for_target,
+};
+use crate::ai::keystore::{KeySource, KeyStore, build_genai_client};
+use crate::ai::prompt::{
+    AiPromptContext, ProjectContext, WorkspacePromptContext, build_auto_translate_project_prompt,
+    build_auto_translate_workspace_prompt, system_prompt_for_scope,
+};
+use crate::ai::providers::{
+    ProviderInfo, ProviderModels, all_configurable_providers, detect_available_providers,
+    load_model_catalog, process_env, provider_label_from_spec,
+};
+use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
+use crate::app_menu::{
+    AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, CloseWindow,
+    EnforceProtectedTerms, FocusSearch, ImportGlossary, ImportProject, MenuPanelVisibility,
+    MinimizeWindow, NewGlossary, NewProject, NewSourceFile, NextProjectTab, OpenAbout, OpenProject,
+    OpenRecentProject, OpenSandbox, OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject,
+    SyncMissingKeys, ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleEditor,
+    ToggleHistoryPanel, ToggleSidebar, ZoomWindow, abbreviate_home, set_app_menus_with_panels,
+};
+use crate::command_palette::{
+    COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, FOCUS_SEARCH_SHORTCUT,
+    kbd_for_shortcut,
+};
+use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
+use crate::diagnostics_groups::{
+    DiagnosticGroupKey, DiagnosticListRow, build_diagnostic_rows, format_locales_preview,
+    grouped_diagnostic_counts,
+};
+use crate::glossary_view::{GlossaryScopeLocales, GlossaryView, GlossaryViewEvent};
+use crate::glossary_wizard_modal::{GlossaryWizardEvent, GlossaryWizardModal};
+use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
+use crate::history_panel::{HistoryPanelEvent, HistoryPanelView};
+use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
+use crate::import_wizard_modal::{ImportWizardEvent, ImportWizardModal};
+use crate::message_preview_modal::{MessagePreviewModal, MessagePreviewModalEvent};
+use crate::project_action_modal::{
+    ProjectActionKind, ProjectActionModal, ProjectActionModalEvent, ProjectOption,
+    render_new_file_form_body, render_new_file_form_footer,
+};
+use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView, WorkspaceProjectSlice};
+use crate::sandbox::{
+    FALLBACK_SANDBOX_SIZE_BYTES, SandboxProgress, download_and_extract_sandbox,
+    format_download_size, is_in_sandbox, probe_sandbox_size, sandbox_dir, sandbox_exists,
+};
+use crate::settings::{
+    ConfigEditorMode, GuiSettings, SavedActiveDocument, SavedProjectSession, SavedWindowBounds,
+    ThemePreference,
+};
+use crate::themes::ThemePalette;
+use crate::toolbar_search::{
+    FlatSearchRow, ScopedSearchHit, first_selectable_index, format_search_snippet,
+    group_search_hits, icon_for_doc_type, step_selectable_index,
+};
+use crate::workspace_config_editor::{WorkspaceConfigEditorEvent, WorkspaceConfigEditorView};
+use crate::workspace_model::{
+    ActiveDocument, CompileStatus, OpenPathResult, TreeDescriptor, TreeNodeKind, WorkspaceModel,
+    compile_and_write_async, create_empty_project,
+};
+use crate::{text_tooltip, with_tooltip};
+use gpui_kit::assets::IconName;
+use gpui_kit::base::{ElementExt as _, TestSupportExt as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::input::{
+    Editor, EditorState, Escape as InputEscape, Input, InputEvent, InputState,
+    Position as EditorPosition, Textarea, TextareaState,
+};
+use gpui_kit::component::list::ListItem;
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
+use gpui_kit::component::select::{
+    Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
+};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IndexPath, InteractiveElementExt as _, Sizable as _,
+    Size as ComponentSize, StyleSized as _, StyledExt as _, TitleBar, WindowExt as _, h_flex,
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla, Image,
+    ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState,
+    MouseButton, ParentElement as _, PathPromptOptions, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, deferred, div, img,
+    list, px, rgb,
+};
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use polyglot_lib::{
+    AndroidPluralStyle, GlossaryExchangeFormat, GlossaryKind, GlossaryScope, GlossaryTermUpsert,
+    SUPPORTED_LOCALES, SearchDocType, Severity, SpanInfo, TargetConfig, TargetFormat,
+    TranslationStore, seed_target_locale_from_source,
+};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+use tracing::{error, info, warn};
+
+use ai_chat::{
+    AbortOnDrop, ChatEntry, ModelSelectDelegate, ToolCallStatus, WindowAiSession,
+    format_turn_usage_badge, format_usage_tooltip,
+};
+use context_menus::{
+    build_project_tab_context_menu, build_tree_context_menu, project_used_locales,
+};
+use history::{CachedHistoryPage, HistoryLocaleKey, HistoryPaginationCursor, HistoryRefreshReason};
+use project_ops::collect_extra_key_samples;
+use watchers::{DbSyncJob, DbSyncProgress};
+
+const COMPILE_DEBOUNCE_MS: u64 = 250;
+
+const SOURCE_SAVE_DEBOUNCE_MS: u64 = 300;
+
+const AI_WATCH_GRACE_MS: u64 = 600;
+
+const SESSION_SAVE_DEBOUNCE_MS: u64 = 300;
+
+const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
+
+const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
+
+const DEFAULT_HISTORY_PANEL_WIDTH: f32 = 320.0;
+
+const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
+
+const PANEL_HEADER_HEIGHT_PX: f32 = 36.0;
+
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../../icons/logo.png");
+
+fn canonical_config_key(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Resolves all canonical `polyglot.toml` paths represented by `path` (the project config itself,
+/// or the workspace config plus all member project configs).
+fn manifest_config_keys(path: &Path) -> Vec<PathBuf> {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match polyglot_lib::PolyglotManifest::load(&abs) {
+        Ok(polyglot_lib::PolyglotManifest::Project(_)) => {
+            let cfg = if abs.is_file() {
+                abs
+            } else {
+                abs.join("polyglot.toml")
+            };
+            vec![canonical_config_key(&cfg)]
+        }
+        Ok(polyglot_lib::PolyglotManifest::Workspace(ws)) => {
+            let mut keys = Vec::with_capacity(1 + ws.member_configs.len());
+            keys.push(canonical_config_key(&ws.config_path));
+            for member in &ws.member_configs {
+                keys.push(canonical_config_key(member));
+            }
+            keys
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Main Polyglot localization studio window view supporting multiple open project tabs.
+pub struct PolyglotStudio {
+    focus_handle: FocusHandle,
+    model: WorkspaceModel,
+    settings: GuiSettings,
+    tree_state: Entity<TreeState>,
+    tree_expanded_state: HashMap<String, bool>,
+    last_observed_tree_selection: Option<String>,
+    suppress_tree_sync: bool,
+    project_tabs_scroll: ScrollHandle,
+    project_tabs_overflow: bool,
+    node_meta: HashMap<String, TreeNodeKind>,
+    source_editor: Entity<EditorState>,
+    output_editor: Entity<EditorState>,
+    config_editor: Entity<ConfigEditorView>,
+    workspace_config_editor: Entity<WorkspaceConfigEditorView>,
+    editing_workspace_config: bool,
+    project_summary: Entity<ProjectSummaryView>,
+    command_palette: Entity<CommandPaletteView>,
+    command_palette_open: bool,
+    project_action_modal: Entity<ProjectActionModal>,
+    project_action_modal_open: bool,
+    message_preview_modal: Entity<MessagePreviewModal>,
+    message_preview_modal_open: bool,
+    import_wizard: Entity<ImportWizardModal>,
+    import_wizard_open: bool,
+    glossary_view: Entity<GlossaryView>,
+    glossary_wizard: Entity<GlossaryWizardModal>,
+    glossary_wizard_open: bool,
+    history_panel: Entity<HistoryPanelView>,
+    show_history: bool,
+    history_panel_width: f32,
+    history_selected_locales: HashMap<HistoryLocaleKey, String>,
+    toolbar_search_input: Entity<InputState>,
+    toolbar_search_focused: bool,
+    toolbar_search_open: bool,
+    toolbar_search_query: String,
+    toolbar_search_rows: Vec<FlatSearchRow>,
+    toolbar_search_selected_ix: Option<usize>,
+    toolbar_search_list_state: ListState,
+    toolbar_search_task: Option<Task<()>>,
+    diagnostics_list_state: ListState,
+    expanded_diagnostic_groups: HashSet<DiagnosticGroupKey>,
+    last_synced_source_text: Option<(PathBuf, String)>,
+    force_gui_config_paths: HashSet<PathBuf>,
+    show_sidebar: bool,
+    show_editor: bool,
+    show_diagnostics: bool,
+    show_ai_chat: bool,
+    left_sidebar_width: f32,
+    ai_panel_width: f32,
+    diagnostics_height: f32,
+    pending_output_restore: HashMap<PathBuf, (String, PathBuf)>,
+    session_save_task: Option<Task<()>>,
+    restoring_session: bool,
+    #[cfg(debug_assertions)]
+    persist_disabled: bool,
+    chat_input: Entity<TextareaState>,
+    ai_chat_list_state: ListState,
+    ai_keystore: Arc<KeyStore>,
+    ai_client: genai::Client,
+    ai_providers: Vec<ProviderInfo>,
+    ai_models_loading: bool,
+    ai_has_models: bool,
+    model_select: Entity<SelectState<ModelSelectDelegate>>,
+    selected_model: Option<String>,
+    ai_session: WindowAiSession,
+    settings_active_tab: usize,
+    settings_expanded_provider: Option<&'static str>,
+    settings_key_inputs: HashMap<&'static str, Entity<InputState>>,
+    settings_provider_search: Option<Entity<InputState>>,
+    settings_provider_search_sub: Option<Subscription>,
+    settings_max_tool_rounds_input: Option<Entity<InputState>>,
+    settings_max_tool_rounds_sub: Option<Subscription>,
+    settings_key_error: Option<String>,
+    file_dialog_error: Option<String>,
+    file_dialog_sub: Option<Subscription>,
+    tokio_rt: Arc<tokio::runtime::Runtime>,
+    compile_tasks: HashMap<PathBuf, Task<()>>,
+    build_all_task: Option<Task<()>>,
+    model_load_task: Option<Task<()>>,
+    watch_task: Option<Task<()>>,
+    _watcher: Option<RecommendedWatcher>,
+    db_path: Option<PathBuf>,
+    db_known_present: bool,
+    database_missing: bool,
+    db_reinit_error: Option<String>,
+    db_watch_task: Option<Task<()>>,
+    _db_watcher: Option<RecommendedWatcher>,
+    db_sync_queue: VecDeque<DbSyncJob>,
+    db_sync_progress: DbSyncProgress,
+    db_sync_task: Option<Task<()>>,
+    history_refresh_task: Option<Task<()>>,
+    history_load_more_task: Option<Task<()>>,
+    history_revert_task: Option<Task<()>>,
+    history_request_gen: u64,
+    history_edited_only: bool,
+    history_cursor: Option<HistoryPaginationCursor>,
+    history_page_cache: Vec<CachedHistoryPage>,
+    sandbox_progress: SandboxProgress,
+    sandbox_download_bytes: Option<u64>,
+    sandbox_task: Option<Task<()>>,
+    _sandbox_size_task: Option<Task<()>>,
+    last_self_save: Option<(PathBuf, Instant)>,
+    pending_source_save: Option<(PathBuf, String, usize)>,
+    source_save_task: Option<Task<()>>,
+    window_id: u64,
+    persist_empty_session: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Drop for PolyglotStudio {
+    fn drop(&mut self) {
+        self.flush_pending_source_save();
+    }
+}
+
+impl Focusable for PolyglotStudio {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for PolyglotStudio {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.database_missing {
+            return self.render_database_missing_screen(cx);
+        }
+
+        v_flex()
+            .id("polyglot-studio-root")
+            .accessibility_id("studio.root")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &OpenProject, window, cx| {
+                this.on_open_project_click(window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &OpenRecentProject, window, cx| {
+                this.on_open_recent_project(&action.path, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ClearRecentProjects, _, cx| {
+                this.on_clear_recent_projects(cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewProject, window, cx| {
+                this.on_new_project_click(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ImportProject, window, cx| {
+                this.open_import_wizard(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSandbox, window, cx| {
+                this.open_or_download_sandbox(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseProjectTab, window, cx| {
+                if let Some(ix) = this.model.active_project_ix {
+                    this.close_project_tab(ix, window, cx);
+                } else {
+                    this.close_current_window(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                this.close_current_window(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &BuildProject, window, cx| {
+                this.build_all_targets(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowProject, window, cx| {
+                this.show_active_project_summary(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewSourceFile, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::NewSourceFile, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AddLanguage, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::AddLanguage, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewGlossary, window, cx| {
+                this.open_new_glossary(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ImportGlossary, _, cx| {
+                this.prompt_import_glossary(cx);
+            }))
+            .on_action(cx.listener(|this, _: &EnforceProtectedTerms, window, cx| {
+                this.open_project_action_modal(
+                    ProjectActionKind::EnforceProtectedTerms,
+                    window,
+                    cx,
+                );
+            }))
+            .on_action(cx.listener(|this, _: &SyncMissingKeys, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::SyncMissingKeys, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RemoveStaleKeys, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::RemoveStaleKeys, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AddTarget, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::AddTarget, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenAbout, window, cx| {
+                this.open_about_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.on_open_settings_click(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.focus_toolbar_search(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+                this.toggle_command_palette(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleDiagnosticsPanel, _, cx| {
+                this.set_diagnostics_visible(!this.show_diagnostics, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.set_sidebar_visible(!this.show_sidebar, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleEditor, _, cx| {
+                this.set_editor_visible(!this.show_editor, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleHistoryPanel, _, cx| {
+                this.set_history_visible(!this.show_history, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAiChatPanel, _, cx| {
+                this.set_ai_chat_visible(!this.show_ai_chat, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextProjectTab, window, cx| {
+                this.select_adjacent_project_tab(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevProjectTab, window, cx| {
+                this.select_adjacent_project_tab(-1, window, cx);
+            }))
+            .on_action(|_: &MinimizeWindow, window, _| {
+                window.minimize_window();
+            })
+            .on_action(|_: &ZoomWindow, window, _| {
+                window.zoom_window();
+            })
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(if self.all_panels_hidden() {
+                TitleBar::new().w_full().into_any_element()
+            } else {
+                self.render_toolbar(cx).into_any_element()
+            })
+            .child(if self.all_panels_hidden() {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_launch_view(cx))
+            } else {
+                let studio_resize = cx.entity().clone();
+                let show_center = self.show_editor || self.show_diagnostics;
+                div().flex_1().min_h_0().child(
+                    h_resizable("polyglot-main-split")
+                        .on_resize(move |state: &Entity<ResizableState>, window, cx| {
+                            let sizes = state.read(cx).sizes().clone();
+                            let left = sizes.first().copied().map(f32::from);
+                            let history = sizes.get(2).copied().map(f32::from);
+                            let right = sizes.get(3).copied().map(f32::from);
+                            studio_resize.update(cx, |s, cx| {
+                                s.handle_main_split_resize(left, history, right, window, cx);
+                            });
+                        })
+                        .child(
+                            resizable_panel()
+                                .visible(self.show_sidebar)
+                                .size(px(self.left_sidebar_width))
+                                .size_range(px(170.)..px(420.))
+                                .child(self.render_left_sidebar(cx)),
+                        )
+                        .child(
+                            resizable_panel()
+                                .visible(show_center)
+                                .child(self.render_center_pane(cx)),
+                        )
+                        .child(
+                            resizable_panel()
+                                .visible(self.show_history)
+                                .size(px(self.history_panel_width))
+                                .size_range(px(260.)..px(520.))
+                                .child(self.history_panel.clone()),
+                        )
+                        .child(
+                            resizable_panel()
+                                .visible(self.show_ai_chat)
+                                .size(px(self.ai_panel_width))
+                                .size_range(px(260.)..px(560.))
+                                .child(self.render_ai_chat_panel(cx)),
+                        ),
+                )
+            })
+            .when(
+                self.toolbar_search_open && !self.all_panels_hidden(),
+                |root| {
+                    root.child(deferred(self.render_toolbar_search_dropdown(cx)).with_priority(9))
+                },
+            )
+            .when(self.command_palette_open, |root| {
+                root.child(
+                    deferred(self.command_palette.clone().into_any_element()).with_priority(10),
+                )
+            })
+            .when(self.project_action_modal_open, |root| {
+                root.child(
+                    deferred(self.project_action_modal.clone().into_any_element())
+                        .with_priority(10),
+                )
+            })
+            .when(self.message_preview_modal_open, |root| {
+                root.child(
+                    deferred(self.message_preview_modal.clone().into_any_element())
+                        .with_priority(10),
+                )
+            })
+            .when(self.import_wizard_open, |root| {
+                root.child(
+                    deferred(self.import_wizard.clone().into_any_element()).with_priority(10),
+                )
+            })
+            .when(self.glossary_wizard_open, |root| {
+                root.child(
+                    deferred(self.glossary_wizard.clone().into_any_element()).with_priority(10),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+fn status_icon_for(status: CompileStatus, cx: &App) -> Icon {
+    match status {
+        CompileStatus::NoProject => Icon::new(IconName::Circle)
+            .size_3p5()
+            .text_color(cx.theme().muted_foreground),
+        CompileStatus::NeedsSetup => Icon::new(IconName::FileCog)
+            .size_3p5()
+            .text_color(cx.theme().info),
+        CompileStatus::UpToDate => Icon::new(IconName::CircleCheck)
+            .size_3p5()
+            .text_color(cx.theme().success),
+        CompileStatus::Dirty => Icon::new(IconName::CircleDot)
+            .size_3p5()
+            .text_color(cx.theme().info),
+        CompileStatus::Compiling => Icon::new(IconName::LoaderCircle)
+            .size_3p5()
+            .text_color(cx.theme().primary),
+        CompileStatus::Warnings(_) => Icon::new(IconName::TriangleAlert)
+            .size_3p5()
+            .text_color(cx.theme().warning),
+        CompileStatus::Errors(_) => Icon::new(IconName::CircleX)
+            .size_3p5()
+            .text_color(cx.theme().danger),
+    }
+}
+
+fn write_text_file_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp_name = format!(
+        ".polyglot-edit-{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let tmp_path = parent.join(tmp_name);
+    std::fs::write(&tmp_path, text)?;
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn canonical_path_best_effort(path: &Path) -> PathBuf {
+    if let Ok(canon) = path.canonicalize() {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        return canonical_config_key(parent).join(name);
+    }
+    path.to_path_buf()
+}
+
+impl PolyglotStudio {
+    /// Creates a studio window, loads saved settings and restores the previous session alongside `initial_paths`.
+    pub fn new(initial_paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = GuiSettings::load();
+        let mut studio = Self::build_studio(settings, false, window, cx);
+        studio.init_default_database_watcher(window, cx);
+        studio.refresh_ai_models(window, cx);
+        studio.restore_saved_session(initial_paths, window, cx);
+        studio.probe_sandbox_download_size(window, cx);
+        studio.sync_window_title_and_menus(window, cx);
+        studio
+    }
+
+    /// Creates a fresh empty studio window (starting on the launch screen without restoring
+    /// previous session tabs or overwriting the primary window's saved session if closed empty).
+    pub fn new_empty_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = GuiSettings::load();
+        let mut studio = Self::build_studio(settings, false, window, cx);
+        studio.persist_empty_session = false;
+        studio.hide_all_panels_for_launch();
+        studio.init_default_database_watcher(window, cx);
+        studio.refresh_ai_models(window, cx);
+        studio.sync_window_title_and_menus(window, cx);
+        studio
+    }
+
+    /// Creates an isolated empty studio window starting on the launch screen with all panels hidden.
+    #[cfg(debug_assertions)]
+    pub fn new_isolated_empty_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut studio =
+            Self::new_isolated_with_settings(GuiSettings::default(), Vec::new(), window, cx);
+        studio.hide_all_panels_for_launch();
+        studio.sync_window_title_and_menus(window, cx);
+        studio
+    }
+
+    /// Creates an isolated studio window with default settings and persistence disabled for tests.
+    #[cfg(debug_assertions)]
+    pub fn new_isolated(
+        initial_paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_isolated_with_settings(GuiSettings::default(), initial_paths, window, cx)
+    }
+
+    /// Creates an isolated studio window using custom `settings` with persistence disabled for tests.
+    #[cfg(debug_assertions)]
+    pub fn new_isolated_with_settings(
+        settings: GuiSettings,
+        initial_paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut studio = Self::build_studio(settings, true, window, cx);
+        for path in initial_paths {
+            if let Err(err) = studio.open_project_path(&path, window, cx) {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %err,
+                    "failed to open initial path in isolated studio"
+                );
+            }
+        }
+        studio
+    }
+
+    /// Returns the number of currently open projects in this window.
+    pub fn open_project_count(&self) -> usize {
+        self.model.projects.len()
+    }
+
+    /// Returns whether the command palette modal is currently open.
+    pub fn is_command_palette_open(&self) -> bool {
+        self.command_palette_open
+    }
+
+    /// Returns whether the project action modal is currently open.
+    pub fn is_project_action_modal_open(&self) -> bool {
+        self.project_action_modal_open
+    }
+
+    /// Returns whether the project action modal is currently on its project selection step.
+    pub fn is_project_action_modal_selecting_project(&self, cx: &App) -> bool {
+        self.project_action_modal.read(cx).is_selecting_project()
+    }
+
+    /// Returns whether the message preview modal is currently open.
+    pub fn is_message_preview_modal_open(&self) -> bool {
+        self.message_preview_modal_open
+    }
+
+    /// Returns a handle to the message preview modal entity.
+    pub fn message_preview_modal(&self) -> Entity<MessagePreviewModal> {
+        self.message_preview_modal.clone()
+    }
+
+    /// Returns whether the import wizard modal is currently open.
+    pub fn is_import_wizard_open(&self) -> bool {
+        self.import_wizard_open
+    }
+
+    /// Returns a handle to the import wizard modal entity.
+    pub fn import_wizard(&self) -> Entity<ImportWizardModal> {
+        self.import_wizard.clone()
+    }
+
+    /// Returns whether the left project tree sidebar is currently visible.
+    pub fn is_sidebar_visible(&self) -> bool {
+        self.show_sidebar
+    }
+
+    /// Returns whether the center editor pane is currently visible.
+    pub fn is_editor_visible(&self) -> bool {
+        self.show_editor
+    }
+
+    /// Returns whether all workspace panels are currently hidden (showing the launch view).
+    pub fn all_panels_hidden(&self) -> bool {
+        !self.show_sidebar
+            && !self.show_editor
+            && !self.show_diagnostics
+            && !self.show_history
+            && !self.show_ai_chat
+    }
+
+    /// Returns whether the diagnostics panel is currently visible.
+    pub fn is_diagnostics_visible(&self) -> bool {
+        self.show_diagnostics
+    }
+
+    /// Returns the currently open file path in the active project editor, if any.
+    pub fn active_file(&self) -> Option<&Path> {
+        self.model.active_file().map(PathBuf::as_path)
+    }
+
+    /// Returns the History & Time Travel sidebar entity.
+    pub fn history_panel(&self) -> Entity<HistoryPanelView> {
+        self.history_panel.clone()
+    }
+
+    /// Returns whether the History & Time Travel panel is currently visible.
+    pub fn is_history_visible(&self) -> bool {
+        self.show_history
+    }
+
+    /// Returns whether the AI assistant chat panel is currently visible.
+    pub fn is_ai_chat_visible(&self) -> bool {
+        self.show_ai_chat
+    }
+
+    /// Returns the logical scroll top `(item_index, offset_px)` of the AI chat list.
+    pub fn ai_chat_scroll_top(&self) -> (usize, f32) {
+        let off = self.ai_chat_list_state.logical_scroll_top();
+        (off.item_ix, f32::from(off.offset_in_item))
+    }
+
+    /// Returns the logical scroll top `(item_index, offset_px)` of the toolbar search results list.
+    pub fn toolbar_search_scroll_top(&self) -> (usize, f32) {
+        let off = self.toolbar_search_list_state.logical_scroll_top();
+        (off.item_ix, f32::from(off.offset_in_item))
+    }
+
+    /// Returns whether a background translation database sync job is currently active.
+    pub fn is_db_syncing(&self) -> bool {
+        self.db_sync_progress.active
+    }
+
+    /// Returns whether newly added languages are configured to auto-translate via AI.
+    pub fn auto_translate_new_language(&self) -> bool {
+        self.settings.auto_translate_new_language
+    }
+
+    /// Returns the most recent user prompt in the active AI chat session, if any.
+    pub fn last_ai_user_prompt(&self) -> Option<&str> {
+        self.active_ai_session()
+            .entries
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                ChatEntry::User { content } => Some(content.as_str()),
+                _ => None,
+            })
+    }
+
+    /// Returns the identifier of the command most recently selected in the command palette.
+    pub fn last_selected_command_id(&self, cx: &App) -> Option<&'static str> {
+        self.command_palette.read(cx).last_selected_command_id()
+    }
+
+    /// Returns the number of commands currently matching the command palette filter.
+    pub fn command_palette_filtered_count(&self, cx: &App) -> usize {
+        self.command_palette.read(cx).filtered_count()
+    }
+
+    fn build_studio(
+        settings: GuiSettings,
+        #[cfg_attr(not(debug_assertions), allow(unused_variables))] persist_disabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        settings.theme.apply(settings.palette, Some(window), cx);
+
+        let tokio_rt = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap_or_else(|err| panic!("failed to initialize Tokio runtime: {err}")),
+        );
+
+        let tree_state = cx.new(|cx| TreeState::new(cx));
+        let source_editor = cx.new(|cx| {
+            let mut state =
+                EditorState::new(window, cx).default_value(t(keys::EDITOR_PLACEHOLDER_OPEN));
+            state.set_highlighter_factory(polyglot_highlighter_factory(), cx);
+            state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+            state
+        });
+        let output_editor = cx.new(|cx| {
+            let mut state =
+                EditorState::new(window, cx).default_value(t(keys::EDITOR_PLACEHOLDER_OUTPUT));
+            state.set_highlighter_factory(polyglot_highlighter_factory(), cx);
+            state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
+            state
+        });
+        let config_editor = cx.new(|cx| ConfigEditorView::new(window, cx));
+        let workspace_config_editor = cx.new(|cx| WorkspaceConfigEditorView::new(window, cx));
+        let project_summary = cx.new(|cx| ProjectSummaryView::new(window, cx));
+        let chat_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(t(keys::AI_CHAT_INPUT_PLACEHOLDER))
+                .auto_grow(1, 5)
+                .submit_on_enter(true)
+        });
+        #[cfg(debug_assertions)]
+        let ai_keystore = if persist_disabled {
+            KeyStore::init_in_memory()
+        } else {
+            KeyStore::init_platform()
+        };
+        #[cfg(not(debug_assertions))]
+        let ai_keystore = KeyStore::init_platform();
+        let ai_client = build_genai_client(ai_keystore.clone())
+            .unwrap_or_else(|err| panic!("failed to initialize genai client: {err}"));
+        #[cfg(debug_assertions)]
+        let ai_providers = if persist_disabled {
+            Vec::new()
+        } else {
+            detect_available_providers(&ai_keystore, process_env)
+        };
+        #[cfg(not(debug_assertions))]
+        let ai_providers = detect_available_providers(&ai_keystore, process_env);
+        let selected_model = settings.ai_model.clone();
+        let model_select = cx.new(|cx| {
+            SelectState::new(ModelSelectDelegate::new(Vec::new()), None, window, cx)
+                .searchable(true)
+        });
+
+        let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
+        let config_sub = cx.subscribe_in(&config_editor, window, Self::on_config_editor_event);
+        let ws_config_sub = cx.subscribe_in(
+            &workspace_config_editor,
+            window,
+            Self::on_workspace_config_editor_event,
+        );
+        let summary_sub = cx.subscribe_in(&project_summary, window, Self::on_project_summary_event);
+        let tree_event_sub = cx.subscribe_in(&tree_state, window, Self::on_tree_event);
+        let tree_observe_sub = cx.observe_in(&tree_state, window, Self::on_tree_state_changed);
+        let chat_sub = cx.subscribe_in(&chat_input, window, Self::on_chat_input_event);
+        let model_sub = cx.subscribe_in(&model_select, window, Self::on_model_select_event);
+        let weak = cx.entity().downgrade();
+        let appearance_sub = window.observe_window_appearance(move |window, cx| {
+            let _ = weak.update(cx, |studio, cx| {
+                if studio.settings.theme == ThemePreference::System {
+                    ThemePreference::System.apply(studio.settings.palette, Some(window), cx);
+                    cx.notify();
+                }
+            });
+        });
+        let bounds_sub = cx.observe_window_bounds(window, |studio, window, cx| {
+            studio.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
+                window.window_bounds(),
+            ));
+            studio.schedule_session_save(window, cx);
+        });
+        let window_id = window.window_handle().window_id().as_u64();
+        let initial_title = t(keys::MENU_APP_NAME);
+        crate::register_window(window.window_handle(), initial_title.clone(), cx);
+        window.set_window_title(&initial_title);
+
+        let activation_sub = cx.observe_window_activation(window, |studio, window, cx| {
+            if window.is_window_active() {
+                crate::set_active_window_in_registry(studio.window_id, cx);
+                studio.sync_app_menus(cx);
+            }
+        });
+        let weak_close = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let mut menu_state: Option<(MenuPanelVisibility, Vec<PathBuf>)> = None;
+            let _ = weak_close.update(cx, |studio, cx| {
+                studio.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
+                    window.window_bounds(),
+                ));
+                studio.persist_session(cx);
+                menu_state = Some((
+                    studio.menu_panel_visibility(),
+                    studio.settings.recent_projects.clone(),
+                ));
+            });
+            crate::unregister_window(window_id, cx);
+            if let Some((panels, recents)) = menu_state {
+                set_app_menus_with_panels(panels, &recents, cx);
+            }
+            true
+        });
+        let quit_sub = cx.on_app_quit(|studio, cx| {
+            studio.persist_session(cx);
+            async {}
+        });
+
+        let show_sidebar = settings.layout.show_sidebar;
+        let show_editor = settings.layout.show_editor;
+        let show_diagnostics = settings.layout.show_diagnostics;
+        let show_history = settings.layout.show_history;
+        let show_ai_chat = settings.layout.show_ai_chat;
+        let left_sidebar_width = settings
+            .layout
+            .left_sidebar_width
+            .unwrap_or(DEFAULT_LEFT_SIDEBAR_WIDTH)
+            .clamp(170.0, 420.0);
+        let history_panel_width = settings
+            .layout
+            .history_panel_width
+            .unwrap_or(DEFAULT_HISTORY_PANEL_WIDTH)
+            .clamp(260.0, 520.0);
+        let ai_panel_width = settings
+            .layout
+            .ai_panel_width
+            .unwrap_or(DEFAULT_AI_PANEL_WIDTH)
+            .clamp(260.0, 560.0);
+        let diagnostics_height = settings
+            .layout
+            .diagnostics_height
+            .unwrap_or(DEFAULT_DIAGNOSTICS_HEIGHT)
+            .clamp(110.0, 460.0);
+        let mut ai_session = WindowAiSession::new();
+        ai_session.draft_input = settings.session.no_project_ai_draft.clone();
+
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
+
+        let command_palette = cx.new(|cx| CommandPaletteView::new(window, cx));
+        let command_palette_sub =
+            cx.subscribe_in(&command_palette, window, Self::on_command_palette_event);
+        let project_action_modal = cx.new(|cx| ProjectActionModal::new(window, cx));
+        let project_action_modal_sub = cx.subscribe_in(
+            &project_action_modal,
+            window,
+            Self::on_project_action_modal_event,
+        );
+        let message_preview_modal = cx.new(|cx| MessagePreviewModal::new(window, cx));
+        let message_preview_modal_sub = cx.subscribe_in(
+            &message_preview_modal,
+            window,
+            Self::on_message_preview_modal_event,
+        );
+        let import_wizard = cx.new(|cx| ImportWizardModal::new(window, cx));
+        let import_wizard_sub =
+            cx.subscribe_in(&import_wizard, window, Self::on_import_wizard_event);
+        let glossary_view = cx.new(|cx| GlossaryView::new(window, cx));
+        let glossary_view_sub =
+            cx.subscribe_in(&glossary_view, window, Self::on_glossary_view_event);
+        let glossary_wizard = cx.new(|cx| GlossaryWizardModal::new(window, cx));
+        let glossary_wizard_sub =
+            cx.subscribe_in(&glossary_wizard, window, Self::on_glossary_wizard_event);
+        let history_panel = cx.new(|cx| HistoryPanelView::new(window, cx));
+        let history_panel_sub =
+            cx.subscribe_in(&history_panel, window, Self::on_history_panel_event);
+        let toolbar_search_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(t(keys::TOOLBAR_SEARCH_PLACEHOLDER)));
+        let toolbar_search_sub = cx.subscribe_in(
+            &toolbar_search_input,
+            window,
+            Self::on_toolbar_search_input_event,
+        );
+
+        Self {
+            focus_handle,
+            model: WorkspaceModel::new(),
+            settings,
+            tree_state,
+            tree_expanded_state: HashMap::new(),
+            last_observed_tree_selection: None,
+            suppress_tree_sync: false,
+            project_tabs_scroll: ScrollHandle::new(),
+            project_tabs_overflow: false,
+            node_meta: HashMap::new(),
+            source_editor,
+            output_editor,
+            config_editor,
+            workspace_config_editor,
+            editing_workspace_config: false,
+            project_summary,
+            command_palette,
+            command_palette_open: false,
+            project_action_modal,
+            project_action_modal_open: false,
+            message_preview_modal,
+            message_preview_modal_open: false,
+            import_wizard,
+            import_wizard_open: false,
+            glossary_view,
+            glossary_wizard,
+            glossary_wizard_open: false,
+            history_panel,
+            show_history,
+            history_panel_width,
+            history_selected_locales: HashMap::new(),
+            toolbar_search_input,
+            toolbar_search_focused: false,
+            toolbar_search_open: false,
+            toolbar_search_query: String::new(),
+            toolbar_search_rows: Vec::new(),
+            toolbar_search_selected_ix: None,
+            toolbar_search_list_state: ListState::new(0, ListAlignment::Top, px(300.)),
+            toolbar_search_task: None,
+            diagnostics_list_state: ListState::new(0, ListAlignment::Top, px(300.)),
+            expanded_diagnostic_groups: HashSet::new(),
+            last_synced_source_text: None,
+            force_gui_config_paths: HashSet::new(),
+            show_sidebar,
+            show_editor,
+            show_diagnostics,
+            show_ai_chat,
+            left_sidebar_width,
+            ai_panel_width,
+            diagnostics_height,
+            pending_output_restore: HashMap::new(),
+            session_save_task: None,
+            restoring_session: false,
+            #[cfg(debug_assertions)]
+            persist_disabled,
+            chat_input,
+            ai_chat_list_state: ListState::new(0, ListAlignment::Top, px(400.)),
+            ai_keystore,
+            ai_client,
+            ai_providers,
+            ai_models_loading: false,
+            ai_has_models: false,
+            model_select,
+            selected_model,
+            ai_session,
+            settings_active_tab: 0,
+            settings_expanded_provider: None,
+            settings_key_inputs: HashMap::new(),
+            settings_provider_search: None,
+            settings_provider_search_sub: None,
+            settings_max_tool_rounds_input: None,
+            settings_max_tool_rounds_sub: None,
+            settings_key_error: None,
+            file_dialog_error: None,
+            file_dialog_sub: None,
+            tokio_rt,
+            compile_tasks: HashMap::new(),
+            build_all_task: None,
+            model_load_task: None,
+            watch_task: None,
+            _watcher: None,
+            db_path: None,
+            db_known_present: false,
+            database_missing: false,
+            db_reinit_error: None,
+            db_watch_task: None,
+            _db_watcher: None,
+            db_sync_queue: VecDeque::new(),
+            db_sync_progress: DbSyncProgress::default(),
+            db_sync_task: None,
+            history_refresh_task: None,
+            history_load_more_task: None,
+            history_revert_task: None,
+            history_request_gen: 0,
+            history_edited_only: true,
+            history_cursor: None,
+            history_page_cache: Vec::new(),
+            sandbox_progress: SandboxProgress::Idle,
+            sandbox_download_bytes: None,
+            sandbox_task: None,
+            _sandbox_size_task: None,
+            last_self_save: None,
+            pending_source_save: None,
+            source_save_task: None,
+            window_id,
+            persist_empty_session: true,
+            _subscriptions: vec![
+                sub,
+                config_sub,
+                ws_config_sub,
+                summary_sub,
+                tree_event_sub,
+                tree_observe_sub,
+                chat_sub,
+                model_sub,
+                appearance_sub,
+                bounds_sub,
+                activation_sub,
+                quit_sub,
+                command_palette_sub,
+                project_action_modal_sub,
+                message_preview_modal_sub,
+                import_wizard_sub,
+                glossary_view_sub,
+                glossary_wizard_sub,
+                history_panel_sub,
+                toolbar_search_sub,
+            ],
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn is_persist_disabled(&self) -> bool {
+        self.persist_disabled
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn is_persist_disabled(&self) -> bool {
+        false
+    }
+
+    fn open_error_dialog(
+        title: String,
+        detail: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.open_dialog(cx, move |dialog, _, cx| {
+            dialog.title(title.clone()).w(px(460.)).child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(detail.clone()),
+            )
+        });
+    }
+
+    fn set_diagnostics_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.show_diagnostics = visible;
+        self.sync_app_menus(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Shows or hides the left project tree sidebar and updates menu checkmarks and persisted layout.
+    pub fn set_sidebar_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.show_sidebar = visible;
+        self.sync_app_menus(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Shows or hides the center editor pane and updates menu checkmarks and persisted layout.
+    pub fn set_editor_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.show_editor = visible;
+        self.sync_app_menus(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    fn ensure_editor_visible(&mut self, cx: &mut Context<Self>) {
+        if !self.show_editor {
+            self.set_editor_visible(true, cx);
+        }
+    }
+
+    fn hide_all_panels_for_launch(&mut self) {
+        self.show_sidebar = false;
+        self.show_editor = false;
+        self.show_diagnostics = false;
+        self.show_history = false;
+        self.show_ai_chat = false;
+    }
+
+    fn restore_panels_if_all_hidden(&mut self) {
+        if !self.all_panels_hidden() {
+            return;
+        }
+        let layout = &self.settings.layout;
+        self.show_sidebar = layout.show_sidebar;
+        self.show_editor = layout.show_editor;
+        self.show_diagnostics = layout.show_diagnostics;
+        self.show_history = layout.show_history;
+        self.show_ai_chat = layout.show_ai_chat;
+        if self.all_panels_hidden() {
+            self.show_sidebar = true;
+            self.show_editor = true;
+        }
+    }
+
+    fn panel_close_button(
+        &self,
+        id: &'static str,
+        accessibility_id: &'static str,
+        tooltip_text: String,
+        on_close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        with_tooltip(
+            SharedString::from(format!("panel-close-tip-{id}")),
+            tooltip_text.clone(),
+            Button::new(id)
+                .accessibility_id(accessibility_id)
+                .accessibility_label(tooltip_text)
+                .xsmall()
+                .ghost()
+                .icon(IconName::X)
+                .on_click(cx.listener(move |this, _, _, cx| on_close(this, cx))),
+        )
+    }
+
+    fn active_tab_is_in_sandbox(&self) -> bool {
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix
+            && let Some(ws) = self.model.workspaces.get(ws_ix)
+        {
+            return is_in_sandbox(&ws.root_dir);
+        }
+        self.model
+            .active_project()
+            .is_some_and(|proj| is_in_sandbox(&proj.root_dir))
+    }
+
+    fn build_status_badge(&self, cx: &App) -> (Icon, Tag) {
+        let status = self.model.status();
+        let label = status.label();
+        match status {
+            CompileStatus::NoProject => (
+                status_icon_for(status, cx),
+                Tag::secondary().small().child(label),
+            ),
+            CompileStatus::NeedsSetup => (
+                status_icon_for(status, cx),
+                Tag::info().small().outline().child(label),
+            ),
+            CompileStatus::UpToDate => (
+                status_icon_for(status, cx),
+                Tag::success().small().outline().child(label),
+            ),
+            CompileStatus::Dirty => (
+                status_icon_for(status, cx),
+                Tag::info().small().outline().child(label),
+            ),
+            CompileStatus::Compiling => (
+                status_icon_for(status, cx),
+                Tag::primary().small().outline().child(label),
+            ),
+            CompileStatus::Warnings(_) => (
+                status_icon_for(status, cx),
+                Tag::warning().small().outline().child(label),
+            ),
+            CompileStatus::Errors(_) => (
+                status_icon_for(status, cx),
+                Tag::danger().small().outline().child(label),
+            ),
+        }
+    }
+
+    fn open_translation_store(&self) -> Result<TranslationStore, polyglot_lib::PolyglotError> {
+        match self.db_path.as_deref() {
+            Some(path) => TranslationStore::open_at(path),
+            None => TranslationStore::open_default(),
+        }
+    }
+
+    fn render_center_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.show_editor && self.show_diagnostics {
+            return self.render_diagnostics_panel(cx).into_any_element();
+        }
+        let studio = cx.entity().clone();
+        v_resizable("polyglot-center-split")
+            .on_resize(move |state: &Entity<ResizableState>, window, cx| {
+                let Some(diag_px) = state.read(cx).sizes().get(1).copied() else {
+                    return;
+                };
+                let h = f32::from(diag_px);
+                studio.update(cx, |s, cx| {
+                    if s.show_diagnostics && h >= 110.0 {
+                        s.diagnostics_height = h.clamp(110.0, 460.0);
+                        s.schedule_session_save(window, cx);
+                    }
+                });
+            })
+            .child(
+                resizable_panel()
+                    .visible(self.show_editor)
+                    .child(self.render_center_editor(cx)),
+            )
+            .child(
+                resizable_panel()
+                    .visible(self.show_diagnostics)
+                    .size(px(self.diagnostics_height))
+                    .size_range(px(110.)..px(460.))
+                    .child(self.render_diagnostics_panel(cx)),
+            )
+            .into_any_element()
+    }
+
+    fn handle_main_split_resize(
+        &mut self,
+        left: Option<f32>,
+        history: Option<f32>,
+        right: Option<f32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = false;
+        if self.show_sidebar
+            && let Some(w) = left
+            && w >= 170.0
+        {
+            self.left_sidebar_width = w.clamp(170.0, 420.0);
+            changed = true;
+        }
+        if self.show_history
+            && let Some(w) = history
+            && w >= 260.0
+        {
+            self.history_panel_width = w.clamp(260.0, 520.0);
+            changed = true;
+        }
+        if self.show_ai_chat
+            && let Some(w) = right
+            && w >= 260.0
+        {
+            self.ai_panel_width = w.clamp(260.0, 560.0);
+            changed = true;
+        }
+        if changed {
+            self.schedule_session_save(window, cx);
+        }
+    }
+}
