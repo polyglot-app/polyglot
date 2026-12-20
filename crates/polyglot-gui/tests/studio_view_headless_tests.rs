@@ -14,6 +14,7 @@ use polyglot_gui::app_menu::{
     BuildProject, ClearRecentProjects, CloseProjectTab, EnforceProtectedTerms, FocusSearch,
     NewGlossary, NextProjectTab, OpenAbout, OpenRecentProject, OpenSettings, PrevProjectTab,
     RemoveStaleKeys, ShowProject, SyncMissingKeys, ToggleAiChatPanel, ToggleDiagnosticsPanel,
+    ToggleSidebar,
 };
 use polyglot_gui::command_palette::COMMAND_PALETTE_SHORTCUT;
 use polyglot_gui::settings::{ConfigEditorMode, GuiSettings, SavedLayoutState, ThemePreference};
@@ -243,19 +244,23 @@ fn empty_studio_welcome_recents_about_and_panel_toggles(cx: &mut TestAppContext)
     vcx.simulate_keystrokes("escape");
     render_and_settle(&mut vcx);
 
-    // Toggle diagnostics and AI chat panels via menu actions.
+    // Toggle sidebar, diagnostics and AI chat panels via menu actions.
+    vcx.dispatch_action(ToggleSidebar);
     vcx.dispatch_action(ToggleDiagnosticsPanel);
     vcx.dispatch_action(ToggleAiChatPanel);
     vcx.update(|window, cx| {
         window.render_frame(cx);
+        assert!(!studio.read(cx).is_sidebar_visible());
         assert!(!studio.read(cx).is_diagnostics_visible());
         assert!(!studio.read(cx).is_ai_chat_visible());
     });
 
+    vcx.dispatch_action(ToggleSidebar);
     vcx.dispatch_action(ToggleDiagnosticsPanel);
     vcx.dispatch_action(ToggleAiChatPanel);
     vcx.update(|window, cx| {
         window.render_frame(cx);
+        assert!(studio.read(cx).is_sidebar_visible());
         assert!(studio.read(cx).is_diagnostics_visible());
         assert!(studio.read(cx).is_ai_chat_visible());
     });

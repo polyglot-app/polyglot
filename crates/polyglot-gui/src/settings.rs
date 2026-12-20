@@ -199,6 +199,9 @@ fn default_ai_max_tool_rounds() -> usize {
 /// Persisted panel visibility, split sizes, and window geometry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedLayoutState {
+    /// Whether the left project tree sidebar is visible.
+    #[serde(default = "default_true")]
+    pub show_sidebar: bool,
     /// Whether the bottom diagnostics panel is visible.
     #[serde(default = "default_true")]
     pub show_diagnostics: bool,
@@ -228,6 +231,7 @@ pub struct SavedLayoutState {
 impl Default for SavedLayoutState {
     fn default() -> Self {
         Self {
+            show_sidebar: true,
             show_diagnostics: true,
             show_history: false,
             show_ai_chat: true,

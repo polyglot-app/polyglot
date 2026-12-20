@@ -120,6 +120,8 @@ pub const SHOW_PROJECT_SHORTCUT: &str = primary_shortcut!("alt-p");
 pub const NEW_SOURCE_FILE_SHORTCUT: &str = primary_shortcut!("alt-n");
 /// Shortcut to add an output target.
 pub const ADD_TARGET_SHORTCUT: &str = primary_shortcut!("alt-b");
+/// Shortcut to toggle the left project sidebar.
+pub const TOGGLE_SIDEBAR_SHORTCUT: &str = primary_shortcut!("alt-s");
 /// Shortcut to toggle the diagnostics panel.
 pub const TOGGLE_DIAGNOSTICS_SHORTCUT: &str = primary_shortcut!("shift-m");
 /// Shortcut to toggle the History & Time Travel panel.
@@ -358,6 +360,22 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             icon: IconName::Target,
         },
         // View
+        CommandSpec {
+            id: "toggle-sidebar",
+            group: CommandGroup::View,
+            label_key: keys::COMMAND_TOGGLE_SIDEBAR,
+            keywords: &[
+                "sidebar",
+                "tree",
+                "explorer",
+                "navigation",
+                "files",
+                "panel",
+                "view",
+            ],
+            shortcut: TOGGLE_SIDEBAR_SHORTCUT,
+            icon: IconName::PanelLeft,
+        },
         CommandSpec {
             id: "toggle-diagnostics",
             group: CommandGroup::View,

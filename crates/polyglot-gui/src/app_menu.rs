@@ -6,7 +6,7 @@ use crate::command_palette::{
     NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT,
     PREV_PROJECT_TAB_SHORTCUT, REMOVE_STALE_KEYS_SHORTCUT, SHOW_PROJECT_SHORTCUT,
     SWITCH_WINDOW_SHORTCUT, SYNC_MISSING_KEYS_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT,
-    TOGGLE_DIAGNOSTICS_SHORTCUT, TOGGLE_HISTORY_PANEL_SHORTCUT,
+    TOGGLE_DIAGNOSTICS_SHORTCUT, TOGGLE_HISTORY_PANEL_SHORTCUT, TOGGLE_SIDEBAR_SHORTCUT,
 };
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -64,6 +64,8 @@ gpui_kit::actions!(
         FocusSearch,
         /// Toggles the command palette modal.
         ToggleCommandPalette,
+        /// Toggles the left project tree sidebar visibility.
+        ToggleSidebar,
         /// Toggles the diagnostics panel visibility.
         ToggleDiagnosticsPanel,
         /// Toggles the History & Time Travel panel visibility.
@@ -137,6 +139,7 @@ pub fn init_app_menu(
         KeyBinding::new(ADD_TARGET_SHORTCUT, AddTarget, None),
         KeyBinding::new(FOCUS_SEARCH_SHORTCUT, FocusSearch, None),
         KeyBinding::new(COMMAND_PALETTE_SHORTCUT, ToggleCommandPalette, None),
+        KeyBinding::new(TOGGLE_SIDEBAR_SHORTCUT, ToggleSidebar, None),
         KeyBinding::new(TOGGLE_DIAGNOSTICS_SHORTCUT, ToggleDiagnosticsPanel, None),
         KeyBinding::new(TOGGLE_HISTORY_PANEL_SHORTCUT, ToggleHistoryPanel, None),
         KeyBinding::new(TOGGLE_AI_ASSISTANT_SHORTCUT, ToggleAiChatPanel, None),
@@ -172,6 +175,26 @@ pub fn set_app_menus(
 
 /// Builds and installs the native application menu bar with explicit History panel checkmark state.
 pub fn set_app_menus_with_history(
+    show_diagnostics: bool,
+    show_history: bool,
+    show_ai_chat: bool,
+    recent_projects: &[PathBuf],
+    cx: &mut App,
+) {
+    set_app_menus_with_panels(
+        true,
+        show_diagnostics,
+        show_history,
+        show_ai_chat,
+        recent_projects,
+        cx,
+    );
+}
+
+/// Builds and installs the native application menu bar with explicit visibility checkmarks for
+/// Sidebar, Diagnostics, History and AI Assistant panels.
+pub fn set_app_menus_with_panels(
+    show_sidebar: bool,
     show_diagnostics: bool,
     show_history: bool,
     show_ai_chat: bool,
@@ -254,6 +277,7 @@ pub fn set_app_menus_with_history(
         Menu::new(t(keys::MENU_VIEW)).items([
             MenuItem::action(t(keys::MENU_VIEW_COMMAND_PALETTE), ToggleCommandPalette),
             MenuItem::separator(),
+            MenuItem::action(t(keys::MENU_VIEW_SIDEBAR), ToggleSidebar).checked(show_sidebar),
             MenuItem::action(t(keys::MENU_VIEW_DIAGNOSTICS), ToggleDiagnosticsPanel)
                 .checked(show_diagnostics),
             MenuItem::action(t(keys::MENU_VIEW_HISTORY), ToggleHistoryPanel).checked(show_history),

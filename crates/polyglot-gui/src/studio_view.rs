@@ -18,7 +18,7 @@ use crate::app_menu::{
     NewProject, NewSourceFile, NextProjectTab, OpenAbout, OpenProject, OpenRecentProject,
     OpenSandbox, OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject, SyncMissingKeys,
     ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleHistoryPanel,
-    ZoomWindow, abbreviate_home, set_app_menus_with_history,
+    ToggleSidebar, ZoomWindow, abbreviate_home, set_app_menus_with_panels,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, FOCUS_SEARCH_SHORTCUT,
@@ -584,6 +584,7 @@ pub struct PolyglotStudio {
     diagnostics_list_state: ListState,
     last_synced_source_text: Option<(PathBuf, String)>,
     force_gui_config_paths: HashSet<PathBuf>,
+    show_sidebar: bool,
     show_diagnostics: bool,
     show_ai_chat: bool,
     left_sidebar_width: f32,
@@ -742,6 +743,11 @@ impl PolyglotStudio {
     /// Returns a handle to the import wizard modal entity.
     pub fn import_wizard(&self) -> Entity<ImportWizardModal> {
         self.import_wizard.clone()
+    }
+
+    /// Returns whether the left project tree sidebar is currently visible.
+    pub fn is_sidebar_visible(&self) -> bool {
+        self.show_sidebar
     }
 
     /// Returns whether the diagnostics panel is currently visible.
@@ -3034,6 +3040,9 @@ impl PolyglotStudio {
             "add-target" => {
                 self.open_project_action_modal(ProjectActionKind::AddTarget, window, cx);
             }
+            "toggle-sidebar" => {
+                self.set_sidebar_visible(!self.show_sidebar, cx);
+            }
             "toggle-diagnostics" => {
                 self.set_diagnostics_visible(!self.show_diagnostics, cx);
             }
@@ -3177,13 +3186,14 @@ impl PolyglotStudio {
         });
         let weak_close = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            let mut menu_state: Option<(bool, bool, bool, Vec<PathBuf>)> = None;
+            let mut menu_state: Option<(bool, bool, bool, bool, Vec<PathBuf>)> = None;
             let _ = weak_close.update(cx, |studio, cx| {
                 studio.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
                     window.window_bounds(),
                 ));
                 studio.persist_session(cx);
                 menu_state = Some((
+                    studio.show_sidebar,
                     studio.show_diagnostics,
                     studio.show_history,
                     studio.show_ai_chat,
@@ -3191,8 +3201,8 @@ impl PolyglotStudio {
                 ));
             });
             crate::unregister_window(window_id, cx);
-            if let Some((show_diag, show_hist, show_ai, recents)) = menu_state {
-                set_app_menus_with_history(show_diag, show_hist, show_ai, &recents, cx);
+            if let Some((show_side, show_diag, show_hist, show_ai, recents)) = menu_state {
+                set_app_menus_with_panels(show_side, show_diag, show_hist, show_ai, &recents, cx);
             }
             true
         });
@@ -3201,6 +3211,7 @@ impl PolyglotStudio {
             async {}
         });
 
+        let show_sidebar = settings.layout.show_sidebar;
         let show_diagnostics = settings.layout.show_diagnostics;
         let show_history = settings.layout.show_history;
         let show_ai_chat = settings.layout.show_ai_chat;
@@ -3308,6 +3319,7 @@ impl PolyglotStudio {
             diagnostics_list_state: ListState::new(0, ListAlignment::Top, px(300.)),
             last_synced_source_text: None,
             force_gui_config_paths: HashSet::new(),
+            show_sidebar,
             show_diagnostics,
             show_ai_chat,
             left_sidebar_width,
@@ -3730,6 +3742,7 @@ impl PolyglotStudio {
         }
         self.save_active_chat_draft(cx);
 
+        self.settings.layout.show_sidebar = self.show_sidebar;
         self.settings.layout.show_diagnostics = self.show_diagnostics;
         self.settings.layout.show_history = self.show_history;
         self.settings.layout.show_ai_chat = self.show_ai_chat;
@@ -4011,7 +4024,8 @@ impl PolyglotStudio {
 
     fn sync_app_menus(&self, cx: &mut Context<Self>) {
         crate::set_window_title_in_registry(self.window_id, self.window_title(), cx);
-        set_app_menus_with_history(
+        set_app_menus_with_panels(
+            self.show_sidebar,
             self.show_diagnostics,
             self.show_history,
             self.show_ai_chat,
@@ -4042,7 +4056,8 @@ impl PolyglotStudio {
         ));
         self.persist_session(cx);
         crate::unregister_window(self.window_id, cx);
-        set_app_menus_with_history(
+        set_app_menus_with_panels(
+            self.show_sidebar,
             self.show_diagnostics,
             self.show_history,
             self.show_ai_chat,
@@ -8675,6 +8690,14 @@ impl PolyglotStudio {
 
     fn set_diagnostics_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_diagnostics = visible;
+        self.sync_app_menus(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Shows or hides the left project tree sidebar and updates menu checkmarks and persisted layout.
+    pub fn set_sidebar_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.show_sidebar = visible;
         self.sync_app_menus(cx);
         self.persist_session(cx);
         cx.notify();
@@ -13616,7 +13639,8 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         let mut changed = false;
-        if let Some(w) = left
+        if self.show_sidebar
+            && let Some(w) = left
             && w >= 170.0
         {
             self.left_sidebar_width = w.clamp(170.0, 420.0);
@@ -13741,6 +13765,9 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &ToggleDiagnosticsPanel, _, cx| {
                 this.set_diagnostics_visible(!this.show_diagnostics, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.set_sidebar_visible(!this.show_sidebar, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleHistoryPanel, _, cx| {
                 this.set_history_visible(!this.show_history, cx);
             }))
@@ -13778,6 +13805,7 @@ impl Render for PolyglotStudio {
                         })
                         .child(
                             resizable_panel()
+                                .visible(self.show_sidebar)
                                 .size(px(self.left_sidebar_width))
                                 .size_range(px(170.)..px(420.))
                                 .child(self.render_left_sidebar(cx)),

@@ -1820,6 +1820,7 @@ mod settings_themes_search_menu_tests {
             config_editor_mode: ConfigEditorMode::Toml,
             recent_projects: Vec::new(),
             layout: SavedLayoutState {
+                show_sidebar: true,
                 show_diagnostics: false,
                 show_history: false,
                 show_ai_chat: true,
