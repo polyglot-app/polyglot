@@ -222,3 +222,7 @@ package-sandbox *args:
 # Remove Cargo build artifacts
 clean:
     cargo clean
+
+# Remove llvm-cov coverage artifacts
+clean-coverage:
+    cargo llvm-cov clean --workspace

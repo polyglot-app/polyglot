@@ -122,6 +122,8 @@ pub const NEW_SOURCE_FILE_SHORTCUT: &str = primary_shortcut!("alt-n");
 pub const ADD_TARGET_SHORTCUT: &str = primary_shortcut!("alt-b");
 /// Shortcut to toggle the diagnostics panel.
 pub const TOGGLE_DIAGNOSTICS_SHORTCUT: &str = primary_shortcut!("shift-m");
+/// Shortcut to toggle the History & Time Travel panel.
+pub const TOGGLE_HISTORY_PANEL_SHORTCUT: &str = primary_shortcut!("alt-shift-h");
 /// Shortcut to toggle the AI assistant panel.
 pub const TOGGLE_AI_ASSISTANT_SHORTCUT: &str = primary_shortcut!("alt-a");
 /// Shortcut to switch to the next project tab.
@@ -363,6 +365,16 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             keywords: &["warnings", "errors", "problems", "diagnostics", "view"],
             shortcut: TOGGLE_DIAGNOSTICS_SHORTCUT,
             icon: IconName::CircleAlert,
+        },
+        CommandSpec {
+            id: "toggle-history",
+            group: CommandGroup::View,
+            label_key: keys::COMMAND_TOGGLE_HISTORY,
+            keywords: &[
+                "history", "time", "travel", "revert", "undo", "changes", "view",
+            ],
+            shortcut: TOGGLE_HISTORY_PANEL_SHORTCUT,
+            icon: IconName::Undo2,
         },
         CommandSpec {
             id: "toggle-ai-assistant",

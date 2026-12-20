@@ -1,0 +1,396 @@
+//! Integration tests: headless GPUI tests for the History & Time Travel right-hand sidebar.
+
+mod common;
+
+use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, Window, px, size};
+use polyglot_gui::history_panel::{
+    HistoryFilter, HistoryPanelEvent, HistoryPanelView, HistoryScope,
+};
+use polyglot_lib::{
+    EntryUpsert, GlossaryHistoryItem, GlossaryKind, GlossaryTermUpsert, HistoryChangeAction,
+    HistoryItemKind, LocaleHistoryItem, PolyglotConfig, ProjectConfig, SourceFormat,
+    TranslationOrigin, TranslationStore,
+};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+struct TempFolder(PathBuf);
+impl TempFolder {
+    fn new(prefix: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "polyglot-history-test-{prefix}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        Self(dir)
+    }
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+impl Drop for TempFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sample_locale_items() -> Vec<LocaleHistoryItem> {
+    vec![
+        LocaleHistoryItem {
+            change_hash_hex: "aa".repeat(32),
+            created_at: 1_735_000_200_000,
+            author_label: "Alice".to_string(),
+            author_person_id: None,
+            actor_id: "11223344".to_string(),
+            commit_message: Some("Edit greeting".to_string()),
+            locale: "fr".to_string(),
+            file_path: "ui.mf2".to_string(),
+            entry_key: "greeting".to_string(),
+            attribute_name: None,
+            kind: HistoryItemKind::Message,
+            action: HistoryChangeAction::Modified,
+            previous_value: Some("Bonjour !".to_string()),
+            value: Some("Salut !".to_string()),
+        },
+        LocaleHistoryItem {
+            change_hash_hex: "bb".repeat(32),
+            created_at: 1_735_000_150_000,
+            author_label: "Bob".to_string(),
+            author_person_id: None,
+            actor_id: "55667788".to_string(),
+            commit_message: Some("Update comment".to_string()),
+            locale: "fr".to_string(),
+            file_path: "ui.mf2".to_string(),
+            entry_key: "greeting".to_string(),
+            attribute_name: None,
+            kind: HistoryItemKind::Comment,
+            action: HistoryChangeAction::Added,
+            previous_value: None,
+            value: Some("Friendly greeting".to_string()),
+        },
+        LocaleHistoryItem {
+            change_hash_hex: "cc".repeat(32),
+            created_at: 1_735_000_100_000,
+            author_label: "Alice".to_string(),
+            author_person_id: None,
+            actor_id: "11223344".to_string(),
+            commit_message: None,
+            locale: "fr".to_string(),
+            file_path: "app.ftl".to_string(),
+            entry_key: "save".to_string(),
+            attribute_name: Some("tooltip".to_string()),
+            kind: HistoryItemKind::Attribute,
+            action: HistoryChangeAction::Deleted,
+            previous_value: Some("Enregistrer".to_string()),
+            value: None,
+        },
+    ]
+}
+
+fn sample_glossary_items() -> Vec<GlossaryHistoryItem> {
+    vec![
+        GlossaryHistoryItem {
+            change_hash_hex: "dd".repeat(32),
+            created_at: 1_735_000_300_000,
+            author_label: "Carol".to_string(),
+            author_person_id: None,
+            actor_id: "99aabbcc".to_string(),
+            commit_message: Some("Add translation".to_string()),
+            glossary_id: "g-1".to_string(),
+            file_label: "glossaries/product.json".to_string(),
+            term_id: "t-1".to_string(),
+            term_label: "Workspace".to_string(),
+            locale: Some("fr".to_string()),
+            kind: HistoryItemKind::GlossaryTranslation,
+            action: HistoryChangeAction::Added,
+            previous_value: None,
+            value: Some("Espace de travail".to_string()),
+        },
+        GlossaryHistoryItem {
+            change_hash_hex: "ee".repeat(32),
+            created_at: 1_735_000_250_000,
+            author_label: "Carol".to_string(),
+            author_person_id: None,
+            actor_id: "99aabbcc".to_string(),
+            commit_message: None,
+            glossary_id: "g-1".to_string(),
+            file_label: "glossaries/product.json".to_string(),
+            term_id: "t-2".to_string(),
+            term_label: "Legacy".to_string(),
+            locale: None,
+            kind: HistoryItemKind::GlossaryTerm,
+            action: HistoryChangeAction::Deleted,
+            previous_value: Some("Legacy".to_string()),
+            value: None,
+        },
+    ]
+}
+
+#[gpui_kit::test]
+fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
+    cx: &mut TestAppContext,
+) {
+    cx.update(polyglot_gui::init_gui_kit);
+    let events: Arc<Mutex<Vec<HistoryPanelEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_sub = Arc::clone(&events);
+
+    let mut panel_slot: Option<Entity<HistoryPanelView>> = None;
+    let handle = cx.open_window(
+        size(px(420.), px(720.)),
+        |window: &mut Window, cx: &mut Context<Root>| {
+            let panel = cx.new(|cx| HistoryPanelView::new(window, cx));
+            cx.subscribe(&panel, move |_root, _p, ev: &HistoryPanelEvent, _cx| {
+                events_sub.lock().unwrap().push(ev.clone());
+            })
+            .detach();
+            panel_slot = Some(panel.clone());
+            Root::new(panel, window, cx)
+        },
+    );
+    let panel = panel_slot.expect("panel entity");
+
+    // 1. Empty state renders cleanly.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("history-close-btn").visible());
+        assert_eq!(panel.read(cx).visible_row_count(), 0);
+        assert_eq!(panel.read(cx).filter(), HistoryFilter::Messages);
+    })
+    .unwrap();
+
+    // 2. Load locale items: default Messages filter shows Message + Attribute (2), hides Comment.
+    cx.update_window(handle.into(), |_, window, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_locale_history(
+                PathBuf::from("/tmp/demo"),
+                "Demo".to_string(),
+                "fr".to_string(),
+                vec!["en".to_string(), "fr".to_string()],
+                false,
+                sample_locale_items(),
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+        assert!(window.find("history.filter.messages").visible());
+        assert!(window.find("history.filter.comments").visible());
+        assert!(window.find("history.filter.all").visible());
+        assert!(window.find("history-locale-en").visible());
+        assert!(window.find("history-locale-fr").visible());
+    })
+    .unwrap();
+
+    // 3. Switch filter pills: Comments -> 1, All -> 3, Search -> 1, no-match -> 0.
+    cx.update_window(handle.into(), |_, window, cx| {
+        panel.update(cx, |p, cx| p.set_filter(HistoryFilter::Comments, cx));
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 1);
+
+        panel.update(cx, |p, cx| p.set_filter(HistoryFilter::All, cx));
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 3);
+
+        panel.update(cx, |p, cx| p.set_search_query("Bob", window, cx));
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 1);
+
+        panel.update(cx, |p, cx| p.set_search_query("no-such-match", window, cx));
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 0);
+
+        panel.update(cx, |p, cx| p.set_search_query("", window, cx));
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 3);
+
+        // Trigger revert on modified row (0) and deleted row (2).
+        panel.update(cx, |p, cx| {
+            p.trigger_revert_row(0, cx);
+            p.trigger_revert_row(2, cx);
+        });
+    })
+    .unwrap();
+
+    // 4. Switch to Glossary scope and trigger revert on both glossary items.
+    cx.update_window(handle.into(), |_, window, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_glossary_history(
+                "g-1".to_string(),
+                "Product".to_string(),
+                sample_glossary_items(),
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(matches!(
+            panel.read(cx).scope(),
+            HistoryScope::Glossary { glossary_id, .. } if glossary_id == "g-1"
+        ));
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+        assert!(window.find("history-close-btn").visible());
+        panel.update(cx, |p, cx| {
+            p.trigger_revert_row(0, cx);
+            p.trigger_revert_row(1, cx);
+        });
+    })
+    .unwrap();
+
+    let recorded = events.lock().unwrap();
+    assert_eq!(recorded.len(), 4);
+    assert!(matches!(
+        &recorded[0],
+        HistoryPanelEvent::RevertLocaleItem {
+            entry_key,
+            restore_deleted_previous: false,
+            ..
+        } if entry_key == "greeting"
+    ));
+    assert!(matches!(
+        &recorded[1],
+        HistoryPanelEvent::RevertLocaleItem {
+            entry_key,
+            attribute_name: Some(attr),
+            restore_deleted_previous: true,
+            ..
+        } if entry_key == "save" && attr == "tooltip"
+    ));
+    assert!(matches!(
+        &recorded[2],
+        HistoryPanelEvent::RevertGlossaryItem {
+            term_id,
+            restore_deleted_previous: false,
+            ..
+        } if term_id == "t-1"
+    ));
+    assert!(matches!(
+        &recorded[3],
+        HistoryPanelEvent::RevertGlossaryItem {
+            term_id,
+            restore_deleted_previous: true,
+            ..
+        } if term_id == "t-2"
+    ));
+}
+
+#[gpui_kit::test]
+fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
+    cx: &mut TestAppContext,
+) {
+    let tmp = TempFolder::new("studio");
+    let root = tmp.path();
+    let cfg = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "History Studio".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+    std::fs::create_dir_all(root.join("locales/en")).unwrap();
+    std::fs::create_dir_all(root.join("locales/fr")).unwrap();
+    let en_file = root.join("locales/en/ui.mf2");
+    std::fs::write(&en_file, "welcome = Welcome v1\n").unwrap();
+    std::fs::write(root.join("locales/fr/ui.mf2"), "welcome = Bienvenue v1\n").unwrap();
+
+    // Seed real Automerge history in the isolated default SQLite store.
+    let mut store = TranslationStore::open_default().unwrap();
+    let sync = store.sync_project_from_disk(root, &cfg).unwrap();
+    store
+        .upsert_entries(
+            root,
+            &cfg,
+            "en",
+            &[EntryUpsert {
+                key: "welcome".to_string(),
+                body: "Welcome v2".to_string(),
+                attributes: Default::default(),
+                comment: Some("Updated wording".to_string()),
+                file: Some("ui.mf2".to_string()),
+            }],
+            TranslationOrigin::Human,
+            Some("Alice"),
+            Some("Update welcome"),
+        )
+        .unwrap();
+    let glossary = store
+        .create_glossary(
+            "Brand",
+            GlossaryKind::Protected,
+            "en",
+            None,
+            false,
+            Some(sync.project_id),
+        )
+        .unwrap();
+    store
+        .upsert_glossary_terms(
+            &glossary.id,
+            &[GlossaryTermUpsert {
+                term: "Polyglot".to_string(),
+                ..Default::default()
+            }],
+            Some("Alice"),
+        )
+        .unwrap();
+    drop(store);
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1440.), px(860.)), vec![root.to_path_buf()]);
+
+    // Enable both History and AI Assistant sidebars; verify History is rendered to the LEFT of AI.
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_ai_chat_visible(true, cx);
+            s.set_history_visible(true, cx);
+        });
+        window.render_frame(cx);
+
+        assert!(studio.read(cx).is_history_visible());
+        assert!(studio.read(cx).is_ai_chat_visible());
+        let hist_close_bounds = window.find("history-close-btn").bounds();
+        let ai_close_bounds = window.find("close-ai-chat-btn").bounds();
+        assert!(hist_close_bounds.size.width > px(0.));
+        assert!(
+            hist_close_bounds.origin.x < ai_close_bounds.origin.x,
+            "History sidebar must be positioned before (left of) the AI assistant panel"
+        );
+
+        let panel = studio.read(cx).history_panel();
+        assert!(matches!(
+            panel.read(cx).scope(),
+            HistoryScope::Locale { locale, .. } if locale == "en"
+        ));
+        // Should show at least the two edits (v2 Modified and v1 Added).
+        assert!(panel.read(cx).visible_row_count() >= 2);
+    })
+    .unwrap();
+
+    // Revert the older v1 entry (row 1, since newest v2 is row 0) and verify disk file reverts.
+    cx.update_window(handle.into(), |_, window, cx| {
+        let panel = studio.read(cx).history_panel();
+        panel.update(cx, |p, cx| {
+            p.trigger_revert_row(1, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    let on_disk = std::fs::read_to_string(&en_file).unwrap();
+    assert!(
+        on_disk.contains("welcome = Welcome v1"),
+        "expected disk file to revert to Welcome v1, got:\n{on_disk}"
+    );
+}

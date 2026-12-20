@@ -256,6 +256,48 @@ impl LocaleDoc {
         (bytes, heads)
     }
 
+    /// Forks this document at the exact historical state of `change_hash` (32-byte Automerge hash).
+    pub fn fork_at_hash(&mut self, change_hash: &[u8]) -> Result<Self, PolyglotError> {
+        let hash = ChangeHash::try_from(change_hash)
+            .map_err(|_| PolyglotError::Storage("invalid Automerge change hash length".into()))?;
+        let forked = self.doc.fork_at(&[hash]).map_err(am_err)?;
+        Ok(Self { doc: forked })
+    }
+
+    /// Reads all file metadata entries currently stored under `files`.
+    pub fn read_files(&self) -> Result<IndexMap<String, FileDocMeta>, PolyglotError> {
+        let mut out = IndexMap::new();
+        let Some((Value::Object(ObjType::Map), files_id)) =
+            self.doc.get(ROOT, "files").map_err(am_err)?
+        else {
+            return Ok(out);
+        };
+        let keys: Vec<String> = self.doc.keys(&files_id).collect();
+        for rel_path in keys {
+            if let Some((Value::Object(ObjType::Map), file_id)) =
+                self.doc.get(&files_id, rel_path.as_str()).map_err(am_err)?
+            {
+                let is_flat_file = match self.doc.get(&file_id, "is_flat_file").map_err(am_err)? {
+                    Some((Value::Scalar(s), _)) => {
+                        matches!(s.as_ref(), ScalarValue::Boolean(true))
+                    }
+                    _ => false,
+                };
+                let resource_comments = self.read_string_list(&file_id, "resource_comments")?;
+                let entry_order = self.read_string_list(&file_id, "entry_order")?;
+                out.insert(
+                    rel_path,
+                    FileDocMeta {
+                        is_flat_file,
+                        resource_comments,
+                        entry_order,
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+
     /// Reads all message entries currently stored in the Automerge document.
     pub fn read_messages(&self) -> Result<IndexMap<String, EntryDocValue>, PolyglotError> {
         self.read_entry_map("messages")

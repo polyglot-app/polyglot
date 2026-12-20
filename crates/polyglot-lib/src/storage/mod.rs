@@ -10,6 +10,7 @@ pub mod glossary;
 pub mod glossary_doc;
 pub mod glossary_io;
 pub mod glossary_sync;
+pub mod history;
 pub mod identity;
 pub mod search;
 pub mod sync;
@@ -27,12 +28,16 @@ pub use glossary::{
     GlossaryKind, GlossaryPromptSummary, GlossaryRecord, GlossaryScope, GlossaryTermRecord,
     GlossaryTermUpsert, GlossaryTranslationRecord,
 };
-pub use glossary_doc::GlossaryDoc;
+pub use glossary_doc::{GlossaryDoc, GlossaryTermSnapshot};
 pub use glossary_io::{
     GlossaryExchangeFormat, GlossaryImportPreview, export_glossary_to_string, parse_glossary_file,
     parse_glossary_str,
 };
 pub use glossary_sync::{GlossarySyncReport, load_protected_terms_from_disk};
+pub use history::{
+    GlossaryHistoryItem, HistoryChangeAction, HistoryItemKind, LocaleHistoryItem, RevertResult,
+    format_history_timestamp,
+};
 pub use identity::{PersonRecord, TeamMemberRecord, TeamRecord, TeamRole, detect_os_display_name};
 pub use search::{SearchDocType, SearchHit};
 pub use sync::{

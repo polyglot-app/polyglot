@@ -1,0 +1,479 @@
+//! Integration tests: Automerge item-level history extraction and forward-commit time-travel
+//! revert APIs for per-locale documents and glossaries.
+
+use indexmap::IndexMap;
+use polyglot_lib::{
+    EntryUpsert, GlossaryKind, GlossaryTermUpsert, HistoryChangeAction, HistoryItemKind,
+    PolyglotConfig, ProjectConfig, SourceFormat, TranslationOrigin, TranslationStore,
+};
+use std::path::PathBuf;
+use tempfile::TempDir;
+
+fn make_config(format: SourceFormat, locales: &[&str]) -> PolyglotConfig {
+    PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "history-test".to_string(),
+            source_format: format,
+            source_locale: locales[0].to_string(),
+            locales: locales.iter().map(|s| (*s).to_string()).collect(),
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    }
+}
+
+#[test]
+fn locale_history_tracks_messages_comments_resource_comments_deletions_and_reverts() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let cfg = make_config(SourceFormat::IcuV2, &["en", "fr"]);
+
+    let en_path = root.join("locales/en/ui.mf2");
+    std::fs::create_dir_all(en_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &en_path,
+        "### Initial header\n\n# Greeting note\ngreeting = Hello, {$name}!\n\nbye = Goodbye\n",
+    )
+    .unwrap();
+
+    let mut store = TranslationStore::open_in_memory().unwrap();
+    let sync1 = store.sync_project_from_disk(root, &cfg).unwrap();
+
+    // Limit 0 and missing locale return empty cleanly.
+    assert!(
+        store
+            .list_locale_history_items(sync1.project_id, "en", 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .list_locale_history_items(sync1.project_id, "de", 50)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Commit 2: edit greeting + comment via upsert_entries.
+    store
+        .upsert_entries(
+            root,
+            &cfg,
+            "en",
+            &[EntryUpsert {
+                key: "greeting".to_string(),
+                body: "Hi there, {$name}!".to_string(),
+                attributes: IndexMap::new(),
+                comment: Some("Updated greeting note".to_string()),
+                file: Some("ui.mf2".to_string()),
+            }],
+            TranslationOrigin::Human,
+            Some("Alice"),
+            Some("Update greeting"),
+        )
+        .unwrap();
+
+    // Commit 3: modify resource comment & delete `bye` on disk, then re-sync.
+    std::fs::write(
+        &en_path,
+        "### Revised header\n\n# Updated greeting note\ngreeting = Hi there, {$name}!\n",
+    )
+    .unwrap();
+    store.sync_project_from_disk(root, &cfg).unwrap();
+
+    let items = store
+        .list_locale_history_items(sync1.project_id, "en", 50)
+        .unwrap();
+    assert!(!items.is_empty());
+
+    // Verify metadata (file_path, created_at, author_label) and exact item kinds.
+    let greeting_mod = items
+        .iter()
+        .find(|i| {
+            i.entry_key == "greeting"
+                && i.kind == HistoryItemKind::Message
+                && i.action == HistoryChangeAction::Modified
+        })
+        .expect("modified greeting event");
+    assert_eq!(greeting_mod.file_path, "ui.mf2");
+    assert_eq!(greeting_mod.author_label, "Alice");
+    assert_eq!(
+        greeting_mod.previous_value.as_deref(),
+        Some("Hello, {$name}!")
+    );
+    assert_eq!(greeting_mod.value.as_deref(), Some("Hi there, {$name}!"));
+
+    let greeting_initial = items
+        .iter()
+        .find(|i| {
+            i.entry_key == "greeting"
+                && i.kind == HistoryItemKind::Message
+                && i.action == HistoryChangeAction::Added
+        })
+        .expect("initial greeting event");
+    let comment_initial = items
+        .iter()
+        .find(|i| {
+            i.entry_key == "greeting"
+                && i.kind == HistoryItemKind::Comment
+                && i.action == HistoryChangeAction::Added
+        })
+        .expect("initial comment event");
+    let bye_deleted = items
+        .iter()
+        .find(|i| {
+            i.entry_key == "bye"
+                && i.kind == HistoryItemKind::Message
+                && i.action == HistoryChangeAction::Deleted
+        })
+        .expect("deleted bye event");
+    let rc_initial = items
+        .iter()
+        .find(|i| {
+            i.kind == HistoryItemKind::ResourceComment && i.action == HistoryChangeAction::Added
+        })
+        .expect("initial resource comment");
+
+    // Windowed query (`limit_changes = 1`) only returns the latest commit's changes.
+    let latest_only = store
+        .list_locale_history_items(sync1.project_id, "en", 1)
+        .unwrap();
+    assert!(latest_only.iter().any(|i| i.entry_key == "bye"));
+    assert!(
+        latest_only
+            .iter()
+            .any(|i| i.kind == HistoryItemKind::ResourceComment)
+    );
+
+    // 1. Revert `greeting` message body back to commit 1 ("Hello, {$name}!").
+    let rev_msg = store
+        .revert_locale_history_item(
+            root,
+            &cfg,
+            "en",
+            "greeting",
+            None,
+            HistoryItemKind::Message,
+            &greeting_initial.change_hash_hex,
+            false,
+        )
+        .unwrap();
+    assert!(rev_msg.change_hash_hex.is_some());
+    let disk_after_msg = std::fs::read_to_string(&en_path).unwrap();
+    assert!(disk_after_msg.contains("greeting = Hello, {$name}!"));
+    assert!(disk_after_msg.contains("# Updated greeting note"));
+
+    // 2. Revert `greeting` comment back to commit 1 ("Greeting note").
+    store
+        .revert_locale_history_item(
+            root,
+            &cfg,
+            "en",
+            "greeting",
+            None,
+            HistoryItemKind::Comment,
+            &comment_initial.change_hash_hex,
+            false,
+        )
+        .unwrap();
+    let disk_after_comment = std::fs::read_to_string(&en_path).unwrap();
+    assert!(disk_after_comment.contains("# Greeting note"));
+
+    // 3. Restore deleted `bye` from just before its deletion commit.
+    store
+        .revert_locale_history_item(
+            root,
+            &cfg,
+            "en",
+            "bye",
+            None,
+            HistoryItemKind::Message,
+            &bye_deleted.change_hash_hex,
+            true,
+        )
+        .unwrap();
+    let disk_after_restore = std::fs::read_to_string(&en_path).unwrap();
+    assert!(disk_after_restore.contains("bye = Goodbye"));
+
+    // 4. Revert resource comment back to "Initial header".
+    store
+        .revert_locale_history_item(
+            root,
+            &cfg,
+            "en",
+            "ui.mf2",
+            None,
+            HistoryItemKind::ResourceComment,
+            &rc_initial.change_hash_hex,
+            false,
+        )
+        .unwrap();
+    let disk_after_rc = std::fs::read_to_string(&en_path).unwrap();
+    assert!(disk_after_rc.contains("### Initial header"));
+}
+
+#[test]
+fn locale_history_tracks_fluent_attributes_and_terms_and_reverts_both() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let cfg = make_config(SourceFormat::Fluent, &["en"]);
+
+    let ftl_path = root.join("locales/en/app.ftl");
+    std::fs::create_dir_all(ftl_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &ftl_path,
+        "# Brand term\n-brand = Polyglot\n\nsave = Save\n    .tooltip = Save file\n",
+    )
+    .unwrap();
+
+    let mut store = TranslationStore::open_in_memory().unwrap();
+    let sync1 = store.sync_project_from_disk(root, &cfg).unwrap();
+
+    // Modify term, modify attribute and remove comment on disk.
+    std::fs::write(
+        &ftl_path,
+        "-brand = Polyglot Studio\n\nsave = Save\n    .tooltip = Save changes now\n    .aria = Save button\n",
+    )
+    .unwrap();
+    store.sync_project_from_disk(root, &cfg).unwrap();
+
+    let items = store
+        .list_locale_history_items(sync1.project_id, "en", 50)
+        .unwrap();
+
+    let attr_init = items
+        .iter()
+        .find(|i| {
+            i.entry_key == "save"
+                && i.attribute_name.as_deref() == Some("tooltip")
+                && i.kind == HistoryItemKind::Attribute
+                && i.action == HistoryChangeAction::Added
+        })
+        .expect("initial tooltip attr");
+    let term_init = items
+        .iter()
+        .find(|i| {
+            i.entry_key == "brand"
+                && i.kind == HistoryItemKind::Term
+                && i.action == HistoryChangeAction::Added
+        })
+        .expect("initial brand term");
+
+    // Revert Fluent attribute `.tooltip` to "Save file".
+    store
+        .revert_locale_history_item(
+            root,
+            &cfg,
+            "en",
+            "save",
+            Some("tooltip"),
+            HistoryItemKind::Attribute,
+            &attr_init.change_hash_hex,
+            false,
+        )
+        .unwrap();
+    let after_attr = std::fs::read_to_string(&ftl_path).unwrap();
+    assert!(after_attr.contains(".tooltip = Save file"));
+
+    // Revert Fluent term `-brand` to "Polyglot" (restoring its comment too).
+    store
+        .revert_locale_history_item(
+            root,
+            &cfg,
+            "en",
+            "brand",
+            None,
+            HistoryItemKind::Term,
+            &term_init.change_hash_hex,
+            false,
+        )
+        .unwrap();
+    let after_term = std::fs::read_to_string(&ftl_path).unwrap();
+    assert!(after_term.contains("-brand = Polyglot\n"));
+    assert!(after_term.contains("# Brand term"));
+
+    // Error paths: invalid kind, invalid hex, missing hash.
+    assert!(
+        store
+            .revert_locale_history_item(
+                root,
+                &cfg,
+                "en",
+                "save",
+                None,
+                HistoryItemKind::GlossaryTerm,
+                &term_init.change_hash_hex,
+                false,
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .revert_locale_history_item(
+                root,
+                &cfg,
+                "en",
+                "save",
+                None,
+                HistoryItemKind::Message,
+                "abc",
+                false,
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn glossary_history_tracks_terms_and_translations_and_reverts() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let cfg = make_config(SourceFormat::IcuV2, &["en", "fr"]);
+    let en_path = root.join("locales/en/ui.mf2");
+    std::fs::create_dir_all(en_path.parent().unwrap()).unwrap();
+    std::fs::write(&en_path, "hello = Hello\n").unwrap();
+
+    let mut store = TranslationStore::open_in_memory().unwrap();
+    let sync = store.sync_project_from_disk(root, &cfg).unwrap();
+
+    let glossary = store
+        .create_glossary(
+            "Product Terms",
+            GlossaryKind::Terminology,
+            "en",
+            Some("Core terminology"),
+            false,
+            Some(sync.project_id),
+        )
+        .unwrap();
+    let _g_path = store.materialize_glossary(&glossary.id).unwrap();
+
+    // Commit 1: add term with French translation.
+    let mut fr_v1 = IndexMap::new();
+    fr_v1.insert("fr".to_string(), "Espace de travail".to_string());
+    let added = store
+        .upsert_glossary_terms(
+            &glossary.id,
+            &[GlossaryTermUpsert {
+                term: "Workspace".to_string(),
+                definition: Some("A collection of projects".to_string()),
+                translations: fr_v1,
+                ..Default::default()
+            }],
+            Some("Add Workspace"),
+        )
+        .unwrap();
+    let term_id = added[0].id.clone();
+
+    // Commit 2: edit French translation and definition.
+    let mut fr_v2 = IndexMap::new();
+    fr_v2.insert("fr".to_string(), "Atelier".to_string());
+    store
+        .upsert_glossary_terms(
+            &glossary.id,
+            &[GlossaryTermUpsert {
+                term: "Workspace".to_string(),
+                definition: Some("Updated def".to_string()),
+                translations: fr_v2,
+                ..Default::default()
+            }],
+            Some("Update Workspace"),
+        )
+        .unwrap();
+
+    // Commit 3: delete term by exact term text.
+    store
+        .delete_glossary_terms(&glossary.id, &["Workspace".to_string()], Some("Bob"))
+        .unwrap();
+
+    let items = store.list_glossary_history_items(&glossary.id, 50).unwrap();
+    assert!(!items.is_empty());
+    assert!(
+        items
+            .iter()
+            .all(|i| i.file_label.contains("glossaries/") && i.file_label.ends_with(".json"))
+    );
+
+    let added_tr = items
+        .iter()
+        .find(|i| {
+            i.kind == HistoryItemKind::GlossaryTranslation
+                && i.action == HistoryChangeAction::Added
+                && i.locale.as_deref() == Some("fr")
+        })
+        .expect("added fr translation");
+    assert_eq!(added_tr.value.as_deref(), Some("Espace de travail"));
+
+    let deleted_term = items
+        .iter()
+        .find(|i| {
+            i.kind == HistoryItemKind::GlossaryTerm && i.action == HistoryChangeAction::Deleted
+        })
+        .expect("deleted term");
+
+    // Restore deleted term from just before deletion ("Atelier").
+    let res_restore = store
+        .revert_glossary_history_item(&glossary.id, &term_id, &deleted_term.change_hash_hex, true)
+        .unwrap();
+    assert!(res_restore.change_hash_hex.is_some());
+    let terms_after_restore = store.list_glossary_terms(&glossary.id, None).unwrap();
+    assert_eq!(terms_after_restore.len(), 1);
+    assert_eq!(
+        terms_after_restore[0].translations["fr"].translation,
+        "Atelier"
+    );
+
+    // Revert back to v1 ("Espace de travail").
+    store
+        .revert_glossary_history_item(&glossary.id, &term_id, &added_tr.change_hash_hex, false)
+        .unwrap();
+    let terms_after_v1 = store.list_glossary_terms(&glossary.id, None).unwrap();
+    assert_eq!(
+        terms_after_v1[0].translations["fr"].translation,
+        "Espace de travail"
+    );
+    assert_eq!(
+        terms_after_v1[0].definition.as_deref(),
+        Some("A collection of projects")
+    );
+
+    // Edge cases: limit 0, missing glossary, global glossary ("Global glossary" label) + translation removal.
+    assert!(
+        store
+            .list_glossary_history_items(&glossary.id, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .list_glossary_history_items("no-such-glossary", 10)
+            .unwrap()
+            .is_empty()
+    );
+    let global = store
+        .create_glossary("Global", GlossaryKind::Forbidden, "en", None, true, None)
+        .unwrap();
+    store
+        .upsert_glossary_terms(
+            &global.id,
+            &[GlossaryTermUpsert {
+                term: "Blacklist".to_string(),
+                replacement: Some("Blocklist".to_string()),
+                notes: Some("Use inclusive term".to_string()),
+                ..Default::default()
+            }],
+            None,
+        )
+        .unwrap();
+    let global_items = store.list_glossary_history_items(&global.id, 10).unwrap();
+    assert_eq!(global_items[0].file_label, "Global glossary");
+    assert!(
+        global_items[0]
+            .value
+            .as_deref()
+            .unwrap()
+            .contains("Blocklist")
+    );
+}

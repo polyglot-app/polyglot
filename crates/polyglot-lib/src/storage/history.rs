@@ -1,0 +1,1229 @@
+//! Item-level Automerge history extraction and forward-commit time-travel revert APIs
+//! for per-locale documents and CAT glossaries.
+
+use crate::config::PolyglotConfig;
+use crate::error::PolyglotError;
+use crate::storage::automerge_doc::{EntryDocValue, FileDocMeta, LocaleDoc, bytes_to_hex};
+use crate::storage::glossary::{GlossaryTermUpsert, load_glossary_doc};
+use crate::storage::glossary_doc::GlossaryTermSnapshot;
+use crate::storage::search::{SearchDocType, delete_search_doc, upsert_search_doc};
+use crate::storage::sync::{load_or_create_locale_doc, persist_locale_doc_commit};
+use crate::storage::tm::{EntryUpsert, TranslationOrigin};
+use crate::storage::{TranslationStore, now_epoch_ms};
+use indexmap::IndexMap;
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Category of an item-level historical change (extensible for future `Note` support).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryItemKind {
+    /// Message value (`messages.<id>.body`).
+    Message,
+    /// Fluent message or term attribute (`messages.<id>.attributes.<attr>`).
+    Attribute,
+    /// Fluent term value (`terms.<id>.body`).
+    Term,
+    /// Entry-level translator comment (`messages.<id>.comment` or `terms.<id>.comment`).
+    Comment,
+    /// File-level resource comments (`files.<rel_path>.resource_comments`).
+    ResourceComment,
+    /// Glossary term definition or metadata edit.
+    GlossaryTerm,
+    /// Glossary per-locale target translation edit.
+    GlossaryTranslation,
+}
+
+/// Kind of mutation recorded for a historical item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryChangeAction {
+    /// Entry or field did not exist before this commit.
+    Added,
+    /// Entry or field value changed from `previous_value` to `value`.
+    Modified,
+    /// Entry or field was removed in this commit.
+    Deleted,
+}
+
+/// Single item-level historical edit in a per-locale Automerge document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocaleHistoryItem {
+    /// Hex-encoded 32-byte Automerge `ChangeHash` of the commit.
+    pub change_hash_hex: String,
+    /// Commit timestamp in Unix epoch milliseconds.
+    pub created_at: i64,
+    /// Human-readable author label recorded on the commit.
+    pub author_label: String,
+    /// Optional UUID of the author in `people`.
+    pub author_person_id: Option<String>,
+    /// Hex-encoded Automerge actor ID.
+    pub actor_id: String,
+    /// Optional commit message.
+    pub commit_message: Option<String>,
+    /// Locale tag (e.g. `"en"`, `"fr"`).
+    pub locale: String,
+    /// Relative source file path (e.g. `"ui.mf2"`).
+    pub file_path: String,
+    /// Entry key (message ID, term ID without leading `-` or file path for resource comments).
+    pub entry_key: String,
+    /// Attribute name when `kind == HistoryItemKind::Attribute`.
+    pub attribute_name: Option<String>,
+    /// Kind of item that changed.
+    pub kind: HistoryItemKind,
+    /// Whether the item was added, modified or deleted.
+    pub action: HistoryChangeAction,
+    /// Value immediately prior to this commit (`None` if added).
+    pub previous_value: Option<String>,
+    /// Value at this commit (`None` if deleted).
+    pub value: Option<String>,
+}
+
+/// Single item-level historical edit in a glossary Automerge document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlossaryHistoryItem {
+    /// Hex-encoded 32-byte Automerge `ChangeHash` of the commit.
+    pub change_hash_hex: String,
+    /// Commit timestamp in Unix epoch milliseconds.
+    pub created_at: i64,
+    /// Human-readable author label recorded on the commit.
+    pub author_label: String,
+    /// Optional UUID of the author in `people`.
+    pub author_person_id: Option<String>,
+    /// Hex-encoded Automerge actor ID.
+    pub actor_id: String,
+    /// Optional commit message.
+    pub commit_message: Option<String>,
+    /// Glossary UUID.
+    pub glossary_id: String,
+    /// File path label (relative `glossaries/<slug>.json` or `"Global glossary"`).
+    pub file_label: String,
+    /// Glossary term UUID.
+    pub term_id: String,
+    /// Source-locale term text at this commit (or previous text if deleted).
+    pub term_label: String,
+    /// Target locale tag when `kind == HistoryItemKind::GlossaryTranslation`.
+    pub locale: Option<String>,
+    /// Kind of glossary item that changed.
+    pub kind: HistoryItemKind,
+    /// Whether the item was added, modified or deleted.
+    pub action: HistoryChangeAction,
+    /// Value immediately prior to this commit (`None` if added).
+    pub previous_value: Option<String>,
+    /// Value at this commit (`None` if deleted).
+    pub value: Option<String>,
+}
+
+/// Formats a Unix epoch millisecond timestamp as a concise human-readable UTC date/time
+/// string (`YYYY-MM-DD HH:MM`) for history lists and CLI output.
+pub fn format_history_timestamp(epoch_ms: i64) -> String {
+    match jiff::Timestamp::from_millisecond(epoch_ms) {
+        Ok(ts) => ts.strftime("%Y-%m-%d %H:%M").to_string(),
+        Err(_) => epoch_ms.to_string(),
+    }
+}
+
+/// Summary returned after reverting a historical item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevertResult {
+    /// Hex-encoded Automerge change hash of the new forward revert commit (if state changed).
+    pub change_hash_hex: Option<String>,
+    /// On-disk files materialized as a result of the revert.
+    pub materialized_paths: Vec<PathBuf>,
+}
+
+struct ChangeRowMeta {
+    change_hash: Vec<u8>,
+    change_bytes: Vec<u8>,
+    actor_id: String,
+    author_person_id: Option<String>,
+    author_label: String,
+    commit_message: Option<String>,
+    created_at: i64,
+}
+
+#[derive(Default)]
+struct LocaleStateSnapshot {
+    files: IndexMap<String, FileDocMeta>,
+    messages: IndexMap<String, EntryDocValue>,
+    terms: IndexMap<String, EntryDocValue>,
+}
+
+impl LocaleStateSnapshot {
+    fn from_doc(doc: &LocaleDoc) -> Result<Self, PolyglotError> {
+        Ok(Self {
+            files: doc.read_files()?,
+            messages: doc.read_messages()?,
+            terms: doc.read_terms()?,
+        })
+    }
+}
+
+impl TranslationStore {
+    /// Extracts item-level historical edits (messages, attributes, terms, comments and resource
+    /// comments) for `(project_id, locale)`, ordered newest-first, covering up to `limit_changes`
+    /// most recent Automerge commits.
+    pub fn list_locale_history_items(
+        &self,
+        project_id: i64,
+        locale: &str,
+        limit_changes: usize,
+    ) -> Result<Vec<LocaleHistoryItem>, PolyglotError> {
+        if limit_changes == 0 {
+            return Ok(Vec::new());
+        }
+        let doc_row: Option<(i64, Vec<u8>)> = self
+            .conn
+            .query_row(
+                "SELECT id, doc_snapshot FROM automerge_docs WHERE project_id = ?1 AND locale = ?2",
+                params![project_id, locale],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((doc_id, snapshot)) = doc_row else {
+            return Ok(Vec::new());
+        };
+
+        let rows = load_locale_change_rows(&self.conn, doc_id)?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
+        let mut full_doc = LocaleDoc::load_from_parts(&snapshot, &all_bytes)?;
+
+        let start_ix = rows.len().saturating_sub(limit_changes);
+        let mut prev_state = if start_ix > 0 {
+            let prev_doc = full_doc.fork_at_hash(&rows[start_ix - 1].change_hash)?;
+            LocaleStateSnapshot::from_doc(&prev_doc)?
+        } else {
+            LocaleStateSnapshot::default()
+        };
+
+        let mut per_commit: Vec<Vec<LocaleHistoryItem>> = Vec::with_capacity(rows.len() - start_ix);
+        for row in &rows[start_ix..] {
+            let curr_doc = full_doc.fork_at_hash(&row.change_hash)?;
+            let curr_state = LocaleStateSnapshot::from_doc(&curr_doc)?;
+            let mut batch = Vec::new();
+            diff_locale_snapshots(&prev_state, &curr_state, row, locale, &mut batch);
+            if !batch.is_empty() {
+                per_commit.push(batch);
+            }
+            prev_state = curr_state;
+        }
+
+        per_commit.reverse();
+        Ok(per_commit.into_iter().flatten().collect())
+    }
+
+    /// Extracts item-level historical edits (terms and per-locale translations) for `glossary_id`,
+    /// ordered newest-first, covering up to `limit_changes` most recent Automerge commits.
+    pub fn list_glossary_history_items(
+        &self,
+        glossary_id: &str,
+        limit_changes: usize,
+    ) -> Result<Vec<GlossaryHistoryItem>, PolyglotError> {
+        if limit_changes == 0 {
+            return Ok(Vec::new());
+        }
+        let doc_row: Option<(Vec<u8>, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT d.doc_snapshot, g.disk_path
+                 FROM glossary_automerge_docs d
+                 JOIN glossaries g ON g.id = d.glossary_id
+                 WHERE d.glossary_id = ?1",
+                params![glossary_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((snapshot, disk_path)) = doc_row else {
+            return Ok(Vec::new());
+        };
+
+        let file_label = format_glossary_file_label(disk_path.as_deref());
+        let rows = load_glossary_change_rows(&self.conn, glossary_id)?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
+        let mut full_doc =
+            crate::storage::glossary_doc::GlossaryDoc::load_from_parts(&snapshot, &all_bytes)?;
+
+        let start_ix = rows.len().saturating_sub(limit_changes);
+        let mut prev_terms = if start_ix > 0 {
+            full_doc
+                .fork_at_hash(&rows[start_ix - 1].change_hash)?
+                .read_terms()?
+        } else {
+            IndexMap::new()
+        };
+
+        let mut per_commit: Vec<Vec<GlossaryHistoryItem>> =
+            Vec::with_capacity(rows.len() - start_ix);
+        for row in &rows[start_ix..] {
+            let curr_terms = full_doc.fork_at_hash(&row.change_hash)?.read_terms()?;
+            let mut batch = Vec::new();
+            diff_glossary_snapshots(
+                &prev_terms,
+                &curr_terms,
+                row,
+                glossary_id,
+                &file_label,
+                &mut batch,
+            );
+            if !batch.is_empty() {
+                per_commit.push(batch);
+            }
+            prev_terms = curr_terms;
+        }
+
+        per_commit.reverse();
+        Ok(per_commit.into_iter().flatten().collect())
+    }
+
+    /// Reverts a single locale item (message, attribute, term, entry comment or resource comment)
+    /// to its historical state at `target_change_hash_hex`, committing a new forward Automerge
+    /// change, updating SQLite/FTS5 and materializing the affected source file to disk.
+    #[allow(clippy::too_many_arguments)]
+    pub fn revert_locale_history_item(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        entry_key: &str,
+        attribute_name: Option<&str>,
+        kind: HistoryItemKind,
+        target_change_hash_hex: &str,
+        restore_deleted_previous: bool,
+    ) -> Result<RevertResult, PolyglotError> {
+        let project = self.sync_project_config(project_root, config)?;
+        let (doc_id, mut live_doc, change_count) =
+            load_or_create_locale_doc(&self.conn, project.id, locale, project.source_format)?;
+
+        let target_hash = resolve_revert_target_hash(
+            &self.conn,
+            "SELECT change_hash FROM automerge_changes WHERE doc_id = ?1 ORDER BY id ASC",
+            params![doc_id],
+            target_change_hash_hex,
+            restore_deleted_previous,
+        )?;
+        let hist_doc = live_doc.fork_at_hash(&target_hash)?;
+        let short_hash = &target_change_hash_hex[..target_change_hash_hex.len().min(7)];
+
+        match kind {
+            HistoryItemKind::Message | HistoryItemKind::Attribute | HistoryItemKind::Comment => {
+                self.revert_message_field(
+                    project_root,
+                    config,
+                    locale,
+                    entry_key,
+                    attribute_name,
+                    kind,
+                    &live_doc,
+                    &hist_doc,
+                    short_hash,
+                )
+            }
+            HistoryItemKind::Term => self.revert_term_entry(
+                project_root,
+                config,
+                project.id,
+                doc_id,
+                change_count,
+                locale,
+                entry_key,
+                &mut live_doc,
+                &hist_doc,
+                short_hash,
+            ),
+            HistoryItemKind::ResourceComment => self.revert_resource_comments(
+                project_root,
+                config,
+                project.id,
+                doc_id,
+                change_count,
+                locale,
+                entry_key,
+                &mut live_doc,
+                &hist_doc,
+                short_hash,
+            ),
+            HistoryItemKind::GlossaryTerm | HistoryItemKind::GlossaryTranslation => {
+                Err(PolyglotError::Storage(
+                    "use revert_glossary_history_item for glossary history entries".into(),
+                ))
+            }
+        }
+    }
+
+    /// Reverts a single glossary term (or restores a deleted term) to its historical state at
+    /// `target_change_hash_hex`, committing a new forward Automerge change, updating SQLite/FTS5
+    /// and materializing `glossaries/<slug>.json` if materialized.
+    pub fn revert_glossary_history_item(
+        &mut self,
+        glossary_id: &str,
+        term_id: &str,
+        target_change_hash_hex: &str,
+        restore_deleted_previous: bool,
+    ) -> Result<RevertResult, PolyglotError> {
+        let (mut live_doc, _) = load_glossary_doc(&self.conn, glossary_id)?;
+        let target_hash = resolve_revert_target_hash(
+            &self.conn,
+            "SELECT change_hash FROM glossary_automerge_changes WHERE glossary_id = ?1 ORDER BY id ASC",
+            params![glossary_id],
+            target_change_hash_hex,
+            restore_deleted_previous,
+        )?;
+        let hist_doc = live_doc.fork_at_hash(&target_hash)?;
+        let hist_terms = hist_doc.read_terms()?;
+        let short_hash = &target_change_hash_hex[..target_change_hash_hex.len().min(7)];
+
+        let Some(snap) = hist_terms.get(term_id) else {
+            let current_term: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT term FROM glossary_terms WHERE id = ?1",
+                    params![term_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(term_text) = current_term {
+                self.delete_glossary_terms(glossary_id, &[term_text], None)?;
+            }
+            let mat = self
+                .materialize_glossary(glossary_id)?
+                .into_iter()
+                .collect();
+            return Ok(RevertResult {
+                change_hash_hex: latest_glossary_change_hex(&self.conn, glossary_id)?,
+                materialized_paths: mat,
+            });
+        };
+
+        let translations: IndexMap<String, String> = snap
+            .translations
+            .iter()
+            .map(|(loc, tr)| (loc.clone(), tr.translation.clone()))
+            .collect();
+        let upsert = GlossaryTermUpsert {
+            term: snap.term.clone(),
+            case_sensitive: snap.case_sensitive,
+            exact_match: snap.exact_match,
+            part_of_speech: snap.part_of_speech.clone(),
+            definition: snap.definition.clone(),
+            notes: snap.notes.clone(),
+            replacement: snap.replacement.clone(),
+            translations,
+        };
+        let _ = short_hash;
+        self.upsert_glossary_terms(glossary_id, &[upsert], None)?;
+        let mat = self
+            .materialize_glossary(glossary_id)?
+            .into_iter()
+            .collect();
+        Ok(RevertResult {
+            change_hash_hex: latest_glossary_change_hex(&self.conn, glossary_id)?,
+            materialized_paths: mat,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn revert_message_field(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        entry_key: &str,
+        attribute_name: Option<&str>,
+        kind: HistoryItemKind,
+        live_doc: &LocaleDoc,
+        hist_doc: &LocaleDoc,
+        short_hash: &str,
+    ) -> Result<RevertResult, PolyglotError> {
+        let hist_msgs = hist_doc.read_messages()?;
+        let live_msgs = live_doc.read_messages()?;
+        let Some(hist_entry) = hist_msgs.get(entry_key) else {
+            return Err(PolyglotError::Storage(format!(
+                "message '{entry_key}' did not exist at revision {short_hash}"
+            )));
+        };
+
+        let mut next = live_msgs
+            .get(entry_key)
+            .cloned()
+            .unwrap_or_else(|| hist_entry.clone());
+
+        match kind {
+            HistoryItemKind::Message => {
+                next.body = hist_entry.body.clone();
+            }
+            HistoryItemKind::Attribute => {
+                let attr = attribute_name.ok_or_else(|| {
+                    PolyglotError::Storage("attribute_name required to revert attribute".into())
+                })?;
+                if let Some(val) = hist_entry.attributes.get(attr) {
+                    next.attributes.insert(attr.to_string(), val.clone());
+                } else {
+                    next.attributes.shift_remove(attr);
+                }
+            }
+            HistoryItemKind::Comment => {
+                next.comment = hist_entry.comment.clone();
+            }
+            _ => {}
+        }
+
+        let upsert = EntryUpsert {
+            key: entry_key.to_string(),
+            body: next.body,
+            attributes: next.attributes,
+            // Pass `Some("")` to explicitly clear a comment when reverting to `None`.
+            comment: Some(next.comment.unwrap_or_default()),
+            file: Some(next.file),
+        };
+        let label = match (kind, attribute_name) {
+            (HistoryItemKind::Attribute, Some(a)) => format!("{entry_key}.{a}"),
+            (HistoryItemKind::Comment, _) => format!("{entry_key} comment"),
+            _ => entry_key.to_string(),
+        };
+        let msg = format!("Revert {label} to {short_hash}");
+        let written = self.upsert_entries(
+            project_root,
+            config,
+            locale,
+            &[upsert],
+            TranslationOrigin::Human,
+            None,
+            Some(&msg),
+        )?;
+        let project = self.sync_project_config(project_root, config)?;
+        let hash_hex = latest_locale_change_hex(&self.conn, project.id, locale)?;
+        Ok(RevertResult {
+            change_hash_hex: hash_hex,
+            materialized_paths: written,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn revert_term_entry(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        project_id: i64,
+        doc_id: i64,
+        change_count: i64,
+        locale: &str,
+        term_key: &str,
+        live_doc: &mut LocaleDoc,
+        hist_doc: &LocaleDoc,
+        short_hash: &str,
+    ) -> Result<RevertResult, PolyglotError> {
+        let hist_terms = hist_doc.read_terms()?;
+        let Some(hist_term) = hist_terms.get(term_key) else {
+            return Err(PolyglotError::Storage(format!(
+                "term '-{term_key}' did not exist at revision {short_hash}"
+            )));
+        };
+        live_doc.upsert_term(term_key, hist_term)?;
+        let msg = format!("Revert -{term_key} to {short_hash}");
+        let label = self.local_person.display_name.clone();
+        let pid = self.local_person.id.clone();
+        let change_hash = persist_locale_doc_commit(
+            &self.conn,
+            doc_id,
+            live_doc,
+            change_count,
+            Some(&pid),
+            Some(&label),
+            Some(&msg),
+        )?;
+
+        let attrs_json = serde_json::to_string(&hist_term.attributes)?;
+        let now = now_epoch_ms();
+        self.conn.execute(
+            "UPDATE entries SET raw_body = ?1, attributes_json = ?2, comment = ?3,
+                last_change_hash = COALESCE(?4, last_change_hash), updated_at = ?5
+             WHERE project_id = ?6 AND locale = ?7 AND entry_kind = 'term' AND entry_key = ?8",
+            params![
+                hist_term.body,
+                attrs_json,
+                hist_term.comment,
+                change_hash.as_deref(),
+                now,
+                project_id,
+                locale,
+                term_key
+            ],
+        )?;
+        upsert_search_doc(
+            &self.conn,
+            project_id,
+            locale,
+            SearchDocType::Term,
+            term_key,
+            &hist_term.body,
+            &hist_term.body,
+        )?;
+        if let Some(ref c) = hist_term.comment {
+            upsert_search_doc(
+                &self.conn,
+                project_id,
+                locale,
+                SearchDocType::Comment,
+                term_key,
+                c,
+                c,
+            )?;
+        } else {
+            let source_ref = format!("{locale}:term:{term_key}");
+            delete_search_doc(&self.conn, project_id, SearchDocType::Comment, &source_ref)?;
+        }
+
+        let mat = self.materialize_project_to_disk(project_root, config, Some(locale))?;
+        Ok(RevertResult {
+            change_hash_hex: change_hash.as_deref().map(bytes_to_hex),
+            materialized_paths: mat.files_written,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn revert_resource_comments(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        project_id: i64,
+        doc_id: i64,
+        change_count: i64,
+        locale: &str,
+        rel_path: &str,
+        live_doc: &mut LocaleDoc,
+        hist_doc: &LocaleDoc,
+        short_hash: &str,
+    ) -> Result<RevertResult, PolyglotError> {
+        let hist_files = hist_doc.read_files()?;
+        let live_files = live_doc.read_files()?;
+        let hist_comments = hist_files
+            .get(rel_path)
+            .map(|f| f.resource_comments.clone())
+            .unwrap_or_default();
+        let mut next_meta = live_files.get(rel_path).cloned().unwrap_or_default();
+        next_meta.resource_comments = hist_comments.clone();
+        live_doc.upsert_file_meta(rel_path, &next_meta)?;
+
+        let msg = format!("Revert {rel_path} resource comments to {short_hash}");
+        let label = self.local_person.display_name.clone();
+        let pid = self.local_person.id.clone();
+        let change_hash = persist_locale_doc_commit(
+            &self.conn,
+            doc_id,
+            live_doc,
+            change_count,
+            Some(&pid),
+            Some(&label),
+            Some(&msg),
+        )?;
+
+        let comments_json = serde_json::to_string(&hist_comments)?;
+        self.conn.execute(
+            "UPDATE source_files SET resource_comments_json = ?1, updated_at = ?2
+             WHERE project_id = ?3 AND locale = ?4 AND rel_path = ?5",
+            params![comments_json, now_epoch_ms(), project_id, locale, rel_path],
+        )?;
+
+        let mat = self.materialize_project_to_disk(project_root, config, Some(locale))?;
+        Ok(RevertResult {
+            change_hash_hex: change_hash.as_deref().map(bytes_to_hex),
+            materialized_paths: mat.files_written,
+        })
+    }
+}
+
+fn load_locale_change_rows(
+    conn: &rusqlite::Connection,
+    doc_id: i64,
+) -> Result<Vec<ChangeRowMeta>, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT change_hash, change_bytes, actor_id, author_person_id, author_label, message, created_at
+         FROM automerge_changes WHERE doc_id = ?1 ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map(params![doc_id], map_change_row)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+fn load_glossary_change_rows(
+    conn: &rusqlite::Connection,
+    glossary_id: &str,
+) -> Result<Vec<ChangeRowMeta>, PolyglotError> {
+    let mut stmt = conn.prepare(
+        "SELECT change_hash, change_bytes, actor_id, author_person_id, author_label, message, created_at
+         FROM glossary_automerge_changes WHERE glossary_id = ?1 ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map(params![glossary_id], map_change_row)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+fn map_change_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChangeRowMeta> {
+    let actor_id: String = row.get(2)?;
+    let author_label: Option<String> = row.get(4)?;
+    let fallback = if actor_id.len() >= 8 {
+        actor_id[..8].to_string()
+    } else {
+        "Local User".to_string()
+    };
+    Ok(ChangeRowMeta {
+        change_hash: row.get(0)?,
+        change_bytes: row.get(1)?,
+        actor_id,
+        author_person_id: row.get(3)?,
+        author_label: author_label
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(fallback),
+        commit_message: row.get(5)?,
+        created_at: row.get(6)?,
+    })
+}
+
+fn resolve_revert_target_hash<P: rusqlite::Params>(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    params: P,
+    target_hex: &str,
+    restore_deleted_previous: bool,
+) -> Result<Vec<u8>, PolyglotError> {
+    let target_bytes = hex_to_bytes(target_hex)?;
+    if !restore_deleted_previous {
+        return Ok(target_bytes);
+    }
+    let mut stmt = conn.prepare(sql)?;
+    let hashes: Vec<Vec<u8>> = stmt
+        .query_map(params, |r| r.get::<_, Vec<u8>>(0))?
+        .collect::<Result<_, _>>()?;
+    let Some(pos) = hashes.iter().position(|h| h == &target_bytes) else {
+        return Err(PolyglotError::Storage(format!(
+            "change hash '{target_hex}' not found in history"
+        )));
+    };
+    if pos == 0 {
+        return Err(PolyglotError::Storage(
+            "cannot restore previous version before the first commit".into(),
+        ));
+    }
+    Ok(hashes[pos - 1].clone())
+}
+
+fn diff_locale_snapshots(
+    prev: &LocaleStateSnapshot,
+    curr: &LocaleStateSnapshot,
+    meta: &ChangeRowMeta,
+    locale: &str,
+    out: &mut Vec<LocaleHistoryItem>,
+) {
+    diff_entry_section(
+        &prev.messages,
+        &curr.messages,
+        HistoryItemKind::Message,
+        meta,
+        locale,
+        out,
+    );
+    diff_entry_section(
+        &prev.terms,
+        &curr.terms,
+        HistoryItemKind::Term,
+        meta,
+        locale,
+        out,
+    );
+    diff_resource_comments(&prev.files, &curr.files, meta, locale, out);
+}
+
+fn diff_entry_section(
+    prev: &IndexMap<String, EntryDocValue>,
+    curr: &IndexMap<String, EntryDocValue>,
+    primary_kind: HistoryItemKind,
+    meta: &ChangeRowMeta,
+    locale: &str,
+    out: &mut Vec<LocaleHistoryItem>,
+) {
+    for (key, curr_entry) in curr {
+        match prev.get(key) {
+            None => push_added_entry(key, curr_entry, primary_kind, meta, locale, out),
+            Some(prev_entry) => {
+                push_modified_entry(key, prev_entry, curr_entry, primary_kind, meta, locale, out);
+            }
+        }
+    }
+    for (key, prev_entry) in prev {
+        if !curr.contains_key(key) {
+            out.push(make_locale_item(
+                meta,
+                locale,
+                &prev_entry.file,
+                key,
+                None,
+                primary_kind,
+                HistoryChangeAction::Deleted,
+                Some(prev_entry.body.clone()),
+                None,
+            ));
+        }
+    }
+}
+
+fn push_added_entry(
+    key: &str,
+    entry: &EntryDocValue,
+    primary_kind: HistoryItemKind,
+    meta: &ChangeRowMeta,
+    locale: &str,
+    out: &mut Vec<LocaleHistoryItem>,
+) {
+    out.push(make_locale_item(
+        meta,
+        locale,
+        &entry.file,
+        key,
+        None,
+        primary_kind,
+        HistoryChangeAction::Added,
+        None,
+        Some(entry.body.clone()),
+    ));
+    for (attr, val) in &entry.attributes {
+        out.push(make_locale_item(
+            meta,
+            locale,
+            &entry.file,
+            key,
+            Some(attr.clone()),
+            HistoryItemKind::Attribute,
+            HistoryChangeAction::Added,
+            None,
+            Some(val.clone()),
+        ));
+    }
+    if let Some(ref c) = entry.comment {
+        out.push(make_locale_item(
+            meta,
+            locale,
+            &entry.file,
+            key,
+            None,
+            HistoryItemKind::Comment,
+            HistoryChangeAction::Added,
+            None,
+            Some(c.clone()),
+        ));
+    }
+}
+
+fn push_modified_entry(
+    key: &str,
+    prev: &EntryDocValue,
+    curr: &EntryDocValue,
+    primary_kind: HistoryItemKind,
+    meta: &ChangeRowMeta,
+    locale: &str,
+    out: &mut Vec<LocaleHistoryItem>,
+) {
+    if prev.body != curr.body {
+        out.push(make_locale_item(
+            meta,
+            locale,
+            &curr.file,
+            key,
+            None,
+            primary_kind,
+            HistoryChangeAction::Modified,
+            Some(prev.body.clone()),
+            Some(curr.body.clone()),
+        ));
+    }
+    for (attr, val) in &curr.attributes {
+        match prev.attributes.get(attr) {
+            None => out.push(make_locale_item(
+                meta,
+                locale,
+                &curr.file,
+                key,
+                Some(attr.clone()),
+                HistoryItemKind::Attribute,
+                HistoryChangeAction::Added,
+                None,
+                Some(val.clone()),
+            )),
+            Some(old_val) if old_val != val => out.push(make_locale_item(
+                meta,
+                locale,
+                &curr.file,
+                key,
+                Some(attr.clone()),
+                HistoryItemKind::Attribute,
+                HistoryChangeAction::Modified,
+                Some(old_val.clone()),
+                Some(val.clone()),
+            )),
+            _ => {}
+        }
+    }
+    for (attr, old_val) in &prev.attributes {
+        if !curr.attributes.contains_key(attr) {
+            out.push(make_locale_item(
+                meta,
+                locale,
+                &curr.file,
+                key,
+                Some(attr.clone()),
+                HistoryItemKind::Attribute,
+                HistoryChangeAction::Deleted,
+                Some(old_val.clone()),
+                None,
+            ));
+        }
+    }
+    if prev.comment != curr.comment {
+        let action = match (&prev.comment, &curr.comment) {
+            (None, Some(_)) => HistoryChangeAction::Added,
+            (Some(_), None) => HistoryChangeAction::Deleted,
+            _ => HistoryChangeAction::Modified,
+        };
+        out.push(make_locale_item(
+            meta,
+            locale,
+            &curr.file,
+            key,
+            None,
+            HistoryItemKind::Comment,
+            action,
+            prev.comment.clone(),
+            curr.comment.clone(),
+        ));
+    }
+}
+
+fn diff_resource_comments(
+    prev: &IndexMap<String, FileDocMeta>,
+    curr: &IndexMap<String, FileDocMeta>,
+    meta: &ChangeRowMeta,
+    locale: &str,
+    out: &mut Vec<LocaleHistoryItem>,
+) {
+    for (rel_path, curr_meta) in curr {
+        let prev_comments = prev
+            .get(rel_path)
+            .map(|m| m.resource_comments.as_slice())
+            .unwrap_or(&[]);
+        if prev_comments == curr_meta.resource_comments.as_slice() {
+            continue;
+        }
+        let prev_text = (!prev_comments.is_empty()).then(|| prev_comments.join("\n"));
+        let curr_text = (!curr_meta.resource_comments.is_empty())
+            .then(|| curr_meta.resource_comments.join("\n"));
+        let action = match (&prev_text, &curr_text) {
+            (None, Some(_)) => HistoryChangeAction::Added,
+            (Some(_), None) => HistoryChangeAction::Deleted,
+            _ => HistoryChangeAction::Modified,
+        };
+        out.push(make_locale_item(
+            meta,
+            locale,
+            rel_path,
+            rel_path,
+            None,
+            HistoryItemKind::ResourceComment,
+            action,
+            prev_text,
+            curr_text,
+        ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_locale_item(
+    meta: &ChangeRowMeta,
+    locale: &str,
+    file_path: &str,
+    entry_key: &str,
+    attribute_name: Option<String>,
+    kind: HistoryItemKind,
+    action: HistoryChangeAction,
+    previous_value: Option<String>,
+    value: Option<String>,
+) -> LocaleHistoryItem {
+    LocaleHistoryItem {
+        change_hash_hex: bytes_to_hex(&meta.change_hash),
+        created_at: meta.created_at,
+        author_label: meta.author_label.clone(),
+        author_person_id: meta.author_person_id.clone(),
+        actor_id: meta.actor_id.clone(),
+        commit_message: meta.commit_message.clone(),
+        locale: locale.to_string(),
+        file_path: file_path.to_string(),
+        entry_key: entry_key.to_string(),
+        attribute_name,
+        kind,
+        action,
+        previous_value,
+        value,
+    }
+}
+
+fn diff_glossary_snapshots(
+    prev: &IndexMap<String, GlossaryTermSnapshot>,
+    curr: &IndexMap<String, GlossaryTermSnapshot>,
+    meta: &ChangeRowMeta,
+    glossary_id: &str,
+    file_label: &str,
+    out: &mut Vec<GlossaryHistoryItem>,
+) {
+    for (term_id, curr_term) in curr {
+        match prev.get(term_id) {
+            None => {
+                out.push(make_glossary_item(
+                    meta,
+                    glossary_id,
+                    file_label,
+                    term_id,
+                    &curr_term.term,
+                    None,
+                    HistoryItemKind::GlossaryTerm,
+                    HistoryChangeAction::Added,
+                    None,
+                    Some(format_glossary_term_summary(curr_term)),
+                ));
+                for (loc, tr) in &curr_term.translations {
+                    out.push(make_glossary_item(
+                        meta,
+                        glossary_id,
+                        file_label,
+                        term_id,
+                        &curr_term.term,
+                        Some(loc.clone()),
+                        HistoryItemKind::GlossaryTranslation,
+                        HistoryChangeAction::Added,
+                        None,
+                        Some(tr.translation.clone()),
+                    ));
+                }
+            }
+            Some(prev_term) => {
+                let prev_summary = format_glossary_term_summary(prev_term);
+                let curr_summary = format_glossary_term_summary(curr_term);
+                if prev_summary != curr_summary {
+                    out.push(make_glossary_item(
+                        meta,
+                        glossary_id,
+                        file_label,
+                        term_id,
+                        &curr_term.term,
+                        None,
+                        HistoryItemKind::GlossaryTerm,
+                        HistoryChangeAction::Modified,
+                        Some(prev_summary),
+                        Some(curr_summary),
+                    ));
+                }
+                diff_glossary_translations(
+                    prev_term,
+                    curr_term,
+                    meta,
+                    glossary_id,
+                    file_label,
+                    term_id,
+                    out,
+                );
+            }
+        }
+    }
+    for (term_id, prev_term) in prev {
+        if !curr.contains_key(term_id) {
+            out.push(make_glossary_item(
+                meta,
+                glossary_id,
+                file_label,
+                term_id,
+                &prev_term.term,
+                None,
+                HistoryItemKind::GlossaryTerm,
+                HistoryChangeAction::Deleted,
+                Some(format_glossary_term_summary(prev_term)),
+                None,
+            ));
+        }
+    }
+}
+
+fn diff_glossary_translations(
+    prev_term: &GlossaryTermSnapshot,
+    curr_term: &GlossaryTermSnapshot,
+    meta: &ChangeRowMeta,
+    glossary_id: &str,
+    file_label: &str,
+    term_id: &str,
+    out: &mut Vec<GlossaryHistoryItem>,
+) {
+    for (loc, tr) in &curr_term.translations {
+        match prev_term.translations.get(loc) {
+            None => out.push(make_glossary_item(
+                meta,
+                glossary_id,
+                file_label,
+                term_id,
+                &curr_term.term,
+                Some(loc.clone()),
+                HistoryItemKind::GlossaryTranslation,
+                HistoryChangeAction::Added,
+                None,
+                Some(tr.translation.clone()),
+            )),
+            Some(old) if old.translation != tr.translation => out.push(make_glossary_item(
+                meta,
+                glossary_id,
+                file_label,
+                term_id,
+                &curr_term.term,
+                Some(loc.clone()),
+                HistoryItemKind::GlossaryTranslation,
+                HistoryChangeAction::Modified,
+                Some(old.translation.clone()),
+                Some(tr.translation.clone()),
+            )),
+            _ => {}
+        }
+    }
+    for (loc, old) in &prev_term.translations {
+        if !curr_term.translations.contains_key(loc) {
+            out.push(make_glossary_item(
+                meta,
+                glossary_id,
+                file_label,
+                term_id,
+                &curr_term.term,
+                Some(loc.clone()),
+                HistoryItemKind::GlossaryTranslation,
+                HistoryChangeAction::Deleted,
+                Some(old.translation.clone()),
+                None,
+            ));
+        }
+    }
+}
+
+fn format_glossary_term_summary(snap: &GlossaryTermSnapshot) -> String {
+    let mut parts = vec![snap.term.clone()];
+    if let Some(ref def) = snap.definition {
+        parts.push(def.clone());
+    }
+    if let Some(ref repl) = snap.replacement {
+        parts.push(format!("-> {repl}"));
+    }
+    if let Some(ref notes) = snap.notes {
+        parts.push(notes.clone());
+    }
+    parts.join(" — ")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_glossary_item(
+    meta: &ChangeRowMeta,
+    glossary_id: &str,
+    file_label: &str,
+    term_id: &str,
+    term_label: &str,
+    locale: Option<String>,
+    kind: HistoryItemKind,
+    action: HistoryChangeAction,
+    previous_value: Option<String>,
+    value: Option<String>,
+) -> GlossaryHistoryItem {
+    GlossaryHistoryItem {
+        change_hash_hex: bytes_to_hex(&meta.change_hash),
+        created_at: meta.created_at,
+        author_label: meta.author_label.clone(),
+        author_person_id: meta.author_person_id.clone(),
+        actor_id: meta.actor_id.clone(),
+        commit_message: meta.commit_message.clone(),
+        glossary_id: glossary_id.to_string(),
+        file_label: file_label.to_string(),
+        term_id: term_id.to_string(),
+        term_label: term_label.to_string(),
+        locale,
+        kind,
+        action,
+        previous_value,
+        value,
+    }
+}
+
+fn format_glossary_file_label(disk_path: Option<&str>) -> String {
+    let Some(raw) = disk_path else {
+        return "Global glossary".to_string();
+    };
+    let path = Path::new(raw);
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        if let Some(parent) = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+        {
+            return format!("{parent}/{name}");
+        }
+        return name.to_string();
+    }
+    raw.to_string()
+}
+
+fn hex_to_bytes(hex: &str) -> Result<Vec<u8>, PolyglotError> {
+    let s = hex.trim();
+    if !s.len().is_multiple_of(2) {
+        return Err(PolyglotError::Storage(format!(
+            "invalid hex change hash length: {}",
+            s.len()
+        )));
+    }
+    let mut out = Vec::with_capacity(s.len() / 2);
+    for pair in s.as_bytes().as_chunks::<2>().0 {
+        let pair_str = std::str::from_utf8(pair)
+            .map_err(|_| PolyglotError::Storage("non-ASCII hex change hash".into()))?;
+        let byte = u8::from_str_radix(pair_str, 16)
+            .map_err(|_| PolyglotError::Storage(format!("invalid hex byte '{pair_str}'")))?;
+        out.push(byte);
+    }
+    Ok(out)
+}
+
+fn latest_locale_change_hex(
+    conn: &rusqlite::Connection,
+    project_id: i64,
+    locale: &str,
+) -> Result<Option<String>, PolyglotError> {
+    let bytes: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT c.change_hash FROM automerge_changes c
+             JOIN automerge_docs d ON d.id = c.doc_id
+             WHERE d.project_id = ?1 AND d.locale = ?2
+             ORDER BY c.id DESC LIMIT 1",
+            params![project_id, locale],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(bytes.as_deref().map(bytes_to_hex))
+}
+
+fn latest_glossary_change_hex(
+    conn: &rusqlite::Connection,
+    glossary_id: &str,
+) -> Result<Option<String>, PolyglotError> {
+    let bytes: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT change_hash FROM glossary_automerge_changes
+             WHERE glossary_id = ?1 ORDER BY id DESC LIMIT 1",
+            params![glossary_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(bytes.as_deref().map(bytes_to_hex))
+}

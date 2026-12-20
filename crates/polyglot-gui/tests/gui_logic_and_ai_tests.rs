@@ -1821,8 +1821,10 @@ mod settings_themes_search_menu_tests {
             recent_projects: Vec::new(),
             layout: SavedLayoutState {
                 show_diagnostics: false,
+                show_history: false,
                 show_ai_chat: true,
                 left_sidebar_width: Some(260.0),
+                history_panel_width: Some(300.0),
                 ai_panel_width: Some(360.0),
                 diagnostics_height: Some(180.0),
                 window_bounds: Some(win),

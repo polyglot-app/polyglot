@@ -6,7 +6,7 @@ use crate::command_palette::{
     NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT,
     PREV_PROJECT_TAB_SHORTCUT, REMOVE_STALE_KEYS_SHORTCUT, SHOW_PROJECT_SHORTCUT,
     SWITCH_WINDOW_SHORTCUT, SYNC_MISSING_KEYS_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT,
-    TOGGLE_DIAGNOSTICS_SHORTCUT,
+    TOGGLE_DIAGNOSTICS_SHORTCUT, TOGGLE_HISTORY_PANEL_SHORTCUT,
 };
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -66,6 +66,8 @@ gpui_kit::actions!(
         ToggleCommandPalette,
         /// Toggles the diagnostics panel visibility.
         ToggleDiagnosticsPanel,
+        /// Toggles the History & Time Travel panel visibility.
+        ToggleHistoryPanel,
         /// Toggles the AI assistant chat panel visibility.
         ToggleAiChatPanel,
         /// Switches to the next open project tab.
@@ -136,6 +138,7 @@ pub fn init_app_menu(
         KeyBinding::new(FOCUS_SEARCH_SHORTCUT, FocusSearch, None),
         KeyBinding::new(COMMAND_PALETTE_SHORTCUT, ToggleCommandPalette, None),
         KeyBinding::new(TOGGLE_DIAGNOSTICS_SHORTCUT, ToggleDiagnosticsPanel, None),
+        KeyBinding::new(TOGGLE_HISTORY_PANEL_SHORTCUT, ToggleHistoryPanel, None),
         KeyBinding::new(TOGGLE_AI_ASSISTANT_SHORTCUT, ToggleAiChatPanel, None),
         KeyBinding::new(NEXT_PROJECT_TAB_SHORTCUT, NextProjectTab, None),
         KeyBinding::new(PREV_PROJECT_TAB_SHORTCUT, PrevProjectTab, None),
@@ -160,6 +163,17 @@ pub fn init_app_menu(
 /// projects in sync.
 pub fn set_app_menus(
     show_diagnostics: bool,
+    show_ai_chat: bool,
+    recent_projects: &[PathBuf],
+    cx: &mut App,
+) {
+    set_app_menus_with_history(show_diagnostics, false, show_ai_chat, recent_projects, cx);
+}
+
+/// Builds and installs the native application menu bar with explicit History panel checkmark state.
+pub fn set_app_menus_with_history(
+    show_diagnostics: bool,
+    show_history: bool,
     show_ai_chat: bool,
     recent_projects: &[PathBuf],
     cx: &mut App,
@@ -242,6 +256,7 @@ pub fn set_app_menus(
             MenuItem::separator(),
             MenuItem::action(t(keys::MENU_VIEW_DIAGNOSTICS), ToggleDiagnosticsPanel)
                 .checked(show_diagnostics),
+            MenuItem::action(t(keys::MENU_VIEW_HISTORY), ToggleHistoryPanel).checked(show_history),
             MenuItem::action(t(keys::MENU_VIEW_AI_ASSISTANT), ToggleAiChatPanel)
                 .checked(show_ai_chat),
         ]),

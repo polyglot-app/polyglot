@@ -17,8 +17,8 @@ use crate::app_menu::{
     EnforceProtectedTerms, FocusSearch, ImportGlossary, ImportProject, MinimizeWindow, NewGlossary,
     NewProject, NewSourceFile, NextProjectTab, OpenAbout, OpenProject, OpenRecentProject,
     OpenSandbox, OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject, SyncMissingKeys,
-    ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ZoomWindow, abbreviate_home,
-    set_app_menus,
+    ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleHistoryPanel,
+    ZoomWindow, abbreviate_home, set_app_menus_with_history,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, FOCUS_SEARCH_SHORTCUT,
@@ -28,6 +28,7 @@ use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id
 use crate::glossary_view::{GlossaryScopeLocales, GlossaryView, GlossaryViewEvent};
 use crate::glossary_wizard_modal::{GlossaryWizardEvent, GlossaryWizardModal};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
+use crate::history_panel::{HistoryPanelEvent, HistoryPanelView};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
 use crate::import_wizard_modal::{ImportWizardEvent, ImportWizardModal};
 use crate::message_preview_modal::{MessagePreviewModal, MessagePreviewModalEvent};
@@ -108,6 +109,7 @@ const AI_WATCH_GRACE_MS: u64 = 600;
 const SESSION_SAVE_DEBOUNCE_MS: u64 = 300;
 const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
 const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
+const DEFAULT_HISTORY_PANEL_WIDTH: f32 = 320.0;
 const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
 const PANEL_HEADER_HEIGHT_PX: f32 = 36.0;
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../icons/logo.png");
@@ -567,6 +569,10 @@ pub struct PolyglotStudio {
     glossary_view: Entity<GlossaryView>,
     glossary_wizard: Entity<GlossaryWizardModal>,
     glossary_wizard_open: bool,
+    history_panel: Entity<HistoryPanelView>,
+    show_history: bool,
+    history_panel_width: f32,
+    history_locale_override: Option<String>,
     toolbar_search_input: Entity<InputState>,
     toolbar_search_focused: bool,
     toolbar_search_open: bool,
@@ -734,6 +740,16 @@ impl PolyglotStudio {
     /// Returns whether the diagnostics panel is currently visible.
     pub fn is_diagnostics_visible(&self) -> bool {
         self.show_diagnostics
+    }
+
+    /// Returns the History & Time Travel sidebar entity.
+    pub fn history_panel(&self) -> Entity<HistoryPanelView> {
+        self.history_panel.clone()
+    }
+
+    /// Returns whether the History & Time Travel panel is currently visible.
+    pub fn is_history_visible(&self) -> bool {
+        self.show_history
     }
 
     /// Returns whether the AI assistant chat panel is currently visible.
@@ -3001,6 +3017,9 @@ impl PolyglotStudio {
             "toggle-diagnostics" => {
                 self.set_diagnostics_visible(!self.show_diagnostics, cx);
             }
+            "toggle-history" => {
+                self.set_history_visible(!self.show_history, cx);
+            }
             "toggle-ai-assistant" => {
                 self.set_ai_chat_visible(!self.show_ai_chat, cx);
             }
@@ -3138,7 +3157,7 @@ impl PolyglotStudio {
         });
         let weak_close = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            let mut menu_state: Option<(bool, bool, Vec<PathBuf>)> = None;
+            let mut menu_state: Option<(bool, bool, bool, Vec<PathBuf>)> = None;
             let _ = weak_close.update(cx, |studio, cx| {
                 studio.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
                     window.window_bounds(),
@@ -3146,13 +3165,14 @@ impl PolyglotStudio {
                 studio.persist_session(cx);
                 menu_state = Some((
                     studio.show_diagnostics,
+                    studio.show_history,
                     studio.show_ai_chat,
                     studio.settings.recent_projects.clone(),
                 ));
             });
             crate::unregister_window(window_id, cx);
-            if let Some((show_diag, show_ai, recents)) = menu_state {
-                set_app_menus(show_diag, show_ai, &recents, cx);
+            if let Some((show_diag, show_hist, show_ai, recents)) = menu_state {
+                set_app_menus_with_history(show_diag, show_hist, show_ai, &recents, cx);
             }
             true
         });
@@ -3162,12 +3182,18 @@ impl PolyglotStudio {
         });
 
         let show_diagnostics = settings.layout.show_diagnostics;
+        let show_history = settings.layout.show_history;
         let show_ai_chat = settings.layout.show_ai_chat;
         let left_sidebar_width = settings
             .layout
             .left_sidebar_width
             .unwrap_or(DEFAULT_LEFT_SIDEBAR_WIDTH)
             .clamp(170.0, 420.0);
+        let history_panel_width = settings
+            .layout
+            .history_panel_width
+            .unwrap_or(DEFAULT_HISTORY_PANEL_WIDTH)
+            .clamp(260.0, 520.0);
         let ai_panel_width = settings
             .layout
             .ai_panel_width
@@ -3208,6 +3234,9 @@ impl PolyglotStudio {
         let glossary_wizard = cx.new(|cx| GlossaryWizardModal::new(window, cx));
         let glossary_wizard_sub =
             cx.subscribe_in(&glossary_wizard, window, Self::on_glossary_wizard_event);
+        let history_panel = cx.new(|cx| HistoryPanelView::new(window, cx));
+        let history_panel_sub =
+            cx.subscribe_in(&history_panel, window, Self::on_history_panel_event);
         let toolbar_search_input = cx
             .new(|cx| InputState::new(window, cx).placeholder(t(keys::TOOLBAR_SEARCH_PLACEHOLDER)));
         let toolbar_search_sub = cx.subscribe_in(
@@ -3244,6 +3273,10 @@ impl PolyglotStudio {
             glossary_view,
             glossary_wizard,
             glossary_wizard_open: false,
+            history_panel,
+            show_history,
+            history_panel_width,
+            history_locale_override: None,
             toolbar_search_input,
             toolbar_search_focused: false,
             toolbar_search_open: false,
@@ -3328,6 +3361,7 @@ impl PolyglotStudio {
                 import_wizard_sub,
                 glossary_view_sub,
                 glossary_wizard_sub,
+                history_panel_sub,
                 toolbar_search_sub,
             ],
         }
@@ -3670,8 +3704,10 @@ impl PolyglotStudio {
         self.save_active_chat_draft(cx);
 
         self.settings.layout.show_diagnostics = self.show_diagnostics;
+        self.settings.layout.show_history = self.show_history;
         self.settings.layout.show_ai_chat = self.show_ai_chat;
         self.settings.layout.left_sidebar_width = Some(self.left_sidebar_width);
+        self.settings.layout.history_panel_width = Some(self.history_panel_width);
         self.settings.layout.ai_panel_width = Some(self.ai_panel_width);
         self.settings.layout.diagnostics_height = Some(self.diagnostics_height);
 
@@ -3948,8 +3984,9 @@ impl PolyglotStudio {
 
     fn sync_app_menus(&self, cx: &mut Context<Self>) {
         crate::set_window_title_in_registry(self.window_id, self.window_title(), cx);
-        set_app_menus(
+        set_app_menus_with_history(
             self.show_diagnostics,
+            self.show_history,
             self.show_ai_chat,
             &self.settings.recent_projects,
             cx,
@@ -3978,8 +4015,9 @@ impl PolyglotStudio {
         ));
         self.persist_session(cx);
         crate::unregister_window(self.window_id, cx);
-        set_app_menus(
+        set_app_menus_with_history(
             self.show_diagnostics,
+            self.show_history,
             self.show_ai_chat,
             &self.settings.recent_projects,
             cx,
@@ -4509,6 +4547,10 @@ impl PolyglotStudio {
     }
 
     fn sync_tree_selection_to_active_doc(&mut self, cx: &mut Context<Self>) {
+        self.history_locale_override = None;
+        if self.show_history {
+            self.refresh_history_panel(cx);
+        }
         let Some(selected_id) = self.find_tree_id_for_active_doc() else {
             return;
         };
@@ -8560,6 +8602,258 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Shows or hides the History & Time Travel right-hand sidebar and refreshes its scope.
+    pub fn set_history_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.show_history = visible;
+        if visible {
+            self.refresh_history_panel(cx);
+        }
+        self.sync_app_menus(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Reloads the History & Time Travel sidebar for the currently focused locale or glossary.
+    pub fn refresh_history_panel(&mut self, cx: &mut Context<Self>) {
+        let Some(proj) = self.model.active_project() else {
+            self.history_panel.update(cx, |p, cx| p.set_empty(cx));
+            return;
+        };
+
+        if let Some(ActiveDocument::Glossary { glossary_id }) = &proj.active_doc {
+            let gid = glossary_id.clone();
+            let (name, items) = match polyglot_lib::TranslationStore::open_default() {
+                Ok(store) => {
+                    let gname = store
+                        .get_glossary(&gid)
+                        .ok()
+                        .flatten()
+                        .map(|g| g.name)
+                        .unwrap_or_else(|| gid.clone());
+                    let hist = store
+                        .list_glossary_history_items(&gid, 100)
+                        .unwrap_or_default();
+                    (gname, hist)
+                }
+                Err(_) => (gid.clone(), Vec::new()),
+            };
+            self.history_panel.update(cx, |p, cx| {
+                p.set_glossary_history(gid, name, items, cx);
+            });
+            return;
+        }
+
+        let active_locale = self
+            .history_locale_override
+            .clone()
+            .or_else(|| match &proj.active_doc {
+                Some(ActiveDocument::Source {
+                    locale: Some(loc), ..
+                }) => Some(loc.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| proj.config.project.source_locale.clone());
+        let project_root = proj.root_dir.clone();
+        let project_name = proj.config.project.name.clone();
+        let available_locales = proj.config.project.locales.clone();
+        let is_source = active_locale == proj.config.project.source_locale;
+
+        let items = match polyglot_lib::TranslationStore::open_default() {
+            Ok(store) => match store.get_project_by_root(&project_root) {
+                Ok(Some(rec)) => store
+                    .list_locale_history_items(rec.id, &active_locale, 100)
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+
+        self.history_panel.update(cx, |p, cx| {
+            p.set_locale_history(
+                project_root,
+                project_name,
+                active_locale,
+                available_locales,
+                is_source,
+                items,
+                cx,
+            );
+        });
+    }
+
+    fn on_history_panel_event(
+        &mut self,
+        _panel: &Entity<HistoryPanelView>,
+        event: &HistoryPanelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            HistoryPanelEvent::Close => self.set_history_visible(false, cx),
+            HistoryPanelEvent::SelectLocale(loc) => {
+                self.history_locale_override = Some(loc.clone());
+                self.refresh_history_panel(cx);
+            }
+            HistoryPanelEvent::OpenFile { rel_path, .. } => {
+                self.open_history_source_file(rel_path, window, cx);
+            }
+            HistoryPanelEvent::RevertLocaleItem {
+                locale,
+                entry_key,
+                attribute_name,
+                kind,
+                change_hash_hex,
+                restore_deleted_previous,
+            } => {
+                let Some(proj_ix) = self.model.active_project_ix else {
+                    return;
+                };
+                let Some(proj) = self.model.projects.get(proj_ix) else {
+                    return;
+                };
+                let root = proj.root_dir.clone();
+                let cfg = proj.config.clone();
+                let result =
+                    polyglot_lib::TranslationStore::open_default().and_then(|mut store| {
+                        store.revert_locale_history_item(
+                            &root,
+                            &cfg,
+                            locale,
+                            entry_key,
+                            attribute_name.as_deref(),
+                            *kind,
+                            change_hash_hex,
+                            *restore_deleted_previous,
+                        )
+                    });
+                match result {
+                    Ok(rev) => {
+                        self.reload_active_source_if_materialized(
+                            proj_ix,
+                            &rev.materialized_paths,
+                            window,
+                            cx,
+                        );
+                        self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
+                        self.refresh_history_panel(cx);
+                        let msg = tf(
+                            keys::HISTORY_NOTIFICATION_REVERTED,
+                            &[("key", entry_key.clone().into())],
+                        );
+                        window.push_notification(Notification::success(msg), cx);
+                    }
+                    Err(err) => {
+                        let msg = tf(
+                            keys::HISTORY_NOTIFICATION_REVERT_FAILED,
+                            &[
+                                ("key", entry_key.clone().into()),
+                                ("error", err.to_string().into()),
+                            ],
+                        );
+                        window.push_notification(Notification::error(msg), cx);
+                    }
+                }
+            }
+            HistoryPanelEvent::RevertGlossaryItem {
+                glossary_id,
+                term_id,
+                term_label,
+                change_hash_hex,
+                restore_deleted_previous,
+            } => {
+                let result =
+                    polyglot_lib::TranslationStore::open_default().and_then(|mut store| {
+                        store.revert_glossary_history_item(
+                            glossary_id,
+                            term_id,
+                            change_hash_hex,
+                            *restore_deleted_previous,
+                        )
+                    });
+                match result {
+                    Ok(_) => {
+                        if let Some(proj_ix) = self.model.active_project_ix {
+                            self.open_glossary_document(proj_ix, glossary_id, cx);
+                        }
+                        self.refresh_history_panel(cx);
+                        let msg = tf(
+                            keys::HISTORY_NOTIFICATION_REVERTED,
+                            &[("key", term_label.clone().into())],
+                        );
+                        window.push_notification(Notification::success(msg), cx);
+                    }
+                    Err(err) => {
+                        let msg = tf(
+                            keys::HISTORY_NOTIFICATION_REVERT_FAILED,
+                            &[
+                                ("key", term_label.clone().into()),
+                                ("error", err.to_string().into()),
+                            ],
+                        );
+                        window.push_notification(Notification::error(msg), cx);
+                    }
+                }
+            }
+        }
+    }
+
+    fn open_history_source_file(
+        &mut self,
+        rel_path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(proj_ix) = self.model.active_project_ix else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(proj_ix) else {
+            return;
+        };
+        let locale = match self.history_panel.read(cx).scope() {
+            crate::history_panel::HistoryScope::Locale { locale, .. } => Some(locale.clone()),
+            _ => None,
+        };
+        let base_dir = proj.root_dir.join(&proj.config.project.source_dir);
+        let full_path = locale
+            .as_deref()
+            .map(|loc| base_dir.join(loc).join(rel_path))
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| base_dir.join(rel_path));
+        if full_path.exists() {
+            let span = SpanInfo {
+                file: Some(full_path),
+                line: None,
+                column: None,
+            };
+            self.jump_to_span(&span, window, cx);
+        }
+    }
+
+    fn reload_active_source_if_materialized(
+        &mut self,
+        proj_ix: usize,
+        materialized_paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ActiveDocument::Source { path, .. }) = self
+            .model
+            .projects
+            .get(proj_ix)
+            .and_then(|p| p.active_doc.as_ref())
+        else {
+            return;
+        };
+        if !materialized_paths.iter().any(|p| p == path) {
+            return;
+        }
+        if let Ok(text) = std::fs::read_to_string(path) {
+            self.source_editor.update(cx, |ed, cx| {
+                ed.set_value(text, window, cx);
+            });
+        }
+    }
+
     /// Shows or hides the AI assistant chat panel and updates menu checkmarks and persisted layout.
     pub fn set_ai_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_ai_chat = visible;
@@ -9532,7 +9826,26 @@ impl PolyglotStudio {
                                 .child(status_icon)
                                 .child(status_tag),
                         )
-                        .child(self.render_toolbar_search_input(cx)),
+                        .child(self.render_toolbar_search_input(cx))
+                        .child(with_tooltip(
+                            "toolbar-history-tip",
+                            t(keys::TOOLTIP_TOOLBAR_HISTORY),
+                            Button::new("toolbar-toggle-history")
+                                .accessibility_id("toolbar.toggle-history")
+                                .accessibility_label(t(keys::TOOLTIP_TOOLBAR_HISTORY))
+                                .xsmall()
+                                .icon(IconName::Undo2)
+                                .map(|b| {
+                                    if self.show_history {
+                                        b.primary()
+                                    } else {
+                                        b.ghost()
+                                    }
+                                })
+                                .on_click(cx.listener(|this, _ev, _window, cx| {
+                                    this.set_history_visible(!this.show_history, cx);
+                                })),
+                        )),
                 ),
         )
     }
@@ -12673,6 +12986,7 @@ impl PolyglotStudio {
     fn handle_main_split_resize(
         &mut self,
         left: Option<f32>,
+        history: Option<f32>,
         right: Option<f32>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -12682,6 +12996,13 @@ impl PolyglotStudio {
             && w >= 170.0
         {
             self.left_sidebar_width = w.clamp(170.0, 420.0);
+            changed = true;
+        }
+        if self.show_history
+            && let Some(w) = history
+            && w >= 260.0
+        {
+            self.history_panel_width = w.clamp(260.0, 520.0);
             changed = true;
         }
         if self.show_ai_chat
@@ -12796,6 +13117,9 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &ToggleDiagnosticsPanel, _, cx| {
                 this.set_diagnostics_visible(!this.show_diagnostics, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleHistoryPanel, _, cx| {
+                this.set_history_visible(!this.show_history, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleAiChatPanel, _, cx| {
                 this.set_ai_chat_visible(!this.show_ai_chat, cx);
             }))
@@ -12822,9 +13146,10 @@ impl Render for PolyglotStudio {
                         .on_resize(move |state: &Entity<ResizableState>, window, cx| {
                             let sizes = state.read(cx).sizes().clone();
                             let left = sizes.first().copied().map(f32::from);
-                            let right = sizes.get(2).copied().map(f32::from);
+                            let history = sizes.get(2).copied().map(f32::from);
+                            let right = sizes.get(3).copied().map(f32::from);
                             studio_resize.update(cx, |s, cx| {
-                                s.handle_main_split_resize(left, right, window, cx);
+                                s.handle_main_split_resize(left, history, right, window, cx);
                             });
                         })
                         .child(
@@ -12834,6 +13159,13 @@ impl Render for PolyglotStudio {
                                 .child(self.render_left_sidebar(cx)),
                         )
                         .child(resizable_panel().child(self.render_center_pane(cx)))
+                        .child(
+                            resizable_panel()
+                                .visible(self.show_history)
+                                .size(px(self.history_panel_width))
+                                .size_range(px(260.)..px(520.))
+                                .child(self.history_panel.clone()),
+                        )
                         .child(
                             resizable_panel()
                                 .visible(self.show_ai_chat)

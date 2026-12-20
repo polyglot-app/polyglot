@@ -1,0 +1,819 @@
+//! Right-hand History & Time Travel sidebar operating at the locale or glossary level.
+
+use crate::i18n::{keys, t};
+use crate::with_tooltip;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, AppContext as _, ClipboardItem, Context, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
+    px,
+};
+use polyglot_lib::{
+    GlossaryHistoryItem, HistoryChangeAction, HistoryItemKind, LocaleHistoryItem,
+    format_history_timestamp,
+};
+use std::path::PathBuf;
+
+/// Vertical overdraw (in pixels) pre-rendered above and below the visible viewport.
+const LIST_OVERDRAW_PX: f32 = 300.0;
+
+/// Active context displayed by [`HistoryPanelView`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum HistoryScope {
+    /// No open project or glossary.
+    #[default]
+    None,
+    /// Per-locale edit history for an open project.
+    Locale {
+        /// Canonical project root directory.
+        project_root: PathBuf,
+        /// Human-readable project name.
+        project_name: String,
+        /// Currently displayed locale tag.
+        locale: String,
+        /// All configured locales in the project for quick switching.
+        available_locales: Vec<String>,
+        /// Whether `locale` is the project's source locale.
+        is_source: bool,
+    },
+    /// Per-glossary edit history when a glossary tab is focused.
+    Glossary {
+        /// Glossary UUID.
+        glossary_id: String,
+        /// Human-readable glossary name.
+        glossary_name: String,
+    },
+}
+
+/// Filter pill selection for locale history (structured to accommodate future `Notes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HistoryFilter {
+    /// Show messages, Fluent attributes and Fluent terms (default).
+    #[default]
+    Messages,
+    /// Show entry-level translator comments and file-level resource comments.
+    Comments,
+    /// Show all messages and comments.
+    All,
+}
+
+impl HistoryFilter {
+    /// Returns `true` if `kind` matches this filter.
+    pub fn matches_locale_kind(self, kind: HistoryItemKind) -> bool {
+        match self {
+            Self::Messages => matches!(
+                kind,
+                HistoryItemKind::Message | HistoryItemKind::Attribute | HistoryItemKind::Term
+            ),
+            Self::Comments => matches!(
+                kind,
+                HistoryItemKind::Comment | HistoryItemKind::ResourceComment
+            ),
+            Self::All => true,
+        }
+    }
+}
+
+/// Events emitted by [`HistoryPanelView`] to its host [`crate::PolyglotStudio`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryPanelEvent {
+    /// User clicked the panel close button.
+    Close,
+    /// User switched the active locale inside the History sidebar.
+    SelectLocale(String),
+    /// User chose to revert a locale message/attribute/term/comment to a historical commit.
+    RevertLocaleItem {
+        /// Locale tag.
+        locale: String,
+        /// Entry key (or relative file path for resource comments).
+        entry_key: String,
+        /// Attribute name when reverting a Fluent attribute.
+        attribute_name: Option<String>,
+        /// Item kind.
+        kind: HistoryItemKind,
+        /// Hex-encoded Automerge `ChangeHash`.
+        change_hash_hex: String,
+        /// When `true` (deleted rows), restore from the commit immediately prior to deletion.
+        restore_deleted_previous: bool,
+    },
+    /// User chose to revert a glossary term/translation to a historical commit.
+    RevertGlossaryItem {
+        /// Glossary UUID.
+        glossary_id: String,
+        /// Term UUID.
+        term_id: String,
+        /// Human-readable term label for status notifications.
+        term_label: String,
+        /// Hex-encoded Automerge `ChangeHash`.
+        change_hash_hex: String,
+        /// When `true` (deleted rows), restore from the commit immediately prior to deletion.
+        restore_deleted_previous: bool,
+    },
+    /// User chose to open the source file containing this history item.
+    OpenFile {
+        /// Relative source file path (e.g. `"ui.mf2"`).
+        rel_path: String,
+        /// Entry key.
+        entry_key: String,
+    },
+}
+
+/// Unified row entry rendered inside the virtualized history list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HistoryRowItem {
+    Locale(LocaleHistoryItem),
+    Glossary(GlossaryHistoryItem),
+}
+
+impl HistoryRowItem {
+    fn display_key(&self) -> String {
+        match self {
+            Self::Locale(item) => match (item.kind, item.attribute_name.as_deref()) {
+                (HistoryItemKind::Attribute, Some(attr)) => format!("{}.{attr}", item.entry_key),
+                (HistoryItemKind::Term, _) => format!("-{}", item.entry_key),
+                _ => item.entry_key.clone(),
+            },
+            Self::Glossary(item) => match item.locale.as_deref() {
+                Some(loc) => format!("{} ({loc})", item.term_label),
+                None => item.term_label.clone(),
+            },
+        }
+    }
+
+    fn file_label(&self) -> &str {
+        match self {
+            Self::Locale(item) => &item.file_path,
+            Self::Glossary(item) => &item.file_label,
+        }
+    }
+
+    fn author_label(&self) -> &str {
+        match self {
+            Self::Locale(item) => &item.author_label,
+            Self::Glossary(item) => &item.author_label,
+        }
+    }
+
+    fn created_at(&self) -> i64 {
+        match self {
+            Self::Locale(item) => item.created_at,
+            Self::Glossary(item) => item.created_at,
+        }
+    }
+
+    fn kind(&self) -> HistoryItemKind {
+        match self {
+            Self::Locale(item) => item.kind,
+            Self::Glossary(item) => item.kind,
+        }
+    }
+
+    fn action(&self) -> HistoryChangeAction {
+        match self {
+            Self::Locale(item) => item.action,
+            Self::Glossary(item) => item.action,
+        }
+    }
+
+    fn value(&self) -> Option<&str> {
+        match self {
+            Self::Locale(item) => item.value.as_deref(),
+            Self::Glossary(item) => item.value.as_deref(),
+        }
+    }
+
+    fn previous_value(&self) -> Option<&str> {
+        match self {
+            Self::Locale(item) => item.previous_value.as_deref(),
+            Self::Glossary(item) => item.previous_value.as_deref(),
+        }
+    }
+
+    fn matches_query(&self, query_lower: &str) -> bool {
+        if query_lower.is_empty() {
+            return true;
+        }
+        self.display_key().to_lowercase().contains(query_lower)
+            || self.file_label().to_lowercase().contains(query_lower)
+            || self.author_label().to_lowercase().contains(query_lower)
+            || self
+                .value()
+                .is_some_and(|v| v.to_lowercase().contains(query_lower))
+            || self
+                .previous_value()
+                .is_some_and(|v| v.to_lowercase().contains(query_lower))
+    }
+}
+
+/// Right-hand History & Time Travel sidebar view.
+pub struct HistoryPanelView {
+    scope: HistoryScope,
+    filter: HistoryFilter,
+    search_input: Entity<InputState>,
+    search_query: String,
+    locale_items: Vec<LocaleHistoryItem>,
+    glossary_items: Vec<GlossaryHistoryItem>,
+    filtered_rows: Vec<HistoryRowItem>,
+    list_state: ListState,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<HistoryPanelEvent> for HistoryPanelView {}
+
+impl HistoryPanelView {
+    /// Creates an empty [`HistoryPanelView`] ready to be mounted in the right-hand split.
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t(keys::HISTORY_SEARCH_PLACEHOLDER))
+                .clean_on_escape()
+        });
+        let sub = cx.subscribe(&search_input, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.search_query = input.read(cx).value().to_string();
+                this.rebuild_filtered_rows();
+                cx.notify();
+            }
+        });
+        Self {
+            scope: HistoryScope::None,
+            filter: HistoryFilter::Messages,
+            search_input,
+            search_query: String::new(),
+            locale_items: Vec::new(),
+            glossary_items: Vec::new(),
+            filtered_rows: Vec::new(),
+            list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
+            _subscriptions: vec![sub],
+        }
+    }
+
+    /// Returns the currently displayed [`HistoryScope`].
+    pub fn scope(&self) -> &HistoryScope {
+        &self.scope
+    }
+
+    /// Returns the active [`HistoryFilter`].
+    pub fn filter(&self) -> HistoryFilter {
+        self.filter
+    }
+
+    /// Returns the number of visible filtered history rows.
+    pub fn visible_row_count(&self) -> usize {
+        self.filtered_rows.len()
+    }
+
+    /// Clears the view when no project or glossary is open.
+    pub fn set_empty(&mut self, cx: &mut Context<Self>) {
+        self.scope = HistoryScope::None;
+        self.locale_items.clear();
+        self.glossary_items.clear();
+        self.rebuild_filtered_rows();
+        cx.notify();
+    }
+
+    /// Updates the panel to display per-locale history items.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_locale_history(
+        &mut self,
+        project_root: PathBuf,
+        project_name: String,
+        locale: String,
+        available_locales: Vec<String>,
+        is_source: bool,
+        items: Vec<LocaleHistoryItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.scope = HistoryScope::Locale {
+            project_root,
+            project_name,
+            locale,
+            available_locales,
+            is_source,
+        };
+        self.locale_items = items;
+        self.glossary_items.clear();
+        self.rebuild_filtered_rows();
+        cx.notify();
+    }
+
+    /// Updates the panel to display per-glossary history items.
+    pub fn set_glossary_history(
+        &mut self,
+        glossary_id: String,
+        glossary_name: String,
+        items: Vec<GlossaryHistoryItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.scope = HistoryScope::Glossary {
+            glossary_id,
+            glossary_name,
+        };
+        self.glossary_items = items;
+        self.locale_items.clear();
+        self.rebuild_filtered_rows();
+        cx.notify();
+    }
+
+    /// Switches the active locale filter pill (`Messages`, `Comments` or `All`).
+    pub fn set_filter(&mut self, filter: HistoryFilter, cx: &mut Context<Self>) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.rebuild_filtered_rows();
+            cx.notify();
+        }
+    }
+
+    /// Updates the search query programmatically (useful in tests and keyboard flows).
+    pub fn set_search_query(
+        &mut self,
+        query: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let q = query.into();
+        self.search_query = q.clone();
+        self.search_input.update(cx, |state, cx| {
+            state.set_value(q, window, cx);
+        });
+        self.rebuild_filtered_rows();
+        cx.notify();
+    }
+
+    /// Triggers a revert event for row `ix` (also invoked from the row context menu).
+    pub fn trigger_revert_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.filtered_rows.get(ix) else {
+            return;
+        };
+        match row {
+            HistoryRowItem::Locale(item) => {
+                cx.emit(HistoryPanelEvent::RevertLocaleItem {
+                    locale: item.locale.clone(),
+                    entry_key: item.entry_key.clone(),
+                    attribute_name: item.attribute_name.clone(),
+                    kind: item.kind,
+                    change_hash_hex: item.change_hash_hex.clone(),
+                    restore_deleted_previous: item.action == HistoryChangeAction::Deleted,
+                });
+            }
+            HistoryRowItem::Glossary(item) => {
+                cx.emit(HistoryPanelEvent::RevertGlossaryItem {
+                    glossary_id: item.glossary_id.clone(),
+                    term_id: item.term_id.clone(),
+                    term_label: item.term_label.clone(),
+                    change_hash_hex: item.change_hash_hex.clone(),
+                    restore_deleted_previous: item.action == HistoryChangeAction::Deleted,
+                });
+            }
+        }
+    }
+
+    fn rebuild_filtered_rows(&mut self) {
+        let query_lower = self.search_query.trim().to_lowercase();
+        let rows: Vec<HistoryRowItem> = match &self.scope {
+            HistoryScope::None => Vec::new(),
+            HistoryScope::Locale { .. } => self
+                .locale_items
+                .iter()
+                .filter(|item| self.filter.matches_locale_kind(item.kind))
+                .cloned()
+                .map(HistoryRowItem::Locale)
+                .filter(|row| row.matches_query(&query_lower))
+                .collect(),
+            HistoryScope::Glossary { .. } => self
+                .glossary_items
+                .iter()
+                .cloned()
+                .map(HistoryRowItem::Glossary)
+                .filter(|row| row.matches_query(&query_lower))
+                .collect(),
+        };
+        self.filtered_rows = rows;
+        self.list_state.reset(self.filtered_rows.len());
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let subtitle: SharedString = match &self.scope {
+            HistoryScope::None => SharedString::default(),
+            HistoryScope::Locale {
+                project_name,
+                locale,
+                ..
+            } => format!("{locale} — {project_name}").into(),
+            HistoryScope::Glossary { glossary_name, .. } => glossary_name.clone().into(),
+        };
+
+        let close_btn = with_tooltip(
+            "history-close-tip",
+            t(keys::TOOLTIP_HISTORY_CLOSE),
+            Button::new("history-close-btn")
+                .accessibility_id("history.close-btn")
+                .accessibility_label(t(keys::TOOLTIP_HISTORY_CLOSE))
+                .ghost()
+                .xsmall()
+                .icon(IconName::Close)
+                .on_click(cx.listener(|_this, _ev, _window, cx| {
+                    cx.emit(HistoryPanelEvent::Close);
+                })),
+        );
+
+        h_flex()
+            .w_full()
+            .px_3()
+            .py_2()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .min_w_0()
+                    .child(
+                        Icon::new(IconName::Undo2)
+                            .xsmall()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(t(keys::HISTORY_PANEL_TITLE)),
+                    )
+                    .when(!subtitle.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .truncate()
+                                .child(subtitle),
+                        )
+                    }),
+            )
+            .child(close_btn)
+    }
+
+    fn render_locale_switcher(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let HistoryScope::Locale {
+            locale,
+            available_locales,
+            ..
+        } = &self.scope
+        else {
+            return None;
+        };
+        if available_locales.len() <= 1 {
+            return None;
+        }
+        let mut row = h_flex()
+            .w_full()
+            .px_3()
+            .py_1p5()
+            .gap_1()
+            .flex_wrap()
+            .border_b_1()
+            .border_color(cx.theme().border);
+
+        for loc in available_locales {
+            let is_active = loc == locale;
+            let loc_clone = loc.clone();
+            let btn = Button::new(SharedString::from(format!("history-locale-{loc}")))
+                .accessibility_id(format!("history.locale.{loc}"))
+                .accessibility_label(format!("{}: {loc}", t(keys::TOOLTIP_HISTORY_LOCALE_SELECT)))
+                .xsmall()
+                .label(loc.clone())
+                .map(|b| if is_active { b.primary() } else { b.ghost() })
+                .on_click(cx.listener(move |_this, _ev, _window, cx| {
+                    cx.emit(HistoryPanelEvent::SelectLocale(loc_clone.clone()));
+                }));
+            row = row.child(btn);
+        }
+        Some(row.into_any_element())
+    }
+
+    fn render_filter_and_search(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let show_locale_filters = matches!(self.scope, HistoryScope::Locale { .. });
+        v_flex()
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .when(show_locale_filters, |el| {
+                el.child(
+                    h_flex()
+                        .gap_1()
+                        .child(self.render_filter_pill(
+                            "history.filter.messages",
+                            keys::HISTORY_FILTER_MESSAGES,
+                            keys::TOOLTIP_HISTORY_FILTER_MESSAGES,
+                            HistoryFilter::Messages,
+                            cx,
+                        ))
+                        .child(self.render_filter_pill(
+                            "history.filter.comments",
+                            keys::HISTORY_FILTER_COMMENTS,
+                            keys::TOOLTIP_HISTORY_FILTER_COMMENTS,
+                            HistoryFilter::Comments,
+                            cx,
+                        ))
+                        .child(self.render_filter_pill(
+                            "history.filter.all",
+                            keys::HISTORY_FILTER_ALL,
+                            keys::TOOLTIP_HISTORY_FILTER_ALL,
+                            HistoryFilter::All,
+                            cx,
+                        )),
+                )
+            })
+            .child(
+                Input::new(&self.search_input)
+                    .accessibility_id("history.search-input")
+                    .xsmall()
+                    .cleanable(true),
+            )
+    }
+
+    fn render_filter_pill(
+        &self,
+        a11y_id: &'static str,
+        label_key: &'static str,
+        tooltip_key: &'static str,
+        filter: HistoryFilter,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active = self.filter == filter;
+        with_tooltip(
+            SharedString::from(format!("{a11y_id}.tip")),
+            t(tooltip_key),
+            Button::new(SharedString::from(a11y_id))
+                .accessibility_id(a11y_id)
+                .accessibility_label(t(label_key))
+                .xsmall()
+                .label(t(label_key))
+                .map(|b| if active { b.primary() } else { b.ghost() })
+                .on_click(cx.listener(move |this, _ev, _window, cx| {
+                    this.set_filter(filter, cx);
+                })),
+        )
+    }
+
+    fn render_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.filtered_rows.get(ix).cloned() else {
+            return div().into_any_element();
+        };
+        let key_label = row.display_key();
+        let file_label = row.file_label().to_string();
+        let author = row.author_label().to_string();
+        let timestamp = format_history_timestamp(row.created_at());
+        let action_label = action_badge_label(row.action());
+        let kind_label = kind_badge_label(row.kind());
+        let preview_val = row.value().map(str::to_string);
+        let prev_val = row.previous_value().map(str::to_string);
+        let is_deleted = row.action() == HistoryChangeAction::Deleted;
+        let copy_text = preview_val
+            .clone()
+            .or_else(|| prev_val.clone())
+            .unwrap_or_default();
+        let open_file_target = match &row {
+            HistoryRowItem::Locale(item) => Some((item.file_path.clone(), item.entry_key.clone())),
+            HistoryRowItem::Glossary(_) => None,
+        };
+        let view_entity = cx.entity().clone();
+
+        let action_color = match row.action() {
+            HistoryChangeAction::Added => cx.theme().green,
+            HistoryChangeAction::Modified => cx.theme().primary,
+            HistoryChangeAction::Deleted => cx.theme().danger,
+        };
+
+        v_flex()
+            .id(SharedString::from(format!("history-row-{ix}")))
+            .accessibility_id(format!("history.row.{ix}"))
+            .aria_label(format!("{key_label} ({action_label}) — {file_label}"))
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .hover(|s| s.bg(cx.theme().list_hover))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(key_label),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(kind_label),
+                            )
+                            .child(div().text_xs().text_color(action_color).child(action_label)),
+                    ),
+            )
+            .when_some(preview_val, |el, val| {
+                el.child(
+                    div()
+                        .w_full()
+                        .text_xs()
+                        .text_color(cx.theme().foreground)
+                        .truncate()
+                        .child(val),
+                )
+            })
+            .when_some(prev_val, |el, old| {
+                el.child(
+                    div()
+                        .w_full()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .line_through()
+                        .truncate()
+                        .child(old),
+                )
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .min_w_0()
+                            .flex_1()
+                            .child(div().truncate().child(file_label))
+                            .child("·")
+                            .child(div().truncate().child(author)),
+                    )
+                    .child(div().flex_shrink_0().child(timestamp)),
+            )
+            .context_menu(move |menu, _window, _cx| {
+                build_row_context_menu(
+                    menu,
+                    view_entity.clone(),
+                    ix,
+                    is_deleted,
+                    open_file_target.clone(),
+                    copy_text.clone(),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+fn build_row_context_menu(
+    menu: PopupMenu,
+    view_entity: Entity<HistoryPanelView>,
+    ix: usize,
+    is_deleted: bool,
+    open_file_target: Option<(String, String)>,
+    copy_text: String,
+) -> PopupMenu {
+    let revert_label = if is_deleted {
+        t(keys::HISTORY_CTX_RESTORE_DELETED)
+    } else {
+        t(keys::HISTORY_CTX_REVERT)
+    };
+    let view_rev = view_entity.clone();
+    let mut menu = menu.item(
+        PopupMenuItem::new(revert_label)
+            .icon(IconName::Undo2)
+            .on_click(move |_, _window, cx| {
+                view_rev.update(cx, |this, cx| {
+                    this.trigger_revert_row(ix, cx);
+                });
+            }),
+    );
+    if let Some((rel_path, entry_key)) = open_file_target {
+        let view_open = view_entity;
+        menu = menu.item(
+            PopupMenuItem::new(t(keys::HISTORY_CTX_OPEN_FILE))
+                .icon(IconName::FileText)
+                .on_click(move |_, _window, cx| {
+                    view_open.update(cx, |_this, cx| {
+                        cx.emit(HistoryPanelEvent::OpenFile {
+                            rel_path: rel_path.clone(),
+                            entry_key: entry_key.clone(),
+                        });
+                    });
+                }),
+        );
+    }
+    menu.item(
+        PopupMenuItem::new(t(keys::HISTORY_CTX_COPY_VALUE))
+            .icon(IconName::Copy)
+            .on_click(move |_, _window, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+            }),
+    )
+}
+
+impl Render for HistoryPanelView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_raw_items = !self.locale_items.is_empty() || !self.glossary_items.is_empty();
+        let empty_message = match &self.scope {
+            HistoryScope::None => Some(t(keys::HISTORY_EMPTY_NO_CONTEXT)),
+            _ if !has_raw_items => Some(t(keys::HISTORY_EMPTY_NO_ITEMS)),
+            _ if self.filtered_rows.is_empty() => Some(t(keys::HISTORY_EMPTY_NO_MATCHES)),
+            _ => None,
+        };
+
+        let view = cx.entity().clone();
+        v_flex()
+            .id("history-panel")
+            .accessibility_id("history.panel")
+            .aria_label(t(keys::HISTORY_PANEL_TITLE))
+            .size_full()
+            .bg(cx.theme().sidebar)
+            .border_l_1()
+            .border_color(cx.theme().border)
+            .child(self.render_header(cx))
+            .children(self.render_locale_switcher(cx))
+            .when(!matches!(self.scope, HistoryScope::None), |el| {
+                el.child(self.render_filter_and_search(cx))
+            })
+            .child(if let Some(msg) = empty_message {
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .px_4()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .text_center()
+                            .child(msg),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .id("history-list-container")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        list(self.list_state.clone(), move |ix, _window, cx| {
+                            view.update(cx, |this, cx| this.render_row(ix, cx))
+                        })
+                        .size_full(),
+                    )
+                    .vertical_scrollbar(&self.list_state)
+                    .into_any_element()
+            })
+    }
+}
+
+fn action_badge_label(action: HistoryChangeAction) -> String {
+    match action {
+        HistoryChangeAction::Added => t(keys::HISTORY_ACTION_ADDED),
+        HistoryChangeAction::Modified => t(keys::HISTORY_ACTION_MODIFIED),
+        HistoryChangeAction::Deleted => t(keys::HISTORY_ACTION_DELETED),
+    }
+}
+
+fn kind_badge_label(kind: HistoryItemKind) -> String {
+    match kind {
+        HistoryItemKind::Message => t(keys::HISTORY_KIND_MESSAGE),
+        HistoryItemKind::Attribute => t(keys::HISTORY_KIND_ATTRIBUTE),
+        HistoryItemKind::Term => t(keys::HISTORY_KIND_TERM),
+        HistoryItemKind::Comment => t(keys::HISTORY_KIND_COMMENT),
+        HistoryItemKind::ResourceComment => t(keys::HISTORY_KIND_RESOURCE_COMMENT),
+        HistoryItemKind::GlossaryTerm => t(keys::HISTORY_KIND_GLOSSARY_TERM),
+        HistoryItemKind::GlossaryTranslation => t(keys::HISTORY_KIND_GLOSSARY_TRANSLATION),
+    }
+}

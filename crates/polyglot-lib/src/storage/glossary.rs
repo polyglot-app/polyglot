@@ -1164,7 +1164,7 @@ fn build_glossary_searchable_text(glossary_name: &str, record: &GlossaryTermReco
     parts.join(" — ")
 }
 
-fn load_glossary_doc(
+pub(crate) fn load_glossary_doc(
     conn: &Connection,
     glossary_id: &str,
 ) -> Result<(GlossaryDoc, i64), PolyglotError> {

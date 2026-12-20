@@ -14,6 +14,8 @@ pub mod glossary_view;
 pub mod glossary_wizard_modal;
 #[doc(hidden)]
 pub mod highlighter;
+/// Right-hand History & Time Travel sidebar operating at the locale or glossary level.
+pub mod history_panel;
 #[doc(hidden)]
 pub mod i18n;
 /// Multi-step modal wizard for importing external localization files.

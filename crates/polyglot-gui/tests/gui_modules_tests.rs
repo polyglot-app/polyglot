@@ -317,8 +317,10 @@ fn defaults_to_system_and_polyglot_and_round_trips() {
         recent_projects: vec![PathBuf::from("/tmp/alpha"), PathBuf::from("/tmp/beta")],
         layout: SavedLayoutState {
             show_diagnostics: false,
+            show_history: true,
             show_ai_chat: true,
             left_sidebar_width: Some(280.0),
+            history_panel_width: Some(320.0),
             ai_panel_width: Some(390.0),
             diagnostics_height: Some(220.0),
             window_bounds: Some(SavedWindowBounds {
