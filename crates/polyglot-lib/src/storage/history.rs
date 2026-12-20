@@ -143,21 +143,16 @@ struct ChangeRowMeta {
     created_at: i64,
 }
 
-#[derive(Default)]
-struct LocaleStateSnapshot {
-    files: IndexMap<String, FileDocMeta>,
-    messages: IndexMap<String, EntryDocValue>,
-    terms: IndexMap<String, EntryDocValue>,
-}
-
-impl LocaleStateSnapshot {
-    fn from_doc(doc: &LocaleDoc) -> Result<Self, PolyglotError> {
-        Ok(Self {
-            files: doc.read_files()?,
-            messages: doc.read_messages()?,
-            terms: doc.read_terms()?,
+fn parse_change_hashes(
+    rows: &[ChangeRowMeta],
+) -> Result<Vec<automerge::ChangeHash>, PolyglotError> {
+    rows.iter()
+        .map(|row| {
+            automerge::ChangeHash::try_from(row.change_hash.as_slice()).map_err(|_| {
+                PolyglotError::Storage("invalid 32-byte Automerge change hash".to_string())
+            })
         })
-    }
+        .collect()
 }
 
 impl TranslationStore {
@@ -190,27 +185,62 @@ impl TranslationStore {
             return Ok(Vec::new());
         }
 
+        let hashes = parse_change_hashes(&rows)?;
         let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
         let mut full_doc = LocaleDoc::load_from_parts(&snapshot, &all_bytes)?;
 
         let start_ix = rows.len().saturating_sub(limit_changes);
-        let mut prev_state = if start_ix > 0 {
-            let prev_doc = full_doc.fork_at_hash(&rows[start_ix - 1].change_hash)?;
-            LocaleStateSnapshot::from_doc(&prev_doc)?
-        } else {
-            LocaleStateSnapshot::default()
-        };
-
         let mut per_commit: Vec<Vec<LocaleHistoryItem>> = Vec::with_capacity(rows.len() - start_ix);
-        for row in &rows[start_ix..] {
-            let curr_doc = full_doc.fork_at_hash(&row.change_hash)?;
-            let curr_state = LocaleStateSnapshot::from_doc(&curr_doc)?;
+        for idx in start_ix..rows.len() {
+            let before = if idx == 0 {
+                &[][..]
+            } else {
+                &hashes[idx - 1..idx]
+            };
+            let after = &hashes[idx..=idx];
+            let touched = full_doc.diff_touched_keys(before, after);
             let mut batch = Vec::new();
-            diff_locale_snapshots(&prev_state, &curr_state, row, locale, &mut batch);
+            for key in &touched.messages {
+                let prev = full_doc.read_entry_at("messages", key, before)?;
+                let curr = full_doc.read_entry_at("messages", key, after)?;
+                diff_single_entry(
+                    key,
+                    prev.as_ref(),
+                    curr.as_ref(),
+                    HistoryItemKind::Message,
+                    &rows[idx],
+                    locale,
+                    &mut batch,
+                );
+            }
+            for key in &touched.terms {
+                let prev = full_doc.read_entry_at("terms", key, before)?;
+                let curr = full_doc.read_entry_at("terms", key, after)?;
+                diff_single_entry(
+                    key,
+                    prev.as_ref(),
+                    curr.as_ref(),
+                    HistoryItemKind::Term,
+                    &rows[idx],
+                    locale,
+                    &mut batch,
+                );
+            }
+            for rel_path in &touched.files {
+                let prev = full_doc.read_file_at(rel_path, before)?;
+                let curr = full_doc.read_file_at(rel_path, after)?;
+                diff_single_file_comments(
+                    rel_path,
+                    prev.as_ref(),
+                    curr.as_ref(),
+                    &rows[idx],
+                    locale,
+                    &mut batch,
+                );
+            }
             if !batch.is_empty() {
                 per_commit.push(batch);
             }
-            prev_state = curr_state;
         }
 
         per_commit.reverse();
@@ -248,36 +278,39 @@ impl TranslationStore {
             return Ok(Vec::new());
         }
 
+        let hashes = parse_change_hashes(&rows)?;
         let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
         let mut full_doc =
             crate::storage::glossary_doc::GlossaryDoc::load_from_parts(&snapshot, &all_bytes)?;
 
         let start_ix = rows.len().saturating_sub(limit_changes);
-        let mut prev_terms = if start_ix > 0 {
-            full_doc
-                .fork_at_hash(&rows[start_ix - 1].change_hash)?
-                .read_terms()?
-        } else {
-            IndexMap::new()
-        };
-
         let mut per_commit: Vec<Vec<GlossaryHistoryItem>> =
             Vec::with_capacity(rows.len() - start_ix);
-        for row in &rows[start_ix..] {
-            let curr_terms = full_doc.fork_at_hash(&row.change_hash)?.read_terms()?;
+        for idx in start_ix..rows.len() {
+            let before = if idx == 0 {
+                &[][..]
+            } else {
+                &hashes[idx - 1..idx]
+            };
+            let after = &hashes[idx..=idx];
+            let touched = full_doc.diff_touched_term_ids(before, after);
             let mut batch = Vec::new();
-            diff_glossary_snapshots(
-                &prev_terms,
-                &curr_terms,
-                row,
-                glossary_id,
-                &file_label,
-                &mut batch,
-            );
+            for term_id in &touched {
+                let prev = full_doc.read_term_at(term_id, before)?;
+                let curr = full_doc.read_term_at(term_id, after)?;
+                diff_single_glossary_term(
+                    term_id,
+                    prev.as_ref(),
+                    curr.as_ref(),
+                    &rows[idx],
+                    glossary_id,
+                    &file_label,
+                    &mut batch,
+                );
+            }
             if !batch.is_empty() {
                 per_commit.push(batch);
             }
-            prev_terms = curr_terms;
         }
 
         per_commit.reverse();
@@ -714,50 +747,23 @@ fn resolve_revert_target_hash<P: rusqlite::Params>(
     Ok(hashes[pos - 1].clone())
 }
 
-fn diff_locale_snapshots(
-    prev: &LocaleStateSnapshot,
-    curr: &LocaleStateSnapshot,
-    meta: &ChangeRowMeta,
-    locale: &str,
-    out: &mut Vec<LocaleHistoryItem>,
-) {
-    diff_entry_section(
-        &prev.messages,
-        &curr.messages,
-        HistoryItemKind::Message,
-        meta,
-        locale,
-        out,
-    );
-    diff_entry_section(
-        &prev.terms,
-        &curr.terms,
-        HistoryItemKind::Term,
-        meta,
-        locale,
-        out,
-    );
-    diff_resource_comments(&prev.files, &curr.files, meta, locale, out);
-}
-
-fn diff_entry_section(
-    prev: &IndexMap<String, EntryDocValue>,
-    curr: &IndexMap<String, EntryDocValue>,
+fn diff_single_entry(
+    key: &str,
+    prev: Option<&EntryDocValue>,
+    curr: Option<&EntryDocValue>,
     primary_kind: HistoryItemKind,
     meta: &ChangeRowMeta,
     locale: &str,
     out: &mut Vec<LocaleHistoryItem>,
 ) {
-    for (key, curr_entry) in curr {
-        match prev.get(key) {
-            None => push_added_entry(key, curr_entry, primary_kind, meta, locale, out),
-            Some(prev_entry) => {
-                push_modified_entry(key, prev_entry, curr_entry, primary_kind, meta, locale, out);
-            }
+    match (prev, curr) {
+        (None, Some(curr_entry)) => {
+            push_added_entry(key, curr_entry, primary_kind, meta, locale, out);
         }
-    }
-    for (key, prev_entry) in prev {
-        if !curr.contains_key(key) {
+        (Some(prev_entry), Some(curr_entry)) => {
+            push_modified_entry(key, prev_entry, curr_entry, primary_kind, meta, locale, out);
+        }
+        (Some(prev_entry), None) => {
             out.push(make_locale_item(
                 meta,
                 locale,
@@ -770,6 +776,7 @@ fn diff_entry_section(
                 None,
             ));
         }
+        (None, None) => {}
     }
 }
 
@@ -904,41 +911,40 @@ fn push_modified_entry(
     }
 }
 
-fn diff_resource_comments(
-    prev: &IndexMap<String, FileDocMeta>,
-    curr: &IndexMap<String, FileDocMeta>,
+fn diff_single_file_comments(
+    rel_path: &str,
+    prev: Option<&FileDocMeta>,
+    curr: Option<&FileDocMeta>,
     meta: &ChangeRowMeta,
     locale: &str,
     out: &mut Vec<LocaleHistoryItem>,
 ) {
-    for (rel_path, curr_meta) in curr {
-        let prev_comments = prev
-            .get(rel_path)
-            .map(|m| m.resource_comments.as_slice())
-            .unwrap_or(&[]);
-        if prev_comments == curr_meta.resource_comments.as_slice() {
-            continue;
-        }
-        let prev_text = (!prev_comments.is_empty()).then(|| prev_comments.join("\n"));
-        let curr_text = (!curr_meta.resource_comments.is_empty())
-            .then(|| curr_meta.resource_comments.join("\n"));
-        let action = match (&prev_text, &curr_text) {
-            (None, Some(_)) => HistoryChangeAction::Added,
-            (Some(_), None) => HistoryChangeAction::Deleted,
-            _ => HistoryChangeAction::Modified,
-        };
-        out.push(make_locale_item(
-            meta,
-            locale,
-            rel_path,
-            rel_path,
-            None,
-            HistoryItemKind::ResourceComment,
-            action,
-            prev_text,
-            curr_text,
-        ));
+    let Some(curr_meta) = curr else {
+        return;
+    };
+    let prev_comments = prev.map(|m| m.resource_comments.as_slice()).unwrap_or(&[]);
+    if prev_comments == curr_meta.resource_comments.as_slice() {
+        return;
     }
+    let prev_text = (!prev_comments.is_empty()).then(|| prev_comments.join("\n"));
+    let curr_text =
+        (!curr_meta.resource_comments.is_empty()).then(|| curr_meta.resource_comments.join("\n"));
+    let action = match (&prev_text, &curr_text) {
+        (None, Some(_)) => HistoryChangeAction::Added,
+        (Some(_), None) => HistoryChangeAction::Deleted,
+        _ => HistoryChangeAction::Modified,
+    };
+    out.push(make_locale_item(
+        meta,
+        locale,
+        rel_path,
+        rel_path,
+        None,
+        HistoryItemKind::ResourceComment,
+        action,
+        prev_text,
+        curr_text,
+    ));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -971,17 +977,48 @@ fn make_locale_item(
     }
 }
 
-fn diff_glossary_snapshots(
-    prev: &IndexMap<String, GlossaryTermSnapshot>,
-    curr: &IndexMap<String, GlossaryTermSnapshot>,
+fn diff_single_glossary_term(
+    term_id: &str,
+    prev: Option<&GlossaryTermSnapshot>,
+    curr: Option<&GlossaryTermSnapshot>,
     meta: &ChangeRowMeta,
     glossary_id: &str,
     file_label: &str,
     out: &mut Vec<GlossaryHistoryItem>,
 ) {
-    for (term_id, curr_term) in curr {
-        match prev.get(term_id) {
-            None => {
+    match (prev, curr) {
+        (None, Some(curr_term)) => {
+            out.push(make_glossary_item(
+                meta,
+                glossary_id,
+                file_label,
+                term_id,
+                &curr_term.term,
+                None,
+                HistoryItemKind::GlossaryTerm,
+                HistoryChangeAction::Added,
+                None,
+                Some(format_glossary_term_summary(curr_term)),
+            ));
+            for (loc, tr) in &curr_term.translations {
+                out.push(make_glossary_item(
+                    meta,
+                    glossary_id,
+                    file_label,
+                    term_id,
+                    &curr_term.term,
+                    Some(loc.clone()),
+                    HistoryItemKind::GlossaryTranslation,
+                    HistoryChangeAction::Added,
+                    None,
+                    Some(tr.translation.clone()),
+                ));
+            }
+        }
+        (Some(prev_term), Some(curr_term)) => {
+            let prev_summary = format_glossary_term_summary(prev_term);
+            let curr_summary = format_glossary_term_summary(curr_term);
+            if prev_summary != curr_summary {
                 out.push(make_glossary_item(
                     meta,
                     glossary_id,
@@ -990,56 +1027,22 @@ fn diff_glossary_snapshots(
                     &curr_term.term,
                     None,
                     HistoryItemKind::GlossaryTerm,
-                    HistoryChangeAction::Added,
-                    None,
-                    Some(format_glossary_term_summary(curr_term)),
+                    HistoryChangeAction::Modified,
+                    Some(prev_summary),
+                    Some(curr_summary),
                 ));
-                for (loc, tr) in &curr_term.translations {
-                    out.push(make_glossary_item(
-                        meta,
-                        glossary_id,
-                        file_label,
-                        term_id,
-                        &curr_term.term,
-                        Some(loc.clone()),
-                        HistoryItemKind::GlossaryTranslation,
-                        HistoryChangeAction::Added,
-                        None,
-                        Some(tr.translation.clone()),
-                    ));
-                }
             }
-            Some(prev_term) => {
-                let prev_summary = format_glossary_term_summary(prev_term);
-                let curr_summary = format_glossary_term_summary(curr_term);
-                if prev_summary != curr_summary {
-                    out.push(make_glossary_item(
-                        meta,
-                        glossary_id,
-                        file_label,
-                        term_id,
-                        &curr_term.term,
-                        None,
-                        HistoryItemKind::GlossaryTerm,
-                        HistoryChangeAction::Modified,
-                        Some(prev_summary),
-                        Some(curr_summary),
-                    ));
-                }
-                diff_glossary_translations(
-                    prev_term,
-                    curr_term,
-                    meta,
-                    glossary_id,
-                    file_label,
-                    term_id,
-                    out,
-                );
-            }
+            diff_glossary_translations(
+                prev_term,
+                curr_term,
+                meta,
+                glossary_id,
+                file_label,
+                term_id,
+                out,
+            );
         }
-    }
-    for (term_id, prev_term) in prev {
-        if !curr.contains_key(term_id) {
+        (Some(prev_term), None) => {
             out.push(make_glossary_item(
                 meta,
                 glossary_id,
@@ -1053,6 +1056,7 @@ fn diff_glossary_snapshots(
                 None,
             ));
         }
+        (None, None) => {}
     }
 }
 

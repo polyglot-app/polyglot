@@ -5,8 +5,10 @@ use crate::error::PolyglotError;
 use crate::storage::automerge_doc::{IncrementalCommit, encode_heads};
 use crate::storage::glossary::{GlossaryKind, GlossaryTermRecord, GlossaryTranslationRecord};
 use automerge::transaction::Transactable;
-use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
-use indexmap::IndexMap;
+use automerge::{
+    AutoCommit, ChangeHash, ObjId, ObjType, PatchAction, Prop, ROOT, ReadDoc, ScalarValue, Value,
+};
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
 /// Canonical Automerge document schema version for glossaries.
@@ -260,6 +262,72 @@ impl GlossaryDoc {
         Ok(out)
     }
 
+    /// Computes only the glossary term IDs touched between `before` and `after` heads without
+    /// cloning or forking the Automerge document.
+    pub(crate) fn diff_touched_term_ids(
+        &mut self,
+        before: &[ChangeHash],
+        after: &[ChangeHash],
+    ) -> IndexSet<String> {
+        let mut touched = IndexSet::new();
+        for patch in self.doc.diff(before, after) {
+            let Some((_, Prop::Map(section))) = patch.path.first() else {
+                continue;
+            };
+            if section != "terms" {
+                continue;
+            }
+            if let Some((_, Prop::Map(term_id))) = patch.path.get(1) {
+                touched.insert(term_id.clone());
+            } else if patch.path.len() == 1
+                && let PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } =
+                    &patch.action
+            {
+                touched.insert(key.clone());
+            }
+        }
+        touched
+    }
+
+    /// Reads a single glossary term snapshot at `heads` without forking the document.
+    pub(crate) fn read_term_at(
+        &self,
+        term_id: &str,
+        heads: &[ChangeHash],
+    ) -> Result<Option<GlossaryTermSnapshot>, PolyglotError> {
+        if heads.is_empty() {
+            return Ok(None);
+        }
+        let Some((Value::Object(ObjType::Map), terms_id)) =
+            self.doc.get_at(ROOT, "terms", heads).map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let Some((Value::Object(ObjType::Map), obj)) =
+            self.doc.get_at(&terms_id, term_id, heads).map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let term = read_opt_str_at(&self.doc, &obj, "term", heads)?.unwrap_or_default();
+        let case_sensitive = read_bool_at(&self.doc, &obj, "case_sensitive", heads)?;
+        let exact_match = read_bool_at(&self.doc, &obj, "exact_match", heads)?;
+        let part_of_speech = read_opt_str_at(&self.doc, &obj, "part_of_speech", heads)?;
+        let definition = read_opt_str_at(&self.doc, &obj, "definition", heads)?;
+        let notes = read_opt_str_at(&self.doc, &obj, "notes", heads)?;
+        let replacement = read_opt_str_at(&self.doc, &obj, "replacement", heads)?;
+        let translations = read_translations_at(&self.doc, &obj, heads)?;
+        Ok(Some(GlossaryTermSnapshot {
+            term,
+            case_sensitive,
+            exact_match,
+            part_of_speech,
+            definition,
+            notes,
+            replacement,
+            translations,
+        }))
+    }
+
     fn ensure_child_map(&mut self, parent: &ObjId, key: &str) -> Result<ObjId, PolyglotError> {
         if let Some((Value::Object(ObjType::Map), id)) =
             self.doc.get(parent, key).map_err(am_err)?
@@ -324,6 +392,67 @@ fn read_translations(
         {
             let translation = read_opt_str(doc, &loc_obj, "translation")?.unwrap_or_default();
             let notes = read_opt_str(doc, &loc_obj, "notes")?;
+            out.insert(
+                locale.clone(),
+                GlossaryTranslationRecord {
+                    locale,
+                    translation,
+                    notes,
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
+fn read_opt_str_at(
+    doc: &AutoCommit,
+    obj: &ObjId,
+    key: &str,
+    heads: &[ChangeHash],
+) -> Result<Option<String>, PolyglotError> {
+    match doc.get_at(obj, key, heads).map_err(am_err)? {
+        Some((Value::Scalar(s), _)) => match s.as_ref() {
+            ScalarValue::Str(text) => Ok(Some(text.to_string())),
+            _ => Ok(None),
+        },
+        _ => Ok(None),
+    }
+}
+
+fn read_bool_at(
+    doc: &AutoCommit,
+    obj: &ObjId,
+    key: &str,
+    heads: &[ChangeHash],
+) -> Result<bool, PolyglotError> {
+    match doc.get_at(obj, key, heads).map_err(am_err)? {
+        Some((Value::Scalar(s), _)) => Ok(matches!(s.as_ref(), ScalarValue::Boolean(true))),
+        _ => Ok(false),
+    }
+}
+
+fn read_translations_at(
+    doc: &AutoCommit,
+    term_obj: &ObjId,
+    heads: &[ChangeHash],
+) -> Result<IndexMap<String, GlossaryTranslationRecord>, PolyglotError> {
+    let mut out = IndexMap::new();
+    let Some((Value::Object(ObjType::Map), trans_id)) = doc
+        .get_at(term_obj, "translations", heads)
+        .map_err(am_err)?
+    else {
+        return Ok(out);
+    };
+    let locales: Vec<String> = doc.keys_at(&trans_id, heads).collect();
+    for locale in locales {
+        if let Some((Value::Object(ObjType::Map), loc_obj)) = doc
+            .get_at(&trans_id, locale.as_str(), heads)
+            .map_err(am_err)?
+        {
+            let translation =
+                read_opt_str_at(doc, &loc_obj, "translation", heads)?.unwrap_or_default();
+            let notes = read_opt_str_at(doc, &loc_obj, "notes", heads)?;
             out.insert(
                 locale.clone(),
                 GlossaryTranslationRecord {

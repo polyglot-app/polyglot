@@ -4,8 +4,10 @@
 use crate::config::SourceFormat;
 use crate::error::PolyglotError;
 use automerge::transaction::Transactable;
-use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
-use indexmap::IndexMap;
+use automerge::{
+    AutoCommit, ChangeHash, ObjId, ObjType, PatchAction, Prop, ROOT, ReadDoc, ScalarValue, Value,
+};
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
 /// Canonical Automerge document schema version.
@@ -89,6 +91,14 @@ pub struct IncrementalCommit {
     pub heads: Vec<u8>,
     /// Hex-encoded Automerge actor ID that authored the commit.
     pub actor_id: String,
+}
+
+/// Keys touched in a single Automerge diff between two head states.
+#[derive(Debug, Default)]
+pub(crate) struct LocaleTouchedKeys {
+    pub files: IndexSet<String>,
+    pub messages: IndexSet<String>,
+    pub terms: IndexSet<String>,
 }
 
 /// Typed wrapper around `automerge::AutoCommit` for one `(project, locale)` document.
@@ -308,6 +318,120 @@ impl LocaleDoc {
         self.read_entry_map("terms")
     }
 
+    /// Computes only the file, message and term keys touched between `before` and `after` heads
+    /// without cloning or forking the Automerge document.
+    pub(crate) fn diff_touched_keys(
+        &mut self,
+        before: &[ChangeHash],
+        after: &[ChangeHash],
+    ) -> LocaleTouchedKeys {
+        let mut touched = LocaleTouchedKeys::default();
+        for patch in self.doc.diff(before, after) {
+            let Some((_, Prop::Map(section))) = patch.path.first() else {
+                continue;
+            };
+            let key = if let Some((_, Prop::Map(k))) = patch.path.get(1) {
+                Some(k.as_str())
+            } else if patch.path.len() == 1 {
+                match &patch.action {
+                    PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } => {
+                        Some(key.as_str())
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let Some(key) = key else {
+                continue;
+            };
+            match section.as_str() {
+                "files" => {
+                    touched.files.insert(key.to_string());
+                }
+                "messages" => {
+                    touched.messages.insert(key.to_string());
+                }
+                "terms" => {
+                    touched.terms.insert(key.to_string());
+                }
+                _ => {}
+            }
+        }
+        touched
+    }
+
+    /// Reads a single entry under `section` (`"messages"` or `"terms"`) at `heads` without forking.
+    pub(crate) fn read_entry_at(
+        &self,
+        section: &str,
+        key: &str,
+        heads: &[ChangeHash],
+    ) -> Result<Option<EntryDocValue>, PolyglotError> {
+        if heads.is_empty() {
+            return Ok(None);
+        }
+        let Some((Value::Object(ObjType::Map), section_id)) =
+            self.doc.get_at(ROOT, section, heads).map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let Some((Value::Object(ObjType::Map), entry_id)) =
+            self.doc.get_at(&section_id, key, heads).map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let file = read_string_at(&self.doc, &entry_id, "file", heads).unwrap_or_default();
+        let body = read_text_at(&self.doc, &entry_id, "body", heads)?.unwrap_or_default();
+        let comment = read_text_at(&self.doc, &entry_id, "comment", heads)?;
+        let attributes = read_attributes_at(&self.doc, &entry_id, heads)?;
+        Ok(Some(EntryDocValue {
+            file,
+            body,
+            attributes,
+            comment,
+        }))
+    }
+
+    /// Reads a single file metadata record under `files.<rel_path>` at `heads` without forking.
+    pub(crate) fn read_file_at(
+        &self,
+        rel_path: &str,
+        heads: &[ChangeHash],
+    ) -> Result<Option<FileDocMeta>, PolyglotError> {
+        if heads.is_empty() {
+            return Ok(None);
+        }
+        let Some((Value::Object(ObjType::Map), files_id)) =
+            self.doc.get_at(ROOT, "files", heads).map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let Some((Value::Object(ObjType::Map), file_id)) = self
+            .doc
+            .get_at(&files_id, rel_path, heads)
+            .map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let is_flat_file = match self
+            .doc
+            .get_at(&file_id, "is_flat_file", heads)
+            .map_err(am_err)?
+        {
+            Some((Value::Scalar(s), _)) => matches!(s.as_ref(), ScalarValue::Boolean(true)),
+            _ => false,
+        };
+        let resource_comments =
+            read_string_list_at(&self.doc, &file_id, "resource_comments", heads)?;
+        let entry_order = read_string_list_at(&self.doc, &file_id, "entry_order", heads)?;
+        Ok(Some(FileDocMeta {
+            is_flat_file,
+            resource_comments,
+            entry_order,
+        }))
+    }
+
     fn upsert_entry(
         &mut self,
         section: &str,
@@ -505,6 +629,79 @@ fn read_attributes(
         }
     }
     Ok(attrs)
+}
+
+fn read_string_at(
+    doc: &AutoCommit,
+    obj: &ObjId,
+    key: &str,
+    heads: &[ChangeHash],
+) -> Option<String> {
+    match doc.get_at(obj, key, heads).ok()? {
+        Some((Value::Scalar(s), _)) => match s.as_ref() {
+            ScalarValue::Str(text) => Some(text.to_string()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn read_text_at(
+    doc: &AutoCommit,
+    obj: &ObjId,
+    key: &str,
+    heads: &[ChangeHash],
+) -> Result<Option<String>, PolyglotError> {
+    match doc.get_at(obj, key, heads).map_err(am_err)? {
+        Some((Value::Scalar(s), _)) => match s.as_ref() {
+            ScalarValue::Str(text) => Ok(Some(text.to_string())),
+            _ => Ok(None),
+        },
+        _ => Ok(None),
+    }
+}
+
+fn read_attributes_at(
+    doc: &AutoCommit,
+    entry_id: &ObjId,
+    heads: &[ChangeHash],
+) -> Result<IndexMap<String, String>, PolyglotError> {
+    let mut attrs = IndexMap::new();
+    let Some((Value::Object(ObjType::Map), attrs_id)) =
+        doc.get_at(entry_id, "attributes", heads).map_err(am_err)?
+    else {
+        return Ok(attrs);
+    };
+    let keys: Vec<String> = doc.keys_at(&attrs_id, heads).collect();
+    for k in keys {
+        if let Some(val) = read_text_at(doc, &attrs_id, &k, heads)? {
+            attrs.insert(k, val);
+        }
+    }
+    Ok(attrs)
+}
+
+fn read_string_list_at(
+    doc: &AutoCommit,
+    obj: &ObjId,
+    key: &str,
+    heads: &[ChangeHash],
+) -> Result<Vec<String>, PolyglotError> {
+    let Some((Value::Object(ObjType::List), list_id)) =
+        doc.get_at(obj, key, heads).map_err(am_err)?
+    else {
+        return Ok(Vec::new());
+    };
+    let len = doc.length_at(&list_id, heads);
+    let mut out = Vec::with_capacity(len);
+    for ix in 0..len {
+        if let Some((Value::Scalar(s), _)) = doc.get_at(&list_id, ix, heads).map_err(am_err)?
+            && let ScalarValue::Str(text) = s.as_ref()
+        {
+            out.push(text.to_string());
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn source_format_tag(format: SourceFormat) -> &'static str {

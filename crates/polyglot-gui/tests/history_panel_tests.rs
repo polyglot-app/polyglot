@@ -267,6 +267,16 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         ));
         assert_eq!(panel.read(cx).visible_row_count(), 2);
         assert!(window.find("history-close-btn").visible());
+        // Busy state shows header spinner and blocks duplicate revert triggers while in flight.
+        panel.update(cx, |p, cx| {
+            p.set_busy(true, cx);
+            p.trigger_revert_row(0, cx);
+        });
+        assert!(panel.read(cx).is_busy());
+        window.render_frame(cx);
+        panel.update(cx, |p, cx| p.set_busy(false, cx));
+        assert!(!panel.read(cx).is_busy());
+
         panel.update(cx, |p, cx| {
             p.trigger_revert_row(0, cx);
             p.trigger_revert_row(1, cx);
@@ -429,6 +439,13 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
             p.trigger_revert_row(1, cx);
         });
         window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert!(!panel.read(cx).is_busy());
     })
     .unwrap();
 

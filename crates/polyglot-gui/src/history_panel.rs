@@ -7,6 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -264,6 +265,7 @@ pub struct HistoryPanelView {
     glossary_items: Vec<GlossaryHistoryItem>,
     expanded_groups: HashSet<String>,
     visible_rows: Vec<VisibleHistoryRow>,
+    is_busy: bool,
     list_state: ListState,
     _subscriptions: Vec<Subscription>,
 }
@@ -294,6 +296,7 @@ impl HistoryPanelView {
             glossary_items: Vec::new(),
             expanded_groups: HashSet::new(),
             visible_rows: Vec::new(),
+            is_busy: false,
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
             _subscriptions: vec![sub],
         }
@@ -307,6 +310,19 @@ impl HistoryPanelView {
     /// Returns the active [`HistoryFilter`].
     pub fn filter(&self) -> HistoryFilter {
         self.filter
+    }
+
+    /// Returns `true` while a background history load or revert operation is in flight.
+    pub fn is_busy(&self) -> bool {
+        self.is_busy
+    }
+
+    /// Sets the lightweight in-panel busy indicator (prevents duplicate revert triggers while busy).
+    pub fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
+        if self.is_busy != busy {
+            self.is_busy = busy;
+            cx.notify();
+        }
     }
 
     /// Returns the number of visible filtered history rows (primary rows plus any expanded older versions).
@@ -454,6 +470,9 @@ impl HistoryPanelView {
 
     /// Triggers a revert event for row `ix` (primary or expanded child; also invoked from context menu).
     pub fn trigger_revert_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.is_busy {
+            return;
+        }
         let Some(visible) = self.visible_rows.get(ix) else {
             return;
         };
@@ -600,7 +619,15 @@ impl HistoryPanelView {
                         )
                     }),
             )
-            .child(close_btn)
+            .child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .when(self.is_busy, |el| {
+                        el.child(Spinner::new().xsmall().color(cx.theme().primary))
+                    })
+                    .child(close_btn),
+            )
     }
 
     fn render_locale_switcher(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

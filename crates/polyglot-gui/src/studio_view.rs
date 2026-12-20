@@ -630,6 +630,7 @@ pub struct PolyglotStudio {
     db_sync_progress: DbSyncProgress,
     db_sync_task: Option<Task<()>>,
     history_refresh_task: Option<Task<()>>,
+    history_revert_task: Option<Task<()>>,
     sandbox_progress: SandboxProgress,
     sandbox_download_bytes: Option<u64>,
     sandbox_task: Option<Task<()>>,
@@ -3347,6 +3348,7 @@ impl PolyglotStudio {
             db_sync_progress: DbSyncProgress::default(),
             db_sync_task: None,
             history_refresh_task: None,
+            history_revert_task: None,
             sandbox_progress: SandboxProgress::Idle,
             sandbox_download_bytes: None,
             sandbox_task: None,
@@ -8784,9 +8786,7 @@ impl PolyglotStudio {
             HistoryPanelEvent::Close => self.set_history_visible(false, cx),
             HistoryPanelEvent::SelectLocale(loc) => {
                 self.history_locale_override = Some(loc.clone());
-                if self.show_history {
-                    self.refresh_history_panel(cx);
-                }
+                self.schedule_history_refresh(window, cx);
             }
             HistoryPanelEvent::OpenFile { rel_path, .. } => {
                 self.open_history_source_file(rel_path, window, cx);
@@ -8799,56 +8799,16 @@ impl PolyglotStudio {
                 change_hash_hex,
                 restore_deleted_previous,
             } => {
-                let Some(proj_ix) = self.model.active_project_ix else {
-                    return;
-                };
-                let Some(proj) = self.model.projects.get(proj_ix) else {
-                    return;
-                };
-                let root = proj.root_dir.clone();
-                let cfg = proj.config.clone();
-                let db_path = self.db_path.clone();
-                let result = open_store_for_path(db_path.as_deref()).and_then(|mut store| {
-                    store.revert_locale_history_item(
-                        &root,
-                        &cfg,
-                        locale,
-                        entry_key,
-                        attribute_name.as_deref(),
-                        *kind,
-                        change_hash_hex,
-                        *restore_deleted_previous,
-                    )
-                });
-                match result {
-                    Ok(rev) => {
-                        self.reload_active_source_if_materialized(
-                            proj_ix,
-                            &rev.materialized_paths,
-                            window,
-                            cx,
-                        );
-                        self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
-                        if self.show_history {
-                            self.refresh_history_panel(cx);
-                        }
-                        let msg = tf(
-                            keys::HISTORY_NOTIFICATION_REVERTED,
-                            &[("key", entry_key.clone().into())],
-                        );
-                        window.push_notification(Notification::success(msg), cx);
-                    }
-                    Err(err) => {
-                        let msg = tf(
-                            keys::HISTORY_NOTIFICATION_REVERT_FAILED,
-                            &[
-                                ("key", entry_key.clone().into()),
-                                ("error", err.to_string().into()),
-                            ],
-                        );
-                        window.push_notification(Notification::error(msg), cx);
-                    }
-                }
+                self.spawn_locale_history_revert(
+                    locale.clone(),
+                    entry_key.clone(),
+                    attribute_name.clone(),
+                    *kind,
+                    change_hash_hex.clone(),
+                    *restore_deleted_previous,
+                    window,
+                    cx,
+                );
             }
             HistoryPanelEvent::RevertGlossaryItem {
                 glossary_id,
@@ -8857,40 +8817,193 @@ impl PolyglotStudio {
                 change_hash_hex,
                 restore_deleted_previous,
             } => {
-                let db_path = self.db_path.clone();
-                let result = open_store_for_path(db_path.as_deref()).and_then(|mut store| {
-                    store.revert_glossary_history_item(
-                        glossary_id,
-                        term_id,
-                        change_hash_hex,
-                        *restore_deleted_previous,
-                    )
-                });
-                match result {
-                    Ok(_) => {
-                        if let Some(proj_ix) = self.model.active_project_ix {
-                            self.open_glossary_document(proj_ix, glossary_id, cx);
-                        }
-                        if self.show_history {
-                            self.refresh_history_panel(cx);
-                        }
-                        let msg = tf(
-                            keys::HISTORY_NOTIFICATION_REVERTED,
-                            &[("key", term_label.clone().into())],
-                        );
-                        window.push_notification(Notification::success(msg), cx);
-                    }
-                    Err(err) => {
-                        let msg = tf(
-                            keys::HISTORY_NOTIFICATION_REVERT_FAILED,
-                            &[
-                                ("key", term_label.clone().into()),
-                                ("error", err.to_string().into()),
-                            ],
-                        );
-                        window.push_notification(Notification::error(msg), cx);
-                    }
+                self.spawn_glossary_history_revert(
+                    glossary_id.clone(),
+                    term_id.clone(),
+                    term_label.clone(),
+                    change_hash_hex.clone(),
+                    *restore_deleted_previous,
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_locale_history_revert(
+        &mut self,
+        locale: String,
+        entry_key: String,
+        attribute_name: Option<String>,
+        kind: polyglot_lib::HistoryItemKind,
+        change_hash_hex: String,
+        restore_deleted_previous: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(proj_ix) = self.model.active_project_ix else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(proj_ix) else {
+            return;
+        };
+        let root = proj.root_dir.clone();
+        let cfg = proj.config.clone();
+        let db_path = self.db_path.clone();
+        let refresh_req = self.current_history_refresh_request();
+        self.history_panel.update(cx, |p, cx| p.set_busy(true, cx));
+
+        self.history_revert_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let key_for_bg = entry_key.clone();
+            let outcome = cx
+                .background_spawn(async move {
+                    let mut store = open_store_for_path(db_path.as_deref())?;
+                    let rev = store.revert_locale_history_item(
+                        &root,
+                        &cfg,
+                        &locale,
+                        &key_for_bg,
+                        attribute_name.as_deref(),
+                        kind,
+                        &change_hash_hex,
+                        restore_deleted_previous,
+                    )?;
+                    let snapshot = load_history_snapshot_from_store(&store, refresh_req);
+                    Ok::<_, polyglot_lib::PolyglotError>((rev, snapshot))
+                })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.history_revert_task = None;
+                studio
+                    .history_panel
+                    .update(cx, |p, cx| p.set_busy(false, cx));
+                studio.finish_locale_history_revert(proj_ix, &entry_key, outcome, window, cx);
+            });
+        }));
+    }
+
+    fn finish_locale_history_revert(
+        &mut self,
+        proj_ix: usize,
+        entry_key: &str,
+        outcome: std::result::Result<
+            (polyglot_lib::RevertResult, HistorySnapshot),
+            polyglot_lib::PolyglotError,
+        >,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok((rev, snapshot)) => {
+                self.reload_active_source_if_materialized(
+                    proj_ix,
+                    &rev.materialized_paths,
+                    window,
+                    cx,
+                );
+                self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
+                if self.show_history {
+                    self.apply_history_snapshot(snapshot, cx);
                 }
+                let msg = tf(
+                    keys::HISTORY_NOTIFICATION_REVERTED,
+                    &[("key", entry_key.to_string().into())],
+                );
+                window.push_notification(Notification::success(msg), cx);
+            }
+            Err(err) => {
+                let msg = tf(
+                    keys::HISTORY_NOTIFICATION_REVERT_FAILED,
+                    &[
+                        ("key", entry_key.to_string().into()),
+                        ("error", err.to_string().into()),
+                    ],
+                );
+                window.push_notification(Notification::error(msg), cx);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_glossary_history_revert(
+        &mut self,
+        glossary_id: String,
+        term_id: String,
+        term_label: String,
+        change_hash_hex: String,
+        restore_deleted_previous: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let db_path = self.db_path.clone();
+        let refresh_req = self.current_history_refresh_request();
+        self.history_panel.update(cx, |p, cx| p.set_busy(true, cx));
+
+        self.history_revert_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let gid_for_bg = glossary_id.clone();
+            let outcome = cx
+                .background_spawn(async move {
+                    let mut store = open_store_for_path(db_path.as_deref())?;
+                    store.revert_glossary_history_item(
+                        &gid_for_bg,
+                        &term_id,
+                        &change_hash_hex,
+                        restore_deleted_previous,
+                    )?;
+                    let snapshot = load_history_snapshot_from_store(&store, refresh_req);
+                    Ok::<_, polyglot_lib::PolyglotError>(snapshot)
+                })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.history_revert_task = None;
+                studio
+                    .history_panel
+                    .update(cx, |p, cx| p.set_busy(false, cx));
+                studio.finish_glossary_history_revert(
+                    &glossary_id,
+                    &term_label,
+                    outcome,
+                    window,
+                    cx,
+                );
+            });
+        }));
+    }
+
+    fn finish_glossary_history_revert(
+        &mut self,
+        glossary_id: &str,
+        term_label: &str,
+        outcome: std::result::Result<HistorySnapshot, polyglot_lib::PolyglotError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(snapshot) => {
+                if let Some(proj_ix) = self.model.active_project_ix {
+                    self.open_glossary_document(proj_ix, glossary_id, cx);
+                }
+                if self.show_history {
+                    self.apply_history_snapshot(snapshot, cx);
+                }
+                let msg = tf(
+                    keys::HISTORY_NOTIFICATION_REVERTED,
+                    &[("key", term_label.to_string().into())],
+                );
+                window.push_notification(Notification::success(msg), cx);
+            }
+            Err(err) => {
+                let msg = tf(
+                    keys::HISTORY_NOTIFICATION_REVERT_FAILED,
+                    &[
+                        ("key", term_label.to_string().into()),
+                        ("error", err.to_string().into()),
+                    ],
+                );
+                window.push_notification(Notification::error(msg), cx);
             }
         }
     }
@@ -14938,25 +15051,52 @@ fn open_store_for_path(
 }
 
 fn load_history_snapshot(db_path: Option<&Path>, req: HistoryRefreshRequest) -> HistorySnapshot {
-    let open_store = || open_store_for_path(db_path);
+    if matches!(req, HistoryRefreshRequest::Empty) {
+        return HistorySnapshot::Empty;
+    }
+    match open_store_for_path(db_path) {
+        Ok(store) => load_history_snapshot_from_store(&store, req),
+        Err(_) => match req {
+            HistoryRefreshRequest::Empty => HistorySnapshot::Empty,
+            HistoryRefreshRequest::Glossary { glossary_id } => HistorySnapshot::Glossary {
+                glossary_name: glossary_id.clone(),
+                glossary_id,
+                items: Vec::new(),
+            },
+            HistoryRefreshRequest::Locale {
+                project_root,
+                project_name,
+                locale,
+                available_locales,
+                is_source,
+            } => HistorySnapshot::Locale {
+                project_root,
+                project_name,
+                locale,
+                available_locales,
+                is_source,
+                items: Vec::new(),
+            },
+        },
+    }
+}
+
+fn load_history_snapshot_from_store(
+    store: &TranslationStore,
+    req: HistoryRefreshRequest,
+) -> HistorySnapshot {
     match req {
         HistoryRefreshRequest::Empty => HistorySnapshot::Empty,
         HistoryRefreshRequest::Glossary { glossary_id } => {
-            let (glossary_name, items) = match open_store() {
-                Ok(store) => {
-                    let gname = store
-                        .get_glossary(&glossary_id)
-                        .ok()
-                        .flatten()
-                        .map(|g| g.name)
-                        .unwrap_or_else(|| glossary_id.clone());
-                    let hist = store
-                        .list_glossary_history_items(&glossary_id, 100)
-                        .unwrap_or_default();
-                    (gname, hist)
-                }
-                Err(_) => (glossary_id.clone(), Vec::new()),
-            };
+            let glossary_name = store
+                .get_glossary(&glossary_id)
+                .ok()
+                .flatten()
+                .map(|g| g.name)
+                .unwrap_or_else(|| glossary_id.clone());
+            let items = store
+                .list_glossary_history_items(&glossary_id, 100)
+                .unwrap_or_default();
             HistorySnapshot::Glossary {
                 glossary_id,
                 glossary_name,
@@ -14970,14 +15110,11 @@ fn load_history_snapshot(db_path: Option<&Path>, req: HistoryRefreshRequest) -> 
             available_locales,
             is_source,
         } => {
-            let items = match open_store() {
-                Ok(store) => match store.get_project_by_root(&project_root) {
-                    Ok(Some(rec)) => store
-                        .list_locale_history_items(rec.id, &locale, 100)
-                        .unwrap_or_default(),
-                    _ => Vec::new(),
-                },
-                Err(_) => Vec::new(),
+            let items = match store.get_project_by_root(&project_root) {
+                Ok(Some(rec)) => store
+                    .list_locale_history_items(rec.id, &locale, 100)
+                    .unwrap_or_default(),
+                _ => Vec::new(),
             };
             HistorySnapshot::Locale {
                 project_root,
