@@ -738,13 +738,15 @@ const features = [
         <line x1="6" y1="6" x2="18" y2="18" />
       </svg>
     </button>
-    <div id="lightbox-window" class="shot-window lightbox-window" style="--shot-w: 1280">
-      <span class="shot-traffic-lights" aria-hidden="true">
-        <span class="shot-dot shot-dot-close"></span>
-        <span class="shot-dot shot-dot-min"></span>
-        <span class="shot-dot shot-dot-max"></span>
-      </span>
-      <img id="lightbox-img" class="lightbox-img" src="" alt="" />
+    <div id="lightbox-scroll" class="lightbox-scroll">
+      <div id="lightbox-window" class="shot-window lightbox-window" style="--shot-w: 1280">
+        <span class="shot-traffic-lights" aria-hidden="true">
+          <span class="shot-dot shot-dot-close"></span>
+          <span class="shot-dot shot-dot-min"></span>
+          <span class="shot-dot shot-dot-max"></span>
+        </span>
+        <img id="lightbox-img" class="lightbox-img" src="" alt="" />
+      </div>
     </div>
   </div>
 
@@ -768,10 +770,11 @@ const features = [
       }
 
       const overlay = document.getElementById('screenshot-lightbox');
+      const scrollContainer = document.getElementById('lightbox-scroll');
       const closeBtn = document.getElementById('lightbox-close-btn');
       const modalWindow = document.getElementById('lightbox-window');
       const modalImg = document.getElementById('lightbox-img');
-      if (!overlay || !closeBtn || !modalWindow || !modalImg) return;
+      if (!overlay || !scrollContainer || !closeBtn || !modalWindow || !modalImg) return;
 
       let lastTrigger = null;
 
@@ -804,8 +807,8 @@ const features = [
         }
 
         overlay.hidden = false;
-        overlay.scrollTop = 0;
-        overlay.scrollLeft = 0;
+        scrollContainer.scrollTop = 0;
+        scrollContainer.scrollLeft = 0;
         document.body.style.overflow = 'hidden';
         closeBtn.focus();
       };
@@ -828,7 +831,7 @@ const features = [
       closeBtn.addEventListener('click', closeLightbox);
 
       overlay.addEventListener('click', (event) => {
-        if (event.target === overlay) {
+        if (event.target === overlay || event.target === scrollContainer) {
           closeLightbox();
         }
       });
