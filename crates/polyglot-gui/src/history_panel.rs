@@ -266,6 +266,7 @@ pub struct HistoryPanelView {
     expanded_groups: HashSet<String>,
     visible_rows: Vec<VisibleHistoryRow>,
     is_busy: bool,
+    readonly: bool,
     list_state: ListState,
     _subscriptions: Vec<Subscription>,
 }
@@ -297,6 +298,7 @@ impl HistoryPanelView {
             expanded_groups: HashSet::new(),
             visible_rows: Vec::new(),
             is_busy: false,
+            readonly: false,
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
             _subscriptions: vec![sub],
         }
@@ -321,6 +323,19 @@ impl HistoryPanelView {
     pub fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
         if self.is_busy != busy {
             self.is_busy = busy;
+            cx.notify();
+        }
+    }
+
+    /// Returns `true` when the panel is locked into read-only mode (e.g., while AI is streaming).
+    pub fn is_readonly(&self) -> bool {
+        self.readonly
+    }
+
+    /// Locks or unlocks mutating actions (such as revert) while browsing remains available.
+    pub fn set_readonly(&mut self, readonly: bool, cx: &mut Context<Self>) {
+        if self.readonly != readonly {
+            self.readonly = readonly;
             cx.notify();
         }
     }
@@ -470,7 +485,7 @@ impl HistoryPanelView {
 
     /// Triggers a revert event for row `ix` (primary or expanded child; also invoked from context menu).
     pub fn trigger_revert_row(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.is_busy {
+        if self.is_busy || self.readonly {
             return;
         }
         let Some(visible) = self.visible_rows.get(ix) else {
@@ -817,6 +832,7 @@ impl HistoryPanelView {
                 )
             });
 
+        let revert_disabled = self.is_busy || self.readonly;
         v_flex()
             .id(SharedString::from(format!("history-row-{ix}")))
             .accessibility_id(format!("history.row.{ix}"))
@@ -910,6 +926,7 @@ impl HistoryPanelView {
                     view_entity.clone(),
                     ix,
                     is_deleted,
+                    revert_disabled,
                     open_file_target.clone(),
                     copy_text.clone(),
                 )
@@ -923,6 +940,7 @@ fn build_row_context_menu(
     view_entity: Entity<HistoryPanelView>,
     ix: usize,
     is_deleted: bool,
+    revert_disabled: bool,
     open_file_target: Option<(String, String)>,
     copy_text: String,
 ) -> PopupMenu {
@@ -935,6 +953,7 @@ fn build_row_context_menu(
     let mut menu = menu.item(
         PopupMenuItem::new(revert_label)
             .icon(IconName::Undo2)
+            .disabled(revert_disabled)
             .on_click(move |_, _window, cx| {
                 view_rev.update(cx, |this, cx| {
                     this.trigger_revert_row(ix, cx);

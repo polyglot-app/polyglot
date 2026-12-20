@@ -277,6 +277,16 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         panel.update(cx, |p, cx| p.set_busy(false, cx));
         assert!(!panel.read(cx).is_busy());
 
+        // Read-only mode (e.g., while AI assistant is active) blocks revert triggers while browsing stays enabled.
+        panel.update(cx, |p, cx| {
+            p.set_readonly(true, cx);
+            p.trigger_revert_row(0, cx);
+        });
+        assert!(panel.read(cx).is_readonly());
+        window.render_frame(cx);
+        panel.update(cx, |p, cx| p.set_readonly(false, cx));
+        assert!(!panel.read(cx).is_readonly());
+
         panel.update(cx, |p, cx| {
             p.trigger_revert_row(0, cx);
             p.trigger_revert_row(1, cx);

@@ -4784,6 +4784,9 @@ impl PolyglotStudio {
         self.config_editor.update(cx, |cfg, cx| {
             cfg.set_readonly(locked, cx);
         });
+        self.history_panel.update(cx, |panel, cx| {
+            panel.set_readonly(locked, cx);
+        });
     }
 
     fn set_config_editor_mode(
@@ -8665,6 +8668,9 @@ impl PolyglotStudio {
     pub fn set_history_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_history = visible;
         if visible {
+            let locked = self.is_active_project_ai_locked();
+            self.history_panel
+                .update(cx, |panel, cx| panel.set_readonly(locked, cx));
             self.refresh_history_panel(cx);
         } else {
             self.history_refresh_task = None;
@@ -8842,6 +8848,9 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_active_project_ai_locked() {
+            return;
+        }
         let Some(proj_ix) = self.model.active_project_ix else {
             return;
         };
@@ -8937,6 +8946,9 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_active_project_ai_locked() {
+            return;
+        }
         let db_path = self.db_path.clone();
         let refresh_req = self.current_history_refresh_request();
         self.history_panel.update(cx, |p, cx| p.set_busy(true, cx));
