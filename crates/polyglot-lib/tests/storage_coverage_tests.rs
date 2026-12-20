@@ -2108,3 +2108,110 @@ fn glossary_sync_unix_permission_and_dir_blocker_errors() {
     fs::write(proj_root.join("glossaries"), "blocker").expect("write glossaries file");
     assert!(store.materialize_glossary(&g.id).is_err());
 }
+
+#[test]
+fn workspace_scoped_glossary_does_not_leak_into_non_member_subdirectory_project() {
+    let tmp = TempDir::new().expect("temp dir");
+    let ws_root = tmp.path().join("repo");
+    let member_root = ws_root.join("app");
+    let non_member_root = ws_root.join("fixtures").join("standalone");
+
+    // Root workspace manifest declares ONLY `app` as a member (NOT `fixtures/standalone`).
+    write_file(
+        &ws_root.join("polyglot.toml"),
+        "version = 1\n\n[workspace]\nname = \"RepoWorkspace\"\nmembers = [\"app\"]\n",
+    );
+    write_file(
+        &member_root.join("polyglot.toml"),
+        "version = 1\n\n[project]\nname = \"App\"\nsource_format = \"icu_v2\"\nsource_locale = \"en\"\nlocales = [\"en\"]\n",
+    );
+    write_file(&member_root.join("locales/en/ui.mf2"), "hello = Hello\n");
+
+    write_file(
+        &non_member_root.join("polyglot.toml"),
+        "version = 1\n\n[project]\nname = \"StandaloneFixture\"\nsource_format = \"icu_v2\"\nsource_locale = \"en\"\nlocales = [\"en\"]\n",
+    );
+    write_file(
+        &non_member_root.join("locales/en/ui.mf2"),
+        "hello = Hello\n",
+    );
+
+    let member_cfg = make_config("App", SourceFormat::IcuV2, &["en"]);
+    let standalone_cfg = make_config("StandaloneFixture", SourceFormat::IcuV2, &["en"]);
+
+    let mut store = TranslationStore::open_in_memory().expect("open");
+    let s_member = store
+        .sync_project_from_disk(&member_root, &member_cfg)
+        .expect("sync member");
+    let s_standalone = store
+        .sync_project_from_disk(&non_member_root, &standalone_cfg)
+        .expect("sync standalone");
+
+    // Create a workspace-scoped Protected Terms glossary on `ws_root`.
+    let ws_gloss = store
+        .create_glossary_with_workspace(
+            "Repo Protected Terms",
+            GlossaryKind::Protected,
+            "en",
+            None,
+            false,
+            Some(&ws_root),
+            None,
+        )
+        .expect("create workspace glossary");
+    store
+        .upsert_glossary_terms(
+            &ws_gloss.id,
+            &[GlossaryTermUpsert {
+                term: "SuperBrandToken".to_string(),
+                ..Default::default()
+            }],
+            None,
+        )
+        .expect("upsert term");
+
+    // Declared member `app` sees the workspace glossary, protected term and search hit.
+    let member_glossaries = store
+        .list_glossaries_for_project(s_member.project_id)
+        .expect("list member glossaries");
+    assert_eq!(member_glossaries.len(), 1);
+    assert_eq!(member_glossaries[0].id, ws_gloss.id);
+
+    let member_matcher = store
+        .protected_term_matcher_for_project(&member_root)
+        .expect("member matcher");
+    assert!(member_matcher.is_exact_match("SuperBrandToken"));
+
+    let member_hits = store
+        .search_project(s_member.project_id, "SuperBrandToken", None, None, 10)
+        .expect("member search");
+    assert!(
+        member_hits
+            .iter()
+            .any(|h| h.doc_type == SearchDocType::GlossaryTerm)
+    );
+
+    // Non-member subdirectory project `fixtures/standalone` MUST NOT inherit the workspace glossary.
+    let standalone_glossaries = store
+        .list_glossaries_for_project(s_standalone.project_id)
+        .expect("list standalone glossaries");
+    assert!(
+        standalone_glossaries.is_empty(),
+        "non-member project should not inherit workspace glossary: {standalone_glossaries:?}"
+    );
+
+    let standalone_matcher = store
+        .protected_term_matcher_for_project(&non_member_root)
+        .expect("standalone matcher");
+    assert!(!standalone_matcher.is_exact_match("SuperBrandToken"));
+
+    let standalone_hits = store
+        .search_project(s_standalone.project_id, "SuperBrandToken", None, None, 10)
+        .expect("standalone search");
+    assert!(
+        standalone_hits
+            .iter()
+            .all(|h| h.doc_type != SearchDocType::GlossaryTerm),
+        "non-member search should not return workspace glossary hits: {standalone_hits:?}"
+    );
+}

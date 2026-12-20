@@ -609,7 +609,9 @@ impl TranslationStore {
             "SELECT DISTINCT g.id, g.name, g.kind, g.source_locale, g.description, g.is_global,
                     g.workspace_root, g.disk_path,
                     (SELECT COUNT(*) FROM glossary_terms t WHERE t.glossary_id = g.id),
-                    g.created_at, g.updated_at
+                    g.created_at, g.updated_at,
+                    CASE WHEN pg.project_id IS NOT NULL THEN 1 ELSE 0 END,
+                    p.canonical_root
              FROM glossaries g
              LEFT JOIN project_glossaries pg
                ON pg.glossary_id = g.id AND pg.project_id = ?1 AND pg.enabled = 1
@@ -627,10 +629,27 @@ impl TranslationStore {
                 )
              ORDER BY g.kind ASC, g.name ASC",
         )?;
-        let rows = stmt.query_map(params![project_id], map_glossary_row)?;
+        let rows = stmt.query_map(params![project_id], |row| {
+            let record = map_glossary_row(row)?;
+            let is_attached: i64 = row.get(11)?;
+            let project_root: Option<String> = row.get(12)?;
+            Ok((record, is_attached != 0, project_root))
+        })?;
         let mut out = Vec::new();
         for r in rows {
-            out.push(r?);
+            let (record, is_attached, project_root) = r?;
+            if !record.is_global
+                && !is_attached
+                && let Some(ws_root) = record.workspace_root.as_deref()
+            {
+                let belongs = project_root
+                    .as_deref()
+                    .is_some_and(|proj_root| project_belongs_to_workspace(proj_root, ws_root));
+                if !belongs {
+                    continue;
+                }
+            }
+            out.push(record);
         }
         Ok(out)
     }
@@ -1041,7 +1060,9 @@ impl TranslationStore {
         canonical_root: Option<&str>,
     ) -> Result<crate::status::ProtectedTermMatcher, PolyglotError> {
         let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT t.term, t.case_sensitive
+            "SELECT DISTINCT t.term, t.case_sensitive, g.is_global,
+                    CASE WHEN ?1 IS NOT NULL AND pg.project_id IS NOT NULL THEN 1 ELSE 0 END,
+                    g.workspace_root
              FROM glossary_terms t
              JOIN glossaries g ON g.id = t.glossary_id
              LEFT JOIN project_glossaries pg
@@ -1062,15 +1083,58 @@ impl TranslationStore {
                )",
         )?;
         let rows = stmt.query_map(params![project_id, canonical_root], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)? != 0,
+                row.get::<_, i64>(2)? != 0,
+                row.get::<_, i64>(3)? != 0,
+                row.get::<_, Option<String>>(4)?,
+            ))
         })?;
         let mut matcher = crate::status::ProtectedTermMatcher::new();
         for row in rows {
-            let (term, case_sensitive) = row?;
+            let (term, case_sensitive, is_global, is_attached, ws_root) = row?;
+            if !is_global
+                && !is_attached
+                && let Some(ws_root) = ws_root.as_deref()
+            {
+                let belongs = canonical_root
+                    .is_some_and(|proj_root| project_belongs_to_workspace(proj_root, ws_root));
+                if !belongs {
+                    continue;
+                }
+            }
             matcher.insert(&term, case_sensitive);
         }
         Ok(matcher)
     }
+}
+
+/// Returns `true` when `project_canonical_root` belongs to the workspace at `workspace_root`.
+///
+/// When `<workspace_root>/polyglot.toml` exists and parses as a workspace manifest, membership is
+/// verified strictly against its declared `[workspace].members` so standalone projects in
+/// subdirectories (such as test fixtures) never inherit the parent workspace's glossaries. When no
+/// workspace manifest exists on disk (such as in synthetic storage-only tests), falls back to
+/// directory containment.
+pub(crate) fn project_belongs_to_workspace(
+    project_canonical_root: &str,
+    workspace_root: &str,
+) -> bool {
+    let manifest_path = Path::new(workspace_root).join("polyglot.toml");
+    if manifest_path.is_file()
+        && let Ok(crate::config::PolyglotManifest::Workspace(ws)) =
+            crate::config::PolyglotManifest::load(&manifest_path)
+    {
+        return ws.member_configs.iter().any(|member_cfg| {
+            member_cfg
+                .parent()
+                .is_some_and(|dir| canonicalize_project_root(dir) == project_canonical_root)
+        });
+    }
+    project_canonical_root == workspace_root
+        || project_canonical_root.starts_with(&format!("{workspace_root}/"))
+        || project_canonical_root.starts_with(&format!("{workspace_root}\\"))
 }
 
 fn append_protected_terms(

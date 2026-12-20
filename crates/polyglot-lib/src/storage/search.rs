@@ -282,7 +282,8 @@ impl TranslationStore {
             params![fts_query, project_id, locale_filter, doc_type_str, limit],
             map_search_hit,
         )?;
-        collect_search_hits(rows)
+        let hits = collect_search_hits(rows)?;
+        self.filter_glossary_hits(project_id, hits)
     }
 
     fn search_via_like(
@@ -333,7 +334,33 @@ impl TranslationStore {
             params![project_id, pattern, locale_filter, doc_type_str, limit],
             map_search_hit,
         )?;
-        collect_search_hits(rows)
+        let hits = collect_search_hits(rows)?;
+        self.filter_glossary_hits(project_id, hits)
+    }
+
+    fn filter_glossary_hits(
+        &self,
+        project_id: i64,
+        mut hits: Vec<SearchHit>,
+    ) -> Result<Vec<SearchHit>, PolyglotError> {
+        if !hits
+            .iter()
+            .any(|h| h.doc_type == SearchDocType::GlossaryTerm)
+        {
+            return Ok(hits);
+        }
+        let allowed: std::collections::HashSet<String> = self
+            .list_glossaries_for_project(project_id)?
+            .into_iter()
+            .map(|g| g.id)
+            .collect();
+        hits.retain(|h| {
+            h.doc_type != SearchDocType::GlossaryTerm
+                || h.glossary_id
+                    .as_deref()
+                    .is_some_and(|gid| allowed.contains(gid))
+        });
+        Ok(hits)
     }
 }
 
