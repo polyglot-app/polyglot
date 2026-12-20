@@ -1,0 +1,52 @@
+### Technique > Diagnostics
+
+# Métadonnées de la page
+docs.diagnostics.title = Diagnostics
+docs.diagnostics.description = Référence complète des erreurs, avertissements du compilateur Polyglot et actions de correction recommandées.
+docs.diagnostics.intro = Polyglot compile les catalogues source vers chaque cible configurée et émet des diagnostics explicites lorsqu'une syntaxe est invalide ou qu'une fonctionnalité source est traduite avec perte vers un format cible. Cette page est la référence canonique de tous les codes d'erreur et d'avertissement du compilateur.
+
+# Regroupement et mode strict
+docs.diagnostics.overview.heading = Gravité, regroupement et mode strict
+docs.diagnostics.overview.body = Les erreurs (`E001`–`E002`) font toujours échouer la compilation. Les avertissements (`W001`–`W017`) laissent la compilation se terminer sauf si `strict = true` est défini dans `polyglot.toml` ou si `--strict` est passé au CLI. Dans le GUI de bureau, les diagnostics identiques sur plusieurs locales sont regroupés dans une ligne dépliable.
+
+# Colonnes du tableau
+docs.diagnostics.col.code = Code
+docs.diagnostics.col.name = Diagnostic
+docs.diagnostics.col.description = Description et résolution
+
+# Section erreurs
+docs.diagnostics.errors.heading = Erreurs du compilateur
+docs.diagnostics.errors.body = Les erreurs empêchent la génération des sorties tant que le fichier source n'est pas corrigé.
+docs.diagnostics.e001 = Le fichier source contient une syntaxe Fluent (`.ftl`) ou ICU MF2 (`.mf2`) invalide. Corrigez l'erreur de syntaxe au fichier et à la ligne indiqués dans l'éditeur.
+docs.diagnostics.e002 = Le lot de locale échoue à la validation, par exemple à cause de clés de message en double dans la même locale. Supprimez ou renommez la clé en double à la définition indiquée.
+
+# Section avertissements
+docs.diagnostics.warnings.heading = Avertissements du compilateur
+docs.diagnostics.warnings.body = Les avertissements signalent des traductions manquantes, des références cassées ou des fonctionnalités source représentées avec perte dans le format cible.
+docs.diagnostics.w001 = Le format cible ne prend pas en charge les définitions autonomes de termes Fluent `-term`. Polyglot intègre statiquement les références de termes dans les sorties cibles.
+docs.diagnostics.w002 = Un message référence un terme Fluent `-term` ou `-term.attribute` inexistant dans la locale. Définissez le terme manquant ou corrigez le nom de la référence.
+docs.diagnostics.w003 = Une référence de terme Fluent paramétrée (`-term(arg: ...)`) ne peut pas être évaluée dynamiquement dans le format cible. Polyglot intègre la valeur de secours ; utilisez un terme simple ou un message si des arguments dynamiques sont nécessaires.
+docs.diagnostics.w004 = Un message référence un autre message ou attribut inexistant dans la locale. Définissez le message référencé ou corrigez le nom de la référence.
+docs.diagnostics.w005 = Les références de messages ou de termes forment un cycle lors de la résolution. Rompez la chaîne de référence circulaire dans la locale concernée.
+docs.diagnostics.w006 = Le format cible ne prend pas en charge nativement les entrées `.attribute` imbriquées de Fluent. Polyglot aplatit chaque attribut en une clé distincte ou un `msgctxt`.
+docs.diagnostics.w007 = Un sélecteur non pluriel ou complexe n'est pas pris en charge nativement dans le format cible. Polyglot utilise la variante par défaut ; simplifiez le sélecteur ou séparez le message en clés distinctes.
+docs.diagnostics.w008 = Une clé de variante numérique exacte (comme `[0]` ou `0`) ne peut pas être représentée nativement dans le format cible. Polyglot la convertit en catégorie de pluriel ou utilise la variante par défaut.
+docs.diagnostics.w009 = Les expressions de sélection imbriquées ne sont pas prises en charge nativement dans le format cible. Aplatissez le sélecteur sur un seul niveau ou utilisez des clés distinctes.
+docs.diagnostics.w010 = Un appel de fonction de formatage (`NUMBER`, `DATETIME`, `:number`, `:datetime` ou fonction personnalisée) perd des options ou est réduit à un paramètre simple dans le format cible.
+docs.diagnostics.w011 = Les marques explicites d'isolation BiDi Unicode (`U+2068` et `U+2069`) ne sont pas prises en charge dans le format cible et sont supprimées lors de l'émission.
+docs.diagnostics.w012 = Les commentaires de traduction ne peuvent pas être conservés dans le format cible (comme JSON) et sont omis. Définissez `include_comments = false` sur la cible dans `polyglot.toml` pour masquer cet avertissement.
+docs.diagnostics.w013 = Un message existe dans la locale source mais manque dans une ou plusieurs locales cibles. Exécutez `Synchroniser les clés manquantes` depuis le menu Traduire ou la palette de commandes pour ajouter les entrées manquantes aux locales cibles.
+docs.diagnostics.w014 = Plusieurs clés de message se normalisent vers le même identifiant généré (par exemple `user-name` et `user_name` produisent tous deux `USER_NAME`). Renommez l'une des clés pour conserver des identifiants uniques.
+docs.diagnostics.w015 = Une expression `.match` MF2 à plusieurs sélecteurs ne peut pas être représentée nativement dans le format cible. Séparez le message en clés à un seul sélecteur si une prise en charge exacte est nécessaire.
+docs.diagnostics.w016 = Le balisage en ligne MF2 (`\{#tag\}...\{/tag\}`) n'est pas pris en charge nativement dans le format cible et est aplati ou supprimé.
+docs.diagnostics.w017 = Déclaration de modèle de données MF2 invalide ou incomplète, comme une variante de secours `*` manquante ou une déclaration locale en double. Corrigez la déclaration à la ligne indiquée.
+
+# Actions de correction intégrées
+docs.diagnostics.actions.heading = Actions de correction intégrées
+docs.diagnostics.actions.body = Polyglot fournit des actions dans le menu Traduire et la palette de commandes pour corriger rapidement les problèmes courants du catalogue.
+docs.diagnostics.actions.sync_keys_label = Synchroniser les clés manquantes
+docs.diagnostics.actions.sync_keys = Ajoute les clés source manquantes aux locales cibles et résout les avertissements `W013`.
+docs.diagnostics.actions.remove_stale_label = Supprimer les clés obsolètes
+docs.diagnostics.actions.remove_stale = Supprime les clés présentes uniquement dans les cibles qui n'existent plus dans la locale source.
+docs.diagnostics.actions.enforce_protected_label = Appliquer les termes protégés
+docs.diagnostics.actions.enforce_protected = Restaure les termes protégés du glossaire dans les locales cibles sans modifier le reste des traductions.

@@ -1,0 +1,52 @@
+### Technical > Diagnostics (STE)
+
+# Page metadata
+docs.diagnostics.title = Diagnostics
+docs.diagnostics.description = Complete reference for Polyglot compiler errors, warnings and recommended fix actions.
+docs.diagnostics.intro = Polyglot compiles source catalogs to every configured target and emits explicit diagnostics whenever syntax is invalid or a source feature maps lossily to a target format. This page is the canonical reference for every compiler error and warning code.
+
+# Grouping and strict mode
+docs.diagnostics.overview.heading = Severity, grouping and strict mode
+docs.diagnostics.overview.body = Errors (`E001`–`E002`) always fail compilation. Warnings (`W001`–`W017`) allow compilation to finish unless `strict = true` is set in `polyglot.toml` or `--strict` is passed to the CLI. In the desktop GUI, identical diagnostics across multiple locales collapse into a single expandable group.
+
+# Table columns
+docs.diagnostics.col.code = Code
+docs.diagnostics.col.name = Diagnostic
+docs.diagnostics.col.description = Description and resolution
+
+# Errors section
+docs.diagnostics.errors.heading = Compiler errors
+docs.diagnostics.errors.body = Errors prevent target output generation until the source file is fixed.
+docs.diagnostics.e001 = Source file contains invalid Fluent (`.ftl`) or ICU MF2 (`.mf2`) syntax. Fix the syntax error at the highlighted file and line in the editor.
+docs.diagnostics.e002 = Locale bundle fails validation, such as duplicate message keys in the same locale. Remove or rename the duplicate key at the highlighted definition.
+
+# Warnings section
+docs.diagnostics.warnings.heading = Compiler warnings
+docs.diagnostics.warnings.body = Warnings highlight missing translations, broken references or source features that target formats represent lossily.
+docs.diagnostics.w001 = Target format does not support standalone Fluent `-term` definitions. Polyglot statically inlines term references into target outputs.
+docs.diagnostics.w002 = Message references a Fluent `-term` or `-term.attribute` that does not exist in the locale. Define the missing term or fix the reference name.
+docs.diagnostics.w003 = Parameterized Fluent term reference (`-term(arg: ...)`) cannot evaluate dynamically in the target format. Polyglot inlines the fallback value; use a plain term or message if dynamic arguments are required.
+docs.diagnostics.w004 = Message references another message or attribute that does not exist in the locale. Define the referenced message or fix the reference name.
+docs.diagnostics.w005 = Message or term references form a cycle during resolution. Break the circular reference chain in the affected locale.
+docs.diagnostics.w006 = Target format does not support nested Fluent `.attribute` entries natively. Polyglot flattens each attribute into a separate key or `msgctxt`.
+docs.diagnostics.w007 = Non-plural or complex selector expression is not supported natively in the target format. Polyglot falls back to the default variant; simplify the selector or split the message into separate keys.
+docs.diagnostics.w008 = Exact numeric variant key (such as `[0]` or `0`) cannot be represented natively in the target format. Polyglot maps it to a plural category or the default variant.
+docs.diagnostics.w009 = Nested select expressions are not supported natively in the target format. Flatten the selector into a single-level match or separate keys.
+docs.diagnostics.w010 = Formatting function call (`NUMBER`, `DATETIME`, `:number`, `:datetime` or a custom function) loses options or falls back to a plain placeholder in the target format.
+docs.diagnostics.w011 = Explicit Unicode BiDi isolation marks (`U+2068` and `U+2069`) are not supported in the target format and are stripped during emission.
+docs.diagnostics.w012 = Translator comments cannot be preserved in the target format (such as JSON) and are omitted. Set `include_comments = false` on the target in `polyglot.toml` to silence this warning.
+docs.diagnostics.w013 = Message exists in the source locale but is missing in one or more target locales. Run `Sync missing keys` from the Translate menu or Command palette to seed missing entries into target locales.
+docs.diagnostics.w014 = Multiple message keys normalize to the same generated identifier (for example `user-name` and `user_name` both mapping to `USER_NAME`). Rename one of the keys so generated identifiers stay unique.
+docs.diagnostics.w015 = Multi-selector MF2 `.match` expression cannot be represented natively in the target format. Split the message into single-selector keys if exact target support is required.
+docs.diagnostics.w016 = Inline MF2 markup (`\{#tag\}...\{/tag\}`) is not supported natively in the target format and is flattened or stripped.
+docs.diagnostics.w017 = Invalid or incomplete MF2 data model declaration, such as a missing `*` fallback variant or duplicate local declaration. Fix the declaration at the highlighted line.
+
+# Built-in fix actions
+docs.diagnostics.actions.heading = Built-in fix actions
+docs.diagnostics.actions.body = Polyglot provides workspace actions in the Translate menu and Command palette to resolve common catalog issues quickly.
+docs.diagnostics.actions.sync_keys_label = Sync missing keys
+docs.diagnostics.actions.sync_keys = Adds missing source keys to target locales and resolves `W013` warnings.
+docs.diagnostics.actions.remove_stale_label = Remove stale keys
+docs.diagnostics.actions.remove_stale = Deletes target-only keys that no longer exist in the source locale.
+docs.diagnostics.actions.enforce_protected_label = Enforce protected terms
+docs.diagnostics.actions.enforce_protected = Restores protected glossary terms across target locales without altering surrounding translations.

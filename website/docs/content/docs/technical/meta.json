@@ -1,4 +1,4 @@
 {
   "title": "nav.technical",
-  "pages": ["configuration", "sources", "targets", "compiler-ir", "document-structure", "file-locations"]
+  "pages": ["configuration", "sources", "targets", "compiler-ir", "diagnostics", "document-structure", "file-locations"]
 }

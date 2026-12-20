@@ -6,6 +6,7 @@ const ACRONYMS_EN: Record<string, string> = {
   ARB: 'Application Resource Bundle',
   ASCII: 'American Standard Code for Information Interchange',
   'BCP 47': 'Best Current Practice 47',
+  BiDi: 'Bidirectional',
   CAT: 'Computer-Assisted Translation',
   CI: 'Continuous Integration',
   CLDR: 'Common Locale Data Repository',
