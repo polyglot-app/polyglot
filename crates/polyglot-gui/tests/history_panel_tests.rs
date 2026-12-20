@@ -6,7 +6,7 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, Window, px, size};
 use polyglot_gui::history_panel::{
-    HistoryFilter, HistoryPanelEvent, HistoryPanelView, HistoryScope,
+    HistoryFilter, HistoryPanelEvent, HistoryPanelView, HistoryScope, WorkspaceHistoryItem,
 };
 use polyglot_lib::{
     EntryUpsert, GlossaryHistoryItem, GlossaryKind, GlossaryTermUpsert, HistoryChangeAction,
@@ -294,8 +294,44 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
     })
     .unwrap();
 
+    // 5. Switch to Workspace scope aggregating two member projects and emit project-targeted revert.
+    cx.update_window(handle.into(), |_, window, cx| {
+        let mut items = sample_locale_items();
+        let ws_items = vec![
+            WorkspaceHistoryItem {
+                project_root: PathBuf::from("/tmp/ws/app"),
+                project_name: "App".to_string(),
+                item: items.remove(0),
+            },
+            WorkspaceHistoryItem {
+                project_root: PathBuf::from("/tmp/ws/web"),
+                project_name: "Web".to_string(),
+                item: items.remove(0),
+            },
+        ];
+        panel.update(cx, |p, cx| {
+            p.set_workspace_history(
+                PathBuf::from("/tmp/ws"),
+                "Suite".to_string(),
+                "fr".to_string(),
+                vec!["en".to_string(), "fr".to_string()],
+                ws_items,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(matches!(
+            panel.read(cx).scope(),
+            HistoryScope::Workspace { workspace_name, .. } if workspace_name == "Suite"
+        ));
+        // Both member projects have `greeting`, kept distinct per project -> 2 primary rows.
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+        panel.update(cx, |p, cx| p.trigger_revert_row(1, cx));
+    })
+    .unwrap();
+
     let recorded = events.lock().unwrap();
-    assert_eq!(recorded.len(), 4);
+    assert_eq!(recorded.len(), 5);
     assert!(matches!(
         &recorded[0],
         HistoryPanelEvent::RevertLocaleItem {
@@ -329,6 +365,14 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
             restore_deleted_previous: true,
             ..
         } if term_id == "t-2"
+    ));
+    assert!(matches!(
+        &recorded[4],
+        HistoryPanelEvent::RevertLocaleItem {
+            project_root: Some(root),
+            entry_key,
+            ..
+        } if root == &PathBuf::from("/tmp/ws/web") && entry_key == "greeting"
     ));
 }
 

@@ -45,6 +45,17 @@ pub enum HistoryScope {
         /// Whether `locale` is the project's source locale.
         is_source: bool,
     },
+    /// Aggregated per-locale edit history across all member projects in an open workspace.
+    Workspace {
+        /// Canonical workspace root directory.
+        workspace_root: PathBuf,
+        /// Human-readable workspace name.
+        workspace_name: String,
+        /// Currently displayed locale tag across workspace members.
+        locale: String,
+        /// Deduplicated union of configured locales across workspace members.
+        available_locales: Vec<String>,
+    },
     /// Per-glossary edit history when a glossary tab is focused.
     Glossary {
         /// Glossary UUID.
@@ -52,6 +63,17 @@ pub enum HistoryScope {
         /// Human-readable glossary name.
         glossary_name: String,
     },
+}
+
+/// Locale history item tagged with its owning member project for workspace-wide history views.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceHistoryItem {
+    /// Canonical root directory of the owning member project.
+    pub project_root: PathBuf,
+    /// Human-readable name of the owning member project.
+    pub project_name: String,
+    /// Underlying locale history item.
+    pub item: LocaleHistoryItem,
 }
 
 /// Filter pill selection for locale history (structured to accommodate future `Notes`).
@@ -92,6 +114,8 @@ pub enum HistoryPanelEvent {
     SelectLocale(String),
     /// User chose to revert a locale message/attribute/term/comment to a historical commit.
     RevertLocaleItem {
+        /// Owning project root when reverting from a workspace-wide history view.
+        project_root: Option<PathBuf>,
         /// Locale tag.
         locale: String,
         /// Entry key (or relative file path for resource comments).
@@ -120,6 +144,8 @@ pub enum HistoryPanelEvent {
     },
     /// User chose to open the source file containing this history item.
     OpenFile {
+        /// Owning project root when opening from a workspace-wide history view.
+        project_root: Option<PathBuf>,
         /// Relative source file path (e.g. `"ui.mf2"`).
         rel_path: String,
         /// Entry key.
@@ -131,17 +157,15 @@ pub enum HistoryPanelEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum HistoryRowItem {
     Locale(LocaleHistoryItem),
+    WorkspaceLocale(WorkspaceHistoryItem),
     Glossary(GlossaryHistoryItem),
 }
 
 impl HistoryRowItem {
     fn display_key(&self) -> String {
         match self {
-            Self::Locale(item) => match (item.kind, item.attribute_name.as_deref()) {
-                (HistoryItemKind::Attribute, Some(attr)) => format!("{}.{attr}", item.entry_key),
-                (HistoryItemKind::Term, _) => format!("-{}", item.entry_key),
-                _ => item.entry_key.clone(),
-            },
+            Self::Locale(item) => format_locale_entry_key(item),
+            Self::WorkspaceLocale(ws) => format_locale_entry_key(&ws.item),
             Self::Glossary(item) => match item.locale.as_deref() {
                 Some(loc) => format!("{} ({loc})", item.term_label),
                 None => item.term_label.clone(),
@@ -149,16 +173,18 @@ impl HistoryRowItem {
         }
     }
 
-    fn file_label(&self) -> &str {
+    fn file_label(&self) -> String {
         match self {
-            Self::Locale(item) => &item.file_path,
-            Self::Glossary(item) => &item.file_label,
+            Self::Locale(item) => item.file_path.clone(),
+            Self::WorkspaceLocale(ws) => format!("{} / {}", ws.project_name, ws.item.file_path),
+            Self::Glossary(item) => item.file_label.clone(),
         }
     }
 
     fn author_label(&self) -> &str {
         match self {
             Self::Locale(item) => &item.author_label,
+            Self::WorkspaceLocale(ws) => &ws.item.author_label,
             Self::Glossary(item) => &item.author_label,
         }
     }
@@ -166,6 +192,7 @@ impl HistoryRowItem {
     fn created_at(&self) -> i64 {
         match self {
             Self::Locale(item) => item.created_at,
+            Self::WorkspaceLocale(ws) => ws.item.created_at,
             Self::Glossary(item) => item.created_at,
         }
     }
@@ -173,6 +200,7 @@ impl HistoryRowItem {
     fn kind(&self) -> HistoryItemKind {
         match self {
             Self::Locale(item) => item.kind,
+            Self::WorkspaceLocale(ws) => ws.item.kind,
             Self::Glossary(item) => item.kind,
         }
     }
@@ -180,6 +208,7 @@ impl HistoryRowItem {
     fn action(&self) -> HistoryChangeAction {
         match self {
             Self::Locale(item) => item.action,
+            Self::WorkspaceLocale(ws) => ws.item.action,
             Self::Glossary(item) => item.action,
         }
     }
@@ -187,6 +216,7 @@ impl HistoryRowItem {
     fn value(&self) -> Option<&str> {
         match self {
             Self::Locale(item) => item.value.as_deref(),
+            Self::WorkspaceLocale(ws) => ws.item.value.as_deref(),
             Self::Glossary(item) => item.value.as_deref(),
         }
     }
@@ -194,6 +224,7 @@ impl HistoryRowItem {
     fn previous_value(&self) -> Option<&str> {
         match self {
             Self::Locale(item) => item.previous_value.as_deref(),
+            Self::WorkspaceLocale(ws) => ws.item.previous_value.as_deref(),
             Self::Glossary(item) => item.previous_value.as_deref(),
         }
     }
@@ -206,6 +237,14 @@ impl HistoryRowItem {
                 item.entry_key,
                 item.attribute_name.as_deref().unwrap_or(""),
                 item.kind
+            ),
+            Self::WorkspaceLocale(ws) => format!(
+                "ws:{}:{}:{}:{}:{:?}",
+                ws.project_root.display(),
+                ws.item.file_path,
+                ws.item.entry_key,
+                ws.item.attribute_name.as_deref().unwrap_or(""),
+                ws.item.kind
             ),
             Self::Glossary(item) => format!(
                 "glossary:{}:{}:{}:{:?}",
@@ -262,6 +301,7 @@ pub struct HistoryPanelView {
     search_input: Entity<InputState>,
     search_query: String,
     locale_items: Vec<LocaleHistoryItem>,
+    workspace_items: Vec<WorkspaceHistoryItem>,
     glossary_items: Vec<GlossaryHistoryItem>,
     expanded_groups: HashSet<String>,
     visible_rows: Vec<VisibleHistoryRow>,
@@ -294,6 +334,7 @@ impl HistoryPanelView {
             search_input,
             search_query: String::new(),
             locale_items: Vec::new(),
+            workspace_items: Vec::new(),
             glossary_items: Vec::new(),
             expanded_groups: HashSet::new(),
             visible_rows: Vec::new(),
@@ -389,19 +430,21 @@ impl HistoryPanelView {
     pub fn set_empty(&mut self, cx: &mut Context<Self>) {
         if self.scope == HistoryScope::None
             && self.locale_items.is_empty()
+            && self.workspace_items.is_empty()
             && self.glossary_items.is_empty()
         {
             return;
         }
         self.scope = HistoryScope::None;
         self.locale_items.clear();
+        self.workspace_items.clear();
         self.glossary_items.clear();
         self.expanded_groups.clear();
         self.rebuild_filtered_rows();
         cx.notify();
     }
 
-    /// Updates the panel to display per-locale history items.
+    /// Updates the panel to display per-locale history items for a single project.
     #[allow(clippy::too_many_arguments)]
     pub fn set_locale_history(
         &mut self,
@@ -428,6 +471,37 @@ impl HistoryPanelView {
         }
         self.scope = new_scope;
         self.locale_items = items;
+        self.workspace_items.clear();
+        self.glossary_items.clear();
+        self.rebuild_filtered_rows();
+        cx.notify();
+    }
+
+    /// Updates the panel to display aggregated per-locale history items across a workspace.
+    pub fn set_workspace_history(
+        &mut self,
+        workspace_root: PathBuf,
+        workspace_name: String,
+        locale: String,
+        available_locales: Vec<String>,
+        items: Vec<WorkspaceHistoryItem>,
+        cx: &mut Context<Self>,
+    ) {
+        let new_scope = HistoryScope::Workspace {
+            workspace_root,
+            workspace_name,
+            locale,
+            available_locales,
+        };
+        if self.scope == new_scope && self.workspace_items == items {
+            return;
+        }
+        if self.scope != new_scope {
+            self.expanded_groups.clear();
+        }
+        self.scope = new_scope;
+        self.workspace_items = items;
+        self.locale_items.clear();
         self.glossary_items.clear();
         self.rebuild_filtered_rows();
         cx.notify();
@@ -454,6 +528,7 @@ impl HistoryPanelView {
         self.scope = new_scope;
         self.glossary_items = items;
         self.locale_items.clear();
+        self.workspace_items.clear();
         self.rebuild_filtered_rows();
         cx.notify();
     }
@@ -494,12 +569,24 @@ impl HistoryPanelView {
         match visible.item() {
             HistoryRowItem::Locale(item) => {
                 cx.emit(HistoryPanelEvent::RevertLocaleItem {
+                    project_root: None,
                     locale: item.locale.clone(),
                     entry_key: item.entry_key.clone(),
                     attribute_name: item.attribute_name.clone(),
                     kind: item.kind,
                     change_hash_hex: item.change_hash_hex.clone(),
                     restore_deleted_previous: item.action == HistoryChangeAction::Deleted,
+                });
+            }
+            HistoryRowItem::WorkspaceLocale(ws) => {
+                cx.emit(HistoryPanelEvent::RevertLocaleItem {
+                    project_root: Some(ws.project_root.clone()),
+                    locale: ws.item.locale.clone(),
+                    entry_key: ws.item.entry_key.clone(),
+                    attribute_name: ws.item.attribute_name.clone(),
+                    kind: ws.item.kind,
+                    change_hash_hex: ws.item.change_hash_hex.clone(),
+                    restore_deleted_previous: ws.item.action == HistoryChangeAction::Deleted,
                 });
             }
             HistoryRowItem::Glossary(item) => {
@@ -524,6 +611,14 @@ impl HistoryPanelView {
                 .filter(|item| self.filter.matches_locale_kind(item.kind))
                 .cloned()
                 .map(HistoryRowItem::Locale)
+                .filter(|row| row.matches_query(&query_lower))
+                .collect(),
+            HistoryScope::Workspace { .. } => self
+                .workspace_items
+                .iter()
+                .filter(|ws| self.filter.matches_locale_kind(ws.item.kind))
+                .cloned()
+                .map(HistoryRowItem::WorkspaceLocale)
                 .filter(|row| row.matches_query(&query_lower))
                 .collect(),
             HistoryScope::Glossary { .. } => self
@@ -582,6 +677,11 @@ impl HistoryPanelView {
                 locale,
                 ..
             } => format!("{locale} — {project_name}").into(),
+            HistoryScope::Workspace {
+                workspace_name,
+                locale,
+                ..
+            } => format!("{locale} — {workspace_name}").into(),
             HistoryScope::Glossary { glossary_name, .. } => glossary_name.clone().into(),
         };
 
@@ -646,13 +746,18 @@ impl HistoryPanelView {
     }
 
     fn render_locale_switcher(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let HistoryScope::Locale {
-            locale,
-            available_locales,
-            ..
-        } = &self.scope
-        else {
-            return None;
+        let (locale, available_locales) = match &self.scope {
+            HistoryScope::Locale {
+                locale,
+                available_locales,
+                ..
+            }
+            | HistoryScope::Workspace {
+                locale,
+                available_locales,
+                ..
+            } => (locale, available_locales),
+            _ => return None,
         };
         if available_locales.len() <= 1 {
             return None;
@@ -684,7 +789,10 @@ impl HistoryPanelView {
     }
 
     fn render_filter_and_search(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let show_locale_filters = matches!(self.scope, HistoryScope::Locale { .. });
+        let show_locale_filters = matches!(
+            self.scope,
+            HistoryScope::Locale { .. } | HistoryScope::Workspace { .. }
+        );
         v_flex()
             .w_full()
             .px_3()
@@ -778,7 +886,14 @@ impl HistoryPanelView {
             .or_else(|| prev_val.clone())
             .unwrap_or_default();
         let open_file_target = match &row {
-            HistoryRowItem::Locale(item) => Some((item.file_path.clone(), item.entry_key.clone())),
+            HistoryRowItem::Locale(item) => {
+                Some((None, item.file_path.clone(), item.entry_key.clone()))
+            }
+            HistoryRowItem::WorkspaceLocale(ws) => Some((
+                Some(ws.project_root.clone()),
+                ws.item.file_path.clone(),
+                ws.item.entry_key.clone(),
+            )),
             HistoryRowItem::Glossary(_) => None,
         };
         let view_entity = cx.entity().clone();
@@ -941,7 +1056,7 @@ fn build_row_context_menu(
     ix: usize,
     is_deleted: bool,
     revert_disabled: bool,
-    open_file_target: Option<(String, String)>,
+    open_file_target: Option<(Option<PathBuf>, String, String)>,
     copy_text: String,
 ) -> PopupMenu {
     let revert_label = if is_deleted {
@@ -960,7 +1075,7 @@ fn build_row_context_menu(
                 });
             }),
     );
-    if let Some((rel_path, entry_key)) = open_file_target {
+    if let Some((project_root, rel_path, entry_key)) = open_file_target {
         let view_open = view_entity;
         menu = menu.item(
             PopupMenuItem::new(t(keys::HISTORY_CTX_OPEN_FILE))
@@ -968,6 +1083,7 @@ fn build_row_context_menu(
                 .on_click(move |_, _window, cx| {
                     view_open.update(cx, |_this, cx| {
                         cx.emit(HistoryPanelEvent::OpenFile {
+                            project_root: project_root.clone(),
                             rel_path: rel_path.clone(),
                             entry_key: entry_key.clone(),
                         });
@@ -984,9 +1100,19 @@ fn build_row_context_menu(
     )
 }
 
+fn format_locale_entry_key(item: &LocaleHistoryItem) -> String {
+    match (item.kind, item.attribute_name.as_deref()) {
+        (HistoryItemKind::Attribute, Some(attr)) => format!("{}.{attr}", item.entry_key),
+        (HistoryItemKind::Term, _) => format!("-{}", item.entry_key),
+        _ => item.entry_key.clone(),
+    }
+}
+
 impl Render for HistoryPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_raw_items = !self.locale_items.is_empty() || !self.glossary_items.is_empty();
+        let has_raw_items = !self.locale_items.is_empty()
+            || !self.workspace_items.is_empty()
+            || !self.glossary_items.is_empty();
         let empty_message = match &self.scope {
             HistoryScope::None => Some(t(keys::HISTORY_EMPTY_NO_CONTEXT)),
             _ if !has_raw_items => Some(t(keys::HISTORY_EMPTY_NO_ITEMS)),

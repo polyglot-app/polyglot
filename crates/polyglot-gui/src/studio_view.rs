@@ -8442,15 +8442,29 @@ impl PolyglotStudio {
             TreeNodeKind::WorkspaceGlossariesRoot { workspace_ix } => {
                 self.open_workspace_overview(workspace_ix, window, cx);
             }
+            TreeNodeKind::LocaleFolder { project_ix, locale } => {
+                if self.focus_project_from_tree(project_ix, true, window, cx) {
+                    self.persist_session(cx);
+                }
+                self.history_locale_override = Some(locale);
+            }
             TreeNodeKind::GlossariesRoot { project_ix }
-            | TreeNodeKind::LocaleFolder { project_ix, .. }
             | TreeNodeKind::OutputRoot { project_ix }
             | TreeNodeKind::OutputGroup { project_ix, .. } => {
+                self.history_locale_override = None;
                 if self.focus_project_from_tree(project_ix, true, window, cx) {
                     self.persist_session(cx);
                 }
             }
         }
+        if !matches!(
+            self.node_meta.get(node_id),
+            Some(TreeNodeKind::LocaleFolder { .. })
+        ) {
+            self.history_locale_override = None;
+        }
+        self.sync_config_editor_readonly(cx);
+        self.schedule_history_refresh(window, cx);
         cx.notify();
     }
 
@@ -8680,7 +8694,50 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    fn workspace_history_refresh_request(&self, ws_ix: usize) -> Option<HistoryRefreshRequest> {
+        let ws = self.model.workspaces.get(ws_ix)?;
+        let mut members = Vec::new();
+        let mut available_locales: Vec<String> = Vec::new();
+        for proj_ix in self.model.workspace_member_project_indices(ws_ix) {
+            let Some(proj) = self.model.projects.get(proj_ix) else {
+                continue;
+            };
+            if !proj.is_configured || proj.is_missing {
+                continue;
+            }
+            members.push((proj.root_dir.clone(), proj.config.project.name.clone()));
+            if !available_locales.contains(&proj.config.project.source_locale) {
+                available_locales.push(proj.config.project.source_locale.clone());
+            }
+            for loc in &proj.config.project.locales {
+                if !available_locales.contains(loc) {
+                    available_locales.push(loc.clone());
+                }
+            }
+        }
+        let locale = self
+            .history_locale_override
+            .as_ref()
+            .filter(|loc| available_locales.contains(loc))
+            .cloned()
+            .or_else(|| available_locales.first().cloned())
+            .unwrap_or_else(|| "en".to_string());
+        Some(HistoryRefreshRequest::Workspace {
+            workspace_root: ws.root_dir.clone(),
+            workspace_name: ws.name.clone(),
+            locale,
+            available_locales,
+            members,
+        })
+    }
+
     fn current_history_refresh_request(&self) -> HistoryRefreshRequest {
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix
+            && let Some(req) = self.workspace_history_refresh_request(ws_ix)
+        {
+            return req;
+        }
+
         let Some(proj) = self.model.active_project() else {
             return HistoryRefreshRequest::Empty;
         };
@@ -8720,6 +8777,24 @@ impl PolyglotStudio {
             } => {
                 self.history_panel.update(cx, |p, cx| {
                     p.set_glossary_history(glossary_id, glossary_name, items, cx);
+                });
+            }
+            HistorySnapshot::Workspace {
+                workspace_root,
+                workspace_name,
+                locale,
+                available_locales,
+                items,
+            } => {
+                self.history_panel.update(cx, |p, cx| {
+                    p.set_workspace_history(
+                        workspace_root,
+                        workspace_name,
+                        locale,
+                        available_locales,
+                        items,
+                        cx,
+                    );
                 });
             }
             HistorySnapshot::Locale {
@@ -8794,10 +8869,15 @@ impl PolyglotStudio {
                 self.history_locale_override = Some(loc.clone());
                 self.schedule_history_refresh(window, cx);
             }
-            HistoryPanelEvent::OpenFile { rel_path, .. } => {
-                self.open_history_source_file(rel_path, window, cx);
+            HistoryPanelEvent::OpenFile {
+                project_root,
+                rel_path,
+                ..
+            } => {
+                self.open_history_source_file(project_root.as_deref(), rel_path, window, cx);
             }
             HistoryPanelEvent::RevertLocaleItem {
+                project_root,
                 locale,
                 entry_key,
                 attribute_name,
@@ -8806,6 +8886,7 @@ impl PolyglotStudio {
                 restore_deleted_previous,
             } => {
                 self.spawn_locale_history_revert(
+                    project_root.clone(),
                     locale.clone(),
                     entry_key.clone(),
                     attribute_name.clone(),
@@ -8839,6 +8920,7 @@ impl PolyglotStudio {
     #[allow(clippy::too_many_arguments)]
     fn spawn_locale_history_revert(
         &mut self,
+        project_root: Option<PathBuf>,
         locale: String,
         entry_key: String,
         attribute_name: Option<String>,
@@ -8851,7 +8933,11 @@ impl PolyglotStudio {
         if self.is_active_project_ai_locked() {
             return;
         }
-        let Some(proj_ix) = self.model.active_project_ix else {
+        let proj_ix = project_root
+            .as_deref()
+            .and_then(|root| self.model.projects.iter().position(|p| p.root_dir == root))
+            .or(self.model.active_project_ix);
+        let Some(proj_ix) = proj_ix else {
             return;
         };
         let Some(proj) = self.model.projects.get(proj_ix) else {
@@ -9022,18 +9108,23 @@ impl PolyglotStudio {
 
     fn open_history_source_file(
         &mut self,
+        project_root: Option<&Path>,
         rel_path: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(proj_ix) = self.model.active_project_ix else {
+        let proj_ix = project_root
+            .and_then(|root| self.model.projects.iter().position(|p| p.root_dir == root))
+            .or(self.model.active_project_ix);
+        let Some(proj_ix) = proj_ix else {
             return;
         };
         let Some(proj) = self.model.projects.get(proj_ix) else {
             return;
         };
         let locale = match self.history_panel.read(cx).scope() {
-            crate::history_panel::HistoryScope::Locale { locale, .. } => Some(locale.clone()),
+            crate::history_panel::HistoryScope::Locale { locale, .. }
+            | crate::history_panel::HistoryScope::Workspace { locale, .. } => Some(locale.clone()),
             _ => None,
         };
         let base_dir = proj.root_dir.join(&proj.config.project.source_dir);
@@ -9043,6 +9134,10 @@ impl PolyglotStudio {
             .filter(|p| p.exists())
             .unwrap_or_else(|| base_dir.join(rel_path));
         if full_path.exists() {
+            if project_root.is_some() {
+                self.focus_project_from_tree(proj_ix, false, window, cx);
+                self.model.clear_workspace_summary();
+            }
             let span = SpanInfo {
                 file: Some(full_path),
                 line: None,
@@ -15027,6 +15122,13 @@ enum HistoryRefreshRequest {
     Glossary {
         glossary_id: String,
     },
+    Workspace {
+        workspace_root: PathBuf,
+        workspace_name: String,
+        locale: String,
+        available_locales: Vec<String>,
+        members: Vec<(PathBuf, String)>,
+    },
     Locale {
         project_root: PathBuf,
         project_name: String,
@@ -15042,6 +15144,13 @@ enum HistorySnapshot {
         glossary_id: String,
         glossary_name: String,
         items: Vec<polyglot_lib::GlossaryHistoryItem>,
+    },
+    Workspace {
+        workspace_root: PathBuf,
+        workspace_name: String,
+        locale: String,
+        available_locales: Vec<String>,
+        items: Vec<crate::history_panel::WorkspaceHistoryItem>,
     },
     Locale {
         project_root: PathBuf,
@@ -15073,6 +15182,19 @@ fn load_history_snapshot(db_path: Option<&Path>, req: HistoryRefreshRequest) -> 
             HistoryRefreshRequest::Glossary { glossary_id } => HistorySnapshot::Glossary {
                 glossary_name: glossary_id.clone(),
                 glossary_id,
+                items: Vec::new(),
+            },
+            HistoryRefreshRequest::Workspace {
+                workspace_root,
+                workspace_name,
+                locale,
+                available_locales,
+                ..
+            } => HistorySnapshot::Workspace {
+                workspace_root,
+                workspace_name,
+                locale,
+                available_locales,
                 items: Vec::new(),
             },
             HistoryRefreshRequest::Locale {
@@ -15112,6 +15234,37 @@ fn load_history_snapshot_from_store(
             HistorySnapshot::Glossary {
                 glossary_id,
                 glossary_name,
+                items,
+            }
+        }
+        HistoryRefreshRequest::Workspace {
+            workspace_root,
+            workspace_name,
+            locale,
+            available_locales,
+            members,
+        } => {
+            let mut items = Vec::new();
+            for (project_root, project_name) in members {
+                if let Ok(Some(rec)) = store.get_project_by_root(&project_root) {
+                    let proj_items = store
+                        .list_locale_history_items(rec.id, &locale, 100)
+                        .unwrap_or_default();
+                    items.extend(proj_items.into_iter().map(|item| {
+                        crate::history_panel::WorkspaceHistoryItem {
+                            project_root: project_root.clone(),
+                            project_name: project_name.clone(),
+                            item,
+                        }
+                    }));
+                }
+            }
+            items.sort_by_key(|a| std::cmp::Reverse(a.item.created_at));
+            HistorySnapshot::Workspace {
+                workspace_root,
+                workspace_name,
+                locale,
+                available_locales,
                 items,
             }
         }
