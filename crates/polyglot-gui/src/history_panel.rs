@@ -1196,8 +1196,12 @@ impl HistoryPanelView {
             HistoryChangeAction::Modified => cx.theme().primary,
             HistoryChangeAction::Deleted => cx.theme().danger,
         };
-        // Only show struck-through previous text for deleted items (primary rows show only the latest edit).
-        let deleted_preview = if is_deleted { prev_val } else { None };
+        // Show previous text as muted strikethrough on primary rows (and on deleted child rows).
+        let strikethrough_preview = if !is_child || is_deleted {
+            prev_val
+        } else {
+            None
+        };
         let expandable = !is_child && older_count > 0;
         let chevron = if is_expanded {
             IconName::ChevronDown
@@ -1205,43 +1209,66 @@ impl HistoryPanelView {
             IconName::ChevronRight
         };
 
-        let header_left = h_flex()
-            .min_w_0()
-            .flex_1()
-            .items_center()
-            .gap_1()
-            .when(expandable, |el| {
-                el.child(
-                    Icon::new(chevron)
-                        .xsmall()
-                        .text_color(cx.theme().muted_foreground),
-                )
-            })
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .text_xs()
-                    .text_color(if is_child {
-                        cx.theme().muted_foreground.opacity(0.75)
-                    } else {
-                        cx.theme().muted_foreground
-                    })
-                    .truncate()
-                    .child(key_label.clone()),
-            )
-            .when(expandable, |el| {
-                el.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!("({})", older_count + 1)),
-                )
-            });
-
         let is_current_live = !is_child && !is_deleted;
         let revert_disabled = self.is_busy || self.readonly || is_current_live;
+        let primary_header = (!is_child).then(|| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .flex_1()
+                        .items_center()
+                        .gap_1()
+                        .when(expandable, |el| {
+                            el.child(
+                                Icon::new(chevron)
+                                    .xsmall()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                        })
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .truncate()
+                                .child(key_label.clone()),
+                        )
+                        .when(expandable, |el| {
+                            el.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("({})", older_count + 1)),
+                            )
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(kind_label),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(action_color)
+                                .child(action_label.clone()),
+                        ),
+                )
+        });
+
         v_flex()
             .id(SharedString::from(format!("history-row-{ix}")))
             .accessibility_id(format!("history.row.{ix}"))
@@ -1252,8 +1279,6 @@ impl HistoryPanelView {
                     .pr_3()
                     .py_1p5()
                     .bg(cx.theme().secondary.opacity(0.35))
-                    .border_l_2()
-                    .border_color(cx.theme().border)
             })
             .when(!is_child, |el| el.px_3().py_2())
             .gap_1()
@@ -1266,29 +1291,7 @@ impl HistoryPanelView {
                     }))
             })
             .hover(|s| s.bg(cx.theme().list_hover))
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(header_left)
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .items_center()
-                            .flex_shrink_0()
-                            .when(!is_child, |el| {
-                                el.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(kind_label),
-                                )
-                            })
-                            .child(div().text_xs().text_color(action_color).child(action_label)),
-                    ),
-            )
+            .children(primary_header)
             .when_some(preview_val, |el, val| {
                 el.child(
                     div()
@@ -1300,7 +1303,7 @@ impl HistoryPanelView {
                         .child(val),
                 )
             })
-            .when_some(deleted_preview, |el, old| {
+            .when_some(strikethrough_preview, |el, old| {
                 el.child(
                     div()
                         .w_full()
