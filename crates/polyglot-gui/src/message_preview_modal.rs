@@ -510,8 +510,6 @@ impl MessagePreviewModal {
             .test_support()
             .accessibility_id("message-preview-modal.locale-list")
             .relative()
-            .flex_1()
-            .min_h(px(120.))
             .h(px(list_h))
             .w_full()
             .child(

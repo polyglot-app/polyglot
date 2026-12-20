@@ -513,6 +513,18 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
             window.find("message-preview-schema-toggle").visible(),
             "schema toggle header should be visible when collapsed"
         );
+        // Virtualized locale rows must render with non-zero height inside the modal list.
+        let list_bounds = window.find("message-preview-locale-list").bounds();
+        assert!(
+            list_bounds.size.height > px(0.),
+            "locale list container must have definite non-zero height"
+        );
+        let row0_bounds = window.find(("message-preview-locale-row", 0usize)).bounds();
+        let row1_bounds = window.find(("message-preview-locale-row", 1usize)).bounds();
+        assert!(
+            row0_bounds.size.height > px(0.) && row1_bounds.size.height > px(0.),
+            "rendered locale preview rows must have non-zero height"
+        );
 
         // Sensible defaults should be applied immediately across all locales.
         let previews = modal.read(cx).rendered_previews();
