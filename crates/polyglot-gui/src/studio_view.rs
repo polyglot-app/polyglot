@@ -10497,7 +10497,12 @@ impl PolyglotStudio {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (status_icon, status_tag) = self.build_status_badge(cx);
-        let status_label = self.model.status().label();
+        let compile_status = self.model.status();
+        let has_diagnostics = matches!(
+            compile_status,
+            CompileStatus::Warnings(_) | CompileStatus::Errors(_)
+        );
+        let status_label = compile_status.label();
         let status_tip = tf(
             keys::TOOLTIP_TOOLBAR_BUILD_STATUS,
             &[("status", status_label.as_str().into())],
@@ -10616,12 +10621,20 @@ impl PolyglotStudio {
                         .child(
                             h_flex()
                                 .id("toolbar-build-status")
+                                .test_support()
                                 .accessibility_id("toolbar.build-status")
                                 .aria_label(status_tip.clone())
                                 .tooltip(text_tooltip(status_tip))
                                 .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .items_center()
                                 .gap_1p5()
+                                .when(has_diagnostics, |el| {
+                                    el.cursor_pointer().hover(|s| s.opacity(0.85)).on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.set_diagnostics_visible(true, cx);
+                                        }),
+                                    )
+                                })
                                 .child(status_icon)
                                 .child(status_tag),
                         )
