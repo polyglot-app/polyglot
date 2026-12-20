@@ -1,0 +1,31 @@
+version = 1
+
+[project]
+name = "DiagnosticsGroupingDemo"
+source_format = "fluent"
+source_locale = "en"
+locales = ["en", "fr", "de", "es", "ja"]
+source_dir = "locales"
+strict = false
+
+[[targets]]
+id = "android"
+format = "android_xml"
+output = "dist/android"
+
+[[targets]]
+id = "next-intl"
+format = "next_intl"
+output = "dist/next-intl"
+include_comments = true
+
+[[targets]]
+id = "i18next"
+format = "i18next"
+output = "dist/i18next"
+include_comments = true
+
+[[targets]]
+id = "rust-keys"
+format = "rust_keys"
+output = "dist/rust"
