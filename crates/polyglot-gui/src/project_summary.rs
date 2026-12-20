@@ -1651,7 +1651,7 @@ impl ProjectSummaryView {
                     .child(self.render_extra_row(extra_ix, extra, is_first, is_last, cx))
                     .into_any_element()
             }
-            SummaryRow::MessagesHeading { shown, total } => h_flex()
+            SummaryRow::MessagesHeading { .. } => h_flex()
                 .w_full()
                 .pb_1p5()
                 .items_center()
@@ -1662,16 +1662,6 @@ impl ProjectSummaryView {
                         .font_semibold()
                         .text_color(cx.theme().muted_foreground)
                         .child(t(keys::SUMMARY_ITEMS_HEADING)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .text_color(cx.theme().muted_foreground)
-                        .child(tf(
-                            keys::SUMMARY_ITEMS_COUNT,
-                            &[("shown", shown.into()), ("total", total.into())],
-                        )),
                 )
                 .into_any_element(),
             SummaryRow::MessagesEmpty { no_source_messages } => div()
@@ -1699,9 +1689,9 @@ impl ProjectSummaryView {
             SummaryRow::ProjectGroupHeading {
                 group_ix,
                 shown,
-                total,
+                total: _,
                 is_first_group,
-            } => self.render_project_group_heading(group_ix, shown, total, is_first_group, cx),
+            } => self.render_project_group_heading(group_ix, shown, is_first_group, cx),
             SummaryRow::MessageItem {
                 item_ix,
                 is_first,
@@ -1841,7 +1831,6 @@ impl ProjectSummaryView {
         &self,
         group_ix: usize,
         shown: usize,
-        total: usize,
         is_first_group: bool,
         cx: &App,
     ) -> AnyElement {
@@ -1886,16 +1875,7 @@ impl ProjectSummaryView {
                         row.child(Tag::secondary().small().outline().child(source_badge))
                     }),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tf(
-                        keys::SUMMARY_ITEMS_COUNT,
-                        &[("shown", shown.into()), ("total", total.into())],
-                    )),
-            )
+            .child(Tag::secondary().small().child(shown.to_string()))
             .into_any_element()
     }
 }
