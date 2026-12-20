@@ -1383,3 +1383,49 @@ include_comments = true
         );
     });
 }
+
+#[gpui_kit::test]
+fn new_empty_window_shows_only_launch_screen_and_restores_panels_on_open(cx: &mut TestAppContext) {
+    let dir = TempTestDir::new("new-empty-win");
+    let config_path = create_mf2_project(dir.path(), "LaunchRestoreProj", false);
+
+    cx.update(|cx| {
+        polyglot_gui::init_gui_kit(cx);
+        polyglot_gui::app_menu::init_app_menu(false, false, &[], cx);
+    });
+    let mut studio = None;
+    let handle = cx.open_window(
+        size(px(1440.), px(900.)),
+        |window: &mut Window, cx: &mut gpui_kit::Context<Root>| {
+            let view = cx.new(|cx| PolyglotStudio::new_isolated_empty_window(window, cx));
+            studio = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let studio = studio.expect("studio entity created");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(studio.read(cx).all_panels_hidden());
+        assert!(window.find("empty-open-btn").visible());
+        assert!(window.try_find("toolbar-search-box").is_none());
+        assert!(window.try_find("toolbar-toggle-history").is_none());
+    });
+
+    // Opening a project restores the workspace panels and toolbar.
+    vcx.update(|window, cx| {
+        studio
+            .update(cx, |s, cx| s.open_project_path(&config_path, window, cx))
+            .expect("open project from launch screen");
+    });
+    render_and_settle(&mut vcx);
+
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!studio.read(cx).all_panels_hidden());
+        assert!(studio.read(cx).is_sidebar_visible());
+        assert!(studio.read(cx).is_editor_visible());
+        assert!(window.try_find("toolbar-toggle-history").is_some());
+    });
+}

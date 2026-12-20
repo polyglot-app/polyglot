@@ -674,8 +674,19 @@ impl PolyglotStudio {
         let settings = GuiSettings::load();
         let mut studio = Self::build_studio(settings, false, window, cx);
         studio.persist_empty_session = false;
+        studio.hide_all_panels_for_launch();
         studio.init_default_database_watcher(window, cx);
         studio.refresh_ai_models(window, cx);
+        studio.sync_window_title_and_menus(window, cx);
+        studio
+    }
+
+    /// Creates an isolated empty studio window starting on the launch screen with all panels hidden.
+    #[cfg(debug_assertions)]
+    pub fn new_isolated_empty_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut studio =
+            Self::new_isolated_with_settings(GuiSettings::default(), Vec::new(), window, cx);
+        studio.hide_all_panels_for_launch();
         studio.sync_window_title_and_menus(window, cx);
         studio
     }
@@ -3938,6 +3949,7 @@ impl PolyglotStudio {
         }
 
         let opened = self.model.open_path(path)?;
+        self.restore_panels_if_all_hidden();
         let mut focus_broken_ws: Option<usize> = None;
         let (focus_ix, compile_indices) = match opened {
             OpenPathResult::Project(proj_ix) => {
@@ -8872,6 +8884,30 @@ impl PolyglotStudio {
     fn ensure_editor_visible(&mut self, cx: &mut Context<Self>) {
         if !self.show_editor {
             self.set_editor_visible(true, cx);
+        }
+    }
+
+    fn hide_all_panels_for_launch(&mut self) {
+        self.show_sidebar = false;
+        self.show_editor = false;
+        self.show_diagnostics = false;
+        self.show_history = false;
+        self.show_ai_chat = false;
+    }
+
+    fn restore_panels_if_all_hidden(&mut self) {
+        if !self.all_panels_hidden() {
+            return;
+        }
+        let layout = &self.settings.layout;
+        self.show_sidebar = layout.show_sidebar;
+        self.show_editor = layout.show_editor;
+        self.show_diagnostics = layout.show_diagnostics;
+        self.show_history = layout.show_history;
+        self.show_ai_chat = layout.show_ai_chat;
+        if self.all_panels_hidden() {
+            self.show_sidebar = true;
+            self.show_editor = true;
         }
     }
 

@@ -445,7 +445,7 @@ pub fn open_new_studio_window(cx: &mut App) {
     gpui_kit::open_window(options, cx, move |window, cx| {
         #[cfg(debug_assertions)]
         if isolated_mode {
-            return cx.new(|cx| PolyglotStudio::new_isolated(Vec::new(), window, cx));
+            return cx.new(|cx| PolyglotStudio::new_isolated_empty_window(window, cx));
         }
         let _ = isolated_mode;
         cx.new(|cx| PolyglotStudio::new_empty_window(window, cx))
