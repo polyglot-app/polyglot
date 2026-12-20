@@ -1,0 +1,132 @@
+---
+title: docs.cli.db.title
+description: docs.cli.db.description
+---
+
+import { t } from '@/i18n';
+
+<P id="docs.cli.db.intro" />
+
+## {t('docs.cli.db.init.heading')} [#init]
+
+<P id="docs.cli.db.init.body" />
+
+```sh
+polyglot db init --config ./myapp/polyglot.toml
+```
+
+```text
+Initialized database for "MyApp" at ~/Library/Application Support/app.polyglot/polyglot.db (2 files checked, 2 ingested, 6 entries upserted, 0 stale)
+```
+
+## {t('docs.cli.db.status.heading')} [#status]
+
+<P id="docs.cli.db.status.body" />
+
+```sh
+polyglot db status --config ./myapp/polyglot.toml
+```
+
+```text
+Database: ~/Library/Application Support/app.polyglot/polyglot.db
+
+Project:  MyApp (id=1, source_locale=en)
+Locales:
+  - en (source): 3 entries, 1 changes, 3 translated, 0 untranslated, 0 stale, 0 missing
+  - es (target): 3 entries, 1 changes, 3 translated, 0 untranslated, 0 stale, 0 missing
+```
+
+## {t('docs.cli.db.materialize.heading')} [#materialize]
+
+<P id="docs.cli.db.materialize.body" />
+
+```sh
+polyglot db materialize --config ./myapp/polyglot.toml --locale es
+```
+
+```text
+Materialized 1 file(s) for "MyApp":
+  ./myapp/locales/es/main.mf2
+```
+
+## {t('docs.cli.db.history.heading')} [#history]
+
+<P id="docs.cli.db.history.body" />
+
+```sh
+polyglot db history --config ./myapp/polyglot.toml --limit 5
+```
+
+```text
+9dab4ca9403b  [es]  1797736971479  (disk-sync)  Sync 1 file(s) from disk (es)
+974f622107ee  [en]  1797736971463  (disk-sync)  Sync 1 file(s) from disk (en)
+```
+
+## {t('docs.cli.common.help_heading')} [#help]
+
+```text
+Manage the SQLite + Automerge translation database
+
+Usage: polyglot db <COMMAND>
+
+Commands:
+  init         Initialize or sync the translation database from on-disk message files
+  materialize  Materialize on-disk message files from the translation database
+  status       Show database path, locale entry counts, change counts and stale status
+  history      Show Automerge edit history for a project
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+### `polyglot db init --help`
+
+```text
+Initialize or sync the translation database from on-disk message files
+
+Usage: polyglot db init [OPTIONS]
+
+Options:
+  -c, --config <CONFIG>  Path to polyglot.toml or project directory [default: polyglot.toml]
+  -h, --help             Print help
+```
+
+### `polyglot db materialize --help`
+
+```text
+Materialize on-disk message files from the translation database
+
+Usage: polyglot db materialize [OPTIONS]
+
+Options:
+  -c, --config <CONFIG>  Path to polyglot.toml or project directory [default: polyglot.toml]
+  -l, --locale <LOCALE>  Optional BCP 47 locale tag to filter
+  -h, --help             Print help
+```
+
+### `polyglot db status --help`
+
+```text
+Show database path, locale entry counts, change counts and stale status
+
+Usage: polyglot db status [OPTIONS]
+
+Options:
+  -c, --config <CONFIG>  Path to polyglot.toml or project directory [default: polyglot.toml]
+  -h, --help             Print help
+```
+
+### `polyglot db history --help`
+
+```text
+Show Automerge edit history for a project
+
+Usage: polyglot db history [OPTIONS]
+
+Options:
+  -c, --config <CONFIG>  Path to polyglot.toml or project directory [default: polyglot.toml]
+  -l, --locale <LOCALE>  Optional BCP 47 locale tag to filter
+      --limit <LIMIT>    Maximum number of history entries to display [default: 20]
+  -h, --help             Print help
+```

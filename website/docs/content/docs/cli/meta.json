@@ -1,0 +1,14 @@
+{
+  "title": "nav.cli",
+  "pages": [
+    "index",
+    "init",
+    "build",
+    "check",
+    "inspect",
+    "watch",
+    "import",
+    "db",
+    "glossary"
+  ]
+}

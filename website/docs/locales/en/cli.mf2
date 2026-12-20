@@ -1,0 +1,96 @@
+### CLI Reference (STE)
+
+# Shared headings
+docs.cli.common.examples_heading = Examples
+docs.cli.common.output_heading = Example output
+docs.cli.common.help_heading = Command reference (`--help`)
+
+# Overview (cli/index.mdx)
+docs.cli.index.title = CLI overview
+docs.cli.index.description = Command-line guide and reference for the polyglot localization compiler.
+docs.cli.index.intro = The `polyglot` CLI compiles ICU MF2 and Fluent localization catalogs into platform targets, validates translations in CI and manages the local SQLite database and CAT glossaries.
+docs.cli.index.commands.heading = Commands
+docs.cli.index.commands.col.command = Command
+docs.cli.index.commands.col.purpose = Purpose
+docs.cli.index.commands.init = Scaffold a new `polyglot.toml` manifest and starter locale files.
+docs.cli.index.commands.build = Compile source catalogs into configured target formats.
+docs.cli.index.commands.check = Validate source catalogs and target compatibility without writing files.
+docs.cli.index.commands.inspect = Print configured locales, discovered source files and build targets.
+docs.cli.index.commands.watch = Watch source files and `polyglot.toml` and rebuild on change.
+docs.cli.index.commands.import = Scan existing localization files and create a new Polyglot project.
+docs.cli.index.commands.db = Initialize, inspect, materialize and audit the SQLite + Automerge database.
+docs.cli.index.commands.glossary = List, import and export CAT glossaries.
+docs.cli.index.env.heading = Environment variables
+docs.cli.index.env.body = The CLI respects standard terminal and storage environment variables.
+docs.cli.index.env.no_color = `NO_COLOR=1` disables ANSI colored output (colors are also stripped automatically when output is not a TTY).
+docs.cli.index.env.clicolor = `CLICOLOR=0` disables colors and `CLICOLOR_FORCE=1` forces ANSI colors when output is piped.
+docs.cli.index.env.data_dir = `POLYGLOT_DATA_DIR` overrides the directory that stores `polyglot.db`.
+docs.cli.index.env.rust_log = `RUST_LOG` controls diagnostic tracing verbosity (for example `RUST_LOG=polyglot_lib=debug`).
+docs.cli.index.workspaces.heading = Workspace support
+docs.cli.index.workspaces.body = Pass a workspace `polyglot.toml` to `--config` in `build`, `check`, `inspect`, `watch`, `db` or `glossary` to run the command across all configured member projects.
+
+# init
+docs.cli.init.title = polyglot init
+docs.cli.init.description = Scaffold a new polyglot.toml manifest and starter localization files.
+docs.cli.init.intro = Run `polyglot init` to create a ready-to-build `polyglot.toml` manifest and starter `en` and `es` catalog files.
+docs.cli.init.example_default = Create a new ICU MF2 project in `./myapp`:
+docs.cli.init.example_fluent = Create a Fluent project and overwrite an existing `polyglot.toml`:
+
+# build
+docs.cli.build.title = polyglot build
+docs.cli.build.description = Compile localization source files into configured target formats.
+docs.cli.build.intro = Run `polyglot build` to parse source catalogs, resolve references and emit output files for every configured target.
+docs.cli.build.example_default = Build all targets using `polyglot.toml` in the current directory:
+docs.cli.build.example_target = Build one target in strict mode so any compiler warning fails the command:
+docs.cli.build.example_dry_run = Compile and report diagnostics without writing output files to disk:
+
+# check
+docs.cli.check.title = polyglot check
+docs.cli.check.description = Validate source files and target compatibility without writing output files.
+docs.cli.check.intro = Run `polyglot check` to validate syntax, duplicate keys, missing translations and target compatibility. This command never writes output files and exits non-zero on errors (or on warnings with `--strict`).
+docs.cli.check.example_default = Validate the project in the current directory:
+docs.cli.check.example_ci = Run strict validation in CI with plain monochrome output:
+
+# inspect
+docs.cli.inspect.title = polyglot inspect
+docs.cli.inspect.description = Inspect configured locales, discovered source files and build targets.
+docs.cli.inspect.intro = Run `polyglot inspect` to view the resolved project metadata, message and term counts per locale, discovered source files and configured targets without compiling outputs.
+docs.cli.inspect.example_default = Inspect a project configuration and its discovered files:
+
+# watch
+docs.cli.watch.title = polyglot watch
+docs.cli.watch.description = Watch source files and polyglot.toml and rebuild automatically on changes.
+docs.cli.watch.intro = Run `polyglot watch` during local development to monitor source files and `polyglot.toml`. The command runs an initial build and triggers a debounced rebuild whenever a watched file changes.
+docs.cli.watch.example_default = Watch the current project and rebuild all targets on save:
+docs.cli.watch.example_target = Watch one target and treat warnings as errors:
+
+# import
+docs.cli.import.title = polyglot import
+docs.cli.import.description = Import existing localization files into a new Polyglot project.
+docs.cli.import.intro = Run `polyglot import` to scan a directory of supported localization files (such as Android XML, Apple Strings, JSON, ARB, gettext or XLIFF) and generate a new Polyglot project with matching targets.
+docs.cli.import.example_default = Scan `./legacy-i18n` and create a new ICU MF2 project in `./myapp`:
+docs.cli.import.example_options = Import into Fluent, prefix duplicate keys with file stems and omit comments:
+
+# db
+docs.cli.db.title = polyglot db
+docs.cli.db.description = Manage the SQLite and Automerge translation database from the command line.
+docs.cli.db.intro = Use `polyglot db` subcommands to synchronize on-disk message files with the local SQLite + Automerge translation database, inspect translation status, materialize files back to disk and review edit history.
+docs.cli.db.init.heading = polyglot db init
+docs.cli.db.init.body = Initialize the database entry for a project or sync on-disk `.mf2` and `.ftl` changes into the database.
+docs.cli.db.status.heading = polyglot db status
+docs.cli.db.status.body = Display the resolved `polyglot.db` path and per-locale entry, change, translated, untranslated, stale and missing counts.
+docs.cli.db.materialize.heading = polyglot db materialize
+docs.cli.db.materialize.body = Write messages from the translation database back to on-disk `.mf2` or `.ftl` files. Pass `--locale` to materialize one BCP 47 locale.
+docs.cli.db.history.heading = polyglot db history
+docs.cli.db.history.body = List recent Automerge change commits for a project. Filter by `--locale` or adjust `--limit`.
+
+# glossary
+docs.cli.glossary.title = polyglot glossary
+docs.cli.glossary.description = List, import and export CAT glossaries from the command line.
+docs.cli.glossary.intro = Use `polyglot glossary` subcommands to manage Protected Terms, Terminology and Forbidden Terms glossaries stored in `polyglot.db`.
+docs.cli.glossary.list.heading = polyglot glossary list
+docs.cli.glossary.list.body = List all active glossaries for a project or workspace along with their kind, scope, term count and UUID.
+docs.cli.glossary.import.heading = polyglot glossary import
+docs.cli.glossary.import.body = Import a glossary from a TBX, CSV, TSV or JSON file. Use `--kind` (`protected`, `terminology` or `forbidden`) and `--global` or `--workspace` to set scope.
+docs.cli.glossary.export.heading = polyglot glossary export
+docs.cli.glossary.export.body = Export an existing glossary by UUID to a TBX, CSV, TSV or JSON file. The output file extension determines the format.

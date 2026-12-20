@@ -1,6 +1,7 @@
 const ACRONYMS_EN: Record<string, string> = {
   AGPL: 'GNU Affero General Public License',
   AI: 'Artificial Intelligence',
+  ANSI: 'American National Standards Institute',
   API: 'Application Programming Interface',
   ARB: 'Application Resource Bundle',
   ASCII: 'American Standard Code for Information Interchange',
@@ -38,6 +39,7 @@ const ACRONYMS_EN: Record<string, string> = {
   TM: 'Translation Memory',
   TOML: "Tom's Obvious, Minimal Language",
   TSV: 'Tab-Separated Values',
+  TTY: 'Teletypewriter',
   UI: 'User Interface',
   'UTF-8': 'Unicode Transformation Format 8-bit',
   UUID: 'Universally Unique Identifier',

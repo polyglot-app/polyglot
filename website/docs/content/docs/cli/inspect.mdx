@@ -1,0 +1,48 @@
+---
+title: docs.cli.inspect.title
+description: docs.cli.inspect.description
+---
+
+import { t } from '@/i18n';
+
+<P id="docs.cli.inspect.intro" />
+
+## {t('docs.cli.common.examples_heading')} [#examples]
+
+<P id="docs.cli.inspect.example_default" />
+
+```sh
+polyglot inspect --config ./myapp/polyglot.toml
+```
+
+## {t('docs.cli.common.output_heading')} [#example-output]
+
+```text
+Project: MyApp (format: ICU MessageFormat v2 (.mf2), source: en)
+Config:  ./myapp/polyglot.toml
+Locales:
+- en: 3 messages, 0 terms, 1 file
+      ./myapp/locales/en/main.mf2
+- es: 3 messages, 0 terms, 1 file
+      ./myapp/locales/es/main.mf2
+Targets:
+- apple [Apple String Catalog (.xcstrings)] -> build/apple/Localizable.xcstrings
+- android [Android XML (strings.xml)] -> build/android/res
+- flutter [Flutter ARB (.arb)] -> build/arb
+- csv [CSV (.csv)] -> build/export/strings.csv
+- icu_v2 [ICU MessageFormat v2] -> build/icu2
+- gettext [GNU gettext (.po)] -> build/po
+- fluent [Fluent (.ftl)] -> build/fluent
+```
+
+## {t('docs.cli.common.help_heading')} [#help]
+
+```text
+Inspect configured locales, source files, and targets
+
+Usage: polyglot inspect [OPTIONS]
+
+Options:
+  -c, --config <CONFIG>  Path to polyglot.toml or project directory [default: polyglot.toml]
+  -h, --help             Print help
+```

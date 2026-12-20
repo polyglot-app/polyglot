@@ -1,0 +1,111 @@
+---
+title: docs.cli.glossary.title
+description: docs.cli.glossary.description
+---
+
+import { t } from '@/i18n';
+
+<P id="docs.cli.glossary.intro" />
+
+## {t('docs.cli.glossary.list.heading')} [#list]
+
+<P id="docs.cli.glossary.list.body" />
+
+```sh
+polyglot glossary list --config ./myapp/polyglot.toml
+```
+
+```text
+Project: MyApp (1 glossaries)
+  - Brand Terms [protected] (project, 1 terms)  id=afc5b37e-fa94-48ca-8e6d-5670b6ef6415
+```
+
+## {t('docs.cli.glossary.import.heading')} [#import]
+
+<P id="docs.cli.glossary.import.body" />
+
+```sh
+polyglot glossary import ./terms.csv \
+  --config ./myapp/polyglot.toml \
+  --name "Brand Terms" \
+  --kind protected
+```
+
+```text
+Imported glossary "Brand Terms" [protected] (project) with 1 term(s) (id=afc5b37e-fa94-48ca-8e6d-5670b6ef6415)
+```
+
+## {t('docs.cli.glossary.export.heading')} [#export]
+
+<P id="docs.cli.glossary.export.body" />
+
+```sh
+polyglot glossary export afc5b37e-fa94-48ca-8e6d-5670b6ef6415 --output ./brand-terms.tbx
+```
+
+```text
+Exported glossary afc5b37e-fa94-48ca-8e6d-5670b6ef6415 to ./brand-terms.tbx
+```
+
+## {t('docs.cli.common.help_heading')} [#help]
+
+```text
+Manage CAT glossaries (Protected Terms, Terminology and Forbidden Terms)
+
+Usage: polyglot glossary <COMMAND>
+
+Commands:
+  list    List active glossaries for a project or workspace
+  import  Import a glossary from a TBX, CSV, TSV or JSON file
+  export  Export a glossary to TBX, CSV, TSV or JSON
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+### `polyglot glossary list --help`
+
+```text
+List active glossaries for a project or workspace
+
+Usage: polyglot glossary list [OPTIONS]
+
+Options:
+  -c, --config <CONFIG>  [default: polyglot.toml]
+  -h, --help             Print help
+```
+
+### `polyglot glossary import --help`
+
+```text
+Import a glossary from a TBX, CSV, TSV or JSON file
+
+Usage: polyglot glossary import [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  
+
+Options:
+  -c, --config <CONFIG>  [default: polyglot.toml]
+      --name <NAME>      
+      --kind <KIND>      
+      --global           
+      --workspace        
+  -h, --help             Print help
+```
+
+### `polyglot glossary export --help`
+
+```text
+Export a glossary to TBX, CSV, TSV or JSON
+
+Usage: polyglot glossary export --output <OUTPUT> <GLOSSARY_ID>
+
+Arguments:
+  <GLOSSARY_ID>  
+
+Options:
+  -o, --output <OUTPUT>  
+  -h, --help             Print help
+```

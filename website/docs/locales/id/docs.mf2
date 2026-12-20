@@ -14,7 +14,8 @@ nav.technical = Teknis
 nav.configuration = Configuration
 nav.sources = Sumber
 nav.compiler_ir = IR Kompilator
-nav.targets = Targets
+nav.targets = Target
+nav.cli = CLIs
 
 # Halaman indeks
 docs.index.title = Dokumentasi

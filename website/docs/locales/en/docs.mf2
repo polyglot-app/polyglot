@@ -15,6 +15,7 @@ nav.configuration = Configuration
 nav.sources = Sources
 nav.compiler_ir = Compiler IR
 nav.targets = Targets
+nav.cli = CLI
 
 # Index page
 docs.index.title = Documentation

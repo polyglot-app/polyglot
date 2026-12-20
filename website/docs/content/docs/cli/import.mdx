@@ -1,0 +1,56 @@
+---
+title: docs.cli.import.title
+description: docs.cli.import.description
+---
+
+import { t } from '@/i18n';
+
+<P id="docs.cli.import.intro" />
+
+## {t('docs.cli.common.examples_heading')} [#examples]
+
+<P id="docs.cli.import.example_default" />
+
+```sh
+polyglot import ./legacy-i18n --output ./myapp --name "LegacyApp"
+```
+
+<P id="docs.cli.import.example_options" />
+
+```sh
+polyglot import ./legacy-i18n \
+  --output ./myapp \
+  --source-locale en \
+  --source-format fluent \
+  --on-duplicate prefix \
+  --no-comments \
+  --force
+```
+
+## {t('docs.cli.common.output_heading')} [#example-output]
+
+```text
+Imported 2 generated files into ./myapp/polyglot.toml (format: ICU MessageFormat v2 (.mf2), source: en)
+```
+
+## {t('docs.cli.common.help_heading')} [#help]
+
+```text
+Import localization files from supported formats into a new Polyglot project
+
+Usage: polyglot import [OPTIONS] --output <OUTPUT> <SOURCE>
+
+Arguments:
+  <SOURCE>  Source directory containing localization files to scan and import
+
+Options:
+  -o, --output <OUTPUT>                Destination directory for the new Polyglot project
+      --source-locale <SOURCE_LOCALE>  Source language BCP 47 tag (auto-detected if omitted)
+      --source-format <SOURCE_FORMAT>  Output source format (icu-v2 or fluent) [default: icu-v2] [possible values: icu-v2, fluent]
+      --name <NAME>                    Project name (defaults to destination directory name)
+      --no-comments                    Omit translator comments from generated source files
+      --no-targets                     Do not auto-configure build targets for imported formats
+      --on-duplicate <ON_DUPLICATE>    How to handle duplicate keys across imported files (deduplicate, prefix, or keep) [default: deduplicate] [possible values: deduplicate, prefix, keep]
+      --force                          Overwrite an existing polyglot.toml in the destination directory
+  -h, --help                           Print help
+```
