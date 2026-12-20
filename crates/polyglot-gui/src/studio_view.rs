@@ -633,6 +633,7 @@ pub struct PolyglotStudio {
     history_load_more_task: Option<Task<()>>,
     history_revert_task: Option<Task<()>>,
     history_request_gen: u64,
+    history_edited_only: bool,
     history_cursor: Option<HistoryPaginationCursor>,
     history_page_cache: Vec<CachedHistoryPage>,
     sandbox_progress: SandboxProgress,
@@ -3356,6 +3357,7 @@ impl PolyglotStudio {
             history_load_more_task: None,
             history_revert_task: None,
             history_request_gen: 0,
+            history_edited_only: true,
             history_cursor: None,
             history_page_cache: Vec::new(),
             sandbox_progress: SandboxProgress::Idle,
@@ -8808,15 +8810,17 @@ impl PolyglotStudio {
         self.history_page_cache.clear();
     }
 
-    fn cache_history_page(&mut self, page: &HistoryPageResult) {
+    fn cache_history_page(&mut self, page: &HistoryPageResult, edited_only: bool) {
         let Some(scope) = page.snapshot.scope() else {
             return;
         };
-        self.history_page_cache.retain(|c| c.scope != scope);
+        self.history_page_cache
+            .retain(|c| !(c.scope == scope && c.edited_only == edited_only));
         self.history_page_cache.insert(
             0,
             CachedHistoryPage {
                 scope,
+                edited_only,
                 page: page.clone(),
             },
         );
@@ -8828,11 +8832,12 @@ impl PolyglotStudio {
     fn lookup_cached_history_page(
         &mut self,
         scope: &crate::history_panel::HistoryScope,
+        edited_only: bool,
     ) -> Option<HistoryPageResult> {
         let pos = self
             .history_page_cache
             .iter()
-            .position(|c| &c.scope == scope)?;
+            .position(|c| &c.scope == scope && c.edited_only == edited_only)?;
         let entry = self.history_page_cache.remove(pos);
         let page = entry.page.clone();
         self.history_page_cache.insert(0, entry);
@@ -8927,8 +8932,15 @@ impl PolyglotStudio {
         self.history_load_more_task = None;
         self.history_request_gen = self.history_request_gen.wrapping_add(1);
         let req = self.current_history_refresh_request();
-        let page = load_history_page(self.db_path.as_deref(), req, None, HISTORY_PAGE_SIZE);
-        self.cache_history_page(&page);
+        let edited_only = self.history_edited_only;
+        let page = load_history_page(
+            self.db_path.as_deref(),
+            req,
+            None,
+            HISTORY_PAGE_SIZE,
+            edited_only,
+        );
+        self.cache_history_page(&page, edited_only);
         self.apply_history_page(page, false, cx);
     }
 
@@ -8955,10 +8967,11 @@ impl PolyglotStudio {
             self.history_panel.update(cx, |p, cx| p.set_empty(cx));
             return;
         }
+        let edited_only = self.history_edited_only;
         let target_scope = req.target_scope();
         if show_preloader_on_scope_change
             && let Some(scope) = target_scope.as_ref()
-            && let Some(cached) = self.lookup_cached_history_page(scope)
+            && let Some(cached) = self.lookup_cached_history_page(scope, edited_only)
         {
             self.history_refresh_task = None;
             self.history_load_more_task = None;
@@ -8991,7 +9004,13 @@ impl PolyglotStudio {
             }
             let page = cx
                 .background_spawn(async move {
-                    load_history_page(db_path.as_deref(), req, None, HISTORY_PAGE_SIZE)
+                    load_history_page(
+                        db_path.as_deref(),
+                        req,
+                        None,
+                        HISTORY_PAGE_SIZE,
+                        edited_only,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |studio, cx| {
@@ -9000,7 +9019,7 @@ impl PolyglotStudio {
                 }
                 studio.history_refresh_task = None;
                 if studio.show_history && !studio.database_missing {
-                    studio.cache_history_page(&page);
+                    studio.cache_history_page(&page, edited_only);
                     studio.apply_history_page(page, false, cx);
                 }
             });
@@ -9025,11 +9044,18 @@ impl PolyglotStudio {
             return;
         }
         let req_gen = self.history_request_gen;
+        let edited_only = self.history_edited_only;
         let db_path = self.db_path.clone();
         self.history_load_more_task = Some(cx.spawn(async move |this, cx| {
             let page = cx
                 .background_spawn(async move {
-                    load_history_page(db_path.as_deref(), req, Some(cursor), HISTORY_PAGE_SIZE)
+                    load_history_page(
+                        db_path.as_deref(),
+                        req,
+                        Some(cursor),
+                        HISTORY_PAGE_SIZE,
+                        edited_only,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |studio, cx| {
@@ -9059,6 +9085,10 @@ impl PolyglotStudio {
             }
             HistoryPanelEvent::LoadMore => {
                 self.spawn_history_load_more(cx);
+            }
+            HistoryPanelEvent::SetEditedOnly(edited_only) => {
+                self.history_edited_only = *edited_only;
+                self.schedule_history_refresh(true, false, cx);
             }
             HistoryPanelEvent::OpenFile {
                 project_root,
@@ -9138,6 +9168,7 @@ impl PolyglotStudio {
         let cfg = proj.config.clone();
         let db_path = self.db_path.clone();
         let refresh_req = self.current_history_refresh_request();
+        let edited_only = self.history_edited_only;
         self.invalidate_history_cache();
         self.history_request_gen = self.history_request_gen.wrapping_add(1);
         let req_gen = self.history_request_gen;
@@ -9158,8 +9189,13 @@ impl PolyglotStudio {
                         &change_hash_hex,
                         restore_deleted_previous,
                     )?;
-                    let page =
-                        load_history_page_from_store(&store, refresh_req, None, HISTORY_PAGE_SIZE);
+                    let page = load_history_page_from_store(
+                        &store,
+                        refresh_req,
+                        None,
+                        HISTORY_PAGE_SIZE,
+                        edited_only,
+                    );
                     Ok::<_, polyglot_lib::PolyglotError>((rev, page))
                 })
                 .await;
@@ -9170,17 +9206,25 @@ impl PolyglotStudio {
                     .history_panel
                     .update(cx, |p, cx| p.set_busy(false, cx));
                 studio.finish_locale_history_revert(
-                    proj_ix, &entry_key, req_gen, outcome, window, cx,
+                    proj_ix,
+                    &entry_key,
+                    req_gen,
+                    edited_only,
+                    outcome,
+                    window,
+                    cx,
                 );
             });
         }));
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn finish_locale_history_revert(
         &mut self,
         proj_ix: usize,
         entry_key: &str,
         req_gen: u64,
+        edited_only: bool,
         outcome: std::result::Result<
             (polyglot_lib::RevertResult, HistoryPageResult),
             polyglot_lib::PolyglotError,
@@ -9198,7 +9242,7 @@ impl PolyglotStudio {
                 );
                 self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
                 if self.show_history && self.history_request_gen == req_gen {
-                    self.cache_history_page(&page);
+                    self.cache_history_page(&page, edited_only);
                     self.apply_history_page(page, false, cx);
                 }
                 let msg = tf(
@@ -9236,6 +9280,7 @@ impl PolyglotStudio {
         }
         let db_path = self.db_path.clone();
         let refresh_req = self.current_history_refresh_request();
+        let edited_only = self.history_edited_only;
         self.invalidate_history_cache();
         self.history_request_gen = self.history_request_gen.wrapping_add(1);
         let req_gen = self.history_request_gen;
@@ -9252,8 +9297,13 @@ impl PolyglotStudio {
                         &change_hash_hex,
                         restore_deleted_previous,
                     )?;
-                    let page =
-                        load_history_page_from_store(&store, refresh_req, None, HISTORY_PAGE_SIZE);
+                    let page = load_history_page_from_store(
+                        &store,
+                        refresh_req,
+                        None,
+                        HISTORY_PAGE_SIZE,
+                        edited_only,
+                    );
                     Ok::<_, polyglot_lib::PolyglotError>(page)
                 })
                 .await;
@@ -9267,6 +9317,7 @@ impl PolyglotStudio {
                     &glossary_id,
                     &term_label,
                     req_gen,
+                    edited_only,
                     outcome,
                     window,
                     cx,
@@ -9275,11 +9326,13 @@ impl PolyglotStudio {
         }));
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn finish_glossary_history_revert(
         &mut self,
         glossary_id: &str,
         term_label: &str,
         req_gen: u64,
+        edited_only: bool,
         outcome: std::result::Result<HistoryPageResult, polyglot_lib::PolyglotError>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -9290,7 +9343,7 @@ impl PolyglotStudio {
                     self.open_glossary_document(proj_ix, glossary_id, cx);
                 }
                 if self.show_history && self.history_request_gen == req_gen {
-                    self.cache_history_page(&page);
+                    self.cache_history_page(&page, edited_only);
                     self.apply_history_page(page, false, cx);
                 }
                 let msg = tf(
@@ -15355,6 +15408,7 @@ struct HistoryPageResult {
 #[derive(Clone)]
 struct CachedHistoryPage {
     scope: crate::history_panel::HistoryScope,
+    edited_only: bool,
     page: HistoryPageResult,
 }
 
@@ -15540,12 +15594,13 @@ fn load_history_page(
     req: HistoryRefreshRequest,
     cursor: Option<HistoryPaginationCursor>,
     page_size: usize,
+    edited_only: bool,
 ) -> HistoryPageResult {
     if matches!(req, HistoryRefreshRequest::Empty) {
         return empty_history_page(req);
     }
     match open_store_for_path(db_path) {
-        Ok(store) => load_history_page_from_store(&store, req, cursor, page_size),
+        Ok(store) => load_history_page_from_store(&store, req, cursor, page_size, edited_only),
         Err(_) => empty_history_page(req),
     }
 }
@@ -15555,6 +15610,7 @@ fn load_history_page_from_store(
     req: HistoryRefreshRequest,
     cursor: Option<HistoryPaginationCursor>,
     page_size: usize,
+    edited_only: bool,
 ) -> HistoryPageResult {
     match req {
         HistoryRefreshRequest::Empty => empty_history_page(HistoryRefreshRequest::Empty),
@@ -15570,7 +15626,7 @@ fn load_history_page_from_store(
                 _ => None,
             };
             let page = store
-                .list_glossary_history_page(&glossary_id, g_cursor, page_size)
+                .list_glossary_history_page(&glossary_id, g_cursor, page_size, edited_only)
                 .ok();
             let (items, next_cursor, has_more) = match page {
                 Some(p) => (
@@ -15624,6 +15680,7 @@ fn load_history_page_from_store(
                         &locale,
                         member_cursor,
                         per_member_limit,
+                        edited_only,
                     )
                 {
                     if page.has_more {
@@ -15671,7 +15728,13 @@ fn load_history_page_from_store(
                 .flatten()
                 .and_then(|rec| {
                     store
-                        .list_locale_history_page(rec.id, &locale, loc_cursor, page_size)
+                        .list_locale_history_page(
+                            rec.id,
+                            &locale,
+                            loc_cursor,
+                            page_size,
+                            edited_only,
+                        )
                         .ok()
                 });
             let (items, next_cursor, has_more) = match page {

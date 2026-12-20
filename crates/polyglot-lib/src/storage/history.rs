@@ -196,12 +196,17 @@ fn parse_change_hashes(
 impl TranslationStore {
     /// Extracts a single page of up to `page_size` newest-first locale history items, resuming from
     /// `cursor` when loading subsequent pages on scroll.
+    ///
+    /// When `edited_only` is `true`, skips locales with only an initial commit (zero Automerge
+    /// deserialization) and restricts commit #0 to keys that were subsequently modified or deleted,
+    /// avoiding reading untouched initial-sync entries.
     pub fn list_locale_history_page(
         &self,
         project_id: i64,
         locale: &str,
         cursor: Option<HistoryPageCursor>,
         page_size: usize,
+        edited_only: bool,
     ) -> Result<LocaleHistoryPage, PolyglotError> {
         if page_size == 0 {
             return Ok(LocaleHistoryPage {
@@ -227,7 +232,7 @@ impl TranslationStore {
         };
 
         let rows = load_locale_change_rows(&self.conn, doc_id)?;
-        if rows.is_empty() {
+        if rows.is_empty() || (edited_only && rows.len() <= 1) {
             return Ok(LocaleHistoryPage {
                 items: Vec::new(),
                 next_cursor: None,
@@ -238,6 +243,7 @@ impl TranslationStore {
         let hashes = parse_change_hashes(&rows)?;
         let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
         let mut full_doc = LocaleDoc::load_from_parts(&snapshot, &all_bytes)?;
+        let edited_keys = edited_only.then(|| collect_edited_locale_keys(&mut full_doc, &hashes));
 
         let mut commit_end = cursor.map_or(rows.len(), |c| c.next_commit_end.min(rows.len()));
         let mut key_offset = cursor.map_or(0, |c| c.key_offset_in_commit);
@@ -251,7 +257,14 @@ impl TranslationStore {
                 &hashes[idx - 1..idx]
             };
             let after = &hashes[idx..=idx];
-            let touched = full_doc.diff_touched_keys(before, after);
+            let mut touched = full_doc.diff_touched_keys(before, after);
+            if idx == 0
+                && let Some(ref allowed) = edited_keys
+            {
+                touched.messages.retain(|k| allowed.messages.contains(k));
+                touched.terms.retain(|k| allowed.terms.contains(k));
+                touched.files.retain(|k| allowed.files.contains(k));
+            }
             let next_cursor = extract_locale_commit_slice(
                 &full_doc, &touched, before, after, &rows[idx], locale, commit_end, key_offset,
                 page_size, &mut items,
@@ -336,11 +349,15 @@ impl TranslationStore {
 
     /// Extracts a single page of up to `page_size` newest-first glossary history items, resuming
     /// from `cursor` when loading subsequent pages on scroll.
+    ///
+    /// When `edited_only` is `true`, skips glossaries with only an initial commit and restricts
+    /// commit #0 to term IDs touched in subsequent commits.
     pub fn list_glossary_history_page(
         &self,
         glossary_id: &str,
         cursor: Option<HistoryPageCursor>,
         page_size: usize,
+        edited_only: bool,
     ) -> Result<GlossaryHistoryPage, PolyglotError> {
         if page_size == 0 {
             return Ok(GlossaryHistoryPage {
@@ -370,7 +387,7 @@ impl TranslationStore {
 
         let file_label = format_glossary_file_label(disk_path.as_deref());
         let rows = load_glossary_change_rows(&self.conn, glossary_id)?;
-        if rows.is_empty() {
+        if rows.is_empty() || (edited_only && rows.len() <= 1) {
             return Ok(GlossaryHistoryPage {
                 items: Vec::new(),
                 next_cursor: None,
@@ -382,6 +399,8 @@ impl TranslationStore {
         let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
         let mut full_doc =
             crate::storage::glossary_doc::GlossaryDoc::load_from_parts(&snapshot, &all_bytes)?;
+        let edited_terms =
+            edited_only.then(|| collect_edited_glossary_terms(&mut full_doc, &hashes));
 
         let mut commit_end = cursor.map_or(rows.len(), |c| c.next_commit_end.min(rows.len()));
         let mut key_offset = cursor.map_or(0, |c| c.key_offset_in_commit);
@@ -395,7 +414,12 @@ impl TranslationStore {
                 &hashes[idx - 1..idx]
             };
             let after = &hashes[idx..=idx];
-            let touched = full_doc.diff_touched_term_ids(before, after);
+            let mut touched = full_doc.diff_touched_term_ids(before, after);
+            if idx == 0
+                && let Some(ref allowed) = edited_terms
+            {
+                touched.retain(|id| allowed.contains(id));
+            }
             let next_cursor = extract_glossary_commit_slice(
                 &full_doc,
                 &touched,
@@ -919,6 +943,31 @@ fn resolve_revert_target_hash<P: rusqlite::Params>(
         ));
     }
     Ok(hashes[pos - 1].clone())
+}
+
+fn collect_edited_locale_keys(
+    full_doc: &mut LocaleDoc,
+    hashes: &[automerge::ChangeHash],
+) -> crate::storage::automerge_doc::LocaleTouchedKeys {
+    let mut edited = crate::storage::automerge_doc::LocaleTouchedKeys::default();
+    for idx in 1..hashes.len() {
+        let touched = full_doc.diff_touched_keys(&hashes[idx - 1..idx], &hashes[idx..=idx]);
+        edited.messages.extend(touched.messages);
+        edited.terms.extend(touched.terms);
+        edited.files.extend(touched.files);
+    }
+    edited
+}
+
+fn collect_edited_glossary_terms(
+    full_doc: &mut crate::storage::glossary_doc::GlossaryDoc,
+    hashes: &[automerge::ChangeHash],
+) -> indexmap::IndexSet<String> {
+    let mut edited = indexmap::IndexSet::new();
+    for idx in 1..hashes.len() {
+        edited.extend(full_doc.diff_touched_term_ids(&hashes[idx - 1..idx], &hashes[idx..=idx]));
+    }
+    edited
 }
 
 #[allow(clippy::too_many_arguments)]

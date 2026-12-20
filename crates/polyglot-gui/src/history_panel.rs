@@ -156,6 +156,8 @@ pub enum HistoryPanelEvent {
     },
     /// Virtualized list scrolled near the bottom while older history pages remain available.
     LoadMore,
+    /// User toggled the "Edited" filter (omit items with no subsequent edits).
+    SetEditedOnly(bool),
 }
 
 /// Unified row entry rendered inside the virtualized history list.
@@ -342,7 +344,7 @@ impl HistoryPanelView {
         Self {
             scope: HistoryScope::None,
             filter: HistoryFilter::Messages,
-            edited_only: false,
+            edited_only: true,
             search_input,
             search_query: String::new(),
             locale_items: Vec::new(),
@@ -1043,7 +1045,9 @@ impl HistoryPanelView {
                     }
                 })
                 .on_click(cx.listener(|this, _ev, _window, cx| {
-                    this.set_edited_only(!this.edited_only, cx);
+                    let next = !this.edited_only;
+                    this.set_edited_only(next, cx);
+                    cx.emit(HistoryPanelEvent::SetEditedOnly(next));
                 })),
         );
 

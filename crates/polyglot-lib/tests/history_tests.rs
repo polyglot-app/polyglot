@@ -524,10 +524,24 @@ fn paginated_locale_and_glossary_history_matches_full_list_without_duplicates() 
 
     // Zero page_size short-circuits cleanly.
     let zero_page = store
-        .list_locale_history_page(sync.project_id, "en", None, 0)
+        .list_locale_history_page(sync.project_id, "en", None, 0, false)
         .unwrap();
     assert!(zero_page.items.is_empty());
     assert!(!zero_page.has_more);
+
+    // `edited_only = true` skips all 10 untouched initial-sync keys, returning only the 2 edited keys
+    // (their Modified commit + their initial Added commit = 4 items total).
+    let edited_page = store
+        .list_locale_history_page(sync.project_id, "en", None, 50, true)
+        .unwrap();
+    assert!(!edited_page.has_more);
+    assert_eq!(edited_page.items.len(), 4);
+    assert!(
+        edited_page
+            .items
+            .iter()
+            .all(|i| i.entry_key == "msg_00" || i.entry_key == "msg_05")
+    );
 
     // Paginate with page_size = 4 across both multi-commit and intra-commit boundaries.
     let mut collected = Vec::new();
@@ -535,7 +549,7 @@ fn paginated_locale_and_glossary_history_matches_full_list_without_duplicates() 
     let mut pages = 0;
     loop {
         let page = store
-            .list_locale_history_page(sync.project_id, "en", cursor, 4)
+            .list_locale_history_page(sync.project_id, "en", cursor, 4, false)
             .unwrap();
         pages += 1;
         collected.extend(page.items);
@@ -570,13 +584,20 @@ fn paginated_locale_and_glossary_history_matches_full_list_without_duplicates() 
         .upsert_glossary_terms(&glossary.id, &upserts, Some("Alice"))
         .unwrap();
 
+    // With only the initial glossary commit, `edited_only = true` short-circuits to empty.
+    let edited_g_empty = store
+        .list_glossary_history_page(&glossary.id, None, 50, true)
+        .unwrap();
+    assert!(edited_g_empty.items.is_empty());
+    assert!(!edited_g_empty.has_more);
+
     let full_g = store.list_glossary_history_items(&glossary.id, 50).unwrap();
     assert_eq!(full_g.len(), 6);
     let mut collected_g = Vec::new();
     let mut g_cursor = None;
     loop {
         let page = store
-            .list_glossary_history_page(&glossary.id, g_cursor, 2)
+            .list_glossary_history_page(&glossary.id, g_cursor, 2, false)
             .unwrap();
         collected_g.extend(page.items);
         if !page.has_more {

@@ -194,6 +194,7 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         assert!(window.find("history-close-btn").visible());
         assert_eq!(panel.read(cx).visible_row_count(), 0);
         assert_eq!(panel.read(cx).filter(), HistoryFilter::Messages);
+        assert!(panel.read(cx).edited_only());
     })
     .unwrap();
 
@@ -237,17 +238,23 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
     })
     .unwrap();
 
-    // 3. Switch filter pills: Comments -> 1, All -> 3 grouped primaries, Search -> 1, no-match -> 0.
+    // 3. Switch filter pills: Edited-only is ON by default so single-commit `Added` comment is hidden
+    // until toggled OFF: Comments -> 0 (edited_only) / 1 (all), All -> 2 (edited_only) / 3 (all).
     cx.update_window(handle.into(), |_, window, cx| {
         panel.update(cx, |p, cx| p.set_filter(HistoryFilter::Comments, cx));
         window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 0);
+
+        panel.update(cx, |p, cx| p.set_edited_only(false, cx));
+        window.render_frame(cx);
+        assert!(!panel.read(cx).edited_only());
         assert_eq!(panel.read(cx).visible_row_count(), 1);
 
         panel.update(cx, |p, cx| p.set_filter(HistoryFilter::All, cx));
         window.render_frame(cx);
         assert_eq!(panel.read(cx).visible_row_count(), 3);
 
-        // Edited-only omits single-commit `Added` items (the `Comment` group), keeping `greeting` (2 versions) and `save.tooltip` (Deleted).
+        // Re-enabling Edited-only omits single-commit `Added` items (the `Comment` group), keeping `greeting` (2 versions) and `save.tooltip` (Deleted).
         panel.update(cx, |p, cx| p.set_edited_only(true, cx));
         window.render_frame(cx);
         assert!(panel.read(cx).edited_only());
