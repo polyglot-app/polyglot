@@ -813,11 +813,10 @@ impl HistoryPanelView {
                     .min_w_0()
                     .flex_1()
                     .text_xs()
-                    .when(!is_child, |el| el.font_semibold())
                     .text_color(if is_child {
-                        cx.theme().muted_foreground
+                        cx.theme().muted_foreground.opacity(0.75)
                     } else {
-                        cx.theme().foreground
+                        cx.theme().muted_foreground
                     })
                     .truncate()
                     .child(key_label.clone()),
@@ -884,7 +883,8 @@ impl HistoryPanelView {
                 el.child(
                     div()
                         .w_full()
-                        .text_xs()
+                        .when(!is_child, |d| d.text_sm().font_medium())
+                        .when(is_child, |d| d.text_xs())
                         .text_color(cx.theme().foreground)
                         .truncate()
                         .child(val),
