@@ -1496,7 +1496,7 @@ impl PolyglotStudio {
                 self.refresh_tree(cx);
                 self.refresh_statuses_for_glossary_change(window, cx);
                 self.invalidate_history_cache();
-                self.schedule_history_refresh(false, false, cx);
+                self.schedule_history_refresh(HistoryRefreshReason::DataChanged, cx);
                 cx.notify();
             }
             GlossaryViewEvent::RequestNewGlossary => {
@@ -4611,7 +4611,7 @@ impl PolyglotStudio {
 
     fn sync_tree_selection_to_active_doc(&mut self, cx: &mut Context<Self>) {
         if self.show_history {
-            self.schedule_history_refresh(true, true, cx);
+            self.schedule_history_refresh(HistoryRefreshReason::Navigation, cx);
         }
         let Some(selected_id) = self.find_tree_id_for_active_doc() else {
             return;
@@ -5924,7 +5924,7 @@ impl PolyglotStudio {
             self.glossary_view.update(cx, |view, cx| view.reload(cx));
             self.refresh_statuses_for_glossary_change(window, cx);
             self.invalidate_history_cache();
-            self.schedule_history_refresh(false, false, cx);
+            self.schedule_history_refresh(HistoryRefreshReason::DataChanged, cx);
             cx.notify();
             return;
         };
@@ -6013,7 +6013,7 @@ impl PolyglotStudio {
     fn handle_db_watcher_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.reconcile_database_presence(window, cx) {
             self.invalidate_history_cache();
-            self.schedule_history_refresh(false, false, cx);
+            self.schedule_history_refresh(HistoryRefreshReason::DataChanged, cx);
         }
     }
 
@@ -8423,7 +8423,6 @@ impl PolyglotStudio {
                 path,
             } => {
                 self.focus_project_from_tree(project_ix, false, window, cx);
-                self.remember_history_locale_for_project(project_ix, locale.clone());
                 if let Some(proj) = self.model.active_project_mut() {
                     proj.set_active_source(path.clone(), Some(locale));
                 }
@@ -8455,13 +8454,8 @@ impl PolyglotStudio {
             TreeNodeKind::WorkspaceGlossariesRoot { workspace_ix } => {
                 self.open_workspace_overview(workspace_ix, window, cx);
             }
-            TreeNodeKind::LocaleFolder { project_ix, locale } => {
-                if self.focus_project_from_tree(project_ix, true, window, cx) {
-                    self.persist_session(cx);
-                }
-                self.remember_history_locale_for_project(project_ix, locale);
-            }
-            TreeNodeKind::GlossariesRoot { project_ix }
+            TreeNodeKind::LocaleFolder { project_ix, .. }
+            | TreeNodeKind::GlossariesRoot { project_ix }
             | TreeNodeKind::OutputRoot { project_ix }
             | TreeNodeKind::OutputGroup { project_ix, .. } => {
                 if self.focus_project_from_tree(project_ix, true, window, cx) {
@@ -8470,7 +8464,7 @@ impl PolyglotStudio {
             }
         }
         self.sync_config_editor_readonly(cx);
-        self.schedule_history_refresh(true, true, cx);
+        self.schedule_history_refresh(HistoryRefreshReason::Navigation, cx);
         cx.notify();
     }
 
@@ -8578,7 +8572,6 @@ impl PolyglotStudio {
                 path,
             } => {
                 self.focus_project_from_tree(project_ix, false, window, cx);
-                self.remember_history_locale_for_project(project_ix, locale.clone());
                 if let Some(proj) = self.model.active_project_mut() {
                     proj.set_active_source(path.clone(), Some(locale));
                 }
@@ -8614,14 +8607,8 @@ impl PolyglotStudio {
                 self.open_workspace_overview(workspace_ix, window, cx);
                 self.last_observed_tree_selection = Some(node_id.to_string());
             }
-            TreeNodeKind::LocaleFolder { project_ix, locale } => {
-                if self.focus_project_from_tree(project_ix, true, window, cx) {
-                    self.persist_session(cx);
-                }
-                self.remember_history_locale_for_project(project_ix, locale);
-                self.last_observed_tree_selection = Some(node_id.to_string());
-            }
-            TreeNodeKind::GlossariesRoot { project_ix }
+            TreeNodeKind::LocaleFolder { project_ix, .. }
+            | TreeNodeKind::GlossariesRoot { project_ix }
             | TreeNodeKind::OutputRoot { project_ix }
             | TreeNodeKind::OutputGroup { project_ix, .. } => {
                 if self.focus_project_from_tree(project_ix, true, window, cx) {
@@ -8631,7 +8618,7 @@ impl PolyglotStudio {
             }
         }
         self.sync_config_editor_readonly(cx);
-        self.schedule_history_refresh(true, true, cx);
+        self.schedule_history_refresh(HistoryRefreshReason::Navigation, cx);
         cx.notify();
         stop_propagation
     }
@@ -8700,7 +8687,7 @@ impl PolyglotStudio {
             let locked = self.is_active_project_ai_locked();
             self.history_panel
                 .update(cx, |panel, cx| panel.set_readonly(locked, cx));
-            self.schedule_history_refresh(true, false, cx);
+            self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
         } else {
             self.history_refresh_task = None;
             self.history_load_more_task = None;
@@ -8769,12 +8756,6 @@ impl PolyglotStudio {
             .get(&proj_key)
             .filter(|loc| proj.config.project.locales.contains(loc))
             .cloned()
-            .or_else(|| match &proj.active_doc {
-                Some(ActiveDocument::Source {
-                    locale: Some(loc), ..
-                }) => Some(loc.clone()),
-                _ => None,
-            })
             .unwrap_or_else(|| proj.config.project.source_locale.clone());
         HistoryRefreshRequest::Locale {
             project_root: proj.root_dir.clone(),
@@ -8782,13 +8763,6 @@ impl PolyglotStudio {
             is_source: active_locale == proj.config.project.source_locale,
             locale: active_locale,
             available_locales: proj.config.project.locales.clone(),
-        }
-    }
-
-    fn remember_history_locale_for_project(&mut self, project_ix: usize, locale: String) {
-        if let Some(proj) = self.model.projects.get(project_ix) {
-            self.history_selected_locales
-                .insert(HistoryLocaleKey::Project(proj.root_dir.clone()), locale);
         }
     }
 
@@ -8946,14 +8920,12 @@ impl PolyglotStudio {
 
     /// Schedules an asynchronous off-UI-thread page-1 refresh of the History sidebar when visible.
     ///
-    /// Uses the in-memory per-scope cache for instant language/tab switches, displays a centered
-    /// preloader immediately on cold scope switches and skips all database work when hidden.
-    pub fn schedule_history_refresh(
-        &mut self,
-        show_preloader_on_scope_change: bool,
-        debounce: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// - `Navigation`: only reloads when the active workspace, project or glossary scope actually
+    ///   changes (opening source/output files within the same project is a zero-cost no-op).
+    /// - `ExplicitControl`: reloads immediately (or hits the cache) on panel open, locale switch or
+    ///   `Edited` filter toggle.
+    /// - `DataChanged`: refreshes silently in the background without flashing the preloader.
+    fn schedule_history_refresh(&mut self, reason: HistoryRefreshReason, cx: &mut Context<Self>) {
         if !self.show_history || self.database_missing {
             self.history_refresh_task = None;
             self.history_load_more_task = None;
@@ -8969,7 +8941,18 @@ impl PolyglotStudio {
         }
         let edited_only = self.history_edited_only;
         let target_scope = req.target_scope();
-        if show_preloader_on_scope_change
+        let scope_changed = target_scope
+            .as_ref()
+            .is_some_and(|s| s != self.history_panel.read(cx).scope());
+
+        // Navigation within the same workspace/project/glossary (e.g. opening a source file)
+        // must not reload the History view.
+        if reason == HistoryRefreshReason::Navigation && !scope_changed {
+            return;
+        }
+
+        let use_cache = reason != HistoryRefreshReason::DataChanged;
+        if use_cache
             && let Some(scope) = target_scope.as_ref()
             && let Some(cached) = self.lookup_cached_history_page(scope, edited_only)
         {
@@ -8983,11 +8966,7 @@ impl PolyglotStudio {
         self.history_request_gen = self.history_request_gen.wrapping_add(1);
         let req_gen = self.history_request_gen;
         self.history_load_more_task = None;
-        let scope_changed = target_scope
-            .as_ref()
-            .is_some_and(|s| s != self.history_panel.read(cx).scope());
-        if show_preloader_on_scope_change
-            && (scope_changed || self.history_panel.read(cx).visible_row_count() == 0)
+        if reason != HistoryRefreshReason::DataChanged
             && let Some(scope) = target_scope
         {
             self.history_cursor = None;
@@ -8995,6 +8974,7 @@ impl PolyglotStudio {
                 .update(cx, |p, cx| p.begin_loading_scope(scope, cx));
         }
 
+        let debounce = reason == HistoryRefreshReason::Navigation;
         let db_path = self.db_path.clone();
         self.history_refresh_task = Some(cx.spawn(async move |this, cx| {
             if debounce {
@@ -9081,14 +9061,14 @@ impl PolyglotStudio {
             HistoryPanelEvent::Close => self.set_history_visible(false, cx),
             HistoryPanelEvent::SelectLocale(loc) => {
                 self.remember_history_locale_for_current_scope(loc.clone());
-                self.schedule_history_refresh(true, false, cx);
+                self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
             }
             HistoryPanelEvent::LoadMore => {
                 self.spawn_history_load_more(cx);
             }
             HistoryPanelEvent::SetEditedOnly(edited_only) => {
                 self.history_edited_only = *edited_only;
-                self.schedule_history_refresh(true, false, cx);
+                self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
             }
             HistoryPanelEvent::OpenFile {
                 project_root,
@@ -15384,6 +15364,13 @@ const HISTORY_CACHE_CAPACITY: usize = 8;
 
 /// Short debounce (ms) coalescing rapid tree/tab switches before spawning a SQLite/Automerge read.
 const HISTORY_SWITCH_DEBOUNCE_MS: u64 = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HistoryRefreshReason {
+    Navigation,
+    ExplicitControl,
+    DataChanged,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum HistoryLocaleKey {
