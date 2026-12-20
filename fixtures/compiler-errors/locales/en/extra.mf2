@@ -1,0 +1,4 @@
+### Compiler Errors Fixture (English - extra.mf2)
+
+# E002: Cross-file duplicate key (first defined in locales/en/main.mf2)
+checkout_title = Complete Your Order

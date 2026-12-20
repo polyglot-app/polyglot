@@ -103,7 +103,7 @@ pub fn warn_standalone_terms(
                 .with_target(&target.id, target.format)
                 .with_locale(locale.to_string())
                 .with_message_id(format!("-{}", term.id))
-                .with_location(term.span.file.clone(), term.span.line, term.span.column),
+                .with_span(&term.span),
             );
         }
     }
@@ -123,7 +123,7 @@ pub fn warn_missing_locale_messages(
         if locale == &catalog.source_locale {
             continue;
         }
-        for msg_id in source_res.messages.keys() {
+        for (msg_id, source_msg) in &source_res.messages {
             if !resource.messages.contains_key(msg_id) {
                 diagnostics.push(
                     CompilerDiagnostic::warning(
@@ -135,7 +135,12 @@ pub fn warn_missing_locale_messages(
                     )
                     .with_target(&target.id, target.format)
                     .with_locale(locale.to_string())
-                    .with_message_id(msg_id),
+                    .with_message_id(msg_id)
+                    .with_related(
+                        format!("defined in source locale '{}' here", catalog.source_locale),
+                        source_msg.span.clone(),
+                    )
+                    .with_help(format!("add a translation for '{msg_id}' in locale '{locale}'")),
                 );
             }
         }
@@ -188,7 +193,7 @@ pub fn resolve_locale_entries(
                     .with_target(&target.id, target.format)
                     .with_locale(&locale_str)
                     .with_message_id(&msg.id)
-                    .with_location(msg.span.file.clone(), msg.span.line, msg.span.column),
+                    .with_span(&msg.span),
                 );
             }
             let mut ctx = ResolveContext {
@@ -307,7 +312,7 @@ pub fn warn_multi_selector(
         .with_target(&target.id, target.format)
         .with_locale(locale)
         .with_message_id(&entry.key)
-        .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
+        .with_span(&entry.span),
     );
 }
 /// Collects variable names in first-seen order for positional placeholder formatting.
@@ -397,7 +402,7 @@ where
                     .with_target(&target.id, target.format)
                     .with_locale(locale)
                     .with_message_id(&entry.key)
-                    .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
+                    .with_span(&entry.span),
                 );
                 if let Some(def) = default_variant(variants) {
                     out.push_str(&render_flat_pattern(

@@ -742,6 +742,16 @@ impl PolyglotStudio {
         self.show_diagnostics
     }
 
+    /// Returns the diagnostics for the currently active project.
+    pub fn active_diagnostics(&self) -> Vec<polyglot_lib::CompilerDiagnostic> {
+        self.model.active_diagnostics()
+    }
+
+    /// Returns the currently open file path in the active project editor, if any.
+    pub fn active_file(&self) -> Option<&Path> {
+        self.model.active_file().map(PathBuf::as_path)
+    }
+
     /// Returns the History & Time Travel sidebar entity.
     pub fn history_panel(&self) -> Entity<HistoryPanelView> {
         self.history_panel.clone()
@@ -1167,6 +1177,7 @@ impl PolyglotStudio {
             file: scoped.hit.file_path.clone(),
             line: scoped.hit.line,
             column: Some(1),
+            byte_range: None,
         };
         self.jump_to_span(&span, window, cx);
         self.source_editor.update(cx, |ed, cx| {
@@ -4395,7 +4406,25 @@ impl PolyglotStudio {
         }
     }
 
-    fn jump_to_span(&mut self, span: &SpanInfo, window: &mut Window, cx: &mut Context<Self>) {
+    /// Jumps to a diagnostic's primary span, falling back to its first related definition span.
+    pub fn jump_to_diagnostic(
+        &mut self,
+        diag: &polyglot_lib::CompilerDiagnostic,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(span) = diag.primary_span().or_else(|| {
+            diag.related
+                .iter()
+                .find(|r| r.span.file.is_some())
+                .map(|r| r.span.clone())
+        }) {
+            self.jump_to_span(&span, window, cx);
+        }
+    }
+
+    /// Jumps the source editor to the given [`SpanInfo`], loading the file and focusing the editor.
+    pub fn jump_to_span(&mut self, span: &SpanInfo, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self
             .model
             .active_project()
@@ -4408,12 +4437,30 @@ impl PolyglotStudio {
             warn!(path = %path.display(), "jump_to_span target file does not exist");
             return;
         }
-        self.load_file_into_editor(&path, window, cx);
+        let already_open = !self.model.is_viewing_output()
+            && self.model.active_workspace_summary_ix.is_none()
+            && self
+                .model
+                .active_file()
+                .is_some_and(|active| active == path.as_path());
+        if !already_open {
+            self.load_file_into_editor(&path, window, cx);
+        }
+        if path.file_name().is_some_and(|n| n == "polyglot.toml")
+            && self.effective_config_editor_mode() == ConfigEditorMode::Gui
+        {
+            self.set_config_editor_mode(ConfigEditorMode::Toml, window, cx);
+        }
         if let Some(line) = span.line {
             let row = line.saturating_sub(1) as u32;
             let col = span.column.unwrap_or(1).saturating_sub(1) as u32;
             self.source_editor.update(cx, |editor, cx| {
                 editor.set_cursor_position(EditorPosition::new(row, col), window, cx);
+                editor.focus(window, cx);
+            });
+        } else {
+            self.source_editor.update(cx, |editor, cx| {
+                editor.focus(window, cx);
             });
         }
         self.sync_tree_selection_to_active_doc(cx);
@@ -8824,6 +8871,7 @@ impl PolyglotStudio {
                 file: Some(full_path),
                 line: None,
                 column: None,
+                byte_range: None,
             };
             self.jump_to_span(&span, window, cx);
         }
@@ -11943,12 +11991,20 @@ impl PolyglotStudio {
             .file
             .as_ref()
             .map(|file| format_diagnostic_location(file, project_root, diag.line, diag.column));
-        let diag_span = diag.file.as_ref().map(|file| SpanInfo {
-            file: Some(file.clone()),
-            line: diag.line,
-            column: diag.column,
+        let diag_span = diag.primary_span().or_else(|| {
+            diag.related
+                .iter()
+                .find(|r| r.span.file.is_some())
+                .map(|r| r.span.clone())
         });
-        let diag_tip = if let Some(ref loc) = location_text {
+        let tip_location = location_text.clone().or_else(|| {
+            diag_span.as_ref().and_then(|s| {
+                s.file
+                    .as_ref()
+                    .map(|f| format_diagnostic_location(f, project_root, s.line, s.column))
+            })
+        });
+        let diag_tip = if let Some(ref loc) = tip_location {
             tf(
                 keys::TOOLTIP_DIAGNOSTICS_ROW,
                 &[("location", loc.as_ref().into())],
@@ -11959,6 +12015,8 @@ impl PolyglotStudio {
                 &[("code", diag.code.as_str().into())],
             )
         };
+        let help_text = diag.help.as_ref().map(|h| SharedString::from(h.clone()));
+        let related_elements = self.render_diagnostic_related_links(ix, diag, project_root, cx);
 
         v_flex()
             .id(("diag-row", ix))
@@ -12058,7 +12116,63 @@ impl PolyglotStudio {
                         .child(loc),
                 )
             })
+            .children(related_elements)
+            .when_some(help_text, |col, help| {
+                col.child(
+                    div()
+                        .pl_5()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("help: {help}")),
+                )
+            })
             .into_any_element()
+    }
+
+    fn render_diagnostic_related_links(
+        &self,
+        row_ix: usize,
+        diag: &polyglot_lib::CompilerDiagnostic,
+        project_root: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut links = Vec::new();
+        for (rel_ix, rel) in diag.related.iter().enumerate() {
+            let Some(file) = rel.span.file.as_ref() else {
+                continue;
+            };
+            let loc =
+                format_diagnostic_location(file, project_root, rel.span.line, rel.span.column);
+            let tip = tf(
+                keys::TOOLTIP_DIAGNOSTICS_RELATED,
+                &[("location", loc.as_ref().into())],
+            );
+            let rel_span = rel.span.clone();
+            let label = SharedString::from(format!("↳ {} · {}", rel.label, loc));
+            links.push(
+                div()
+                    .id(("diag-rel", row_ix * 1024 + rel_ix))
+                    .accessibility_id(format!("diagnostics.row.{row_ix}.related.{rel_ix}"))
+                    .aria_label(tip.clone())
+                    .tooltip(text_tooltip(tip))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .pl_5()
+                    .py_0p5()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_xs()
+                    .text_color(cx.theme().primary)
+                    .hover(|s| s.underline())
+                    .on_click(cx.listener(move |studio, _, window, cx| {
+                        cx.stop_propagation();
+                        studio.jump_to_span(&rel_span, window, cx);
+                    }))
+                    .child(label)
+                    .into_any_element(),
+            );
+        }
+        links
     }
 
     fn render_missing_project_state(

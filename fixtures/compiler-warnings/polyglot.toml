@@ -1,0 +1,24 @@
+version = 1
+
+[project]
+name = "CompilerWarningsDemo"
+source_format = "fluent"
+source_locale = "en"
+locales = ["en", "es"]
+source_dir = "locales"
+strict = false
+
+[[targets]]
+id = "android"
+format = "android_xml"
+output = "dist/android"
+
+[[targets]]
+id = "i18next"
+format = "i18next"
+output = "dist/i18next"
+
+[[targets]]
+id = "rust-keys"
+format = "rust_keys"
+output = "dist/rust"

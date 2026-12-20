@@ -34,8 +34,30 @@ impl<'a> ResolveContext<'a> {
                 .with_target(self.target_id, self.target_format)
                 .with_locale(self.locale)
                 .with_message_id(self.message_id)
-                .with_location(self.span.file.clone(), self.span.line, self.span.column),
+                .with_span(self.span),
         );
+    }
+
+    /// Emits a warning with an optional related span and help note.
+    pub fn warn_with_details(
+        &mut self,
+        code: WarningCode,
+        msg: impl Into<String>,
+        related: Option<(&str, SpanInfo)>,
+        help: Option<&str>,
+    ) {
+        let mut diag = CompilerDiagnostic::warning(code, msg)
+            .with_target(self.target_id, self.target_format)
+            .with_locale(self.locale)
+            .with_message_id(self.message_id)
+            .with_span(self.span);
+        if let Some((label, span)) = related {
+            diag = diag.with_related(label, span);
+        }
+        if let Some(help) = help {
+            diag = diag.with_help(help);
+        }
+        self.diagnostics.push(diag);
     }
 }
 
@@ -81,9 +103,17 @@ fn resolve_pattern_inner(
                     None => format!("msg:{id}"),
                 };
                 if !visited.insert(visit_key.clone()) {
-                    ctx.warn(
+                    let related = ctx
+                        .resource
+                        .messages
+                        .get(id)
+                        .filter(|m| &m.span != ctx.span)
+                        .map(|m| ("cycle involves definition here", m.span.clone()));
+                    ctx.warn_with_details(
                         WarningCode::CyclicReference,
                         format!("cyclic message reference to '{visit_key}'"),
+                        related,
+                        Some("break the cycle so messages do not reference each other recursively"),
                     );
                     out.push(PatternElement::Text(format!("{{{id}}}")));
                     continue;
@@ -98,7 +128,7 @@ fn resolve_pattern_inner(
                     let resolved = resolve_pattern_inner(target_pat, ctx, visited);
                     out.extend(resolved.elements);
                 } else {
-                    ctx.warn(
+                    ctx.warn_with_details(
                         WarningCode::UnresolvedMessageReference,
                         format!(
                             "unresolved message reference '{}' in locale '{}'",
@@ -108,6 +138,8 @@ fn resolve_pattern_inner(
                             },
                             ctx.locale
                         ),
+                        None,
+                        Some("define the referenced message in this locale or fix the reference identifier"),
                     );
                     out.push(PatternElement::Text(format!("{{{id}}}")));
                 }
@@ -133,9 +165,17 @@ fn resolve_pattern_inner(
                     None => format!("term:{id}"),
                 };
                 if !visited.insert(visit_key.clone()) {
-                    ctx.warn(
+                    let related = ctx
+                        .resource
+                        .terms
+                        .get(id)
+                        .filter(|t| &t.span != ctx.span)
+                        .map(|t| ("cycle involves term definition here", t.span.clone()));
+                    ctx.warn_with_details(
                         WarningCode::CyclicReference,
                         format!("cyclic term reference to '-{id}'"),
+                        related,
+                        Some("break the cycle so terms do not reference each other recursively"),
                     );
                     out.push(PatternElement::Text(format!("{{-{id}}}")));
                     continue;
@@ -150,9 +190,11 @@ fn resolve_pattern_inner(
                     let resolved = resolve_pattern_inner(term_pat, ctx, visited);
                     out.extend(resolved.elements);
                 } else {
-                    ctx.warn(
+                    ctx.warn_with_details(
                         WarningCode::UnresolvedTermReference,
                         format!("unresolved term reference '-{id}'"),
+                        None,
+                        Some("define the '-term' in this locale or fix the term reference"),
                     );
                     out.push(PatternElement::Text(format!("{{-{id}}}")));
                 }

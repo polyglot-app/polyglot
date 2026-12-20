@@ -137,6 +137,7 @@ fn sample_span(path: &Path, line: usize) -> SpanInfo {
         file: Some(path.to_path_buf()),
         line: Some(line),
         column: Some(1),
+        byte_range: None,
     }
 }
 
@@ -1209,6 +1210,7 @@ fn summary_helpers_cover_compile_status_and_span_path_resolution() {
                 file: None,
                 line: None,
                 column: None,
+                byte_range: None,
             }
         ),
         None

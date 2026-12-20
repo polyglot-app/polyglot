@@ -11,6 +11,8 @@ use mf2_model::{
     Options, PatternPart,
 };
 use mf2_syntax::Parser as Mf2Parser;
+use std::borrow::Cow;
+use std::ops::Range;
 use std::path::Path;
 use unic_langid::LanguageIdentifier;
 
@@ -46,12 +48,14 @@ struct LineSpan {
     body_byte_end: usize,
     file_line: usize,
     file_col: usize,
+    file_byte_start: usize,
 }
 
 struct RawContainerEntry {
     id: String,
     comment: Option<String>,
     line: usize,
+    key_byte_range: Range<usize>,
     body: String,
     line_map: Vec<LineSpan>,
 }
@@ -59,22 +63,29 @@ struct RawContainerEntry {
 struct ParsedContainer {
     entries: Vec<RawContainerEntry>,
     resource_comments: Vec<String>,
-    diagnostics: Vec<(usize, usize, String)>,
+    diagnostics: Vec<(usize, usize, Range<usize>, String)>,
 }
 
 /// Parses a Fluent-style `.mf2` file into IR entries using `mf2-syntax`.
 pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
+    let normalized: Cow<'_, str> = if source.contains('\r') {
+        Cow::Owned(source.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(source)
+    };
+    let source = normalized.as_ref();
     let container = parse_mf2_container(source);
     let mut diagnostics = Vec::new();
     let mut messages: IndexMap<String, MessageEntry> = IndexMap::new();
     let mut duplicate_messages = Vec::new();
     let mut parser = Mf2Parser::new();
 
-    for (line, col, msg) in container.diagnostics {
+    for (line, col, byte_range, msg) in container.diagnostics {
         diagnostics.push(
             CompilerDiagnostic::error(WarningCode::SyntaxError, msg)
                 .with_locale(locale)
-                .with_location(Some(file.to_path_buf()), Some(line), Some(col)),
+                .with_location(Some(file.to_path_buf()), Some(line), Some(col))
+                .with_byte_range(byte_range),
         );
     }
 
@@ -83,12 +94,19 @@ pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSour
         let mut has_blocking_error = false;
 
         for diag in parsed.diagnostics.iter() {
-            let (line, col) = diag
+            let (line, col, byte_range) = diag
                 .span
                 .map(|s| {
-                    map_body_offset(&entry.body, &entry.line_map, s.start as usize, entry.line)
+                    map_body_span(
+                        &entry.body,
+                        &entry.line_map,
+                        s.start as usize,
+                        s.end as usize,
+                        entry.line,
+                        &entry.key_byte_range,
+                    )
                 })
-                .unwrap_or((entry.line, 1));
+                .unwrap_or_else(|| (entry.line, 1, entry.key_byte_range.clone()));
             let code = match diag.kind.class() {
                 ErrorClass::Syntax => WarningCode::SyntaxError,
                 _ => WarningCode::InvalidDeclaration,
@@ -101,7 +119,9 @@ pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSour
                 )
                 .with_locale(locale)
                 .with_message_id(&entry.id)
-                .with_location(Some(file.to_path_buf()), Some(line), Some(col)),
+                .with_location(Some(file.to_path_buf()), Some(line), Some(col))
+                .with_byte_range(byte_range)
+                .with_primary_label(description),
             );
             has_blocking_error = true;
         }
@@ -112,6 +132,7 @@ pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSour
                 file: Some(file.to_path_buf()),
                 line: Some(entry.line),
                 column: Some(1),
+                byte_range: Some(entry.key_byte_range.clone()),
             };
             if let Some(existing) = messages.get(&entry.id) {
                 duplicate_messages.push((entry.id.clone(), existing.span.clone(), span.clone()));
@@ -134,7 +155,8 @@ pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSour
                 )
                 .with_locale(locale)
                 .with_message_id(&entry.id)
-                .with_location(Some(file.to_path_buf()), Some(entry.line), Some(1)),
+                .with_location(Some(file.to_path_buf()), Some(entry.line), Some(1))
+                .with_byte_range(entry.key_byte_range),
             );
         }
     }
@@ -149,7 +171,8 @@ pub fn parse_mf2_resource(source: &str, file: &Path, locale: &str) -> ParsedSour
 }
 
 fn parse_mf2_container(source: &str) -> ParsedContainer {
-    let raw_lines: Vec<&str> = source.lines().collect();
+    let raw_lines: Vec<&str> = source.split('\n').collect();
+    let line_starts = compute_line_starts(&raw_lines);
     let mut entries = Vec::new();
     let mut resource_comments = Vec::new();
     let mut diagnostics = Vec::new();
@@ -200,31 +223,48 @@ fn parse_mf2_container(source: &str) -> ParsedContainer {
             pending_resource_comment.clear();
         }
 
-        if let Some((key, inline_rest, inline_col)) = parse_key_line(line) {
+        if let Some((key, inline_rest, inline_col, inline_byte_offset)) = parse_key_line(line) {
             let entry_line = idx + 1;
+            let entry_line_start = line_starts[idx];
+            let key_byte_range = entry_line_start..entry_line_start + key.len();
+            let inline_file_byte_start = entry_line_start + inline_byte_offset;
             let comment = (!pending_msg_comment.is_empty()).then(|| pending_msg_comment.join("\n"));
             pending_msg_comment.clear();
 
             idx += 1;
-            let cont_lines = collect_indented_continuation(&raw_lines, &mut idx);
+            let cont_lines = collect_indented_continuation(&raw_lines, &line_starts, &mut idx);
 
-            let (body, line_map) =
-                assemble_entry_body(entry_line, inline_rest, inline_col, &cont_lines);
+            let (body, line_map) = assemble_entry_body(
+                entry_line,
+                inline_rest,
+                inline_col,
+                inline_file_byte_start,
+                &cont_lines,
+            );
             entries.push(RawContainerEntry {
                 id: key.to_string(),
                 comment,
                 line: entry_line,
+                key_byte_range,
                 body,
                 line_map,
             });
         } else {
             pending_msg_comment.clear();
-            let col = line
+            let first_non_ws = line
                 .char_indices()
                 .find(|(_, c)| !c.is_whitespace())
-                .map(|(i, _)| line[..i].chars().count() + 1)
-                .unwrap_or(1);
-            diagnostics.push((idx + 1, col, format!("unparseable .mf2 entry: {trimmed}")));
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            let col = line[..first_non_ws].chars().count() + 1;
+            let byte_start = line_starts[idx] + first_non_ws;
+            let byte_end = byte_start + trimmed.len();
+            diagnostics.push((
+                idx + 1,
+                col,
+                byte_start..byte_end,
+                format!("unparseable .mf2 entry: {trimmed}"),
+            ));
             idx += 1;
         }
     }
@@ -240,11 +280,21 @@ fn parse_mf2_container(source: &str) -> ParsedContainer {
     }
 }
 
+fn compute_line_starts(raw_lines: &[&str]) -> Vec<usize> {
+    let mut starts = Vec::with_capacity(raw_lines.len());
+    let mut offset = 0usize;
+    for line in raw_lines {
+        starts.push(offset);
+        offset += line.len() + 1;
+    }
+    starts
+}
+
 fn strip_one_leading_space(s: &str) -> &str {
     s.strip_prefix(' ').unwrap_or(s)
 }
 
-fn parse_key_line(line: &str) -> Option<(&str, &str, usize)> {
+fn parse_key_line(line: &str) -> Option<(&str, &str, usize, usize)> {
     if line.starts_with([' ', '\t']) {
         return None;
     }
@@ -255,9 +305,10 @@ fn parse_key_line(line: &str) -> Option<(&str, &str, usize)> {
     }
     let after_eq = &line[eq_pos + 1..];
     let trimmed_after = after_eq.trim_start();
-    let leading_ws_chars = after_eq.len() - trimmed_after.len();
-    let inline_col = line[..eq_pos + 1].chars().count() + leading_ws_chars + 1;
-    Some((key, trimmed_after, inline_col))
+    let leading_ws_bytes = after_eq.len() - trimmed_after.len();
+    let inline_byte_offset = eq_pos + 1 + leading_ws_bytes;
+    let inline_col = line[..inline_byte_offset].chars().count() + 1;
+    Some((key, trimmed_after, inline_col, inline_byte_offset))
 }
 
 fn is_valid_mf2_resource_key(key: &str) -> bool {
@@ -273,15 +324,16 @@ fn is_valid_mf2_resource_key(key: &str) -> bool {
 
 fn collect_indented_continuation<'a>(
     raw_lines: &[&'a str],
+    line_starts: &[usize],
     idx: &mut usize,
-) -> Vec<(usize, &'a str)> {
+) -> Vec<(usize, usize, &'a str)> {
     let mut cont_lines = Vec::new();
     while *idx < raw_lines.len() {
         let next_line = raw_lines[*idx];
         if next_line.starts_with([' ', '\t'])
             || (next_line.trim().is_empty() && has_following_indented_line(raw_lines, *idx + 1))
         {
-            cont_lines.push((*idx + 1, next_line));
+            cont_lines.push((*idx + 1, line_starts[*idx], next_line));
             *idx += 1;
         } else {
             break;
@@ -301,7 +353,8 @@ fn assemble_entry_body(
     entry_line: usize,
     inline_rest: &str,
     inline_col: usize,
-    cont_lines: &[(usize, &str)],
+    inline_file_byte_start: usize,
+    cont_lines: &[(usize, usize, &str)],
 ) -> (String, Vec<LineSpan>) {
     let mut body = String::new();
     let mut line_map = Vec::new();
@@ -309,15 +362,15 @@ fn assemble_entry_body(
     // Trim trailing blank continuation lines.
     let end_cont = cont_lines
         .iter()
-        .rposition(|(_, l)| !l.trim().is_empty())
+        .rposition(|(_, _, l)| !l.trim().is_empty())
         .map(|i| i + 1)
         .unwrap_or(0);
     let cont_lines = &cont_lines[..end_cont];
 
     let common_indent = cont_lines
         .iter()
-        .filter(|(_, l)| !l.trim().is_empty())
-        .map(|(_, l)| l.bytes().take_while(|b| *b == b' ' || *b == b'\t').count())
+        .filter(|(_, _, l)| !l.trim().is_empty())
+        .map(|(_, _, l)| l.bytes().take_while(|b| *b == b' ' || *b == b'\t').count())
         .min()
         .unwrap_or(0);
 
@@ -330,27 +383,28 @@ fn assemble_entry_body(
             body_byte_end: end,
             file_line: entry_line,
             file_col: inline_col,
+            file_byte_start: inline_file_byte_start,
         });
     }
 
-    for &(file_line, raw_line) in cont_lines {
+    for &(file_line, line_byte_start, raw_line) in cont_lines {
         if !body.is_empty() {
             body.push('\n');
         }
-        let dedented = if raw_line.len() > common_indent && !raw_line.trim().is_empty() {
-            &raw_line[common_indent..]
-        } else if raw_line.trim().is_empty() {
+        let strip_bytes = if raw_line.len() > common_indent && !raw_line.trim().is_empty() {
+            common_indent
+        } else {
+            0
+        };
+        let dedented = if raw_line.trim().is_empty() {
             ""
         } else {
-            raw_line
+            &raw_line[strip_bytes..]
         };
         let file_col = if raw_line.trim().is_empty() {
             1
         } else {
-            raw_line[..common_indent.min(raw_line.len())]
-                .chars()
-                .count()
-                + 1
+            raw_line[..strip_bytes].chars().count() + 1
         };
         let start = body.len();
         body.push_str(dedented);
@@ -360,32 +414,60 @@ fn assemble_entry_body(
             body_byte_end: end,
             file_line,
             file_col,
+            file_byte_start: line_byte_start + strip_bytes,
         });
     }
 
     (body, line_map)
 }
 
-fn map_body_offset(
+fn map_body_point(
     body: &str,
     line_map: &[LineSpan],
     offset: usize,
     fallback_line: usize,
-) -> (usize, usize) {
+    fallback_byte: usize,
+) -> (usize, usize, usize) {
     let clamped = offset.min(body.len());
     for span in line_map {
         if clamped >= span.body_byte_start && clamped <= span.body_byte_end {
+            let rel = clamped - span.body_byte_start;
             let col_offset = body[span.body_byte_start..clamped].chars().count();
-            return (span.file_line, span.file_col + col_offset);
+            return (
+                span.file_line,
+                span.file_col + col_offset,
+                span.file_byte_start + rel,
+            );
         }
     }
     line_map
         .last()
         .map(|s| {
+            let len = s.body_byte_end - s.body_byte_start;
             let len_chars = body[s.body_byte_start..s.body_byte_end].chars().count();
-            (s.file_line, s.file_col + len_chars)
+            (s.file_line, s.file_col + len_chars, s.file_byte_start + len)
         })
-        .unwrap_or((fallback_line, 1))
+        .unwrap_or((fallback_line, 1, fallback_byte))
+}
+
+fn map_body_span(
+    body: &str,
+    line_map: &[LineSpan],
+    start: usize,
+    end: usize,
+    fallback_line: usize,
+    fallback_range: &Range<usize>,
+) -> (usize, usize, Range<usize>) {
+    let (line, col, file_start) =
+        map_body_point(body, line_map, start, fallback_line, fallback_range.start);
+    let (_, _, file_end) = map_body_point(
+        body,
+        line_map,
+        end.max(start),
+        fallback_line,
+        fallback_range.end,
+    );
+    (line, col, file_start..file_end.max(file_start))
 }
 
 fn lower_mf2_message(message: &Message<'_>) -> Pattern {

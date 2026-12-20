@@ -38,7 +38,7 @@ pub use config::{
     TargetConfig, TargetFormat, WorkspaceConfig, WorkspaceTable, resolve_config_path,
     scaffold_empty_project,
 };
-pub use diagnostics::{CompilerDiagnostic, Severity, WarningCode};
+pub use diagnostics::{CompilerDiagnostic, RelatedLocation, Severity, WarningCode};
 pub use emitters::common::{CompiledFile, TargetCompileResult};
 pub use emitters::mf2_source::{
     emit_source_catalog, serialize_locale_mf2, serialize_locale_source,

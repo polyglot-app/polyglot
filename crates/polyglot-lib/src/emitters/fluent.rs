@@ -48,7 +48,8 @@ pub fn emit_rust_keys(catalog: &ProjectCatalog, target: &TargetConfig) -> Target
     );
 
     if let Some(source_res) = catalog.locales.get(&catalog.source_locale) {
-        let mut seen_idents: HashMap<String, String> = HashMap::new();
+        let mut seen_idents: HashMap<String, (String, crate::ir::SpanInfo)> = HashMap::new();
+        let source_locale_str = catalog.source_locale.to_string();
 
         for msg in source_res.messages.values() {
             if target.include_comments
@@ -59,7 +60,9 @@ pub fn emit_rust_keys(catalog: &ProjectCatalog, target: &TargetConfig) -> Target
                 }
             }
             let ident = to_rust_const_ident(&msg.id);
-            if let Some(prev) = seen_idents.insert(ident.clone(), msg.id.clone()) {
+            if let Some((prev, prev_span)) =
+                seen_idents.insert(ident.clone(), (msg.id.clone(), msg.span.clone()))
+            {
                 diagnostics.push(
                     CompilerDiagnostic::warning(
                         WarningCode::DuplicateRustIdentifier,
@@ -69,7 +72,13 @@ pub fn emit_rust_keys(catalog: &ProjectCatalog, target: &TargetConfig) -> Target
                         ),
                     )
                     .with_target(&target.id, TargetFormat::RustKeys)
-                    .with_message_id(&msg.id),
+                    .with_locale(&source_locale_str)
+                    .with_message_id(&msg.id)
+                    .with_span(&msg.span)
+                    .with_related(format!("conflicts with '{prev}' defined here"), prev_span)
+                    .with_help(
+                        "rename one of the keys so their normalized Rust identifiers are distinct",
+                    ),
                 );
             }
             out.push_str(&format!("pub const {ident}: &str = \"{}\";\n", msg.id));
@@ -77,7 +86,9 @@ pub fn emit_rust_keys(catalog: &ProjectCatalog, target: &TargetConfig) -> Target
             for attr_name in msg.attributes.keys() {
                 let attr_key = format!("{}.{attr_name}", msg.id);
                 let attr_ident = to_rust_const_ident(&format!("{}_{}", msg.id, attr_name));
-                if let Some(prev) = seen_idents.insert(attr_ident.clone(), attr_key.clone()) {
+                if let Some((prev, prev_span)) =
+                    seen_idents.insert(attr_ident.clone(), (attr_key.clone(), msg.span.clone()))
+                {
                     diagnostics.push(
                         CompilerDiagnostic::warning(
                             WarningCode::DuplicateRustIdentifier,
@@ -86,7 +97,13 @@ pub fn emit_rust_keys(catalog: &ProjectCatalog, target: &TargetConfig) -> Target
                             ),
                         )
                         .with_target(&target.id, TargetFormat::RustKeys)
-                        .with_message_id(&msg.id),
+                        .with_locale(&source_locale_str)
+                        .with_message_id(&msg.id)
+                        .with_span(&msg.span)
+                        .with_related(format!("conflicts with '{prev}' defined here"), prev_span)
+                        .with_help(
+                            "rename the message or attribute to avoid an identifier collision",
+                        ),
                     );
                 }
                 out.push_str(&format!(

@@ -316,11 +316,10 @@ fn record_duplicate_key(
         )
         .with_locale(locale)
         .with_message_id(&key)
-        .with_location(
-            duplicate_span.file.clone(),
-            duplicate_span.line,
-            duplicate_span.column,
-        ),
+        .with_span(&duplicate_span)
+        .with_primary_label("duplicate key defined here")
+        .with_related("first defined here", first_span.clone())
+        .with_help("remove or rename one of the duplicate message definitions"),
     );
     resource.duplicate_keys.push(DuplicateKeyOccurrence {
         locale: locale.to_string(),

@@ -39,6 +39,8 @@ indexmap = { version = "2.15.0", features = ["serde"] }
 # Errors, diagnostics, async, CLI, filesystem
 thiserror = "2.0.21"
 anyhow = "1.0.105"
+annotate-snippets = "0.12.18"
+anstream = "1.0.1"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "fs", "sync", "time", "io-util"] }

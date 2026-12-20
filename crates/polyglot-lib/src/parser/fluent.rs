@@ -56,17 +56,17 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
         Err((res, errors)) => {
             for err in errors {
                 let (line, col) = byte_offset_to_line_col(source, err.pos.start);
+                let byte_end = err.pos.end.max(err.pos.start).min(source.len());
+                let byte_start = err.pos.start.min(byte_end);
                 diagnostics.push(
                     CompilerDiagnostic::error(
                         WarningCode::SyntaxError,
                         format!("Fluent syntax error: {}", err),
                     )
                     .with_locale(locale)
-                    .with_location(
-                        Some(file.to_path_buf()),
-                        Some(line),
-                        Some(col),
-                    ),
+                    .with_location(Some(file.to_path_buf()), Some(line), Some(col))
+                    .with_byte_range(byte_start..byte_end)
+                    .with_primary_label(err.to_string()),
                 );
             }
             res
@@ -84,12 +84,13 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
             ast::Entry::Message(msg) => {
                 let id = msg.id.name.to_string();
                 let start_line = next_search_line.get(&id).copied().unwrap_or(0);
-                let (line, col) = find_entry_line_col(source, &id, start_line);
+                let (line, col, byte_range) = find_entry_location(source, &id, start_line);
                 next_search_line.insert(id.clone(), line);
                 let span = SpanInfo {
                     file: Some(file.to_path_buf()),
                     line: Some(line),
                     column: Some(col),
+                    byte_range,
                 };
                 let comment = msg.comment.map(|c| c.content.join("\n"));
                 let value = msg.value.map(lower_pattern);
@@ -115,12 +116,13 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
                 let id = term.id.name.to_string();
                 let term_key = format!("-{id}");
                 let start_line = next_search_line.get(&term_key).copied().unwrap_or(0);
-                let (line, col) = find_entry_line_col(source, &term_key, start_line);
+                let (line, col, byte_range) = find_entry_location(source, &term_key, start_line);
                 next_search_line.insert(term_key, line);
                 let span = SpanInfo {
                     file: Some(file.to_path_buf()),
                     line: Some(line),
                     column: Some(col),
+                    byte_range,
                 };
                 let comment = term.comment.map(|c| c.content.join("\n"));
                 let value = lower_pattern(term.value);
@@ -147,18 +149,23 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
                 let trimmed = content.trim();
                 if !trimmed.is_empty() && !diagnostics.iter().any(|d| d.severity == Severity::Error)
                 {
-                    diagnostics.push(
-                        CompilerDiagnostic::error(
-                            WarningCode::SyntaxError,
-                            format!("unparseable Fluent entry: {trimmed}"),
-                        )
-                        .with_locale(locale)
-                        .with_location(
-                            Some(file.to_path_buf()),
-                            None,
-                            None,
-                        ),
-                    );
+                    let (line, col, byte_range) = match source.find(trimmed) {
+                        Some(start) => {
+                            let (l, c) = byte_offset_to_line_col(source, start);
+                            (Some(l), Some(c), Some(start..start + trimmed.len()))
+                        }
+                        None => (None, None, None),
+                    };
+                    let mut diag = CompilerDiagnostic::error(
+                        WarningCode::SyntaxError,
+                        format!("unparseable Fluent entry: {trimmed}"),
+                    )
+                    .with_locale(locale)
+                    .with_location(Some(file.to_path_buf()), line, col);
+                    if let Some(range) = byte_range {
+                        diag = diag.with_byte_range(range);
+                    }
+                    diagnostics.push(diag);
                 }
             }
         }
@@ -204,27 +211,46 @@ pub fn validate_locale_bundle(
                 if is_recorded_msg_override {
                     continue;
                 }
-                let diag = match &err {
-                    fluent_bundle::FluentError::Overriding { id, .. } => CompilerDiagnostic::error(
-                        WarningCode::BundleValidation,
-                        format!("Fluent duplicate entry '{id}' in locale '{locale}': {err:?}"),
-                    )
-                    .with_message_id(id.clone()),
-                    _ => CompilerDiagnostic::error(
-                        WarningCode::BundleValidation,
-                        format!("Fluent bundle error: {err:?}"),
-                    ),
-                };
-                diagnostics.push(diag.with_locale(locale.to_string()).with_location(
-                    Some(path.clone()),
-                    None,
-                    None,
+                diagnostics.push(build_bundle_error_diagnostic(
+                    &err, locale, path, raw, resource,
                 ));
             }
         }
     }
 
     diagnostics
+}
+
+fn build_bundle_error_diagnostic(
+    err: &fluent_bundle::FluentError,
+    locale: &LanguageIdentifier,
+    path: &Path,
+    raw: &str,
+    resource: &LocaleResource,
+) -> CompilerDiagnostic {
+    let fluent_bundle::FluentError::Overriding { id, .. } = err else {
+        return CompilerDiagnostic::error(
+            WarningCode::BundleValidation,
+            format!("Fluent bundle error: {err:?}"),
+        )
+        .with_locale(locale.to_string())
+        .with_location(Some(path.to_path_buf()), None, None);
+    };
+    let (line, col, byte_range) = find_entry_location(raw, &format!("-{id}"), 0);
+    let mut diag = CompilerDiagnostic::error(
+        WarningCode::BundleValidation,
+        format!("Fluent duplicate entry '{id}' in locale '{locale}': {err:?}"),
+    )
+    .with_message_id(id.clone())
+    .with_locale(locale.to_string())
+    .with_location(Some(path.to_path_buf()), Some(line), Some(col));
+    if let Some(range) = byte_range {
+        diag = diag.with_byte_range(range);
+    }
+    if let Some(existing) = resource.terms.get(id.as_str()) {
+        diag = diag.with_related("first defined here", existing.span.clone());
+    }
+    diag
 }
 
 fn lower_pattern(pattern: ast::Pattern<&str>) -> Pattern {
@@ -345,15 +371,27 @@ fn lower_named_args(named: Vec<ast::NamedArgument<&str>>) -> IndexMap<String, In
     map
 }
 
-fn find_entry_line_col(source: &str, prefix_key: &str, start_line: usize) -> (usize, usize) {
-    for (idx, line) in source.lines().enumerate().skip(start_line) {
-        let trimmed = line.trim_start();
-        if let Some(rest) = trimmed.strip_prefix(prefix_key)
-            && rest.trim_start().starts_with('=')
-        {
-            let col = line.len() - trimmed.len() + 1;
-            return (idx + 1, col);
+fn find_entry_location(
+    source: &str,
+    prefix_key: &str,
+    start_line: usize,
+) -> (usize, usize, Option<std::ops::Range<usize>>) {
+    let mut line_offset = 0usize;
+    for (idx, line) in source.split('\n').enumerate() {
+        let trimmed_line = line.strip_suffix('\r').unwrap_or(line);
+        if idx >= start_line {
+            let trimmed = trimmed_line.trim_start();
+            if let Some(rest) = trimmed.strip_prefix(prefix_key)
+                && rest.trim_start().starts_with('=')
+            {
+                let indent_bytes = trimmed_line.len() - trimmed.len();
+                let col = trimmed_line[..indent_bytes].chars().count() + 1;
+                let start = line_offset + indent_bytes;
+                let end = start + prefix_key.len();
+                return (idx + 1, col, Some(start..end));
+            }
         }
+        line_offset += line.len() + 1;
     }
-    (1, 1)
+    (1, 1, None)
 }

@@ -14,6 +14,9 @@ pub struct SpanInfo {
     pub line: Option<usize>,
     /// One-based column number when known.
     pub column: Option<usize>,
+    /// UTF-8 byte range (`start..end`) in the normalized source file when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byte_range: Option<std::ops::Range<usize>>,
 }
 
 /// Recorded duplicate key occurrence within a single locale (same file or across files).

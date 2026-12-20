@@ -291,6 +291,7 @@ mod project_summary_tests {
             file: Some(PathBuf::from("locales/en/ui.mf2")),
             line: Some(line),
             column: Some(1),
+            byte_range: None,
         }
     }
 
@@ -568,6 +569,7 @@ mod project_summary_tests {
             file: Some(file_path.clone()),
             line: Some(1),
             column: Some(1),
+            byte_range: None,
         };
         assert_eq!(
             resolve_span_path(&member_root, &abs_span).as_deref(),
@@ -579,6 +581,7 @@ mod project_summary_tests {
             file: Some(PathBuf::from("locales/en/ui.mf2")),
             line: Some(1),
             column: Some(1),
+            byte_range: None,
         };
         assert_eq!(
             resolve_span_path(&member_root, &rel_span).as_deref(),
@@ -592,6 +595,7 @@ mod project_summary_tests {
                 file: Some(rel_to_crate.clone()),
                 line: Some(1),
                 column: Some(1),
+                byte_range: None,
             };
             let resolved =
                 resolve_span_path(Path::new("crates/polyglot-gui"), &already_prefixed).unwrap();
@@ -645,6 +649,7 @@ mod project_summary_tests {
                         file: Some(PathBuf::from("/ws/cli/locales/en/cli.mf2")),
                         line: Some(1),
                         column: Some(1),
+                        byte_range: None,
                     },
                     is_protected: false,
                     source_duplicates: Vec::new(),
@@ -658,6 +663,7 @@ mod project_summary_tests {
                         file: Some(PathBuf::from("/ws/cli/locales/en/cli.mf2")),
                         line: Some(2),
                         column: Some(1),
+                        byte_range: None,
                     },
                     is_protected: false,
                     source_duplicates: Vec::new(),

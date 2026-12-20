@@ -122,6 +122,7 @@ pub fn insert_imported_message(
                 file: file.map(Path::to_path_buf),
                 line,
                 column: line.map(|_| 1),
+                byte_range: None,
             },
         },
     );

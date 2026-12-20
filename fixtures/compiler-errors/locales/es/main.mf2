@@ -1,0 +1,7 @@
+### Compiler Errors Fixture (Spanish - main.mf2)
+
+welcome = ¡Bienvenido a Polyglot!
+checkout_title = Finalizar compra
+
+# E001: Unexpected closing brace in Spanish translation
+bad_escape = Precio: } $amount

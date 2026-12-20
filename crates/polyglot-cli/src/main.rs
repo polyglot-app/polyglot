@@ -1,5 +1,6 @@
 //! Polyglot main.
 
+mod diagnostics_render;
 mod i18n;
 
 use anyhow::{Result, bail};
@@ -8,7 +9,7 @@ use i18n::{count, keys, source_format_label, t, target_format_label, tf};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_lib::{
     BuildReport, DuplicateKeyStrategy, GlossaryExchangeFormat, GlossaryKind, ImportOptions,
-    ImportSelection, PolyglotConfig, PolyglotManifest, ProjectBuildLock, Severity, SourceFormat,
+    ImportSelection, PolyglotConfig, PolyglotManifest, ProjectBuildLock, SourceFormat,
     TranslationStore, compile_project_async_with_protected, discover_source_files, import_sources,
     load_catalog_async, load_protected_terms_from_disk, resolve_config_path,
     scaffold_sample_project, scan_directory_for_imports, write_build_outputs_async,
@@ -214,13 +215,24 @@ enum DbCommands {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> std::process::ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .with_target(false)
         .init();
 
     let cli = Cli::parse();
+    let result = run_cli(cli).await;
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            diagnostics_render::print_top_level_error(&err);
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run_cli(cli: Cli) -> Result<()> {
     match cli.command {
         Commands::Init {
             path,
@@ -461,7 +473,7 @@ async fn cmd_build_project(
     let protected = load_protected_terms_from_disk(&resolved_root, &disk_config, workspace_root)?;
     let (project_root, config, report) =
         compile_project_async_with_protected(config_input, target_filter, &protected).await?;
-    print_report(&report);
+    print_report(&report, Some(&project_root));
 
     let strict = strict_flag || config.project.strict;
     if report.is_failure(strict) {
@@ -724,12 +736,8 @@ async fn cmd_watch(
     Ok(())
 }
 
-fn print_report(report: &BuildReport) {
-    for diag in report.all_diagnostics() {
-        match diag.severity {
-            Severity::Warning | Severity::Error => eprintln!("{diag}"),
-        }
-    }
+fn print_report(report: &BuildReport, project_root: Option<&Path>) {
+    diagnostics_render::print_build_report(report, project_root);
 }
 
 fn cmd_db(command: DbCommands) -> Result<()> {

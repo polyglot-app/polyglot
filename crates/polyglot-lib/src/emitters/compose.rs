@@ -71,7 +71,7 @@ pub fn emit_compose_resources(
                     .with_target(&target.id, target.format)
                     .with_locale(&locale_str)
                     .with_message_id(&entry.key)
-                    .with_location(entry.span.file.clone(), entry.span.line, entry.span.column),
+                    .with_span(&entry.span),
                 );
             }
 

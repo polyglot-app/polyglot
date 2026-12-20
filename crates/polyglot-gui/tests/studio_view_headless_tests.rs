@@ -1182,3 +1182,65 @@ fn many_project_tabs_overflow_menu_and_close_button(cx: &mut TestAppContext) {
         assert_eq!(studio.read(cx).open_project_count(), 7);
     });
 }
+
+#[gpui_kit::test]
+fn diagnostics_panel_jumps_to_primary_and_related_definitions(cx: &mut TestAppContext) {
+    let dir = TempTestDir::new("diag-jump-def");
+    let config_path = create_mf2_project(dir.path(), "DiagJumpProject", true);
+    let en_file = dir.path().join("locales/en/ui.mf2");
+    let mut settings = GuiSettings::default();
+    settings.layout.show_diagnostics = true;
+
+    let (handle, studio) = open_studio_with_settings(cx, settings, vec![config_path.clone()]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    render_and_settle(&mut vcx);
+
+    // Trigger a build so W013 (MissingLocaleMessage) diagnostics are populated with related spans.
+    vcx.dispatch_action(BuildProject);
+    render_and_settle(&mut vcx);
+
+    let missing_diag = vcx.update(|_, cx| {
+        studio
+            .read(cx)
+            .active_diagnostics()
+            .into_iter()
+            .find(|d| d.code == polyglot_lib::WarningCode::MissingLocaleMessage)
+            .expect("expected MissingLocaleMessage diagnostic")
+    });
+    assert!(missing_diag.primary_span().is_none());
+    assert_eq!(missing_diag.related.len(), 1);
+
+    // Jumping to a MissingLocaleMessage diagnostic falls back to its related source definition.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.jump_to_diagnostic(&missing_diag, window, cx);
+        });
+    });
+    render_and_settle(&mut vcx);
+
+    vcx.update(|_, cx| {
+        let active_file = studio
+            .read(cx)
+            .active_file()
+            .expect("active file after jump_to_diagnostic");
+        assert_eq!(active_file, en_file.as_path());
+    });
+
+    // Jumping to polyglot.toml switches out of GUI config mode into raw TOML mode.
+    let toml_span = polyglot_lib::SpanInfo {
+        file: Some(config_path.clone()),
+        line: Some(1),
+        column: Some(1),
+        byte_range: None,
+    };
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.jump_to_span(&toml_span, window, cx);
+        });
+    });
+    render_and_settle(&mut vcx);
+
+    vcx.update(|_, cx| {
+        assert_eq!(studio.read(cx).active_file(), Some(config_path.as_path()));
+    });
+}

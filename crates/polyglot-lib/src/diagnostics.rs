@@ -1,8 +1,10 @@
 //! Compiler diagnostic types, severity levels and machine-readable warning codes.
 
 use crate::config::TargetFormat;
+use crate::ir::SpanInfo;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::ops::Range;
 use std::path::PathBuf;
 
 /// Diagnostic severity level.
@@ -85,6 +87,15 @@ impl WarningCode {
     }
 }
 
+/// Secondary source location related to a [`CompilerDiagnostic`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RelatedLocation {
+    /// Short explanation of why this location is relevant (for example `"first defined here"`).
+    pub label: String,
+    /// Source span of the related location.
+    pub span: SpanInfo,
+}
+
 /// Structured compiler warning or error emitted during parsing or target compilation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CompilerDiagnostic {
@@ -106,6 +117,18 @@ pub struct CompilerDiagnostic {
     pub line: Option<usize>,
     /// 1-based column number in the source file, if known.
     pub column: Option<usize>,
+    /// UTF-8 byte range (`start..end`) in the normalized source file, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byte_range: Option<Range<usize>>,
+    /// Optional short label displayed directly on the primary source underline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_label: Option<String>,
+    /// Secondary related source locations (such as prior definitions or referenced entries).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<RelatedLocation>,
+    /// Optional actionable help note shown below the diagnostic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
     /// Human-readable diagnostic description.
     pub message: String,
 }
@@ -123,6 +146,10 @@ impl CompilerDiagnostic {
             file: None,
             line: None,
             column: None,
+            byte_range: None,
+            primary_label: None,
+            related: Vec::new(),
+            help: None,
             message: message.into(),
         }
     }
@@ -139,6 +166,10 @@ impl CompilerDiagnostic {
             file: None,
             line: None,
             column: None,
+            byte_range: None,
+            primary_label: None,
+            related: Vec::new(),
+            help: None,
             message: message.into(),
         }
     }
@@ -173,6 +204,54 @@ impl CompilerDiagnostic {
         self.line = line;
         self.column = column;
         self
+    }
+
+    /// Attaches a full [`SpanInfo`] (file, line, column and byte range) to this diagnostic.
+    pub fn with_span(mut self, span: &SpanInfo) -> Self {
+        self.file = span.file.clone();
+        self.line = span.line;
+        self.column = span.column;
+        self.byte_range = span.byte_range.clone();
+        self
+    }
+
+    /// Attaches a UTF-8 byte range in the source file to this diagnostic.
+    pub fn with_byte_range(mut self, byte_range: Range<usize>) -> Self {
+        self.byte_range = Some(byte_range);
+        self
+    }
+
+    /// Attaches a short inline label for the primary source span.
+    pub fn with_primary_label(mut self, label: impl Into<String>) -> Self {
+        self.primary_label = Some(label.into());
+        self
+    }
+
+    /// Attaches a secondary related source location when it has a file path.
+    pub fn with_related(mut self, label: impl Into<String>, span: SpanInfo) -> Self {
+        if span.file.is_some() {
+            self.related.push(RelatedLocation {
+                label: label.into(),
+                span,
+            });
+        }
+        self
+    }
+
+    /// Attaches an actionable help note to this diagnostic.
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
+        self
+    }
+
+    /// Returns the primary [`SpanInfo`] when this diagnostic has a source file path.
+    pub fn primary_span(&self) -> Option<SpanInfo> {
+        self.file.as_ref().map(|file| SpanInfo {
+            file: Some(file.clone()),
+            line: self.line,
+            column: self.column,
+            byte_range: self.byte_range.clone(),
+        })
     }
 }
 

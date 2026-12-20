@@ -596,3 +596,53 @@ fn cli_all_commands_support_workspace_manifest() {
         "expected rebuild after member file change, got stdout={stdout:?}, stderr={stderr:?}"
     );
 }
+
+#[test]
+fn cli_renders_pretty_snippets_for_compiler_errors_and_warnings_fixtures() {
+    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+
+    // 1. compiler-errors fixture renders Unicode snippets, secondary spans and help lines.
+    let errors_cfg = repo_root.join("fixtures/compiler-errors/polyglot.toml");
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["check", "--config", errors_cfg.to_str().unwrap()])
+        .env("NO_COLOR", "1")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("error[E001]"))
+        .stderr(predicate::str::contains("error[E002]"))
+        .stderr(predicate::str::contains("error[W017]"))
+        .stderr(predicate::str::contains("first defined here"))
+        .stderr(predicate::str::contains("duplicate key defined here"))
+        .stderr(predicate::str::contains("locales/en/extra.mf2"))
+        .stderr(predicate::str::contains("help:"));
+
+    // 2. compiler-warnings fixture succeeds in normal mode and renders rich warnings.
+    let warnings_cfg = repo_root.join("fixtures/compiler-warnings/polyglot.toml");
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["check", "--config", warnings_cfg.to_str().unwrap()])
+        .env("NO_COLOR", "1")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning[W001]"))
+        .stderr(predicate::str::contains("warning[W013]"))
+        .stderr(predicate::str::contains("warning[W014]"))
+        .stderr(predicate::str::contains(
+            "defined in source locale 'en' here",
+        ))
+        .stderr(predicate::str::contains("conflicts with"));
+
+    // 3. Invalid polyglot.toml renders an E000 snippet pointing at the offending TOML token.
+    let tmp = tempfile::tempdir().unwrap();
+    let bad_cfg = tmp.path().join("polyglot.toml");
+    fs::write(&bad_cfg, "version = 1\n\n[[targets]]\nid = \"bad\"\n").unwrap();
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args(["check", "--config", bad_cfg.to_str().unwrap()])
+        .env("NO_COLOR", "1")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("error[E000]"))
+        .stderr(predicate::str::contains("[[targets]]"));
+}

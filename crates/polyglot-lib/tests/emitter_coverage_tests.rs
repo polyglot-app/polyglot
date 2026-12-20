@@ -38,6 +38,7 @@ fn span(file: Option<&str>) -> SpanInfo {
         file: file.map(PathBuf::from),
         line: Some(1),
         column: Some(1),
+        byte_range: None,
     }
 }
 

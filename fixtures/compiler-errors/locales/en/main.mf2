@@ -1,0 +1,28 @@
+### Compiler Errors Fixture (English - main.mf2)
+### Exercises syntax errors, invalid MF2 declarations, intra-file and cross-file duplicates.
+
+welcome = Welcome to Polyglot!
+
+# E001: Unparseable entry (missing '=')
+not a valid entry line
+
+# E001: Unclosed placeholder expression
+broken_placeholder = Hello, {$name
+
+# W017 (Error): .match missing mandatory '*' fallback variant
+missing_fallback =
+    .input {$count :number}
+    .match $count
+    one {{1 file}}
+
+# W017 (Error): Duplicate local declaration
+duplicate_decl =
+    .local $n = {$count :number}
+    .local $n = {$count :number}
+    {{Count: {$n}}}
+
+# E002: Intra-file duplicate key (first defined at line 4)
+welcome = Duplicate welcome message in the same file!
+
+# First definition of cross-file duplicate key
+checkout_title = Checkout

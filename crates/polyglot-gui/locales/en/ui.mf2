@@ -495,6 +495,7 @@ tooltip-config-mode-gui = Edit polyglot.toml using the visual form
 tooltip-config-mode-toml = Edit polyglot.toml directly as raw TOML text
 tooltip-diagnostics-close = Hide Diagnostics & Warnings panel
 tooltip-diagnostics-row = Jump to {$location} in editor
+tooltip-diagnostics-related = Jump to related definition at {$location}
 tooltip-diagnostics-row-no-location = Compiler diagnostic: {$code}
 tooltip-ai-model-select = Choose the AI provider and model for translation
 tooltip-ai-open-keys = Configure AI provider API keys in Settings
