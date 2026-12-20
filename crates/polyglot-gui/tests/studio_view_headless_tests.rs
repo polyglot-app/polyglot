@@ -1240,7 +1240,11 @@ fn diagnostics_panel_jumps_to_primary_and_related_definitions(cx: &mut TestAppCo
         assert_eq!(active_file, en_file.as_path());
     });
 
-    // Jumping to polyglot.toml switches out of GUI config mode into raw TOML mode.
+    // Jumping to polyglot.toml while editor is hidden reveals the editor and switches to raw TOML.
+    vcx.update(|_, cx| {
+        studio.update(cx, |s, cx| s.set_editor_visible(false, cx));
+        assert!(!studio.read(cx).is_editor_visible());
+    });
     let toml_span = polyglot_lib::SpanInfo {
         file: Some(config_path.clone()),
         line: Some(1),
@@ -1255,6 +1259,7 @@ fn diagnostics_panel_jumps_to_primary_and_related_definitions(cx: &mut TestAppCo
     render_and_settle(&mut vcx);
 
     vcx.update(|_, cx| {
+        assert!(studio.read(cx).is_editor_visible());
         assert_eq!(studio.read(cx).active_file(), Some(config_path.as_path()));
     });
 }

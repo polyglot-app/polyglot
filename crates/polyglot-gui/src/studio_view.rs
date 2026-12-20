@@ -1396,6 +1396,7 @@ impl PolyglotStudio {
         glossary_id: &str,
         cx: &mut Context<Self>,
     ) {
+        self.ensure_editor_visible(cx);
         self.model.clear_workspace_summary();
         let ws_root = self.workspace_root_for_project(project_ix);
         let scope_locales = self.glossary_scope_locales(Some(project_ix), ws_root.as_deref());
@@ -1453,6 +1454,7 @@ impl PolyglotStudio {
             .get(workspace_ix)
             .map(|ws| ws.root_dir.clone())
         {
+            self.ensure_editor_visible(cx);
             self.model.clear_workspace_summary();
             let scope_locales = self.glossary_scope_locales(None, Some(&ws_root));
             self.glossary_view.update(cx, |view, cx| {
@@ -4418,6 +4420,7 @@ impl PolyglotStudio {
         else {
             return;
         };
+        self.ensure_editor_visible(cx);
         let effective_mode = mode.unwrap_or(self.settings.config_editor_mode);
         self.model.set_active_workspace_summary(workspace_ix);
         self.workspace_config_editor.update(cx, |editor, cx| {
@@ -4444,6 +4447,7 @@ impl PolyglotStudio {
                 self.jump_to_span(span, window, cx);
             }
             ProjectSummaryEvent::OpenConfig => {
+                self.ensure_editor_visible(cx);
                 self.model.clear_workspace_summary();
                 if let Some(cfg_path) = self.model.active_project().map(|p| p.config_path.clone()) {
                     self.load_file_into_editor(&cfg_path, window, cx);
@@ -4509,6 +4513,7 @@ impl PolyglotStudio {
             warn!(path = %path.display(), "jump_to_span target file does not exist");
             return;
         }
+        self.ensure_editor_visible(cx);
         let already_open = !self.model.is_viewing_output()
             && self.model.active_workspace_summary_ix.is_none()
             && self
@@ -4518,7 +4523,8 @@ impl PolyglotStudio {
         if !already_open {
             self.load_file_into_editor(&path, window, cx);
         }
-        if path.file_name().is_some_and(|n| n == "polyglot.toml")
+        if span.line.is_some()
+            && path.file_name().is_some_and(|n| n == "polyglot.toml")
             && self.effective_config_editor_mode() == ConfigEditorMode::Gui
         {
             self.set_config_editor_mode(ConfigEditorMode::Toml, window, cx);
@@ -5441,6 +5447,18 @@ impl PolyglotStudio {
         } else {
             cx.notify();
         }
+    }
+
+    /// Opens a compiled output file in the center editor, revealing the editor if hidden.
+    fn open_output_in_editor(
+        &mut self,
+        target_ix: usize,
+        file_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_editor_visible(cx);
+        self.load_output_into_editor(target_ix, file_ix, window, cx);
     }
 
     fn load_output_into_editor(
@@ -8475,15 +8493,17 @@ impl PolyglotStudio {
             }
             TreeNodeKind::SourceFile {
                 project_ix,
-                locale,
+                locale: _,
                 path,
             } => {
                 self.focus_project_from_tree(project_ix, false, window, cx);
-                if let Some(proj) = self.model.active_project_mut() {
-                    proj.set_active_source(path.clone(), Some(locale));
-                }
-                self.load_file_into_editor(&path, window, cx);
-                self.persist_session(cx);
+                let span = SpanInfo {
+                    file: Some(path),
+                    line: None,
+                    column: None,
+                    byte_range: None,
+                };
+                self.jump_to_span(&span, window, cx);
             }
             TreeNodeKind::OutputFile {
                 project_ix,
@@ -8491,7 +8511,7 @@ impl PolyglotStudio {
                 file_ix,
             } => {
                 self.focus_project_from_tree(project_ix, false, window, cx);
-                self.load_output_into_editor(target_ix, file_ix, window, cx);
+                self.open_output_in_editor(target_ix, file_ix, window, cx);
                 self.persist_session(cx);
             }
             TreeNodeKind::GlossaryItem {
@@ -8624,16 +8644,18 @@ impl PolyglotStudio {
             }
             TreeNodeKind::SourceFile {
                 project_ix,
-                locale,
+                locale: _,
                 path,
             } => {
                 self.focus_project_from_tree(project_ix, false, window, cx);
-                if let Some(proj) = self.model.active_project_mut() {
-                    proj.set_active_source(path.clone(), Some(locale));
-                }
-                self.load_file_into_editor(&path, window, cx);
+                let span = SpanInfo {
+                    file: Some(path),
+                    line: None,
+                    column: None,
+                    byte_range: None,
+                };
+                self.jump_to_span(&span, window, cx);
                 self.last_observed_tree_selection = Some(node_id.to_string());
-                self.persist_session(cx);
             }
             TreeNodeKind::OutputFile {
                 project_ix,
@@ -8641,7 +8663,7 @@ impl PolyglotStudio {
                 file_ix,
             } => {
                 self.focus_project_from_tree(project_ix, false, window, cx);
-                self.load_output_into_editor(target_ix, file_ix, window, cx);
+                self.open_output_in_editor(target_ix, file_ix, window, cx);
                 self.last_observed_tree_selection = Some(node_id.to_string());
                 self.persist_session(cx);
             }
@@ -8720,6 +8742,7 @@ impl PolyglotStudio {
             return;
         };
         self.focus_project_from_tree(project_ix, false, window, cx);
+        self.ensure_editor_visible(cx);
         self.load_file_into_editor(&config_path, window, cx);
         if let Some(mode) = mode {
             self.set_config_editor_mode(mode, window, cx);
@@ -8750,6 +8773,12 @@ impl PolyglotStudio {
         self.sync_app_menus(cx);
         self.persist_session(cx);
         cx.notify();
+    }
+
+    fn ensure_editor_visible(&mut self, cx: &mut Context<Self>) {
+        if !self.show_editor {
+            self.set_editor_visible(true, cx);
+        }
     }
 
     /// Shows or hides the History & Time Travel right-hand sidebar and refreshes its scope.
