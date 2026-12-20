@@ -59,6 +59,22 @@ fn sample_locale_items() -> Vec<LocaleHistoryItem> {
             value: Some("Salut !".to_string()),
         },
         LocaleHistoryItem {
+            change_hash_hex: "a1".repeat(32),
+            created_at: 1_735_000_180_000,
+            author_label: "Alice".to_string(),
+            author_person_id: None,
+            actor_id: "11223344".to_string(),
+            commit_message: Some("Initial greeting".to_string()),
+            locale: "fr".to_string(),
+            file_path: "ui.mf2".to_string(),
+            entry_key: "greeting".to_string(),
+            attribute_name: None,
+            kind: HistoryItemKind::Message,
+            action: HistoryChangeAction::Added,
+            previous_value: None,
+            value: Some("Bonjour !".to_string()),
+        },
+        LocaleHistoryItem {
             change_hash_hex: "bb".repeat(32),
             created_at: 1_735_000_150_000,
             author_label: "Bob".to_string(),
@@ -178,16 +194,32 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
             );
         });
         window.render_frame(cx);
+        // Collapsed by default: `greeting` (2 versions -> 1 primary) + `save.tooltip` (1 primary) = 2 rows.
         assert_eq!(panel.read(cx).visible_row_count(), 2);
+        assert!(!panel.read(cx).is_row_expanded(0));
         assert!(window.find("history.filter.messages").visible());
         assert!(window.find("history.filter.comments").visible());
         assert!(window.find("history.filter.all").visible());
         assert!(window.find("history-locale-en").visible());
         assert!(window.find("history-locale-fr").visible());
+
+        // Expand `greeting` group -> reveals indented older version at row 1 (total 3 rows).
+        panel.update(cx, |p, cx| p.toggle_group_at_row(0, cx));
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 3);
+        assert!(panel.read(cx).is_row_expanded(0));
+        assert!(panel.read(cx).is_row_child(1));
+        assert!(!panel.read(cx).is_row_child(2));
+
+        // Collapse `greeting` group again -> back to 2 rows.
+        panel.update(cx, |p, cx| p.toggle_group_at_row(0, cx));
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+        assert!(!panel.read(cx).is_row_expanded(0));
     })
     .unwrap();
 
-    // 3. Switch filter pills: Comments -> 1, All -> 3, Search -> 1, no-match -> 0.
+    // 3. Switch filter pills: Comments -> 1, All -> 3 grouped primaries, Search -> 1, no-match -> 0.
     cx.update_window(handle.into(), |_, window, cx| {
         panel.update(cx, |p, cx| p.set_filter(HistoryFilter::Comments, cx));
         window.render_frame(cx);
@@ -209,10 +241,11 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         window.render_frame(cx);
         assert_eq!(panel.read(cx).visible_row_count(), 3);
 
-        // Trigger revert on modified row (0) and deleted row (2).
+        // Expand `greeting` (row 0) and trigger revert on both its older child (row 1) and deleted attribute (row 3).
         panel.update(cx, |p, cx| {
-            p.trigger_revert_row(0, cx);
-            p.trigger_revert_row(2, cx);
+            p.toggle_group_at_row(0, cx);
+            p.trigger_revert_row(1, cx);
+            p.trigger_revert_row(3, cx);
         });
     })
     .unwrap();
@@ -247,9 +280,10 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         &recorded[0],
         HistoryPanelEvent::RevertLocaleItem {
             entry_key,
+            change_hash_hex,
             restore_deleted_previous: false,
             ..
-        } if entry_key == "greeting"
+        } if entry_key == "greeting" && change_hash_hex == &"a1".repeat(32)
     ));
     assert!(matches!(
         &recorded[1],
@@ -305,8 +339,9 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
     std::fs::write(&en_file, "welcome = Welcome v1\n").unwrap();
     std::fs::write(root.join("locales/fr/ui.mf2"), "welcome = Bienvenue v1\n").unwrap();
 
-    // Seed real Automerge history in the isolated default SQLite store.
-    let mut store = TranslationStore::open_default().unwrap();
+    // Seed real Automerge history in an isolated temp SQLite store.
+    let db_path = root.join(".polyglot-test-db").join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path).unwrap();
     let sync = store.sync_project_from_disk(root, &cfg).unwrap();
     store
         .upsert_entries(
@@ -353,6 +388,7 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
     // Enable both History and AI Assistant sidebars; verify History is rendered to the LEFT of AI.
     cx.update_window(handle.into(), |_, window, cx| {
         studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
             s.set_ai_chat_visible(true, cx);
             s.set_history_visible(true, cx);
         });
@@ -373,14 +409,22 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
             panel.read(cx).scope(),
             HistoryScope::Locale { locale, .. } if locale == "en"
         ));
-        // Should show at least the two edits (v2 Modified and v1 Added).
-        assert!(panel.read(cx).visible_row_count() >= 2);
+        // Grouped by message key: `welcome` has 2 versions collapsed into 1 primary row.
+        assert_eq!(panel.read(cx).visible_row_count(), 1);
     })
     .unwrap();
 
-    // Revert the older v1 entry (row 1, since newest v2 is row 0) and verify disk file reverts.
+    // Expand `welcome` (row 0) to reveal older v1 child (row 1), then revert child row 1 and verify disk reverts.
     cx.update_window(handle.into(), |_, window, cx| {
         let panel = studio.read(cx).history_panel();
+        panel.update(cx, |p, cx| {
+            p.toggle_group_at_row(0, cx);
+        });
+        window.render_frame(cx);
+        assert!(panel.read(cx).visible_row_count() >= 2);
+        assert!(panel.read(cx).is_row_expanded(0));
+        assert!(panel.read(cx).is_row_child(1));
+
         panel.update(cx, |p, cx| {
             p.trigger_revert_row(1, cx);
         });
@@ -393,4 +437,27 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
         on_disk.contains("welcome = Welcome v1"),
         "expected disk file to revert to Welcome v1, got:\n{on_disk}"
     );
+
+    // Real-time update: write a new edit to disk, schedule DB sync (as source-editor saves do),
+    // and verify the already-open History sidebar automatically picks up the new version while keeping row 0 expanded.
+    std::fs::write(&en_file, "welcome = Welcome v3\n").unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.schedule_db_sync(&[0], window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert!(panel.read(cx).is_row_expanded(0));
+        // Original Added + Modified v2 + Reverted v1 + Modified v3 = 4 visible rows when expanded.
+        assert!(
+            panel.read(cx).visible_row_count() >= 4,
+            "expected real-time DB sync to refresh open History sidebar, got {} rows",
+            panel.read(cx).visible_row_count()
+        );
+    })
+    .unwrap();
 }

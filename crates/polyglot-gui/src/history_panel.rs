@@ -19,6 +19,7 @@ use polyglot_lib::{
     GlossaryHistoryItem, HistoryChangeAction, HistoryItemKind, LocaleHistoryItem,
     format_history_timestamp,
 };
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// Vertical overdraw (in pixels) pre-rendered above and below the visible viewport.
@@ -196,6 +197,25 @@ impl HistoryRowItem {
         }
     }
 
+    fn group_key(&self) -> String {
+        match self {
+            Self::Locale(item) => format!(
+                "locale:{}:{}:{}:{:?}",
+                item.file_path,
+                item.entry_key,
+                item.attribute_name.as_deref().unwrap_or(""),
+                item.kind
+            ),
+            Self::Glossary(item) => format!(
+                "glossary:{}:{}:{}:{:?}",
+                item.glossary_id,
+                item.term_id,
+                item.locale.as_deref().unwrap_or(""),
+                item.kind
+            ),
+        }
+    }
+
     fn matches_query(&self, query_lower: &str) -> bool {
         if query_lower.is_empty() {
             return true;
@@ -212,6 +232,28 @@ impl HistoryRowItem {
     }
 }
 
+/// Flattened virtualized row representing either a latest-version group header or an indented older version.
+#[derive(Debug, Clone)]
+enum VisibleHistoryRow {
+    Primary {
+        group_key: String,
+        item: HistoryRowItem,
+        older_count: usize,
+        is_expanded: bool,
+    },
+    Child {
+        item: HistoryRowItem,
+    },
+}
+
+impl VisibleHistoryRow {
+    fn item(&self) -> &HistoryRowItem {
+        match self {
+            Self::Primary { item, .. } | Self::Child { item } => item,
+        }
+    }
+}
+
 /// Right-hand History & Time Travel sidebar view.
 pub struct HistoryPanelView {
     scope: HistoryScope,
@@ -220,7 +262,8 @@ pub struct HistoryPanelView {
     search_query: String,
     locale_items: Vec<LocaleHistoryItem>,
     glossary_items: Vec<GlossaryHistoryItem>,
-    filtered_rows: Vec<HistoryRowItem>,
+    expanded_groups: HashSet<String>,
+    visible_rows: Vec<VisibleHistoryRow>,
     list_state: ListState,
     _subscriptions: Vec<Subscription>,
 }
@@ -249,7 +292,8 @@ impl HistoryPanelView {
             search_query: String::new(),
             locale_items: Vec::new(),
             glossary_items: Vec::new(),
-            filtered_rows: Vec::new(),
+            expanded_groups: HashSet::new(),
+            visible_rows: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
             _subscriptions: vec![sub],
         }
@@ -265,16 +309,63 @@ impl HistoryPanelView {
         self.filter
     }
 
-    /// Returns the number of visible filtered history rows.
+    /// Returns the number of visible filtered history rows (primary rows plus any expanded older versions).
     pub fn visible_row_count(&self) -> usize {
-        self.filtered_rows.len()
+        self.visible_rows.len()
+    }
+
+    /// Returns `true` if row `ix` is an expanded primary group row.
+    pub fn is_row_expanded(&self, ix: usize) -> bool {
+        matches!(
+            self.visible_rows.get(ix),
+            Some(VisibleHistoryRow::Primary {
+                is_expanded: true,
+                ..
+            })
+        )
+    }
+
+    /// Returns `true` if row `ix` is an indented older-version child row.
+    pub fn is_row_child(&self, ix: usize) -> bool {
+        matches!(
+            self.visible_rows.get(ix),
+            Some(VisibleHistoryRow::Child { .. })
+        )
+    }
+
+    /// Toggles expansion for a primary group row at `ix` when it has older versions.
+    pub fn toggle_group_at_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(VisibleHistoryRow::Primary {
+            group_key,
+            older_count,
+            ..
+        }) = self.visible_rows.get(ix)
+        else {
+            return;
+        };
+        if *older_count == 0 {
+            return;
+        }
+        let key = group_key.clone();
+        if !self.expanded_groups.remove(&key) {
+            self.expanded_groups.insert(key);
+        }
+        self.rebuild_filtered_rows();
+        cx.notify();
     }
 
     /// Clears the view when no project or glossary is open.
     pub fn set_empty(&mut self, cx: &mut Context<Self>) {
+        if self.scope == HistoryScope::None
+            && self.locale_items.is_empty()
+            && self.glossary_items.is_empty()
+        {
+            return;
+        }
         self.scope = HistoryScope::None;
         self.locale_items.clear();
         self.glossary_items.clear();
+        self.expanded_groups.clear();
         self.rebuild_filtered_rows();
         cx.notify();
     }
@@ -291,13 +382,20 @@ impl HistoryPanelView {
         items: Vec<LocaleHistoryItem>,
         cx: &mut Context<Self>,
     ) {
-        self.scope = HistoryScope::Locale {
+        let new_scope = HistoryScope::Locale {
             project_root,
             project_name,
             locale,
             available_locales,
             is_source,
         };
+        if self.scope == new_scope && self.locale_items == items {
+            return;
+        }
+        if self.scope != new_scope {
+            self.expanded_groups.clear();
+        }
+        self.scope = new_scope;
         self.locale_items = items;
         self.glossary_items.clear();
         self.rebuild_filtered_rows();
@@ -312,10 +410,17 @@ impl HistoryPanelView {
         items: Vec<GlossaryHistoryItem>,
         cx: &mut Context<Self>,
     ) {
-        self.scope = HistoryScope::Glossary {
+        let new_scope = HistoryScope::Glossary {
             glossary_id,
             glossary_name,
         };
+        if self.scope == new_scope && self.glossary_items == items {
+            return;
+        }
+        if self.scope != new_scope {
+            self.expanded_groups.clear();
+        }
+        self.scope = new_scope;
         self.glossary_items = items;
         self.locale_items.clear();
         self.rebuild_filtered_rows();
@@ -347,12 +452,12 @@ impl HistoryPanelView {
         cx.notify();
     }
 
-    /// Triggers a revert event for row `ix` (also invoked from the row context menu).
+    /// Triggers a revert event for row `ix` (primary or expanded child; also invoked from context menu).
     pub fn trigger_revert_row(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(row) = self.filtered_rows.get(ix) else {
+        let Some(visible) = self.visible_rows.get(ix) else {
             return;
         };
-        match row {
+        match visible.item() {
             HistoryRowItem::Locale(item) => {
                 cx.emit(HistoryPanelEvent::RevertLocaleItem {
                     locale: item.locale.clone(),
@@ -377,7 +482,7 @@ impl HistoryPanelView {
 
     fn rebuild_filtered_rows(&mut self) {
         let query_lower = self.search_query.trim().to_lowercase();
-        let rows: Vec<HistoryRowItem> = match &self.scope {
+        let matching_rows: Vec<HistoryRowItem> = match &self.scope {
             HistoryScope::None => Vec::new(),
             HistoryScope::Locale { .. } => self
                 .locale_items
@@ -395,8 +500,44 @@ impl HistoryPanelView {
                 .filter(|row| row.matches_query(&query_lower))
                 .collect(),
         };
-        self.filtered_rows = rows;
-        self.list_state.reset(self.filtered_rows.len());
+
+        // Group matching items by logical key while preserving newest-first order.
+        let mut group_indices: HashMap<String, usize> = HashMap::new();
+        let mut groups: Vec<(String, Vec<HistoryRowItem>)> = Vec::new();
+        for row in matching_rows {
+            let gkey = row.group_key();
+            if let Some(&idx) = group_indices.get(&gkey) {
+                groups[idx].1.push(row);
+            } else {
+                let idx = groups.len();
+                group_indices.insert(gkey.clone(), idx);
+                groups.push((gkey, vec![row]));
+            }
+        }
+
+        let mut visible = Vec::with_capacity(groups.len());
+        for (group_key, mut items) in groups {
+            if items.is_empty() {
+                continue;
+            }
+            let latest = items.remove(0);
+            let older_count = items.len();
+            let is_expanded = older_count > 0 && self.expanded_groups.contains(&group_key);
+            visible.push(VisibleHistoryRow::Primary {
+                group_key,
+                item: latest,
+                older_count,
+                is_expanded,
+            });
+            if is_expanded {
+                for older in items {
+                    visible.push(VisibleHistoryRow::Child { item: older });
+                }
+            }
+        }
+
+        self.visible_rows = visible;
+        self.list_state.reset(self.visible_rows.len());
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -569,9 +710,18 @@ impl HistoryPanelView {
     }
 
     fn render_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(row) = self.filtered_rows.get(ix).cloned() else {
+        let Some(visible) = self.visible_rows.get(ix).cloned() else {
             return div().into_any_element();
         };
+        let (is_child, older_count, is_expanded) = match &visible {
+            VisibleHistoryRow::Primary {
+                older_count,
+                is_expanded,
+                ..
+            } => (false, *older_count, *is_expanded),
+            VisibleHistoryRow::Child { .. } => (true, 0, false),
+        };
+        let row = visible.item().clone();
         let key_label = row.display_key();
         let file_label = row.file_label().to_string();
         let author = row.author_label().to_string();
@@ -590,23 +740,79 @@ impl HistoryPanelView {
             HistoryRowItem::Glossary(_) => None,
         };
         let view_entity = cx.entity().clone();
-
         let action_color = match row.action() {
             HistoryChangeAction::Added => cx.theme().green,
             HistoryChangeAction::Modified => cx.theme().primary,
             HistoryChangeAction::Deleted => cx.theme().danger,
         };
+        // Only show struck-through previous text for deleted items (primary rows show only the latest edit).
+        let deleted_preview = if is_deleted { prev_val } else { None };
+        let expandable = !is_child && older_count > 0;
+        let chevron = if is_expanded {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+
+        let header_left = h_flex()
+            .min_w_0()
+            .flex_1()
+            .items_center()
+            .gap_1()
+            .when(expandable, |el| {
+                el.child(
+                    Icon::new(chevron)
+                        .xsmall()
+                        .text_color(cx.theme().muted_foreground),
+                )
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .text_xs()
+                    .when(!is_child, |el| el.font_semibold())
+                    .text_color(if is_child {
+                        cx.theme().muted_foreground
+                    } else {
+                        cx.theme().foreground
+                    })
+                    .truncate()
+                    .child(key_label.clone()),
+            )
+            .when(expandable, |el| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("({})", older_count + 1)),
+                )
+            });
 
         v_flex()
             .id(SharedString::from(format!("history-row-{ix}")))
             .accessibility_id(format!("history.row.{ix}"))
             .aria_label(format!("{key_label} ({action_label}) — {file_label}"))
             .w_full()
-            .px_3()
-            .py_2()
+            .when(is_child, |el| {
+                el.pl_6()
+                    .pr_3()
+                    .py_1p5()
+                    .bg(cx.theme().secondary.opacity(0.35))
+                    .border_l_2()
+                    .border_color(cx.theme().border)
+            })
+            .when(!is_child, |el| el.px_3().py_2())
             .gap_1()
             .border_b_1()
             .border_color(cx.theme().border)
+            .when(expandable, |el| {
+                el.cursor_pointer()
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.toggle_group_at_row(ix, cx);
+                    }))
+            })
             .hover(|s| s.bg(cx.theme().list_hover))
             .child(
                 h_flex()
@@ -614,27 +820,20 @@ impl HistoryPanelView {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .truncate()
-                            .child(key_label),
-                    )
+                    .child(header_left)
                     .child(
                         h_flex()
                             .gap_1()
                             .items_center()
                             .flex_shrink_0()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(kind_label),
-                            )
+                            .when(!is_child, |el| {
+                                el.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(kind_label),
+                                )
+                            })
                             .child(div().text_xs().text_color(action_color).child(action_label)),
                     ),
             )
@@ -648,7 +847,7 @@ impl HistoryPanelView {
                         .child(val),
                 )
             })
-            .when_some(prev_val, |el, old| {
+            .when_some(deleted_preview, |el, old| {
                 el.child(
                     div()
                         .w_full()
@@ -745,7 +944,7 @@ impl Render for HistoryPanelView {
         let empty_message = match &self.scope {
             HistoryScope::None => Some(t(keys::HISTORY_EMPTY_NO_CONTEXT)),
             _ if !has_raw_items => Some(t(keys::HISTORY_EMPTY_NO_ITEMS)),
-            _ if self.filtered_rows.is_empty() => Some(t(keys::HISTORY_EMPTY_NO_MATCHES)),
+            _ if self.visible_rows.is_empty() => Some(t(keys::HISTORY_EMPTY_NO_MATCHES)),
             _ => None,
         };
 
