@@ -1782,11 +1782,21 @@ mod diagnostics_groups_tests {
         ));
         assert!(matches!(
             &rows_expanded[1],
-            DiagnosticListRow::GroupChild { child_ix: 0, diag, .. } if diag.locale.as_deref() == Some("fr")
+            DiagnosticListRow::GroupChild {
+                child_ix: 0,
+                is_last_child: false,
+                diag,
+                ..
+            } if diag.locale.as_deref() == Some("fr")
         ));
         assert!(matches!(
             &rows_expanded[2],
-            DiagnosticListRow::GroupChild { child_ix: 1, diag, .. } if diag.locale.as_deref() == Some("de")
+            DiagnosticListRow::GroupChild {
+                child_ix: 1,
+                is_last_child: true,
+                diag,
+                ..
+            } if diag.locale.as_deref() == Some("de")
         ));
 
         assert_eq!(

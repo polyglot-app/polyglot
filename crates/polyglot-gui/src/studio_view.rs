@@ -12404,7 +12404,16 @@ impl PolyglotStudio {
     ) -> AnyElement {
         let is_first = ix == 0;
         let is_last = ix + 1 == total_items;
-        let is_child = matches!(rows.get(ix), Some(DiagnosticListRow::GroupChild { .. }));
+        let connects_below = matches!(
+            rows.get(ix),
+            Some(
+                DiagnosticListRow::GroupHeader { expanded: true, .. }
+                    | DiagnosticListRow::GroupChild {
+                        is_last_child: false,
+                        ..
+                    }
+            )
+        );
         let inner = match rows.get(ix) {
             Some(DiagnosticListRow::CompileError(msg)) => h_flex()
                 .items_start()
@@ -12422,7 +12431,7 @@ impl PolyglotStudio {
                 .child(div().flex_1().min_w_0().text_xs().child(msg.clone()))
                 .into_any_element(),
             Some(DiagnosticListRow::Single { diag_ix, diag }) => {
-                self.render_diagnostic_row(*diag_ix, diag, project_root, false, cx)
+                self.render_diagnostic_row(*diag_ix, diag, project_root, None, cx)
             }
             Some(DiagnosticListRow::GroupHeader {
                 group_key,
@@ -12439,20 +12448,21 @@ impl PolyglotStudio {
                 *expanded,
                 cx,
             ),
-            Some(DiagnosticListRow::GroupChild { diag, .. }) => {
-                self.render_diagnostic_row(ix, diag, project_root, true, cx)
-            }
+            Some(DiagnosticListRow::GroupChild {
+                is_last_child,
+                diag,
+                ..
+            }) => self.render_diagnostic_row(ix, diag, project_root, Some(*is_last_child), cx),
             None => div().into_any_element(),
         };
         div()
             .w_full()
             .px_2()
-            .when(is_child, |el| el.pl_6())
             .when(is_first, |el| el.pt_2())
-            .pb(if is_last {
+            .pb(if connects_below {
+                px(0.)
+            } else if is_last {
                 px(8.)
-            } else if is_child {
-                px(4.)
             } else {
                 px(6.)
             })
@@ -12547,7 +12557,8 @@ impl PolyglotStudio {
             .gap_1()
             .px_2p5()
             .py_1p5()
-            .rounded(cx.theme().radius)
+            .when(!expanded, |el| el.rounded(cx.theme().radius))
+            .when(expanded, |el| el.rounded_t(cx.theme().radius))
             .border_1()
             .border_color(cx.theme().border.opacity(0.6))
             .cursor_pointer()
@@ -12631,14 +12642,7 @@ impl PolyglotStudio {
                                 )
                             }),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("({count})")),
-                    ),
+                    .child(Tag::secondary().small().child(count.to_string())),
             )
             .child(
                 div()
@@ -12655,7 +12659,7 @@ impl PolyglotStudio {
         ix: usize,
         diag: &polyglot_lib::CompilerDiagnostic,
         project_root: Option<&Path>,
-        is_child: bool,
+        group_child_last: Option<bool>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_err = diag.severity == Severity::Error;
@@ -12714,9 +12718,12 @@ impl PolyglotStudio {
         let help_text = diag.help.as_ref().map(|h| SharedString::from(h.clone()));
         let related_elements = self.render_diagnostic_related_links(ix, diag, project_root, cx);
 
+        let card_border = cx.theme().border.opacity(0.6);
+        let radius = cx.theme().radius;
+
         v_flex()
             .id(("diag-row", ix))
-            .accessibility_id(if is_child {
+            .accessibility_id(if group_child_last.is_some() {
                 format!("diagnostics.group.child.{ix}")
             } else {
                 format!("diagnostics.row.{ix}")
@@ -12725,12 +12732,23 @@ impl PolyglotStudio {
             .tooltip(text_tooltip(diag_tip))
             .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .gap_1()
-            .px_2p5()
             .py_1p5()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border.opacity(0.6))
-            .when(is_child, |row| row.bg(cx.theme().secondary.opacity(0.28)))
+            .map(|row| match group_child_last {
+                Some(is_last_child) => row
+                    .pl_6()
+                    .pr_2p5()
+                    .bg(cx.theme().secondary.opacity(0.22))
+                    .border_l_1()
+                    .border_r_1()
+                    .border_b_1()
+                    .border_color(card_border)
+                    .when(is_last_child, |r| r.rounded_b(radius)),
+                None => row
+                    .px_2p5()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(card_border),
+            })
             .hover(|s| s.bg(cx.theme().accent))
             .when_some(diag_span, |row, span| {
                 row.cursor_pointer()

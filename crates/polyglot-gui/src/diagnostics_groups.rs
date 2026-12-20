@@ -54,6 +54,8 @@ pub enum DiagnosticListRow {
         group_key: DiagnosticGroupKey,
         /// 0-based index of this child within its parent group.
         child_ix: usize,
+        /// True when this is the final child row of its parent group.
+        is_last_child: bool,
         /// The individual diagnostic entry.
         diag: CompilerDiagnostic,
     },
@@ -177,10 +179,12 @@ pub fn build_diagnostic_rows(
                 expanded,
             });
             if expanded {
+                let child_len = bucket.items.len();
                 for (child_ix, item) in bucket.items.into_iter().enumerate() {
                     rows.push(DiagnosticListRow::GroupChild {
                         group_key: bucket.key.clone(),
                         child_ix,
+                        is_last_child: child_ix + 1 == child_len,
                         diag: item.clone(),
                     });
                 }
