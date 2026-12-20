@@ -2,9 +2,10 @@
 Type=Application
 Name=Polyglot
 Comment=Localization compiler and studio for ICU MessageFormat v2 and Fluent
-Exec=/usr/bin/polyglot-gui %F
+Exec=/usr/bin/polyglot-gui %U
 Icon=polyglot
 Terminal=false
 Categories=Development;Translation;Utility;
 Keywords=i18n;l10n;localization;fluent;icu;arb;
+MimeType=x-scheme-handler/polyglot;
 StartupWMClass=polyglot-gui

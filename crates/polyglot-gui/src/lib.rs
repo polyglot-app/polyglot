@@ -8,6 +8,8 @@ pub mod app_menu;
 pub mod command_palette;
 #[doc(hidden)]
 pub mod config_editor;
+/// Custom `polyglot://` deep-link URL parsing and stub dispatch.
+pub mod deep_link;
 /// Pure diagnostic grouping and row-flattening helpers for the Diagnostics panel.
 pub mod diagnostics_groups;
 /// CAT glossary management view.
@@ -100,6 +102,8 @@ pub fn with_tooltip(
 pub struct LaunchArgs {
     /// Positional project or workspace paths passed on the command line.
     pub paths: Vec<PathBuf>,
+    /// `polyglot://` deep-link URLs passed on the command line (Windows/Linux launches).
+    pub deep_links: Vec<String>,
     /// Whether `--isolated` mode was requested.
     pub isolated: bool,
 }
@@ -113,17 +117,23 @@ where
     S: Into<String>,
 {
     let mut paths = Vec::new();
+    let mut deep_links = Vec::new();
     let mut isolated = false;
 
     for arg in args.into_iter().map(Into::into) {
         match arg.as_str() {
             "--isolated" => isolated = true,
             _ if arg.starts_with("--") => {}
+            _ if deep_link::is_deep_link_url(&arg) => deep_links.push(arg),
             _ => paths.push(PathBuf::from(arg)),
         }
     }
 
-    LaunchArgs { paths, isolated }
+    LaunchArgs {
+        paths,
+        deep_links,
+        isolated,
+    }
 }
 
 fn default_window_bounds(cx: &gpui_kit::App) -> WindowBounds {
@@ -472,66 +482,85 @@ pub fn run() {
         .init();
 
     #[cfg(debug_assertions)]
-    let (explicit_cli_paths, isolated) = {
+    let (explicit_cli_paths, cli_deep_links, isolated) = {
         let launch = parse_launch_args(std::env::args().skip(1));
-        (launch.paths, launch.isolated)
+        (launch.paths, launch.deep_links, launch.isolated)
     };
     #[cfg(not(debug_assertions))]
-    let explicit_cli_paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let (explicit_cli_paths, cli_deep_links) = {
+        let mut paths = Vec::new();
+        let mut deep_links = Vec::new();
+        for arg in std::env::args_os().skip(1) {
+            if let Some(text) = arg.to_str()
+                && deep_link::is_deep_link_url(text)
+            {
+                deep_links.push(text.to_string());
+                continue;
+            }
+            paths.push(PathBuf::from(arg));
+        }
+        (paths, deep_links)
+    };
 
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
-        .run(move |cx| {
-            init_gui_kit(cx);
-            cx.set_global(TooltipDefaults::new().with_show_delay(TOOLTIP_SHOW_DELAY));
-            #[cfg(debug_assertions)]
-            cx.set_global(WindowRegistry {
-                isolated_mode: isolated,
-                ..WindowRegistry::default()
-            });
-            #[cfg(not(debug_assertions))]
-            cx.set_global(WindowRegistry::default());
+    if !cli_deep_links.is_empty() {
+        deep_link::handle_deep_links(&cli_deep_links);
+    }
 
-            #[cfg(debug_assertions)]
-            let (saved_settings, startup_paths, window_bounds) = if isolated {
-                (
-                    settings::GuiSettings::default(),
-                    explicit_cli_paths.clone(),
-                    default_window_bounds(cx),
-                )
-            } else {
-                default_startup(&explicit_cli_paths, cx)
-            };
-
-            #[cfg(not(debug_assertions))]
-            let (saved_settings, startup_paths, window_bounds) =
-                default_startup(&explicit_cli_paths, cx);
-
-            app_menu::init_app_menu(
-                saved_settings.layout.show_diagnostics,
-                saved_settings.layout.show_ai_chat,
-                &saved_settings.recent_projects,
-                cx,
-            );
-            saved_settings.theme.apply(saved_settings.palette, None, cx);
-
-            let options = WindowOptions {
-                window_bounds: Some(window_bounds),
-                window_min_size: Some(Size {
-                    width: px(900.),
-                    height: px(580.),
-                }),
-                ..TitleBar::window_options()
-            };
-
-            let initial = startup_paths;
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                #[cfg(debug_assertions)]
-                if isolated {
-                    return cx.new(|cx| PolyglotStudio::new_isolated(initial, window, cx));
-                }
-                cx.new(|cx| PolyglotStudio::new(initial, window, cx))
-            })
-            .detach_and_log_err(cx);
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
+    app.on_open_urls(|urls| {
+        deep_link::handle_deep_links(&urls);
+    });
+    app.run(move |cx| {
+        init_gui_kit(cx);
+        cx.set_global(TooltipDefaults::new().with_show_delay(TOOLTIP_SHOW_DELAY));
+        #[cfg(debug_assertions)]
+        cx.set_global(WindowRegistry {
+            isolated_mode: isolated,
+            ..WindowRegistry::default()
         });
+        #[cfg(not(debug_assertions))]
+        cx.set_global(WindowRegistry::default());
+
+        #[cfg(debug_assertions)]
+        let (saved_settings, startup_paths, window_bounds) = if isolated {
+            (
+                settings::GuiSettings::default(),
+                explicit_cli_paths.clone(),
+                default_window_bounds(cx),
+            )
+        } else {
+            default_startup(&explicit_cli_paths, cx)
+        };
+
+        #[cfg(not(debug_assertions))]
+        let (saved_settings, startup_paths, window_bounds) =
+            default_startup(&explicit_cli_paths, cx);
+
+        app_menu::init_app_menu(
+            saved_settings.layout.show_diagnostics,
+            saved_settings.layout.show_ai_chat,
+            &saved_settings.recent_projects,
+            cx,
+        );
+        saved_settings.theme.apply(saved_settings.palette, None, cx);
+
+        let options = WindowOptions {
+            window_bounds: Some(window_bounds),
+            window_min_size: Some(Size {
+                width: px(900.),
+                height: px(580.),
+            }),
+            ..TitleBar::window_options()
+        };
+
+        let initial = startup_paths;
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            #[cfg(debug_assertions)]
+            if isolated {
+                return cx.new(|cx| PolyglotStudio::new_isolated(initial, window, cx));
+            }
+            cx.new(|cx| PolyglotStudio::new(initial, window, cx))
+        })
+        .detach_and_log_err(cx);
+    });
 }

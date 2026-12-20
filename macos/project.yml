@@ -28,6 +28,11 @@ targets:
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHighResolutionCapable: true
         NSSupportsAutomaticGraphicsSwitching: true
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: app.polyglot
+            CFBundleURLSchemes:
+              - polyglot
     settings:
       base:
         PRODUCT_NAME: Polyglot

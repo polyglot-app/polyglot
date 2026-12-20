@@ -27,6 +27,11 @@ binaries = [
   { path = "polyglot" },
 ]
 
+[[deep-link-protocols]]
+name = "Polyglot URL"
+schemes = ["polyglot"]
+role = "Editor"
+
 [macos]
 frameworks = []
 minimum-system-version = "11.0"
