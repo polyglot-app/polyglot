@@ -719,6 +719,9 @@ impl ProjectSummaryView {
         let menu_key = item.key.clone();
         let menu_source_preview = item.source_preview.clone();
         let summary_view = cx.entity().clone();
+        let (display_preview, is_source_fallback) =
+            display_preview_for_locale(item, self.locale_filter.as_deref());
+        let display_preview = display_preview.to_string();
 
         h_flex()
             .id(("summary-item-row", ix))
@@ -814,14 +817,18 @@ impl ProjectSummaryView {
                                 )
                             }),
                     )
-                    .when(!item.source_preview.is_empty(), |col| {
+                    .when(!display_preview.is_empty(), |col| {
                         col.child(
                             div()
                                 .text_sm()
                                 .font_medium()
-                                .text_color(cx.theme().foreground)
+                                .text_color(if is_source_fallback {
+                                    cx.theme().muted_foreground
+                                } else {
+                                    cx.theme().foreground
+                                })
                                 .truncate()
-                                .child(SharedString::from(item.source_preview.clone())),
+                                .child(SharedString::from(display_preview)),
                         )
                     })
                     .when(!visible_locales.is_empty(), |col| {
@@ -2077,6 +2084,28 @@ fn contains_ascii_ignore_case(haystack: &str, needle_lower: &str) -> bool {
     })
 }
 
+/// Resolves the preview text to display for a summary row given an optional active locale filter.
+///
+/// Returns `(preview_text, is_source_fallback)`. When `locale_filter` selects a target locale that
+/// has a non-empty value for `item`, that locale's text is returned with `is_source_fallback = false`.
+/// If the key is missing or empty in the filtered target locale, falls back to `item.source_preview`
+/// with `is_source_fallback = true`.
+#[doc(hidden)]
+pub fn display_preview_for_locale<'a>(
+    item: &'a MessageStatusEntry,
+    locale_filter: Option<&str>,
+) -> (&'a str, bool) {
+    if let Some(loc) = locale_filter
+        && let Some(loc_status) = item.locales.get(loc)
+    {
+        if let Some(preview) = loc_status.preview.as_deref().filter(|s| !s.is_empty()) {
+            return (preview, false);
+        }
+        return (item.source_preview.as_str(), true);
+    }
+    (item.source_preview.as_str(), false)
+}
+
 fn item_matches_filters(
     item: &MessageStatusEntry,
     source_locale: &str,
@@ -2084,11 +2113,17 @@ fn item_matches_filters(
     locale_filter: Option<&str>,
     query_lower: &str,
 ) -> bool {
-    if !query_lower.is_empty()
-        && !contains_ascii_ignore_case(&item.key, query_lower)
-        && !contains_ascii_ignore_case(&item.source_preview, query_lower)
-    {
-        return false;
+    if !query_lower.is_empty() {
+        let locale_preview_matches = locale_filter
+            .and_then(|loc| item.locales.get(loc))
+            .and_then(|s| s.preview.as_deref())
+            .is_some_and(|p| contains_ascii_ignore_case(p, query_lower));
+        if !contains_ascii_ignore_case(&item.key, query_lower)
+            && !contains_ascii_ignore_case(&item.source_preview, query_lower)
+            && !locale_preview_matches
+        {
+            return false;
+        }
     }
 
     let source_dup =

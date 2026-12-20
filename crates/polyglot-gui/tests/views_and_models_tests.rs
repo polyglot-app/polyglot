@@ -311,10 +311,18 @@ mod project_summary_tests {
             source_duplicates: Vec::new(),
             locales: Default::default(),
         };
+        let fr_preview = match &fr_state {
+            LocaleItemState::Translated { .. } => Some(format!("FR: {preview}")),
+            LocaleItemState::Untranslated { .. } | LocaleItemState::Protected { .. } => {
+                Some(preview.to_string())
+            }
+            LocaleItemState::Missing => None,
+        };
         entry.locales.insert(
             "fr".to_string(),
             LocaleItemStatus {
                 state: fr_state,
+                preview: fr_preview,
                 duplicates: Vec::new(),
             },
         );
@@ -558,6 +566,38 @@ mod project_summary_tests {
                 is_group_end: false,
             }
         );
+    }
+
+    #[test]
+    fn display_preview_and_search_use_filtered_locale_text() {
+        let summary = sample_summary();
+        let welcome = &summary.items[0];
+        let missing = &summary.items[2];
+
+        assert_eq!(
+            polyglot_gui::project_summary::display_preview_for_locale(welcome, None),
+            ("Hello world", false)
+        );
+        assert_eq!(
+            polyglot_gui::project_summary::display_preview_for_locale(welcome, Some("en")),
+            ("Hello world", false)
+        );
+        assert_eq!(
+            polyglot_gui::project_summary::display_preview_for_locale(welcome, Some("fr")),
+            ("FR: Hello world", false)
+        );
+        assert_eq!(
+            polyglot_gui::project_summary::display_preview_for_locale(missing, Some("fr")),
+            ("Missing text", true)
+        );
+
+        let built = build_summary_rows(&summary, "en", SummaryFilter::All, Some("fr"), "fr: hello");
+        assert!(built.rows.contains(&SummaryRow::MessageItem {
+            item_ix: 0,
+            is_first: true,
+            is_last: true,
+            is_group_end: false,
+        }));
     }
 
     #[test]

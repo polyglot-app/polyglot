@@ -104,6 +104,33 @@ dup_key = Clé
     assert_eq!(status.total_duplicate_keys, 1);
     assert_eq!(status.total_extra_keys, 1);
 
+    // Per-locale target previews are populated for present keys and None for missing keys.
+    let greeting = status
+        .items
+        .iter()
+        .find(|i| i.key == "greeting")
+        .expect("greeting item");
+    assert_eq!(
+        greeting
+            .locales
+            .get("fr")
+            .and_then(|s| s.preview.as_deref()),
+        Some("Bonjour, {$user}!")
+    );
+    let missing = status
+        .items
+        .iter()
+        .find(|i| i.key == "missing_in_es")
+        .expect("missing_in_es item");
+    assert_eq!(
+        missing.locales.get("es").and_then(|s| s.preview.as_deref()),
+        None
+    );
+    assert_eq!(
+        missing.locales.get("fr").and_then(|s| s.preview.as_deref()),
+        Some("Supprimer le compte")
+    );
+
     // Duplicate spans point to exact first and second definitions.
     assert_eq!(status.duplicates.len(), 1);
     let dup = &status.duplicates[0];

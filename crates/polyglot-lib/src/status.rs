@@ -129,6 +129,9 @@ impl LocaleItemState {
 pub struct LocaleItemStatus {
     /// Translation state for this key in the locale.
     pub state: LocaleItemState,
+    /// Single-line preview of the target locale value, if present in that locale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
     /// Additional duplicate spans recorded for this key in this locale (empty when unique).
     pub duplicates: Vec<SpanInfo>,
 }
@@ -725,7 +728,9 @@ pub fn compute_project_status_with_protected(
         let mut per_locale = IndexMap::with_capacity(target_locales.len());
         for loc_str in &target_locales {
             let loc_items = &target_items_by_locale[loc_str];
-            let state = classify_target_item(src_item, loc_items.get(key), is_protected);
+            let target_item = loc_items.get(key);
+            let state = classify_target_item(src_item, target_item, is_protected);
+            let preview = target_item.map(|item| item.preview.clone());
 
             let dup_spans = target_dups_by_locale
                 .get(loc_str)
@@ -741,6 +746,7 @@ pub fn compute_project_status_with_protected(
                 loc_str.clone(),
                 LocaleItemStatus {
                     state,
+                    preview,
                     duplicates: dup_spans,
                 },
             );
