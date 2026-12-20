@@ -5,8 +5,7 @@ use crate::config::TargetConfig;
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, TargetCompileResult, default_variant, find_primary_select,
-    generated_preamble, resolve_locale_entries, warn_missing_locale_messages,
-    warn_standalone_terms,
+    generated_preamble, resolve_locale_entries, warn_omitted_comments, warn_standalone_terms,
 };
 use crate::emitters::icu::format_icu_v1_pattern;
 use crate::emitters::yaml::emit_yaml;
@@ -22,7 +21,6 @@ use std::path::PathBuf;
 pub fn emit_toml(catalog: &ProjectCatalog, target: &TargetConfig) -> TargetCompileResult {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble = generated_preamble();
     let mut files = Vec::new();
@@ -108,7 +106,6 @@ pub fn emit_chrome_json(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble = generated_preamble();
     let mut files = Vec::new();
@@ -279,7 +276,6 @@ pub fn emit_react_intl_json(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble = generated_preamble();
     let mut files = Vec::new();
@@ -336,7 +332,6 @@ pub fn emit_angular_translate_json(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble = generated_preamble();
     let mut files = Vec::new();
@@ -344,30 +339,11 @@ pub fn emit_angular_translate_json(
     for (locale, resource) in &catalog.locales {
         let locale_str = locale.to_string();
         let entries = resolve_locale_entries(resource, target, ".", &mut diagnostics);
+        warn_omitted_comments(&entries, target, &locale_str, "JSON map", &mut diagnostics);
         let leaf_keys: HashSet<&str> = entries.iter().map(|e| e.key.as_str()).collect();
         let mut tree: IndexMap<String, NgxNode> = IndexMap::new();
 
         for entry in &entries {
-            if target.include_comments && entry.comment.is_some() {
-                diagnostics.push(
-                    CompilerDiagnostic::warning(
-                        WarningCode::UnsupportedComment,
-                        format!(
-                            "translator comment on '{}' is omitted in {} JSON map",
-                            entry.key,
-                            target.format.display_name()
-                        ),
-                    )
-                    .with_target(&target.id, target.format)
-                    .with_locale(&locale_str)
-                    .with_message_id(&entry.key)
-                    .with_location(
-                        entry.span.file.clone(),
-                        entry.span.line,
-                        entry.span.column,
-                    ),
-                );
-            }
             let rendered = render_ngx_value(entry, target, &locale_str, &mut diagnostics);
             let segments = safe_dot_segments(&entry.key, &leaf_keys);
             insert_ngx_node(&mut tree, &segments, NgxNode::Leaf(rendered));

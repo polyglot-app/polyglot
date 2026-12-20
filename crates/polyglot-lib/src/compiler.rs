@@ -363,9 +363,36 @@ pub fn compile_catalog_with_protected(
         None => config.targets.iter().collect(),
     };
 
+    let mut catalog_diagnostics = catalog.diagnostics.clone();
+    if !selected_targets.is_empty() {
+        crate::emitters::common::warn_missing_locale_messages(catalog, &mut catalog_diagnostics);
+    }
+
+    let mut seen_resolver_warnings = std::collections::HashSet::new();
     let mut targets = Vec::with_capacity(selected_targets.len());
     for target in selected_targets {
-        targets.push(compile_target(catalog, target)?);
+        let mut target_res = compile_target(catalog, target)?;
+        target_res.diagnostics.retain(|d| {
+            if !matches!(
+                d.code,
+                WarningCode::UnresolvedTermReference
+                    | WarningCode::ParameterizedTermReference
+                    | WarningCode::UnresolvedMessageReference
+                    | WarningCode::CyclicReference
+            ) {
+                return true;
+            }
+            seen_resolver_warnings.insert((
+                d.code,
+                d.locale.clone(),
+                d.message_id.clone(),
+                d.file.clone(),
+                d.line,
+                d.column,
+                d.message.clone(),
+            ))
+        });
+        targets.push(target_res);
     }
     let status = compute_project_status_with_protected(catalog, protected);
 
@@ -373,7 +400,7 @@ pub fn compile_catalog_with_protected(
         project_name: config.project.name.clone(),
         source_locale: config.project.source_locale.clone(),
         locales: catalog.locales.keys().map(|l| l.to_string()).collect(),
-        catalog_diagnostics: catalog.diagnostics.clone(),
+        catalog_diagnostics,
         targets,
         status,
     })

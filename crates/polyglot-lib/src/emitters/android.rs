@@ -4,7 +4,7 @@ use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, android_values_dir,
     classify_select, collect_ordered_vars, default_variant, find_primary_select,
     generated_preamble, render_flat_pattern, resolve_locale_entries, sanitize_identifier_key,
-    warn_missing_locale_messages, warn_standalone_terms,
+    warn_standalone_terms,
 };
 use crate::emitters::icu::format_icu_v1_pattern;
 use crate::error::PolyglotError;
@@ -22,7 +22,6 @@ pub fn emit_android_xml(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let mut files = Vec::new();
 

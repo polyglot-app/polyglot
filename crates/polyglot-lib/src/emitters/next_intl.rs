@@ -2,8 +2,8 @@ use crate::config::{TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
-    default_match_variant, generated_preamble, resolve_locale_entries,
-    warn_missing_locale_messages, warn_multi_selector, warn_standalone_terms,
+    default_match_variant, generated_preamble, resolve_locale_entries, warn_multi_selector,
+    warn_omitted_comments, warn_standalone_terms,
 };
 use crate::emitters::icu::escape_icu_v1_literal;
 use crate::error::PolyglotError;
@@ -29,39 +29,18 @@ pub fn emit_next_intl(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let mut files = Vec::new();
 
     for (locale, resource) in &catalog.locales {
         let locale_str = locale.to_string();
         let entries = resolve_locale_entries(resource, target, ".", &mut diagnostics);
+        warn_omitted_comments(&entries, target, &locale_str, "JSON", &mut diagnostics);
 
         let mut root = Map::new();
         root.insert("$comment".to_string(), Value::String(generated_preamble()));
 
         for entry in entries {
-            if target.include_comments && entry.comment.is_some() {
-                diagnostics.push(
-                    CompilerDiagnostic::warning(
-                        WarningCode::UnsupportedComment,
-                        format!(
-                            "translator comment on '{}' is omitted in {} JSON",
-                            entry.key,
-                            target.format.display_name()
-                        ),
-                    )
-                    .with_target(&target.id, target.format)
-                    .with_locale(&locale_str)
-                    .with_message_id(&entry.key)
-                    .with_location(
-                        entry.span.file.clone(),
-                        entry.span.line,
-                        entry.span.column,
-                    ),
-                );
-            }
-
             let formatted = format_next_intl_pattern(
                 &entry.pattern,
                 &entry,

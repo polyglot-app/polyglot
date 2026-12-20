@@ -3,7 +3,7 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, apple_lproj_dir,
     classify_select, collect_ordered_vars, default_variant, find_primary_select,
-    generated_preamble, render_flat_pattern, resolve_locale_entries, warn_missing_locale_messages,
+    generated_preamble, render_flat_pattern, resolve_locale_entries, warn_omitted_comments,
     warn_standalone_terms,
 };
 use crate::error::PolyglotError;
@@ -68,7 +68,6 @@ pub fn emit_apple_xcstrings(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let mut strings: IndexMap<String, XcstringsEntry> = IndexMap::new();
 
@@ -136,7 +135,6 @@ pub fn emit_apple_strings(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let mut files = Vec::new();
 
@@ -238,7 +236,6 @@ pub fn emit_apple_plist(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let mut files = Vec::new();
 
@@ -246,33 +243,10 @@ pub fn emit_apple_plist(
         let locale_str = locale.to_string();
         let lproj = apple_lproj_dir(locale);
         let entries = resolve_locale_entries(resource, target, ".", &mut diagnostics);
+        warn_omitted_comments(&entries, target, &locale_str, "", &mut diagnostics);
 
         let mut dict = plist::Dictionary::new();
         for entry in &entries {
-            if target.include_comments
-                && let Some(comment) = &entry.comment
-                && !comment.trim().is_empty()
-            {
-                diagnostics.push(
-                    CompilerDiagnostic::warning(
-                        WarningCode::UnsupportedComment,
-                        format!(
-                            "translator comment on '{}' cannot be preserved in {}",
-                            entry.key,
-                            target.format.display_name()
-                        ),
-                    )
-                    .with_target(&target.id, target.format)
-                    .with_locale(&locale_str)
-                    .with_message_id(&entry.key)
-                    .with_location(
-                        entry.span.file.clone(),
-                        entry.span.line,
-                        entry.span.column,
-                    ),
-                );
-            }
-
             let ordered_vars = collect_ordered_vars(&entry.pattern);
             let var_positions: HashMap<String, usize> = ordered_vars
                 .iter()

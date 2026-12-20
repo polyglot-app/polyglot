@@ -3,7 +3,7 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
     default_variant, find_primary_select, generated_preamble, resolve_locale_entries,
-    warn_missing_locale_messages, warn_standalone_terms,
+    warn_standalone_terms,
 };
 use crate::ir::{Pattern, PatternElement, ProjectCatalog, VariantKey};
 use indexmap::IndexMap;
@@ -23,7 +23,6 @@ enum PhpNode {
 pub fn emit_php_array(catalog: &ProjectCatalog, target: &TargetConfig) -> TargetCompileResult {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble = generated_preamble();
     let mut files = Vec::new();

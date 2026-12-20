@@ -857,9 +857,8 @@ fn emits_valid_xliff_v2_with_placeholders_groups_notes_and_untranslated_units() 
             .any(|d| d.code == WarningCode::LossyFunctionCall)
     );
     assert!(
-        xliff_res
-            .diagnostics
-            .iter()
+        report
+            .all_diagnostics()
             .any(|d| d.code == WarningCode::MissingLocaleMessage)
     );
 }
@@ -997,9 +996,8 @@ fn emits_valid_xliff_v1_with_placeholders_groups_notes_and_untranslated_units() 
             .any(|d| d.code == WarningCode::LossyFunctionCall)
     );
     assert!(
-        xliff_res
-            .diagnostics
-            .iter()
+        report
+            .all_diagnostics()
             .any(|d| d.code == WarningCode::MissingLocaleMessage)
     );
 }
@@ -1396,8 +1394,8 @@ role.badge = メンバー
 
     // Expected diagnostics: missing locale messages, exact numeric variant, non-plural selector
     assert!(
-        res.diagnostics
-            .iter()
+        report
+            .all_diagnostics()
             .any(|d| d.code == WarningCode::MissingLocaleMessage)
     );
     assert!(

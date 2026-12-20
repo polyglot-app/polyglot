@@ -1258,3 +1258,113 @@ fn diagnostics_panel_jumps_to_primary_and_related_definitions(cx: &mut TestAppCo
         assert_eq!(studio.read(cx).active_file(), Some(config_path.as_path()));
     });
 }
+
+#[gpui_kit::test]
+fn diagnostics_panel_groups_multi_locale_warnings_and_toggles_expansion(cx: &mut TestAppContext) {
+    let dir = TempTestDir::new("diag-groups");
+    let root = dir.path().join("MultiLocaleProj");
+    for loc in ["en", "fr", "de"] {
+        std::fs::create_dir_all(root.join("locales").join(loc)).expect("create locale dir");
+    }
+    std::fs::write(
+        root.join("locales/en/ui.mf2"),
+        "# Greeting comment\nhello = Hello\n# New key missing in fr and de\nonly_en = Only in English\n",
+    )
+    .expect("write en/ui.mf2");
+    std::fs::write(
+        root.join("locales/fr/ui.mf2"),
+        "# Commentaire\nhello = Bonjour\n",
+    )
+    .expect("write fr/ui.mf2");
+    std::fs::write(
+        root.join("locales/de/ui.mf2"),
+        "# Kommentar\nhello = Hallo\n",
+    )
+    .expect("write de/ui.mf2");
+
+    let config_path = root.join("polyglot.toml");
+    std::fs::write(
+        &config_path,
+        r#"version = 1
+
+[project]
+name = "MultiLocaleProj"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr", "de"]
+
+[[targets]]
+id = "next"
+format = "next_intl"
+output = "build/next"
+include_comments = true
+
+[[targets]]
+id = "i18next"
+format = "i18next"
+output = "build/i18next"
+include_comments = true
+"#,
+    )
+    .expect("write polyglot.toml");
+
+    let settings = GuiSettings {
+        layout: SavedLayoutState {
+            show_diagnostics: true,
+            show_ai_chat: false,
+            ..SavedLayoutState::default()
+        },
+        ..GuiSettings::default()
+    };
+    let (handle, studio) = open_studio_with_settings(cx, settings, vec![config_path]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.compile_all_projects_sync(window, cx);
+        });
+        window.render_frame(cx);
+    });
+
+    let missing_group_key = vcx.update(|_, cx| {
+        let diags = studio.read(cx).active_diagnostics();
+        let w013_count = diags
+            .iter()
+            .filter(|d| d.code == polyglot_lib::WarningCode::MissingLocaleMessage)
+            .count();
+        // 1 missing key across 2 target locales (fr, de) — NOT duplicated across the 2 targets.
+        assert_eq!(w013_count, 2);
+        let first_w013 = diags
+            .iter()
+            .find(|d| d.code == polyglot_lib::WarningCode::MissingLocaleMessage)
+            .expect("W013 diagnostic");
+        polyglot_gui::diagnostics_groups::diagnostic_group_key(first_w013)
+    });
+
+    vcx.update(|window, cx| {
+        assert!(
+            !studio
+                .read(cx)
+                .is_diagnostic_group_expanded(&missing_group_key)
+        );
+        studio.update(cx, |s, cx| {
+            s.toggle_diagnostic_group(missing_group_key.clone(), cx);
+        });
+        window.render_frame(cx);
+        assert!(
+            studio
+                .read(cx)
+                .is_diagnostic_group_expanded(&missing_group_key)
+        );
+
+        studio.update(cx, |s, cx| {
+            s.toggle_diagnostic_group(missing_group_key.clone(), cx);
+        });
+        window.render_frame(cx);
+        assert!(
+            !studio
+                .read(cx)
+                .is_diagnostic_group_expanded(&missing_group_key)
+        );
+    });
+}

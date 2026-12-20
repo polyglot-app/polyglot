@@ -25,6 +25,10 @@ use crate::command_palette::{
     kbd_for_shortcut,
 };
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
+use crate::diagnostics_groups::{
+    DiagnosticGroupKey, DiagnosticListRow, build_diagnostic_rows, format_locales_preview,
+    grouped_diagnostic_counts,
+};
 use crate::glossary_view::{GlossaryScopeLocales, GlossaryView, GlossaryViewEvent};
 use crate::glossary_wizard_modal::{GlossaryWizardEvent, GlossaryWizardModal};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
@@ -582,6 +586,7 @@ pub struct PolyglotStudio {
     toolbar_search_list_state: ListState,
     toolbar_search_task: Option<Task<()>>,
     diagnostics_list_state: ListState,
+    expanded_diagnostic_groups: HashSet<DiagnosticGroupKey>,
     last_synced_source_text: Option<(PathBuf, String)>,
     force_gui_config_paths: HashSet<PathBuf>,
     show_sidebar: bool,
@@ -773,6 +778,19 @@ impl PolyglotStudio {
     /// Returns the diagnostics for the currently active project.
     pub fn active_diagnostics(&self) -> Vec<polyglot_lib::CompilerDiagnostic> {
         self.model.active_diagnostics()
+    }
+
+    /// Toggles expansion of a grouped diagnostic row in the Diagnostics panel.
+    pub fn toggle_diagnostic_group(&mut self, key: DiagnosticGroupKey, cx: &mut Context<Self>) {
+        if !self.expanded_diagnostic_groups.remove(&key) {
+            self.expanded_diagnostic_groups.insert(key);
+        }
+        cx.notify();
+    }
+
+    /// Returns whether the given diagnostic group is currently expanded.
+    pub fn is_diagnostic_group_expanded(&self, key: &DiagnosticGroupKey) -> bool {
+        self.expanded_diagnostic_groups.contains(key)
     }
 
     /// Returns the currently open file path in the active project editor, if any.
@@ -3333,6 +3351,7 @@ impl PolyglotStudio {
             toolbar_search_list_state: ListState::new(0, ListAlignment::Top, px(300.)),
             toolbar_search_task: None,
             diagnostics_list_state: ListState::new(0, ListAlignment::Top, px(300.)),
+            expanded_diagnostic_groups: HashSet::new(),
             last_synced_source_text: None,
             force_gui_config_paths: HashSet::new(),
             show_sidebar,
@@ -12260,14 +12279,7 @@ impl PolyglotStudio {
         let diagnostics = self.model.active_diagnostics();
         let last_err = self.model.last_compile_error().map(str::to_owned);
         let project_root = self.model.active_project().map(|p| p.root_dir.clone());
-        let err_count = diagnostics
-            .iter()
-            .filter(|d| d.severity == Severity::Error)
-            .count();
-        let warn_count = diagnostics
-            .iter()
-            .filter(|d| d.severity == Severity::Warning)
-            .count();
+        let (err_count, warn_count) = grouped_diagnostic_counts(&diagnostics);
 
         v_flex()
             .size_full()
@@ -12319,7 +12331,12 @@ impl PolyglotStudio {
         project_root: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let total_items = diagnostics.len() + usize::from(last_err.is_some());
+        let rows = build_diagnostic_rows(
+            &diagnostics,
+            last_err.as_deref(),
+            &self.expanded_diagnostic_groups,
+        );
+        let total_items = rows.len();
         if self.diagnostics_list_state.item_count() != total_items {
             self.diagnostics_list_state.reset(total_items);
         }
@@ -12341,7 +12358,7 @@ impl PolyglotStudio {
                 .into_any_element();
         }
 
-        let diagnostics = Arc::new(diagnostics);
+        let rows = Arc::new(rows);
         let view = cx.entity().clone();
         div()
             .flex_1()
@@ -12357,15 +12374,13 @@ impl PolyglotStudio {
                         list(
                             self.diagnostics_list_state.clone(),
                             move |ix, _window, cx| {
-                                let diagnostics = Arc::clone(&diagnostics);
-                                let last_err = last_err.clone();
+                                let rows = Arc::clone(&rows);
                                 let project_root = project_root.clone();
                                 view.update(cx, |this, cx| {
                                     this.render_virtual_diagnostic_row(
                                         ix,
                                         total_items,
-                                        &diagnostics,
-                                        last_err.as_deref(),
+                                        &rows,
                                         project_root.as_deref(),
                                         cx,
                                     )
@@ -12383,16 +12398,15 @@ impl PolyglotStudio {
         &self,
         ix: usize,
         total_items: usize,
-        diagnostics: &[polyglot_lib::CompilerDiagnostic],
-        last_err: Option<&str>,
+        rows: &[DiagnosticListRow],
         project_root: Option<&Path>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let has_err = last_err.is_some();
         let is_first = ix == 0;
         let is_last = ix + 1 == total_items;
-        let inner = if let Some(msg) = last_err.filter(|_| ix == 0) {
-            h_flex()
+        let is_child = matches!(rows.get(ix), Some(DiagnosticListRow::GroupChild { .. }));
+        let inner = match rows.get(ix) {
+            Some(DiagnosticListRow::CompileError(msg)) => h_flex()
                 .items_start()
                 .gap_2()
                 .p_2()
@@ -12405,21 +12419,234 @@ impl PolyglotStudio {
                         .mt_0p5()
                         .text_color(cx.theme().danger),
                 )
-                .child(div().flex_1().min_w_0().text_xs().child(msg.to_owned()))
-                .into_any_element()
-        } else {
-            let diag_ix = ix - usize::from(has_err);
-            match diagnostics.get(diag_ix) {
-                Some(diag) => self.render_diagnostic_row(diag_ix, diag, project_root, cx),
-                None => div().into_any_element(),
+                .child(div().flex_1().min_w_0().text_xs().child(msg.clone()))
+                .into_any_element(),
+            Some(DiagnosticListRow::Single { diag_ix, diag }) => {
+                self.render_diagnostic_row(*diag_ix, diag, project_root, false, cx)
             }
+            Some(DiagnosticListRow::GroupHeader {
+                group_key,
+                representative,
+                locales,
+                count,
+                expanded,
+            }) => self.render_diagnostic_group_header(
+                ix,
+                group_key,
+                representative,
+                locales,
+                *count,
+                *expanded,
+                cx,
+            ),
+            Some(DiagnosticListRow::GroupChild { diag, .. }) => {
+                self.render_diagnostic_row(ix, diag, project_root, true, cx)
+            }
+            None => div().into_any_element(),
         };
         div()
             .w_full()
             .px_2()
+            .when(is_child, |el| el.pl_6())
             .when(is_first, |el| el.pt_2())
-            .pb(if is_last { px(8.) } else { px(6.) })
+            .pb(if is_last {
+                px(8.)
+            } else if is_child {
+                px(4.)
+            } else {
+                px(6.)
+            })
             .child(inner)
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_diagnostic_group_header(
+        &self,
+        ix: usize,
+        group_key: &DiagnosticGroupKey,
+        representative: &polyglot_lib::CompilerDiagnostic,
+        locales: &[String],
+        count: usize,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_err = group_key.severity == Severity::Error;
+        let icon = if is_err {
+            IconName::CircleX
+        } else {
+            IconName::TriangleAlert
+        };
+        let icon_color = if is_err {
+            cx.theme().danger
+        } else {
+            cx.theme().warning
+        };
+        let chevron = if expanded {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        let code_label = SharedString::from(group_key.code.as_str());
+        let target_label = group_key
+            .target_id
+            .as_deref()
+            .map(|id| SharedString::from(format!("target:{id}")));
+        let msg_id_label = group_key
+            .message_id
+            .as_deref()
+            .map(|id| SharedString::from(id.to_string()));
+        let locales_preview = format_locales_preview(locales, 3);
+        let locales_badge = if locales.is_empty() {
+            None
+        } else if locales.len() <= 3 {
+            Some(SharedString::from(locales_preview.clone()))
+        } else {
+            Some(SharedString::from(tf(
+                keys::DIAGNOSTICS_GROUP_LOCALES_COUNT,
+                &[("count", locales.len().into())],
+            )))
+        };
+        let summary_text: SharedString = match group_key.code {
+            polyglot_lib::WarningCode::MissingLocaleMessage => SharedString::from(tf(
+                keys::DIAGNOSTICS_MISSING_IN_LOCALES,
+                &[
+                    (
+                        "key",
+                        group_key.message_id.as_deref().unwrap_or_default().into(),
+                    ),
+                    ("count", locales.len().max(count).into()),
+                    ("locales", locales_preview.as_str().into()),
+                ],
+            )),
+            polyglot_lib::WarningCode::UnsupportedComment => SharedString::from(tf(
+                keys::DIAGNOSTICS_OMITTED_COMMENTS_GROUP,
+                &[
+                    ("count", locales.len().max(count).into()),
+                    ("locales", locales_preview.as_str().into()),
+                ],
+            )),
+            _ => SharedString::from(representative.message.clone()),
+        };
+        let tip = if expanded {
+            t(keys::TOOLTIP_DIAGNOSTICS_GROUP_COLLAPSE)
+        } else {
+            tf(
+                keys::TOOLTIP_DIAGNOSTICS_GROUP_EXPAND,
+                &[("count", count.into())],
+            )
+        };
+        let toggle_key = group_key.clone();
+
+        v_flex()
+            .id(("diag-group", ix))
+            .accessibility_id(format!("diagnostics.group.{ix}"))
+            .aria_label(summary_text.clone())
+            .tooltip(text_tooltip(tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+            .gap_1()
+            .px_2p5()
+            .py_1p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border.opacity(0.6))
+            .cursor_pointer()
+            .hover(|s| s.bg(cx.theme().accent))
+            .on_click(cx.listener(move |studio, _, _, cx| {
+                studio.toggle_diagnostic_group(toggle_key.clone(), cx);
+            }))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .flex_1()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Icon::new(chevron)
+                                    .size_3()
+                                    .flex_none()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                Icon::new(icon)
+                                    .size_3p5()
+                                    .flex_none()
+                                    .text_color(icon_color),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded(px(4.))
+                                    .bg(icon_color.opacity(0.14))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(icon_color)
+                                    .child(code_label),
+                            )
+                            .when_some(target_label, |row, target| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .px_1p5()
+                                        .py_0p5()
+                                        .rounded(px(4.))
+                                        .bg(cx.theme().secondary)
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(target),
+                                )
+                            })
+                            .when_some(locales_badge, |row, loc| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .px_1p5()
+                                        .py_0p5()
+                                        .rounded(px(4.))
+                                        .bg(cx.theme().secondary)
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(loc),
+                                )
+                            })
+                            .when_some(msg_id_label, |row, msg_id| {
+                                row.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(cx.theme().foreground)
+                                        .child(msg_id),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("({count})")),
+                    ),
+            )
+            .child(
+                div()
+                    .pl_5()
+                    .text_xs()
+                    .text_color(cx.theme().foreground)
+                    .child(summary_text),
+            )
             .into_any_element()
     }
 
@@ -12428,6 +12655,7 @@ impl PolyglotStudio {
         ix: usize,
         diag: &polyglot_lib::CompilerDiagnostic,
         project_root: Option<&Path>,
+        is_child: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_err = diag.severity == Severity::Error;
@@ -12488,7 +12716,11 @@ impl PolyglotStudio {
 
         v_flex()
             .id(("diag-row", ix))
-            .accessibility_id(format!("diagnostics.row.{ix}"))
+            .accessibility_id(if is_child {
+                format!("diagnostics.group.child.{ix}")
+            } else {
+                format!("diagnostics.row.{ix}")
+            })
             .aria_label(diag_tip.clone())
             .tooltip(text_tooltip(diag_tip))
             .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
@@ -12498,6 +12730,7 @@ impl PolyglotStudio {
             .rounded(cx.theme().radius)
             .border_1()
             .border_color(cx.theme().border.opacity(0.6))
+            .when(is_child, |row| row.bg(cx.theme().secondary.opacity(0.28)))
             .hover(|s| s.bg(cx.theme().accent))
             .when_some(diag_span, |row, span| {
                 row.cursor_pointer()

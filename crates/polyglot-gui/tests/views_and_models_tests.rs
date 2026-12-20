@@ -1662,3 +1662,149 @@ members = ["app", "web"]
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+mod diagnostics_groups_tests {
+    use polyglot_gui::diagnostics_groups::{
+        DiagnosticListRow, build_diagnostic_rows, diagnostic_group_key, format_locales_preview,
+        grouped_diagnostic_counts,
+    };
+    use polyglot_lib::{CompilerDiagnostic, TargetFormat, WarningCode};
+    use std::collections::HashSet;
+
+    #[test]
+    fn groups_missing_keys_comments_and_feature_warnings_across_locales_and_sorts_errors_first() {
+        let w_missing_fr = CompilerDiagnostic::warning(
+            WarningCode::MissingLocaleMessage,
+            "message 'cart.coupon' exists in source locale 'en' but is missing in 'fr'",
+        )
+        .with_locale("fr")
+        .with_message_id("cart.coupon");
+        let w_missing_de = CompilerDiagnostic::warning(
+            WarningCode::MissingLocaleMessage,
+            "message 'cart.coupon' exists in source locale 'en' but is missing in 'de'",
+        )
+        .with_locale("de")
+        .with_message_id("cart.coupon");
+
+        let w_comment_en = CompilerDiagnostic::warning(
+            WarningCode::UnsupportedComment,
+            "5 translator comments are omitted in next-intl JSON",
+        )
+        .with_target("next_intl", TargetFormat::NextIntl)
+        .with_locale("en");
+        let w_comment_fr = CompilerDiagnostic::warning(
+            WarningCode::UnsupportedComment,
+            "3 translator comments are omitted in next-intl JSON",
+        )
+        .with_target("next_intl", TargetFormat::NextIntl)
+        .with_locale("fr");
+
+        let w_single = CompilerDiagnostic::warning(
+            WarningCode::LossyFunctionCall,
+            "custom function ':foo' fell back to placeholder",
+        )
+        .with_target("android", TargetFormat::AndroidXml)
+        .with_locale("en")
+        .with_message_id("price");
+
+        let err = CompilerDiagnostic::error(WarningCode::SyntaxError, "unexpected token")
+            .with_locale("en")
+            .with_message_id("broken");
+
+        let diags = vec![
+            w_missing_fr.clone(),
+            w_missing_de.clone(),
+            w_comment_en.clone(),
+            w_comment_fr.clone(),
+            w_single.clone(),
+            err.clone(),
+        ];
+
+        // 1 error group, 3 warning groups (missing key group, comment group, single lossy call).
+        assert_eq!(grouped_diagnostic_counts(&diags), (1, 3));
+
+        // Collapsed rows: compile banner + error first + 3 warning rows.
+        let expanded = HashSet::new();
+        let rows = build_diagnostic_rows(&diags, Some("compile failed"), &expanded);
+        assert_eq!(rows.len(), 5);
+        assert!(matches!(rows[0], DiagnosticListRow::CompileError(_)));
+        assert!(matches!(
+            &rows[1],
+            DiagnosticListRow::Single { diag, .. } if diag.code == WarningCode::SyntaxError
+        ));
+        assert!(matches!(
+            &rows[2],
+            DiagnosticListRow::GroupHeader {
+                count: 2,
+                expanded: false,
+                locales,
+                ..
+            } if locales == &vec!["fr".to_string(), "de".to_string()]
+        ));
+        assert!(matches!(
+            &rows[3],
+            DiagnosticListRow::GroupHeader {
+                count: 2,
+                expanded: false,
+                ..
+            }
+        ));
+        assert!(matches!(rows[4], DiagnosticListRow::Single { .. }));
+    }
+
+    #[test]
+    fn expanding_diagnostic_group_inserts_children_and_formats_locale_previews() {
+        let w_missing_fr = CompilerDiagnostic::warning(
+            WarningCode::MissingLocaleMessage,
+            "message 'cart.coupon' exists in source locale 'en' but is missing in 'fr'",
+        )
+        .with_locale("fr")
+        .with_message_id("cart.coupon");
+        let w_missing_de = CompilerDiagnostic::warning(
+            WarningCode::MissingLocaleMessage,
+            "message 'cart.coupon' exists in source locale 'en' but is missing in 'de'",
+        )
+        .with_locale("de")
+        .with_message_id("cart.coupon");
+        let diags = vec![w_missing_fr.clone(), w_missing_de];
+
+        let mut expanded = HashSet::new();
+        expanded.insert(diagnostic_group_key(&w_missing_fr));
+        let rows_expanded = build_diagnostic_rows(&diags, None, &expanded);
+        assert_eq!(rows_expanded.len(), 3);
+        assert!(matches!(
+            rows_expanded[0],
+            DiagnosticListRow::GroupHeader {
+                expanded: true,
+                count: 2,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &rows_expanded[1],
+            DiagnosticListRow::GroupChild { child_ix: 0, diag, .. } if diag.locale.as_deref() == Some("fr")
+        ));
+        assert!(matches!(
+            &rows_expanded[2],
+            DiagnosticListRow::GroupChild { child_ix: 1, diag, .. } if diag.locale.as_deref() == Some("de")
+        ));
+
+        assert_eq!(
+            format_locales_preview(&["de".into(), "es".into(), "fr".into()], 3),
+            "de, es, fr"
+        );
+        assert_eq!(
+            format_locales_preview(
+                &[
+                    "de".into(),
+                    "es".into(),
+                    "fr".into(),
+                    "ja".into(),
+                    "ko".into()
+                ],
+                3
+            ),
+            "de, es, fr +2"
+        );
+    }
+}

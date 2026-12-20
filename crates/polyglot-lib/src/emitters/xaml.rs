@@ -3,7 +3,7 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, TargetCompileResult, collect_ordered_vars, default_variant,
     find_primary_select, generated_preamble, render_flat_pattern, resolve_locale_entries,
-    warn_missing_locale_messages, warn_standalone_terms,
+    warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{PatternElement, ProjectCatalog, VariantKey};
@@ -23,7 +23,6 @@ pub fn emit_wpf_xaml(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble_comment = format!(" {} ", generated_preamble());
     let mut files = Vec::new();

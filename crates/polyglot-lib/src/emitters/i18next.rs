@@ -3,7 +3,7 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
     default_match_variant, default_variant, find_primary_select, generated_preamble,
-    render_flat_pattern, resolve_locale_entries, warn_missing_locale_messages, warn_multi_selector,
+    render_flat_pattern, resolve_locale_entries, warn_multi_selector, warn_omitted_comments,
     warn_standalone_terms,
 };
 use crate::error::PolyglotError;
@@ -27,38 +27,17 @@ pub fn emit_i18next(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let mut files = Vec::new();
 
     for (locale, resource) in &catalog.locales {
         let locale_str = locale.to_string();
         let entries = resolve_locale_entries(resource, target, ".", &mut diagnostics);
+        warn_omitted_comments(&entries, target, &locale_str, "JSON", &mut diagnostics);
         let mut map: IndexMap<String, String> = IndexMap::new();
         map.insert("$comment".to_string(), generated_preamble());
 
         for entry in entries {
-            if target.include_comments && entry.comment.is_some() {
-                diagnostics.push(
-                    CompilerDiagnostic::warning(
-                        WarningCode::UnsupportedComment,
-                        format!(
-                            "translator comment on '{}' is omitted in {} JSON",
-                            entry.key,
-                            target.format.display_name()
-                        ),
-                    )
-                    .with_target(&target.id, target.format)
-                    .with_locale(&locale_str)
-                    .with_message_id(&entry.key)
-                    .with_location(
-                        entry.span.file.clone(),
-                        entry.span.line,
-                        entry.span.column,
-                    ),
-                );
-            }
-
             emit_i18next_entry(&entry, &locale_str, target, &mut map, &mut diagnostics);
         }
 

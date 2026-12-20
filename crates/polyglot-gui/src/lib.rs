@@ -8,6 +8,8 @@ pub mod app_menu;
 pub mod command_palette;
 #[doc(hidden)]
 pub mod config_editor;
+/// Pure diagnostic grouping and row-flattening helpers for the Diagnostics panel.
+pub mod diagnostics_groups;
 /// CAT glossary management view.
 pub mod glossary_view;
 /// Modal wizard for creating and editing glossaries.

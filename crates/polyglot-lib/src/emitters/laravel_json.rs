@@ -1,8 +1,7 @@
 use crate::config::TargetConfig;
-use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, TargetCompileResult, generated_preamble, resolve_locale_entries,
-    warn_missing_locale_messages, warn_standalone_terms,
+    warn_omitted_comments, warn_standalone_terms,
 };
 use crate::emitters::php::render_laravel_value;
 use crate::error::PolyglotError;
@@ -18,7 +17,6 @@ pub fn emit_laravel_json(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble = generated_preamble();
     let mut files = Vec::new();
@@ -26,31 +24,12 @@ pub fn emit_laravel_json(
     for (locale, resource) in &catalog.locales {
         let locale_str = locale.to_string();
         let entries = resolve_locale_entries(resource, target, ".", &mut diagnostics);
+        warn_omitted_comments(&entries, target, &locale_str, "JSON map", &mut diagnostics);
 
         let mut map = Map::new();
         map.insert("$comment".to_string(), Value::String(preamble.clone()));
 
         for entry in &entries {
-            if target.include_comments && entry.comment.is_some() {
-                diagnostics.push(
-                    CompilerDiagnostic::warning(
-                        WarningCode::UnsupportedComment,
-                        format!(
-                            "translator comment on '{}' is omitted in {} JSON map",
-                            entry.key,
-                            target.format.display_name()
-                        ),
-                    )
-                    .with_target(&target.id, target.format)
-                    .with_locale(&locale_str)
-                    .with_message_id(&entry.key)
-                    .with_location(
-                        entry.span.file.clone(),
-                        entry.span.line,
-                        entry.span.column,
-                    ),
-                );
-            }
             let rendered = render_laravel_value(entry, target, &locale_str, &mut diagnostics);
             map.insert(entry.key.clone(), Value::String(rendered));
         }

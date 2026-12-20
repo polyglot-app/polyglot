@@ -303,6 +303,9 @@ palette-everforest = Everforest
 # Panneau Diagnostics et avertissements
 diagnostics-heading = DIAGNOSTICS ET AVERTISSEMENTS
 diagnostics-empty = Aucun avertissement ni erreur.
+diagnostics-group-locales-count = {$count} locales
+diagnostics-missing-in-locales = le message « {$key} » est manquant dans {$count} locales ({$locales})
+diagnostics-omitted-comments-group = des commentaires de traduction sont omis dans {$count} locales ({$locales})
 
 diagnostics-error-count =
     .input {$count :number}
@@ -500,6 +503,8 @@ tooltip-diagnostics-close = Masquer le panneau Diagnostics et avertissements
 tooltip-diagnostics-row = Aller à {$location} dans l'éditeur
 tooltip-diagnostics-related = Aller à la définition associée à {$location}
 tooltip-diagnostics-row-no-location = Diagnostic du compilateur : {$code}
+tooltip-diagnostics-group-expand = Afficher les {$count} occurrences
+tooltip-diagnostics-group-collapse = Masquer les occurrences
 tooltip-ai-model-select = Choisir le fournisseur et le modèle d'IA pour la traduction
 tooltip-ai-open-keys = Configurer les clés d'API des fournisseurs d'IA dans Réglages
 tooltip-ai-refresh-models = Recharger les modèles d'IA disponibles depuis les fournisseurs configurés

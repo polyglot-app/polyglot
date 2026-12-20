@@ -1577,7 +1577,7 @@ fn common_helpers_cover_direct_edge_cases() {
         locales: IndexMap::new(),
         diagnostics: Vec::new(),
     };
-    warn_missing_locale_messages(&empty_cat, &target("i", TargetFormat::IcuV1), &mut diags);
+    warn_missing_locale_messages(&empty_cat, &mut diags);
     assert!(diags.is_empty());
 
     // default_variant & default_match_variant fallbacks

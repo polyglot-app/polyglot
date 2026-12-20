@@ -2,8 +2,7 @@ use crate::config::TargetConfig;
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, TargetCompileResult, default_variant, find_primary_select,
-    generated_preamble, render_flat_pattern, resolve_locale_entries, warn_missing_locale_messages,
-    warn_standalone_terms,
+    generated_preamble, render_flat_pattern, resolve_locale_entries, warn_standalone_terms,
 };
 use crate::ir::{PatternElement, ProjectCatalog, VariantKey};
 use indexmap::IndexMap;
@@ -19,7 +18,6 @@ const RC_MAX_STRING_LEN: usize = 4097;
 pub fn emit_windows_rc(catalog: &ProjectCatalog, target: &TargetConfig) -> TargetCompileResult {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     // Resolve all locales first so `resource.h` contains the union of all keys
     // with stable, collision-free `IDS_*` identifiers.

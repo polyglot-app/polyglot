@@ -109,10 +109,11 @@ pub fn warn_standalone_terms(
     }
 }
 
-/// Emits warnings when messages present in `source_locale` are missing in other locales.
+/// Emits catalog-level warnings when messages present in `source_locale` are missing in other
+/// locales. Called once per compile in [`crate::compiler::compile_catalog_with_protected`] so
+/// multi-target builds do not duplicate `W013` warnings across every target.
 pub fn warn_missing_locale_messages(
     catalog: &ProjectCatalog,
-    target: &TargetConfig,
     diagnostics: &mut Vec<CompilerDiagnostic>,
 ) {
     let Some(source_res) = catalog.locales.get(&catalog.source_locale) else {
@@ -133,7 +134,6 @@ pub fn warn_missing_locale_messages(
                             catalog.source_locale
                         ),
                     )
-                    .with_target(&target.id, target.format)
                     .with_locale(locale.to_string())
                     .with_message_id(msg_id)
                     .with_related(
@@ -145,6 +145,59 @@ pub fn warn_missing_locale_messages(
             }
         }
     }
+}
+
+/// Emits at most one `W012` (`UnsupportedComment`) summary warning per `(target, locale)` when
+/// `target.include_comments` is enabled and one or more entries carry a non-empty translator
+/// comment that cannot be preserved in `format_noun`.
+pub fn warn_omitted_comments(
+    entries: &[FlattenedEntry],
+    target: &TargetConfig,
+    locale: &str,
+    format_noun: &str,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) {
+    if !target.include_comments {
+        return;
+    }
+    let mut count = 0usize;
+    let mut first_entry: Option<&FlattenedEntry> = None;
+    for entry in entries {
+        if entry
+            .comment
+            .as_deref()
+            .is_some_and(|c| !c.trim().is_empty())
+        {
+            count += 1;
+            if first_entry.is_none() {
+                first_entry = Some(entry);
+            }
+        }
+    }
+    let Some(first) = first_entry else {
+        return;
+    };
+    let target_desc = if format_noun.is_empty() {
+        target.format.display_name().to_string()
+    } else {
+        format!("{} {format_noun}", target.format.display_name())
+    };
+    let msg = if count == 1 {
+        format!(
+            "translator comment on '{}' is omitted in {target_desc}",
+            first.key
+        )
+    } else {
+        format!("{count} translator comments are omitted in {target_desc}")
+    };
+    let mut diag = CompilerDiagnostic::warning(WarningCode::UnsupportedComment, msg)
+        .with_target(&target.id, target.format)
+        .with_locale(locale)
+        .with_location(first.span.file.clone(), first.span.line, first.span.column);
+    if count == 1 {
+        diag = diag.with_message_id(&first.key);
+    }
+    diagnostics.push(diag);
 }
 
 /// Resolves all messages and flattens attributes in a locale for non-Fluent targets.

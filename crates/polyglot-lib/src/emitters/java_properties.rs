@@ -1,7 +1,7 @@
 use crate::config::TargetConfig;
 use crate::emitters::common::{
     CompiledFile, TargetCompileResult, generated_preamble, resolve_locale_entries,
-    warn_missing_locale_messages, warn_standalone_terms,
+    warn_standalone_terms,
 };
 use crate::emitters::icu::format_icu_v1_pattern;
 use crate::ir::ProjectCatalog;
@@ -15,7 +15,6 @@ pub fn emit_java_properties(
 ) -> TargetCompileResult {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble = generated_preamble();
     let mut files = Vec::new();

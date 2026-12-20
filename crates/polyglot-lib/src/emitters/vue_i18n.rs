@@ -3,7 +3,7 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
     default_variant, find_primary_select, generated_preamble, render_flat_pattern,
-    resolve_locale_entries, warn_missing_locale_messages, warn_standalone_terms,
+    resolve_locale_entries, warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{Pattern, PatternElement, ProjectCatalog, VariantKey};
@@ -27,7 +27,6 @@ pub fn emit_vue_i18n_json(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble = generated_preamble();
     let mut files = Vec::new();
@@ -63,7 +62,6 @@ pub fn emit_vue_i18n_json(
 pub fn emit_vue_i18n_yaml(catalog: &ProjectCatalog, target: &TargetConfig) -> TargetCompileResult {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble = generated_preamble();
     let mut files = Vec::new();

@@ -3,8 +3,7 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::android::{emit_android_legacy_entry, write_xml_declaration};
 use crate::emitters::common::{
     CompiledFile, TargetCompileResult, android_values_dir, generated_preamble,
-    resolve_locale_entries, sanitize_identifier_key, warn_missing_locale_messages,
-    warn_standalone_terms,
+    resolve_locale_entries, sanitize_identifier_key, warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::ProjectCatalog;
@@ -24,7 +23,6 @@ pub fn emit_compose_resources(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let preamble_comment = format!(" {} ", generated_preamble());
     let mut files = Vec::new();

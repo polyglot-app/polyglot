@@ -2,8 +2,8 @@ use crate::config::{TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, TargetCompileResult, default_match_variant, default_variant,
-    find_primary_select, generated_preamble, resolve_locale_entries, warn_missing_locale_messages,
-    warn_multi_selector, warn_standalone_terms,
+    find_primary_select, generated_preamble, resolve_locale_entries, warn_multi_selector,
+    warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{InlineExpr, Pattern, PatternElement, ProjectCatalog};
@@ -33,7 +33,6 @@ pub fn emit_xliff_v1(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let source_lang = catalog.source_locale.to_string();
 
@@ -499,7 +498,6 @@ fn emit_xliff_v2_with_version(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let source_lang = catalog.source_locale.to_string();
 

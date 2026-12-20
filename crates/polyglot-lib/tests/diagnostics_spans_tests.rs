@@ -113,3 +113,105 @@ fn compiler_warnings_fixture_emits_related_spans_and_help() {
         .with_related("ignored", SpanInfo::default());
     assert!(d.related.is_empty());
 }
+
+#[test]
+fn multi_target_compile_deduplicates_missing_keys_comments_and_resolver_warnings() {
+    use polyglot_lib::config::{
+        AndroidPluralStyle, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat,
+    };
+    use polyglot_lib::{build_catalog_from_sources, compile_catalog};
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    let mut cfg = PolyglotConfig::default_sample_with_format("Dedup", SourceFormat::Fluent);
+    cfg.project.locales = vec!["en".to_string(), "fr".to_string(), "de".to_string()];
+    cfg.targets = vec![
+        TargetConfig {
+            id: "next_intl".to_string(),
+            format: TargetFormat::NextIntl,
+            output: PathBuf::from("out/next"),
+            plural_style: AndroidPluralStyle::Icu,
+            include_comments: true,
+        },
+        TargetConfig {
+            id: "i18next".to_string(),
+            format: TargetFormat::I18next,
+            output: PathBuf::from("out/i18next"),
+            plural_style: AndroidPluralStyle::Icu,
+            include_comments: true,
+        },
+    ];
+
+    let en_src = "\
+# First comment
+hello = Hello { -missing-term }
+# Second comment
+bye = Goodbye
+only_en = Only in English
+";
+    let fr_src = "\
+# Single comment in French
+hello = Bonjour
+bye = Au revoir
+";
+    let de_src = "\
+hello = Hallo
+bye = Tschüss
+";
+
+    let mut raw = BTreeMap::new();
+    raw.insert(
+        "en".to_string(),
+        vec![(PathBuf::from("locales/en/ui.ftl"), en_src.to_string())],
+    );
+    raw.insert(
+        "fr".to_string(),
+        vec![(PathBuf::from("locales/fr/ui.ftl"), fr_src.to_string())],
+    );
+    raw.insert(
+        "de".to_string(),
+        vec![(PathBuf::from("locales/de/ui.ftl"), de_src.to_string())],
+    );
+
+    let catalog = build_catalog_from_sources(&cfg, &raw).expect("build catalog");
+    let report = compile_catalog(&cfg, &catalog, None).expect("compile catalog");
+    let all: Vec<&CompilerDiagnostic> = report.all_diagnostics().collect();
+
+    // W013 is emitted once per missing (locale, key) at catalog level — NOT once per target.
+    let w013: Vec<&&CompilerDiagnostic> = all
+        .iter()
+        .filter(|d| d.code == WarningCode::MissingLocaleMessage)
+        .collect();
+    assert_eq!(
+        w013.len(),
+        2,
+        "expected 2 W013 warnings (fr, de), got {w013:?}"
+    );
+    assert!(w013.iter().all(|d| d.target_id.is_none()));
+
+    // W012 is summarized to 1 warning per (target, locale) that has comments:
+    // en has 2 comments (plural summary) and fr has 1 comment (singular summary) across 2 targets = 4 total.
+    let w012: Vec<&&CompilerDiagnostic> = all
+        .iter()
+        .filter(|d| d.code == WarningCode::UnsupportedComment)
+        .collect();
+    assert_eq!(w012.len(), 4, "expected 4 W012 summary warnings: {w012:?}");
+    assert!(
+        w012.iter()
+            .any(|d| d.locale.as_deref() == Some("en")
+                && d.message.contains("2 translator comments"))
+    );
+    assert!(w012.iter().any(|d| d.locale.as_deref() == Some("fr")
+        && d.message.contains("translator comment on 'hello'")));
+
+    // W002 (UnresolvedTermReference) on en/hello is deduplicated across the 2 targets -> 1 total.
+    let w002: Vec<&&CompilerDiagnostic> = all
+        .iter()
+        .filter(|d| d.code == WarningCode::UnresolvedTermReference)
+        .collect();
+    assert_eq!(
+        w002.len(),
+        1,
+        "expected 1 deduplicated W002 warning, got {w002:?}"
+    );
+}

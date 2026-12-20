@@ -3,7 +3,7 @@ use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, SelectKind, TargetCompileResult, classify_select,
     default_match_variant, generated_preamble, resolve_locale_entries, sanitize_identifier_key,
-    warn_missing_locale_messages, warn_multi_selector, warn_standalone_terms,
+    warn_multi_selector, warn_standalone_terms,
 };
 use crate::emitters::icu::escape_icu_v1_literal;
 use crate::error::PolyglotError;
@@ -78,7 +78,6 @@ pub fn emit_flutter_arb(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let mut files = Vec::new();
 

@@ -2,8 +2,7 @@ use crate::config::{TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, FlattenedEntry, TargetCompileResult, find_primary_select, generated_preamble,
-    render_flat_pattern, resolve_locale_entries, warn_missing_locale_messages,
-    warn_standalone_terms,
+    render_flat_pattern, resolve_locale_entries, warn_standalone_terms,
 };
 use crate::error::PolyglotError;
 use crate::ir::{Pattern, PatternElement, ProjectCatalog};
@@ -18,7 +17,6 @@ pub fn emit_tabular(
 ) -> Result<TargetCompileResult, PolyglotError> {
     let mut diagnostics = Vec::new();
     warn_standalone_terms(catalog, target, &mut diagnostics);
-    warn_missing_locale_messages(catalog, target, &mut diagnostics);
 
     let locales: Vec<String> = catalog.locales.keys().map(|l| l.to_string()).collect();
 

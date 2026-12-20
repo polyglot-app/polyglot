@@ -38,8 +38,8 @@ impl CompileStatus {
     }
 
     pub fn from_report(report: &BuildReport) -> Self {
-        let errors = report.error_count();
-        let warnings = report.warning_count();
+        let diagnostics: Vec<_> = report.all_diagnostics().cloned().collect();
+        let (errors, warnings) = crate::diagnostics_groups::grouped_diagnostic_counts(&diagnostics);
         if errors > 0 {
             Self::Errors(errors)
         } else if warnings > 0 {
