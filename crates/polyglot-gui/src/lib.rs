@@ -28,6 +28,8 @@ pub mod project_action_modal;
 pub mod project_summary;
 /// Download and extraction helpers for Polyglot's built-in sandbox workspace.
 pub mod sandbox;
+/// Generic in-memory scroll position store for virtualized list views.
+pub mod scroll_memory;
 /// Persisted GUI preferences, layout geometry and session state.
 pub mod settings;
 /// Main Polyglot studio window view and workspace orchestration.

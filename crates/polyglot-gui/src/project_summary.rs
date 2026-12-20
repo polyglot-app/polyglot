@@ -2,6 +2,7 @@
 //! or when its project root is selected in the left workspace tree.
 
 use crate::i18n::{keys, source_format_label, t, tf};
+use crate::scroll_memory::ScrollPositionMemory;
 use crate::workspace_model::CompileStatus;
 use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
@@ -15,9 +16,9 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
-    InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
-    px,
+    InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    list, px,
 };
 use polyglot_lib::{
     DuplicateKeyOccurrence, ExtraKeyEntry, LocaleItemState, LocaleStatusSummary,
@@ -167,6 +168,12 @@ pub enum SummaryRow {
 }
 
 /// Interactive project or workspace overview backed by [`ProjectStatusSummary`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum SummaryScrollKey {
+    Project(PathBuf),
+    Workspace(PathBuf),
+}
+
 pub struct ProjectSummaryView {
     project_name: String,
     project_root: PathBuf,
@@ -177,6 +184,7 @@ pub struct ProjectSummaryView {
     summary: Option<Arc<ProjectStatusSummary>>,
     workspace_agg: Option<WorkspaceAggregation>,
     list_state: ListState,
+    scroll_memory: ScrollPositionMemory<SummaryScrollKey>,
     cached_rows: Vec<SummaryRow>,
     cached_visible_locales: Vec<usize>,
     cached_issues_count: usize,
@@ -206,6 +214,7 @@ impl ProjectSummaryView {
             summary: None,
             workspace_agg: None,
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
+            scroll_memory: ScrollPositionMemory::new(),
             cached_rows: Vec::new(),
             cached_visible_locales: Vec::new(),
             cached_issues_count: 0,
@@ -216,6 +225,16 @@ impl ProjectSummaryView {
             has_protected_glossary: false,
             _subscriptions: vec![search_sub],
         }
+    }
+
+    /// Returns the current logical scroll offset of the summary list.
+    pub fn scroll_offset(&self) -> ListOffset {
+        self.list_state.logical_scroll_top()
+    }
+
+    /// Scrolls the summary list to `offset` (used by tests and programmatic navigation).
+    pub fn scroll_to_offset(&mut self, offset: ListOffset) {
+        self.list_state.scroll_to(offset);
     }
 
     /// Sets whether an active Protected glossary (project, workspace or global) applies to this scope.
@@ -238,6 +257,10 @@ impl ProjectSummaryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.scroll_memory.switch_to(
+            SummaryScrollKey::Project(project_root.clone()),
+            &self.list_state,
+        );
         self.project_name = project_name;
         self.project_root = project_root;
         self.source_format = source_format;
@@ -249,6 +272,7 @@ impl ProjectSummaryView {
 
         self.reset_or_prune_filters(reset_filters, window, cx);
         self.rebuild_rows(reset_filters, cx);
+        self.scroll_memory.restore_active(&self.list_state);
         cx.notify();
     }
 
@@ -262,6 +286,10 @@ impl ProjectSummaryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.scroll_memory.switch_to(
+            SummaryScrollKey::Workspace(workspace_root.clone()),
+            &self.list_state,
+        );
         self.project_name = workspace_name;
         self.project_root = workspace_root;
         self.source_format = SourceFormat::default();
@@ -275,6 +303,7 @@ impl ProjectSummaryView {
 
         self.reset_or_prune_filters(reset_filters, window, cx);
         self.rebuild_rows(reset_filters, cx);
+        self.scroll_memory.restore_active(&self.list_state);
         cx.notify();
     }
 

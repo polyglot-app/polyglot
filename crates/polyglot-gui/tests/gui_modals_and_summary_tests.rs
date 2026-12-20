@@ -1680,3 +1680,166 @@ source_dir = "locales"
         window.render_frame(cx);
     });
 }
+
+#[test]
+fn scroll_position_memory_saves_restores_clamps_and_clears() {
+    use gpui_kit::{ListAlignment, ListOffset, ListState};
+    use polyglot_gui::scroll_memory::ScrollPositionMemory;
+
+    let mut mem: ScrollPositionMemory<&str> = ScrollPositionMemory::default();
+    assert_eq!(mem.active_key(), None);
+    let list_state = ListState::new(30, ListAlignment::Top, px(200.));
+    assert!(!mem.restore_active(&list_state));
+
+    mem.switch_to("proj_a", &list_state);
+    assert_eq!(mem.active_key(), Some(&"proj_a"));
+    list_state.scroll_to(ListOffset {
+        item_ix: 18,
+        offset_in_item: px(4.),
+    });
+
+    // Switch to proj_b -> saves proj_a's offset (18).
+    mem.switch_to("proj_b", &list_state);
+    assert_eq!(mem.get(&"proj_a").map(|o| o.item_ix), Some(18));
+    list_state.reset(10);
+    assert!(!mem.restore_active(&list_state));
+    list_state.scroll_to(ListOffset {
+        item_ix: 6,
+        offset_in_item: px(0.),
+    });
+
+    // Switch back to proj_a when list shrunk to 10 items -> clamps 18 down to 9.
+    mem.switch_to("proj_a", &list_state);
+    assert_eq!(mem.get(&"proj_b").map(|o| o.item_ix), Some(6));
+    assert!(mem.restore_active(&list_state));
+    assert_eq!(list_state.logical_scroll_top().item_ix, 9);
+
+    // Empty list does not restore.
+    list_state.reset(0);
+    assert!(!mem.restore_active(&list_state));
+
+    mem.remove(&"proj_b");
+    assert_eq!(mem.get(&"proj_b"), None);
+    mem.clear();
+    assert_eq!(mem.active_key(), None);
+    assert_eq!(mem.get(&"proj_a"), None);
+}
+
+#[gpui_kit::test]
+fn project_summary_remembers_scroll_position_across_project_and_workspace_switches(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::ListOffset;
+
+    let base = std::env::temp_dir().join(format!(
+        "polyglot-scroll-mem-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let proj_a_root = base.join("proj-a");
+    let ws_root = base.clone();
+
+    // Build a summary with 40 messages so the virtualized list is tall enough to scroll.
+    let mut summary_a = build_rich_summary(&proj_a_root);
+    let template = summary_a.items[0].clone();
+    for i in 0..40 {
+        let mut entry = template.clone();
+        entry.key = format!("row_key_{i:02}");
+        summary_a.items.push(entry);
+    }
+
+    let (handle, view, _events) =
+        open_view_window(cx, size(px(1280.), px(960.)), ProjectSummaryView::new);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.sync_project(
+                "ProjA".to_string(),
+                proj_a_root.clone(),
+                SourceFormat::IcuV2,
+                "en".to_string(),
+                1,
+                CompileStatus::UpToDate,
+                Some(summary_a.clone()),
+                true,
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        view.update(cx, |v, _cx| {
+            v.scroll_to_offset(ListOffset {
+                item_ix: 22,
+                offset_in_item: px(0.),
+            });
+        });
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).scroll_offset().item_ix, 22);
+    });
+
+    // Switch to Workspace overview, scroll to item 12.
+    let slice = WorkspaceProjectSlice {
+        project_ix: 0,
+        project_name: "ProjA".to_string(),
+        project_root: proj_a_root.clone(),
+        source_format: SourceFormat::IcuV2,
+        source_locale: "en".to_string(),
+        target_count: 1,
+        compile_status: CompileStatus::UpToDate,
+        summary: Some(summary_a.clone()),
+    };
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.sync_workspace(
+                "Suite".to_string(),
+                ws_root.clone(),
+                vec![slice.clone()],
+                true,
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        view.update(cx, |v, _cx| {
+            v.scroll_to_offset(ListOffset {
+                item_ix: 12,
+                offset_in_item: px(0.),
+            });
+        });
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).scroll_offset().item_ix, 12);
+    });
+
+    // Navigate back to ProjA -> restores saved scroll offset (22).
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.sync_project(
+                "ProjA".to_string(),
+                proj_a_root.clone(),
+                SourceFormat::IcuV2,
+                "en".to_string(),
+                1,
+                CompileStatus::UpToDate,
+                Some(summary_a),
+                true,
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).scroll_offset().item_ix, 22);
+    });
+
+    // Navigate back to Workspace -> restores saved scroll offset (12).
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.sync_workspace("Suite".to_string(), ws_root, vec![slice], true, window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).scroll_offset().item_ix, 12);
+    });
+    let _ = std::fs::remove_dir_all(&base);
+}
