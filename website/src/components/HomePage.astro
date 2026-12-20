@@ -27,14 +27,24 @@ interface ScreenshotPair {
   dark: string;
 }
 
-function resolveShot(candidates: string[]): string {
+interface FeatureScreenshot {
+  full: ScreenshotPair;
+  detail: ScreenshotPair;
+  hasDetail: boolean;
+}
+
+function tryResolveShot(candidates: string[]): string | null {
   for (const rel of candidates) {
     const abs = path.resolve(process.cwd(), 'public', rel.replace(/^\//, ''));
     if (fs.existsSync(abs)) {
       return rel;
     }
   }
-  return candidates[0];
+  return null;
+}
+
+function resolveShot(candidates: string[]): string {
+  return tryResolveShot(candidates) ?? candidates[0];
 }
 
 function screenshotPair(name: string): ScreenshotPair {
@@ -55,6 +65,27 @@ function screenshotPair(name: string): ScreenshotPair {
       `/screenshots/${name}-light.webp`,
       `/screenshots/${name}-light.png`,
     ]),
+  };
+}
+
+function featureScreenshot(name: string): FeatureScreenshot {
+  const full = screenshotPair(name);
+  const detailLight = tryResolveShot([
+    `/screenshots/${name}-detail-light.webp`,
+    `/screenshots/${name}-detail-light.png`,
+  ]);
+  const detailDark = tryResolveShot([
+    `/screenshots/${name}-detail-dark.webp`,
+    `/screenshots/${name}-detail-dark.png`,
+  ]);
+  const hasDetail = Boolean(detailLight || detailDark);
+  return {
+    full,
+    detail: {
+      light: detailLight ?? detailDark ?? full.light,
+      dark: detailDark ?? detailLight ?? full.dark,
+    },
+    hasDetail,
   };
 }
 
@@ -143,42 +174,42 @@ const moreTargetKeys = [
 const features = [
   {
     key: 'summary',
-    shot: screenshotPair('feature-summary'),
+    shot: featureScreenshot('feature-summary'),
     reverse: false,
   },
   {
     key: 'editor',
-    shot: screenshotPair('feature-editor'),
+    shot: featureScreenshot('feature-editor'),
     reverse: true,
   },
   {
     key: 'ai',
-    shot: screenshotPair('feature-ai'),
+    shot: featureScreenshot('feature-ai'),
     reverse: false,
   },
   {
     key: 'glossary',
-    shot: screenshotPair('feature-glossary'),
+    shot: featureScreenshot('feature-glossary'),
     reverse: true,
   },
   {
     key: 'search',
-    shot: screenshotPair('feature-search'),
+    shot: featureScreenshot('feature-search'),
     reverse: false,
   },
   {
     key: 'config',
-    shot: screenshotPair('feature-config'),
+    shot: featureScreenshot('feature-config'),
     reverse: true,
   },
   {
     key: 'import',
-    shot: screenshotPair('feature-import'),
+    shot: featureScreenshot('feature-import'),
     reverse: false,
   },
   {
     key: 'themes',
-    shot: screenshotPair('feature-themes'),
+    shot: featureScreenshot('feature-themes'),
     reverse: true,
   },
 ] as const;
@@ -366,14 +397,17 @@ const features = [
                 <div class="feature-media">
                   <button type="button" class="shot-trigger" data-shot-trigger>
                     <span class="shot-window" style="--shot-w: 1160">
-                      <span class="shot-traffic-lights" aria-hidden="true">
-                        <span class="shot-dot shot-dot-close"></span>
-                        <span class="shot-dot shot-dot-min"></span>
-                        <span class="shot-dot shot-dot-max"></span>
-                      </span>
+                      {!feat.shot.hasDetail && (
+                        <span class="shot-traffic-lights" aria-hidden="true">
+                          <span class="shot-dot shot-dot-close"></span>
+                          <span class="shot-dot shot-dot-min"></span>
+                          <span class="shot-dot shot-dot-max"></span>
+                        </span>
+                      )}
                       <img
                         class="shot-img-light"
-                        src={feat.shot.light}
+                        src={feat.shot.detail.light}
+                        data-full-src={feat.shot.full.light}
                         alt={tr(`features.${feat.key}.image_alt`)}
                         width="1160"
                         height="740"
@@ -381,7 +415,8 @@ const features = [
                       />
                       <img
                         class="shot-img-dark"
-                        src={feat.shot.dark}
+                        src={feat.shot.detail.dark}
+                        data-full-src={feat.shot.full.dark}
                         alt={tr(`features.${feat.key}.image_alt`)}
                         width="1160"
                         height="740"
@@ -738,7 +773,11 @@ const features = [
         if (!activeImg) return;
 
         lastTrigger = trigger;
-        modalImg.src = activeImg.currentSrc || activeImg.getAttribute('src') || '';
+        modalImg.src =
+          activeImg.dataset.fullSrc ||
+          activeImg.currentSrc ||
+          activeImg.getAttribute('src') ||
+          '';
         modalImg.alt = activeImg.alt || '';
 
         const logicalWidth = Number(activeImg.getAttribute('width'));

@@ -1,0 +1,49 @@
+# Detail highlight crop rectangles for website feature screenshots.
+#
+# Coordinates are in logical window pixels (1160x740 for feature scenes):
+#   x     = left offset in logical pixels (>= 0)
+#   y     = top offset in logical pixels (>= 0)
+#   width = crop width in logical pixels (height is auto-computed as width * 740 / 1160)
+#
+# Edit values and re-run `just capture-website-screenshots --scene <name>` to regenerate
+# without recompiling Rust.
+
+[summary]
+x = 232
+y = 34
+width = 928
+
+[editor]
+x = 228
+y = 140
+width = 932
+
+[ai]
+x = 420
+y = 34
+width = 740
+
+[glossary]
+x = 232
+y = 34
+width = 928
+
+[search]
+x = 460
+y = 0
+width = 700
+
+[config]
+x = 232
+y = 34
+width = 928
+
+[import]
+x = 200
+y = 118
+width = 760
+
+[themes]
+x = 228
+y = 34
+width = 932

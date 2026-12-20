@@ -50,8 +50,9 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 
 - **MANDATORY**: All Cargo tasks (checking, building, testing, linting, formatting and running CLI/GUI binaries) **MUST** be executed via `justfile` recipes (`just <recipe>`). Do not run raw `cargo` commands directly.
 - **Test Organization**: Keep tests in each crate's `tests/` directory rather than interspersed in `src/`.
-- **Code Coverage**: Line coverage MUST remain at or above `95%` for `polyglot-lib` (`just coverage-core-check`) and at or above `75%` for `polyglot-gui` (`just coverage-gui-check`). Agents MUST run and assert these coverage checks during the verify phase before reporting any implementation step complete.
-- Before reporting any implementation step complete, run:
+- **Code Coverage**: Line coverage MUST remain at or above `95%` for `polyglot-lib` (`just coverage-core-check`) and at or above `75%` for `polyglot-gui` (`just coverage-gui-check`). Only run these coverage checks when the corresponding crate's Rust source code changes (`crates/polyglot-lib` or `crates/polyglot-gui/src`).
+- Before reporting any implementation step that modifies Rust code complete, run:
   - `just verify` (runs `just check`, `just test` and `just clippy`)
   - Or individually: `just check`, `just test`, `just clippy`
-  - Coverage checks: `just coverage-core-check` (and `just coverage-gui-check` for GUI changes)
+  - Coverage checks when the corresponding crate's Rust source changes: `just coverage-core-check` (for `polyglot-lib` changes) and `just coverage-gui-check` (for `polyglot-gui` source changes)
+- Skip Rust verification and coverage checks for changes that do not modify Rust code (such as website, documentation, configuration or script updates).

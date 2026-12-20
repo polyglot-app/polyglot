@@ -11,6 +11,8 @@
 //!   --out-dir <path>           Output directory (default: website/public/screenshots)
 //!   --scene <name>             Capture only one scene: overview|summary|editor|search|glossary|config|import|ai|themes
 //!   --scale <1|2>              Backing scale factor (default: 2)
+//!   --highlights-config <path> TOML config for detail crop rects (default: website/screenshot-highlights.toml)
+//!   --no-details               Skip generating cropped `-detail-` screenshots
 //!   -h, --help                 Show this help message
 
 fn main() {
@@ -69,7 +71,7 @@ mod headless {
         }
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     enum Scene {
         Overview,
         Summary,
@@ -253,12 +255,259 @@ mod headless {
         }
     }
 
+    #[derive(Debug, Clone, Copy)]
+    struct HighlightRect {
+        x: f32,
+        y: f32,
+        width: f32,
+    }
+
+    impl HighlightRect {
+        fn resolve_bounds(
+            self,
+            win_w: f32,
+            win_h: f32,
+            scene: Scene,
+        ) -> Result<(f32, f32, f32, f32)> {
+            if self.x < 0.0 || self.y < 0.0 || self.width <= 0.0 {
+                bail!(
+                    "invalid highlight rect for scene `{}`: x={}, y={}, width={} must be non-negative and width > 0",
+                    scene.slug(),
+                    self.x,
+                    self.y,
+                    self.width
+                );
+            }
+            let height = self.width * (win_h / win_w);
+            if self.x + self.width > win_w + 0.5 || self.y + height > win_h + 0.5 {
+                bail!(
+                    "highlight rect for scene `{}` ({:.1},{:.1} {:.1}x{:.1}) exceeds window bounds ({:.0}x{:.0})",
+                    scene.slug(),
+                    self.x,
+                    self.y,
+                    self.width,
+                    height,
+                    win_w,
+                    win_h
+                );
+            }
+            Ok((self.x, self.y, self.width, height))
+        }
+    }
+
+    #[derive(Default)]
+    struct HighlightDraft {
+        x: Option<f32>,
+        y: Option<f32>,
+        width: Option<f32>,
+    }
+
+    impl HighlightDraft {
+        fn set_field(&mut self, key: &str, val: f32, path: &Path, line_no: usize) -> Result<()> {
+            match key {
+                "x" => self.x = Some(val),
+                "y" => self.y = Some(val),
+                "width" => self.width = Some(val),
+                other => bail!(
+                    "{}:{}: unknown highlight key `{other}` (expected `x`, `y` or `width`)",
+                    path.display(),
+                    line_no
+                ),
+            }
+            Ok(())
+        }
+
+        fn finish(self, scene: Scene, path: &Path) -> Result<HighlightRect> {
+            let x = self.x.with_context(|| {
+                format!("{}: missing `x` in [{}]", path.display(), scene.slug())
+            })?;
+            let y = self.y.with_context(|| {
+                format!("{}: missing `y` in [{}]", path.display(), scene.slug())
+            })?;
+            let width = self.width.with_context(|| {
+                format!("{}: missing `width` in [{}]", path.display(), scene.slug())
+            })?;
+            Ok(HighlightRect { x, y, width })
+        }
+    }
+
+    fn strip_toml_comment(line: &str) -> &str {
+        line.split('#').next().unwrap_or("").trim()
+    }
+
+    fn parse_highlights_toml(content: &str, path: &Path) -> Result<HashMap<Scene, HighlightRect>> {
+        let mut map = HashMap::new();
+        let mut current: Option<(Scene, HighlightDraft)> = None;
+
+        for (idx, raw_line) in content.lines().enumerate() {
+            let line_no = idx + 1;
+            let line = strip_toml_comment(raw_line);
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(inner) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                if let Some((prev_scene, draft)) = current.take() {
+                    map.insert(prev_scene, draft.finish(prev_scene, path)?);
+                }
+                let scene_name = inner.trim();
+                let scene = Scene::from_arg(scene_name).with_context(|| {
+                    format!(
+                        "{}:{}: unknown scene `[{scene_name}]`",
+                        path.display(),
+                        line_no
+                    )
+                })?;
+                current = Some((scene, HighlightDraft::default()));
+                continue;
+            }
+            let (raw_key, raw_val) = line.split_once('=').with_context(|| {
+                format!(
+                    "{}:{}: expected `key = value` or `[scene]`",
+                    path.display(),
+                    line_no
+                )
+            })?;
+            let (_, draft) = current.as_mut().with_context(|| {
+                format!(
+                    "{}:{}: key `{}` found before any `[scene]` header",
+                    path.display(),
+                    line_no,
+                    raw_key.trim()
+                )
+            })?;
+            let val = raw_val.trim().parse::<f32>().with_context(|| {
+                format!(
+                    "{}:{}: invalid numeric value `{}` for `{}`",
+                    path.display(),
+                    line_no,
+                    raw_val.trim(),
+                    raw_key.trim()
+                )
+            })?;
+            draft.set_field(raw_key.trim(), val, path, line_no)?;
+        }
+
+        if let Some((last_scene, draft)) = current.take() {
+            map.insert(last_scene, draft.finish(last_scene, path)?);
+        }
+        Ok(map)
+    }
+
+    fn load_highlights_config(
+        path: &Path,
+        explicit: bool,
+    ) -> Result<HashMap<Scene, HighlightRect>> {
+        if !path.is_file() {
+            if explicit {
+                bail!("highlights config not found at {}", path.display());
+            }
+            return Ok(HashMap::new());
+        }
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("read highlights config {}", path.display()))?;
+        parse_highlights_toml(&raw, path)
+    }
+
+    fn catmull_rom_weight(d: f32) -> f32 {
+        let x = d.abs();
+        if x <= 1.0 {
+            1.5 * x * x * x - 2.5 * x * x + 1.0
+        } else if x < 2.0 {
+            -0.5 * x * x * x + 2.5 * x * x - 4.0 * x + 2.0
+        } else {
+            0.0
+        }
+    }
+
+    fn build_axis_taps(
+        dst_len: usize,
+        src_len: usize,
+        crop_start: f32,
+        crop_len: f32,
+    ) -> Vec<([usize; 4], [f32; 4])> {
+        let max_idx = src_len.saturating_sub(1) as i32;
+        let mut taps = Vec::with_capacity(dst_len);
+        for dst_i in 0..dst_len {
+            let center = crop_start + ((dst_i as f32 + 0.5) / dst_len as f32) * crop_len - 0.5;
+            let base = center.floor() as i32;
+            let frac = center - base as f32;
+            let mut indices = [0usize; 4];
+            let mut weights = [0.0f32; 4];
+            for (slot, offset) in (-1i32..=2).enumerate() {
+                indices[slot] = (base + offset).clamp(0, max_idx) as usize;
+                weights[slot] = catmull_rom_weight(frac - offset as f32);
+            }
+            taps.push((indices, weights));
+        }
+        taps
+    }
+
+    fn resample_crop_into(
+        src: &[u8],
+        dst: &mut [u8],
+        img_w: u32,
+        img_h: u32,
+        crop: (f32, f32, f32, f32),
+    ) {
+        let w = img_w as usize;
+        let h = img_h as usize;
+        let (crop_x, crop_y, crop_w, crop_h) = crop;
+
+        let x_taps = build_axis_taps(w, w, crop_x, crop_w);
+        let y_taps = build_axis_taps(h, h, crop_y, crop_h);
+
+        let min_src_y = y_taps.first().map_or(0, |(idx, _)| idx[0]);
+        let max_src_y = y_taps.last().map_or(h.saturating_sub(1), |(idx, _)| idx[3]);
+        let band_h = max_src_y - min_src_y + 1;
+
+        // Horizontal pass over only the source rows referenced by the crop window.
+        let mut horiz = vec![0.0f32; band_h * w * 4];
+        for band_y in 0..band_h {
+            let src_row_off = (min_src_y + band_y) * w * 4;
+            let dst_row_off = band_y * w * 4;
+            for (dx, (xs, ws)) in x_taps.iter().enumerate() {
+                let mut acc = [0.0f32; 4];
+                for tap in 0..4 {
+                    let off = src_row_off + xs[tap] * 4;
+                    let weight = ws[tap];
+                    for ch in 0..4 {
+                        acc[ch] += f32::from(src[off + ch]) * weight;
+                    }
+                }
+                let out_off = dst_row_off + dx * 4;
+                horiz[out_off..out_off + 4].copy_from_slice(&acc);
+            }
+        }
+
+        // Vertical pass into the destination RGBA buffer.
+        for (dy, (ys, ws)) in y_taps.iter().enumerate() {
+            let dst_row_off = dy * w * 4;
+            for dx in 0..w {
+                let mut acc = [0.0f32; 4];
+                for tap in 0..4 {
+                    let off = (ys[tap] - min_src_y) * w * 4 + dx * 4;
+                    let weight = ws[tap];
+                    for ch in 0..4 {
+                        acc[ch] += horiz[off + ch] * weight;
+                    }
+                }
+                let out_off = dst_row_off + dx * 4;
+                for ch in 0..4 {
+                    dst[out_off + ch] = acc[ch].round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+
     struct CliOptions {
         modes: Vec<ThemePreference>,
         palette: ThemePalette,
         out_dir: PathBuf,
         scenes: Vec<Scene>,
         scale: f32,
+        highlights_config: PathBuf,
+        highlights_config_explicit: bool,
+        generate_details: bool,
     }
 
     fn parse_cli(repo_root: &Path) -> Result<Option<CliOptions>> {
@@ -268,6 +517,9 @@ mod headless {
         let mut out_dir = repo_root.join("website/public/screenshots");
         let mut only_scene: Option<Scene> = None;
         let mut scale: f32 = 2.0;
+        let mut highlights_config = repo_root.join("website/screenshot-highlights.toml");
+        let mut highlights_config_explicit = false;
+        let mut generate_details = true;
 
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -308,6 +560,21 @@ mod headless {
                         .filter(|v| *v >= 1.0 && *v <= 4.0)
                         .with_context(|| format!("invalid --scale value `{val}` (use 1..=4)"))?;
                 }
+                "--highlights-config" => {
+                    let val = args
+                        .next()
+                        .context("--highlights-config requires a value")?;
+                    let path = PathBuf::from(val);
+                    highlights_config = if path.is_absolute() {
+                        path
+                    } else {
+                        repo_root.join(path)
+                    };
+                    highlights_config_explicit = true;
+                }
+                "--no-details" => {
+                    generate_details = false;
+                }
                 "-h" | "--help" => {
                     println!(
                         "Usage: just capture-screenshots [options]\n\n\
@@ -317,7 +584,9 @@ mod headless {
                          --palette <slug>           Color palette slug (default: polyglot)\n  \
                          --out-dir <path>           Output directory (default: website/public/screenshots)\n  \
                          --scene <name>             Capture one scene: overview|summary|editor|search|glossary|config|import|ai|themes\n  \
-                         --scale <1|2>              Backing scale factor (default: 2)"
+                         --scale <1|2>              Backing scale factor (default: 2)\n  \
+                         --highlights-config <path> TOML config for detail crop rects (default: website/screenshot-highlights.toml)\n  \
+                         --no-details               Skip generating cropped `-detail-` screenshots"
                     );
                     return Ok(None);
                 }
@@ -343,6 +612,9 @@ mod headless {
             out_dir,
             scenes,
             scale,
+            highlights_config,
+            highlights_config_explicit,
+            generate_details,
         }))
     }
 
@@ -488,20 +760,20 @@ mod headless {
         theme: ThemePreference,
         palette: ThemePalette,
         scale: f32,
+        highlight: Option<HighlightRect>,
         workspace_toml: &Path,
         shop_root: &Path,
         ai_fixture: &AiTranscriptFile,
         out_dir: &Path,
     ) -> Result<()> {
         let mode_slug = theme.slug();
-        let out_png = match scene.output_subdir() {
+        let scene_dir = match scene.output_subdir() {
             Some(subdir) => out_dir.join(subdir),
             None => out_dir.to_path_buf(),
-        }
-        .join(format!("{}-{mode_slug}.png", scene.filename_prefix()));
-        if let Some(parent) = out_png.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
-        }
+        };
+        let out_png = scene_dir.join(format!("{}-{mode_slug}.png", scene.filename_prefix()));
+        fs::create_dir_all(&scene_dir)
+            .with_context(|| format!("create {}", scene_dir.display()))?;
         println!(
             "==> Capturing {} (scene={}, palette={}, theme={}, scale={}x)...",
             out_png.display(),
@@ -617,6 +889,30 @@ mod headless {
             .save(&out_png)
             .with_context(|| format!("save PNG to {}", out_png.display()))?;
         println!("    Saved {} ({w}x{h}px)", out_png.display());
+
+        if let Some(rect) = highlight {
+            let win_size = scene.window_size();
+            let win_w: f32 = win_size.width.into();
+            let win_h: f32 = win_size.height.into();
+            let (lx, ly, lw, lh) = rect.resolve_bounds(win_w, win_h, scene)?;
+            let scale_x = w as f32 / win_w;
+            let scale_y = h as f32 / win_h;
+            let phys_crop = (lx * scale_x, ly * scale_y, lw * scale_x, lh * scale_y);
+
+            let mut detail = image.clone();
+            resample_crop_into(image.as_raw(), detail.as_mut(), w, h, phys_crop);
+            let detail_png = scene_dir.join(format!(
+                "{}-detail-{mode_slug}.png",
+                scene.filename_prefix()
+            ));
+            detail
+                .save(&detail_png)
+                .with_context(|| format!("save detail PNG to {}", detail_png.display()))?;
+            println!(
+                "    Saved {} ({w}x{h}px, logical crop ({lx:.0},{ly:.0} {lw:.0}x{lh:.0}))",
+                detail_png.display()
+            );
+        }
         Ok(())
     }
 
@@ -663,6 +959,12 @@ mod headless {
         fs::create_dir_all(&opts.out_dir)
             .with_context(|| format!("create {}", opts.out_dir.display()))?;
 
+        let highlights = if opts.generate_details {
+            load_highlights_config(&opts.highlights_config, opts.highlights_config_explicit)?
+        } else {
+            HashMap::new()
+        };
+
         let workspace_toml = temp_root.join("polyglot.toml");
         let shop_root = temp_root.join("ShopApp");
 
@@ -673,6 +975,7 @@ mod headless {
                     mode,
                     opts.palette,
                     opts.scale,
+                    highlights.get(&scene).copied(),
                     &workspace_toml,
                     &shop_root,
                     &ai_fixture,
