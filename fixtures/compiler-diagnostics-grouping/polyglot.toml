@@ -11,21 +11,21 @@ strict = false
 [[targets]]
 id = "android"
 format = "android_xml"
-output = "dist/android"
+output = "build/android"
 
 [[targets]]
 id = "next-intl"
 format = "next_intl"
-output = "dist/next-intl"
+output = "build/next-intl"
 include_comments = true
 
 [[targets]]
 id = "i18next"
 format = "i18next"
-output = "dist/i18next"
+output = "build/i18next"
 include_comments = true
 
 [[targets]]
 id = "rust-keys"
 format = "rust_keys"
-output = "dist/rust"
+output = "build/rust"
