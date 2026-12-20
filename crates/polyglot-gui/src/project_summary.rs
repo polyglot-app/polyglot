@@ -786,8 +786,7 @@ impl ProjectSummaryView {
                                         div()
                                             .font_family(cx.theme().mono_font_family.clone())
                                             .text_xs()
-                                            .font_semibold()
-                                            .text_color(cx.theme().foreground)
+                                            .text_color(cx.theme().muted_foreground)
                                             .truncate()
                                             .child(SharedString::from(item.key.clone())),
                                     )
@@ -831,8 +830,9 @@ impl ProjectSummaryView {
                     .when(!item.source_preview.is_empty(), |col| {
                         col.child(
                             div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
+                                .text_sm()
+                                .font_medium()
+                                .text_color(cx.theme().foreground)
                                 .truncate()
                                 .child(SharedString::from(item.source_preview.clone())),
                         )
@@ -1093,8 +1093,7 @@ impl ProjectSummaryView {
                         div()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_xs()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
+                            .text_color(cx.theme().muted_foreground)
                             .truncate()
                             .child(SharedString::from(extra.key.clone())),
                     )
@@ -1112,8 +1111,9 @@ impl ProjectSummaryView {
             .when(!extra.preview.is_empty(), |col| {
                 col.child(
                     div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_sm()
+                        .font_medium()
+                        .text_color(cx.theme().foreground)
                         .truncate()
                         .child(SharedString::from(extra.preview.clone())),
                 )
