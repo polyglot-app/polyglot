@@ -122,6 +122,8 @@ pub const NEW_SOURCE_FILE_SHORTCUT: &str = primary_shortcut!("alt-n");
 pub const ADD_TARGET_SHORTCUT: &str = primary_shortcut!("alt-b");
 /// Shortcut to toggle the left project sidebar.
 pub const TOGGLE_SIDEBAR_SHORTCUT: &str = primary_shortcut!("alt-s");
+/// Shortcut to toggle the center editor pane.
+pub const TOGGLE_EDITOR_SHORTCUT: &str = primary_shortcut!("alt-e");
 /// Shortcut to toggle the diagnostics panel.
 pub const TOGGLE_DIAGNOSTICS_SHORTCUT: &str = primary_shortcut!("shift-m");
 /// Shortcut to toggle the History & Time Travel panel.
@@ -375,6 +377,16 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             ],
             shortcut: TOGGLE_SIDEBAR_SHORTCUT,
             icon: IconName::PanelLeft,
+        },
+        CommandSpec {
+            id: "toggle-editor",
+            group: CommandGroup::View,
+            label_key: keys::COMMAND_TOGGLE_EDITOR,
+            keywords: &[
+                "editor", "code", "document", "summary", "center", "panel", "view",
+            ],
+            shortcut: TOGGLE_EDITOR_SHORTCUT,
+            icon: IconName::SquareTerminal,
         },
         CommandSpec {
             id: "toggle-diagnostics",

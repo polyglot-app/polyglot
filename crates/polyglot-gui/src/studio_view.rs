@@ -14,11 +14,11 @@ use crate::ai::providers::{
 use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
 use crate::app_menu::{
     AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, CloseWindow,
-    EnforceProtectedTerms, FocusSearch, ImportGlossary, ImportProject, MinimizeWindow, NewGlossary,
-    NewProject, NewSourceFile, NextProjectTab, OpenAbout, OpenProject, OpenRecentProject,
-    OpenSandbox, OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject, SyncMissingKeys,
-    ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleHistoryPanel,
-    ToggleSidebar, ZoomWindow, abbreviate_home, set_app_menus_with_panels,
+    EnforceProtectedTerms, FocusSearch, ImportGlossary, ImportProject, MenuPanelVisibility,
+    MinimizeWindow, NewGlossary, NewProject, NewSourceFile, NextProjectTab, OpenAbout, OpenProject,
+    OpenRecentProject, OpenSandbox, OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject,
+    SyncMissingKeys, ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleEditor,
+    ToggleHistoryPanel, ToggleSidebar, ZoomWindow, abbreviate_home, set_app_menus_with_panels,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, FOCUS_SEARCH_SHORTCUT,
@@ -585,6 +585,7 @@ pub struct PolyglotStudio {
     last_synced_source_text: Option<(PathBuf, String)>,
     force_gui_config_paths: HashSet<PathBuf>,
     show_sidebar: bool,
+    show_editor: bool,
     show_diagnostics: bool,
     show_ai_chat: bool,
     left_sidebar_width: f32,
@@ -748,6 +749,20 @@ impl PolyglotStudio {
     /// Returns whether the left project tree sidebar is currently visible.
     pub fn is_sidebar_visible(&self) -> bool {
         self.show_sidebar
+    }
+
+    /// Returns whether the center editor pane is currently visible.
+    pub fn is_editor_visible(&self) -> bool {
+        self.show_editor
+    }
+
+    /// Returns whether all workspace panels are currently hidden (showing the launch view).
+    pub fn all_panels_hidden(&self) -> bool {
+        !self.show_sidebar
+            && !self.show_editor
+            && !self.show_diagnostics
+            && !self.show_history
+            && !self.show_ai_chat
     }
 
     /// Returns whether the diagnostics panel is currently visible.
@@ -3043,6 +3058,9 @@ impl PolyglotStudio {
             "toggle-sidebar" => {
                 self.set_sidebar_visible(!self.show_sidebar, cx);
             }
+            "toggle-editor" => {
+                self.set_editor_visible(!self.show_editor, cx);
+            }
             "toggle-diagnostics" => {
                 self.set_diagnostics_visible(!self.show_diagnostics, cx);
             }
@@ -3186,23 +3204,20 @@ impl PolyglotStudio {
         });
         let weak_close = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            let mut menu_state: Option<(bool, bool, bool, bool, Vec<PathBuf>)> = None;
+            let mut menu_state: Option<(MenuPanelVisibility, Vec<PathBuf>)> = None;
             let _ = weak_close.update(cx, |studio, cx| {
                 studio.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
                     window.window_bounds(),
                 ));
                 studio.persist_session(cx);
                 menu_state = Some((
-                    studio.show_sidebar,
-                    studio.show_diagnostics,
-                    studio.show_history,
-                    studio.show_ai_chat,
+                    studio.menu_panel_visibility(),
                     studio.settings.recent_projects.clone(),
                 ));
             });
             crate::unregister_window(window_id, cx);
-            if let Some((show_side, show_diag, show_hist, show_ai, recents)) = menu_state {
-                set_app_menus_with_panels(show_side, show_diag, show_hist, show_ai, &recents, cx);
+            if let Some((panels, recents)) = menu_state {
+                set_app_menus_with_panels(panels, &recents, cx);
             }
             true
         });
@@ -3212,6 +3227,7 @@ impl PolyglotStudio {
         });
 
         let show_sidebar = settings.layout.show_sidebar;
+        let show_editor = settings.layout.show_editor;
         let show_diagnostics = settings.layout.show_diagnostics;
         let show_history = settings.layout.show_history;
         let show_ai_chat = settings.layout.show_ai_chat;
@@ -3320,6 +3336,7 @@ impl PolyglotStudio {
             last_synced_source_text: None,
             force_gui_config_paths: HashSet::new(),
             show_sidebar,
+            show_editor,
             show_diagnostics,
             show_ai_chat,
             left_sidebar_width,
@@ -3743,6 +3760,7 @@ impl PolyglotStudio {
         self.save_active_chat_draft(cx);
 
         self.settings.layout.show_sidebar = self.show_sidebar;
+        self.settings.layout.show_editor = self.show_editor;
         self.settings.layout.show_diagnostics = self.show_diagnostics;
         self.settings.layout.show_history = self.show_history;
         self.settings.layout.show_ai_chat = self.show_ai_chat;
@@ -4022,13 +4040,20 @@ impl PolyglotStudio {
         self.sync_app_menus(cx);
     }
 
+    fn menu_panel_visibility(&self) -> MenuPanelVisibility {
+        MenuPanelVisibility {
+            show_sidebar: self.show_sidebar,
+            show_editor: self.show_editor,
+            show_diagnostics: self.show_diagnostics,
+            show_history: self.show_history,
+            show_ai_chat: self.show_ai_chat,
+        }
+    }
+
     fn sync_app_menus(&self, cx: &mut Context<Self>) {
         crate::set_window_title_in_registry(self.window_id, self.window_title(), cx);
         set_app_menus_with_panels(
-            self.show_sidebar,
-            self.show_diagnostics,
-            self.show_history,
-            self.show_ai_chat,
+            self.menu_panel_visibility(),
             &self.settings.recent_projects,
             cx,
         );
@@ -4057,10 +4082,7 @@ impl PolyglotStudio {
         self.persist_session(cx);
         crate::unregister_window(self.window_id, cx);
         set_app_menus_with_panels(
-            self.show_sidebar,
-            self.show_diagnostics,
-            self.show_history,
-            self.show_ai_chat,
+            self.menu_panel_visibility(),
             &self.settings.recent_projects,
             cx,
         );
@@ -8703,6 +8725,14 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Shows or hides the center editor pane and updates menu checkmarks and persisted layout.
+    pub fn set_editor_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.show_editor = visible;
+        self.sync_app_menus(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
     /// Shows or hides the History & Time Travel right-hand sidebar and refreshes its scope.
     pub fn set_history_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_history = visible;
@@ -11593,102 +11623,7 @@ impl PolyglotStudio {
                         )
                         .into_any_element()
                 } else {
-                    v_flex()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .child(t(keys::EDITOR_EMPTY_HEADING)),
-                        )
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(with_tooltip(
-                                    "empty-open-tip",
-                                    t(keys::TOOLTIP_EDITOR_EMPTY_OPEN),
-                                    Button::new("empty-open-btn")
-                                        .accessibility_id("editor.empty.open-project")
-                                        .small()
-                                        .text_xs()
-                                        .primary()
-                                        .icon(IconName::FolderOpen)
-                                        .label(t(keys::EDITOR_EMPTY_OPEN_BTN))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.on_open_project_click(window, cx);
-                                        })),
-                                ))
-                                .child(with_tooltip(
-                                    "empty-new-tip",
-                                    t(keys::TOOLTIP_EDITOR_EMPTY_NEW),
-                                    Button::new("empty-new-btn")
-                                        .accessibility_id("editor.empty.new-project")
-                                        .small()
-                                        .text_xs()
-                                        .secondary()
-                                        .icon(IconName::FilePlus)
-                                        .label(t(keys::EDITOR_EMPTY_NEW_BTN))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.on_new_project_click(window, cx);
-                                        })),
-                                ))
-                                .child(with_tooltip(
-                                    "empty-import-tip",
-                                    t(keys::TOOLTIP_EMPTY_IMPORT),
-                                    Button::new("empty-import-btn")
-                                        .accessibility_id("editor.empty.import-localizations")
-                                        .small()
-                                        .text_xs()
-                                        .secondary()
-                                        .icon(IconName::FolderOpen)
-                                        .label(t(keys::EDITOR_EMPTY_IMPORT_BTN))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.open_import_wizard(window, cx);
-                                        })),
-                                )),
-                        )
-                        .when(!self.settings.recent_projects.is_empty(), |col| {
-                            let recents: Vec<PathBuf> = self
-                                .settings
-                                .recent_projects
-                                .iter()
-                                .take(5)
-                                .cloned()
-                                .collect();
-                            col.child(
-                                v_flex()
-                                    .w(px(380.))
-                                    .max_w_full()
-                                    .mt_4()
-                                    .overflow_hidden()
-                                    .rounded(cx.theme().radius_lg)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(cx.theme().secondary.opacity(0.25))
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .px_3()
-                                            .py_2()
-                                            .border_b_1()
-                                            .border_color(cx.theme().border)
-                                            .text_xs()
-                                            .font_semibold()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(t(keys::EDITOR_EMPTY_RECENT_HEADING)),
-                                    )
-                                    .child(v_flex().p_1p5().gap_0p5().children(
-                                        recents.into_iter().enumerate().map(|(ix, path)| {
-                                            self.render_empty_recent_project_row(ix, path, cx)
-                                        }),
-                                    )),
-                            )
-                        })
-                        .child(self.render_empty_sandbox_cta(cx))
-                        .into_any_element()
+                    self.render_launch_view(cx)
                 },
             )
             .child(
@@ -12763,7 +12698,109 @@ impl PolyglotStudio {
             .into_any_element()
     }
 
-    fn render_center_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_launch_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .child(t(keys::EDITOR_EMPTY_HEADING)),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(with_tooltip(
+                        "empty-open-tip",
+                        t(keys::TOOLTIP_EDITOR_EMPTY_OPEN),
+                        Button::new("empty-open-btn")
+                            .accessibility_id("editor.empty.open-project")
+                            .small()
+                            .text_xs()
+                            .primary()
+                            .icon(IconName::FolderOpen)
+                            .label(t(keys::EDITOR_EMPTY_OPEN_BTN))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.on_open_project_click(window, cx);
+                            })),
+                    ))
+                    .child(with_tooltip(
+                        "empty-new-tip",
+                        t(keys::TOOLTIP_EDITOR_EMPTY_NEW),
+                        Button::new("empty-new-btn")
+                            .accessibility_id("editor.empty.new-project")
+                            .small()
+                            .text_xs()
+                            .secondary()
+                            .icon(IconName::FilePlus)
+                            .label(t(keys::EDITOR_EMPTY_NEW_BTN))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.on_new_project_click(window, cx);
+                            })),
+                    ))
+                    .child(with_tooltip(
+                        "empty-import-tip",
+                        t(keys::TOOLTIP_EMPTY_IMPORT),
+                        Button::new("empty-import-btn")
+                            .accessibility_id("editor.empty.import-localizations")
+                            .small()
+                            .text_xs()
+                            .secondary()
+                            .icon(IconName::FolderOpen)
+                            .label(t(keys::EDITOR_EMPTY_IMPORT_BTN))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_import_wizard(window, cx);
+                            })),
+                    )),
+            )
+            .when(!self.settings.recent_projects.is_empty(), |col| {
+                let recents: Vec<PathBuf> = self
+                    .settings
+                    .recent_projects
+                    .iter()
+                    .take(5)
+                    .cloned()
+                    .collect();
+                col.child(
+                    v_flex()
+                        .w(px(380.))
+                        .max_w_full()
+                        .mt_4()
+                        .overflow_hidden()
+                        .rounded(cx.theme().radius_lg)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().secondary.opacity(0.25))
+                        .child(
+                            div()
+                                .w_full()
+                                .px_3()
+                                .py_2()
+                                .border_b_1()
+                                .border_color(cx.theme().border)
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(t(keys::EDITOR_EMPTY_RECENT_HEADING)),
+                        )
+                        .child(v_flex().p_1p5().gap_0p5().children(
+                            recents.into_iter().enumerate().map(|(ix, path)| {
+                                self.render_empty_recent_project_row(ix, path, cx)
+                            }),
+                        )),
+                )
+            })
+            .child(self.render_empty_sandbox_cta(cx))
+            .into_any_element()
+    }
+
+    fn render_center_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.show_editor && self.show_diagnostics {
+            return self.render_diagnostics_panel(cx).into_any_element();
+        }
         let studio = cx.entity().clone();
         v_resizable("polyglot-center-split")
             .on_resize(move |state: &Entity<ResizableState>, window, cx| {
@@ -12778,7 +12815,11 @@ impl PolyglotStudio {
                     }
                 });
             })
-            .child(resizable_panel().child(self.render_center_editor(cx)))
+            .child(
+                resizable_panel()
+                    .visible(self.show_editor)
+                    .child(self.render_center_editor(cx)),
+            )
             .child(
                 resizable_panel()
                     .visible(self.show_diagnostics)
@@ -12786,6 +12827,7 @@ impl PolyglotStudio {
                     .size_range(px(110.)..px(460.))
                     .child(self.render_diagnostics_panel(cx)),
             )
+            .into_any_element()
     }
 
     fn render_ai_chat_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -13768,6 +13810,9 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.set_sidebar_visible(!this.show_sidebar, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleEditor, _, cx| {
+                this.set_editor_visible(!this.show_editor, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleHistoryPanel, _, cx| {
                 this.set_history_visible(!this.show_history, cx);
             }))
@@ -13790,8 +13835,15 @@ impl Render for PolyglotStudio {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.render_toolbar(cx))
-            .child({
+            .child(if self.all_panels_hidden() {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_launch_view(cx))
+            } else {
                 let studio_resize = cx.entity().clone();
+                let show_center = self.show_editor || self.show_diagnostics;
                 div().flex_1().min_h_0().child(
                     h_resizable("polyglot-main-split")
                         .on_resize(move |state: &Entity<ResizableState>, window, cx| {
@@ -13810,7 +13862,11 @@ impl Render for PolyglotStudio {
                                 .size_range(px(170.)..px(420.))
                                 .child(self.render_left_sidebar(cx)),
                         )
-                        .child(resizable_panel().child(self.render_center_pane(cx)))
+                        .child(
+                            resizable_panel()
+                                .visible(show_center)
+                                .child(self.render_center_pane(cx)),
+                        )
                         .child(
                             resizable_panel()
                                 .visible(self.show_history)

@@ -99,11 +99,14 @@ mod command_palette_tests {
             "Edit polyglot.toml should not be present"
         );
         assert_eq!(mock_commands().last().map(|c| c.id), Some("open-settings"));
-        let first_view_cmd = mock_commands()
+        let view_cmd_ids: Vec<&str> = mock_commands()
             .iter()
-            .find(|c| c.group == CommandGroup::View)
-            .map(|c| c.id);
-        assert_eq!(first_view_cmd, Some("toggle-sidebar"));
+            .filter(|c| c.group == CommandGroup::View)
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(view_cmd_ids.first().copied(), Some("toggle-sidebar"));
+        assert_eq!(view_cmd_ids.get(1).copied(), Some("toggle-editor"));
+        assert_eq!(view_cmd_ids.get(2).copied(), Some("toggle-diagnostics"));
     }
 }
 

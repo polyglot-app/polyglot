@@ -14,7 +14,7 @@ use polyglot_gui::app_menu::{
     BuildProject, ClearRecentProjects, CloseProjectTab, EnforceProtectedTerms, FocusSearch,
     NewGlossary, NextProjectTab, OpenAbout, OpenRecentProject, OpenSettings, PrevProjectTab,
     RemoveStaleKeys, ShowProject, SyncMissingKeys, ToggleAiChatPanel, ToggleDiagnosticsPanel,
-    ToggleSidebar,
+    ToggleEditor, ToggleSidebar,
 };
 use polyglot_gui::command_palette::COMMAND_PALETTE_SHORTCUT;
 use polyglot_gui::settings::{ConfigEditorMode, GuiSettings, SavedLayoutState, ThemePreference};
@@ -244,25 +244,32 @@ fn empty_studio_welcome_recents_about_and_panel_toggles(cx: &mut TestAppContext)
     vcx.simulate_keystrokes("escape");
     render_and_settle(&mut vcx);
 
-    // Toggle sidebar, diagnostics and AI chat panels via menu actions.
+    // Toggle sidebar, editor, diagnostics and AI chat panels via menu actions.
     vcx.dispatch_action(ToggleSidebar);
+    vcx.dispatch_action(ToggleEditor);
     vcx.dispatch_action(ToggleDiagnosticsPanel);
     vcx.dispatch_action(ToggleAiChatPanel);
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert!(!studio.read(cx).is_sidebar_visible());
+        assert!(!studio.read(cx).is_editor_visible());
         assert!(!studio.read(cx).is_diagnostics_visible());
         assert!(!studio.read(cx).is_ai_chat_visible());
+        assert!(studio.read(cx).all_panels_hidden());
+        assert!(window.find("empty-open-btn").visible());
     });
 
     vcx.dispatch_action(ToggleSidebar);
+    vcx.dispatch_action(ToggleEditor);
     vcx.dispatch_action(ToggleDiagnosticsPanel);
     vcx.dispatch_action(ToggleAiChatPanel);
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert!(studio.read(cx).is_sidebar_visible());
+        assert!(studio.read(cx).is_editor_visible());
         assert!(studio.read(cx).is_diagnostics_visible());
         assert!(studio.read(cx).is_ai_chat_visible());
+        assert!(!studio.read(cx).all_panels_hidden());
     });
 
     // Clear recent projects, then open a recent project via action, then close its tab.

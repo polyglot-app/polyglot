@@ -1821,6 +1821,7 @@ mod settings_themes_search_menu_tests {
             recent_projects: Vec::new(),
             layout: SavedLayoutState {
                 show_sidebar: true,
+                show_editor: false,
                 show_diagnostics: false,
                 show_history: false,
                 show_ai_chat: true,

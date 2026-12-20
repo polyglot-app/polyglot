@@ -317,6 +317,7 @@ fn defaults_to_system_and_polyglot_and_round_trips() {
         recent_projects: vec![PathBuf::from("/tmp/alpha"), PathBuf::from("/tmp/beta")],
         layout: SavedLayoutState {
             show_sidebar: false,
+            show_editor: true,
             show_diagnostics: false,
             show_history: true,
             show_ai_chat: true,
