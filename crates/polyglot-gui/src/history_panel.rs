@@ -908,16 +908,8 @@ impl HistoryPanelView {
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let subtitle: SharedString = match &self.scope {
             HistoryScope::None => SharedString::default(),
-            HistoryScope::Locale {
-                project_name,
-                locale,
-                ..
-            } => format!("{locale} — {project_name}").into(),
-            HistoryScope::Workspace {
-                workspace_name,
-                locale,
-                ..
-            } => format!("{locale} — {workspace_name}").into(),
+            HistoryScope::Locale { project_name, .. } => project_name.clone().into(),
+            HistoryScope::Workspace { workspace_name, .. } => workspace_name.clone().into(),
             HistoryScope::Glossary { glossary_name, .. } => glossary_name.clone().into(),
         };
 
