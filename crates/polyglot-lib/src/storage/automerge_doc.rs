@@ -361,23 +361,33 @@ impl LocaleDoc {
         touched
     }
 
-    /// Reads a single entry under `section` (`"messages"` or `"terms"`) at `heads` without forking.
-    pub(crate) fn read_entry_at(
+    /// Resolves a root section map (`"messages"`, `"terms"` or `"files"`) at `heads` once per commit.
+    pub(crate) fn section_map_at(
         &self,
         section: &str,
-        key: &str,
         heads: &[ChangeHash],
-    ) -> Result<Option<EntryDocValue>, PolyglotError> {
+    ) -> Result<Option<ObjId>, PolyglotError> {
         if heads.is_empty() {
             return Ok(None);
         }
-        let Some((Value::Object(ObjType::Map), section_id)) =
-            self.doc.get_at(ROOT, section, heads).map_err(am_err)?
-        else {
+        match self.doc.get_at(ROOT, section, heads).map_err(am_err)? {
+            Some((Value::Object(ObjType::Map), id)) => Ok(Some(id)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Reads a single entry from a pre-resolved `section_id` map at `heads` without forking.
+    pub(crate) fn read_entry_in_section_at(
+        &self,
+        section_id: Option<&ObjId>,
+        key: &str,
+        heads: &[ChangeHash],
+    ) -> Result<Option<EntryDocValue>, PolyglotError> {
+        let Some(section_id) = section_id else {
             return Ok(None);
         };
         let Some((Value::Object(ObjType::Map), entry_id)) =
-            self.doc.get_at(&section_id, key, heads).map_err(am_err)?
+            self.doc.get_at(section_id, key, heads).map_err(am_err)?
         else {
             return Ok(None);
         };
@@ -393,24 +403,18 @@ impl LocaleDoc {
         }))
     }
 
-    /// Reads a single file metadata record under `files.<rel_path>` at `heads` without forking.
-    pub(crate) fn read_file_at(
+    /// Reads a single file metadata record from a pre-resolved `files_id` map at `heads` without forking.
+    pub(crate) fn read_file_in_section_at(
         &self,
+        files_id: Option<&ObjId>,
         rel_path: &str,
         heads: &[ChangeHash],
     ) -> Result<Option<FileDocMeta>, PolyglotError> {
-        if heads.is_empty() {
-            return Ok(None);
-        }
-        let Some((Value::Object(ObjType::Map), files_id)) =
-            self.doc.get_at(ROOT, "files", heads).map_err(am_err)?
-        else {
+        let Some(files_id) = files_id else {
             return Ok(None);
         };
-        let Some((Value::Object(ObjType::Map), file_id)) = self
-            .doc
-            .get_at(&files_id, rel_path, heads)
-            .map_err(am_err)?
+        let Some((Value::Object(ObjType::Map), file_id)) =
+            self.doc.get_at(files_id, rel_path, heads).map_err(am_err)?
         else {
             return Ok(None);
         };

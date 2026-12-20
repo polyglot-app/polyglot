@@ -133,6 +133,44 @@ pub struct RevertResult {
     pub materialized_paths: Vec<PathBuf>,
 }
 
+/// Cursor identifying where to resume paginated newest-first history extraction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryPageCursor {
+    /// Exclusive upper bound on commit index (walks backwards newest -> oldest).
+    pub next_commit_end: usize,
+    /// Number of touched keys already processed within commit `next_commit_end - 1`.
+    pub key_offset_in_commit: usize,
+}
+
+/// Single page of newest-first locale history items with a cursor for lazy pagination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocaleHistoryPage {
+    /// Historical items in this page, ordered newest-first.
+    pub items: Vec<LocaleHistoryItem>,
+    /// Cursor to pass to the next `list_locale_history_page` call, if more history remains.
+    pub next_cursor: Option<HistoryPageCursor>,
+    /// `true` when additional older history items exist beyond this page.
+    pub has_more: bool,
+}
+
+/// Single page of newest-first glossary history items with a cursor for lazy pagination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlossaryHistoryPage {
+    /// Historical items in this page, ordered newest-first.
+    pub items: Vec<GlossaryHistoryItem>,
+    /// Cursor to pass to the next `list_glossary_history_page` call, if more history remains.
+    pub next_cursor: Option<HistoryPageCursor>,
+    /// `true` when additional older history items exist beyond this page.
+    pub has_more: bool,
+}
+
+#[derive(Clone, Copy)]
+enum LocaleTouchedSection {
+    Message,
+    Term,
+    File,
+}
+
 struct ChangeRowMeta {
     change_hash: Vec<u8>,
     change_bytes: Vec<u8>,
@@ -156,6 +194,86 @@ fn parse_change_hashes(
 }
 
 impl TranslationStore {
+    /// Extracts a single page of up to `page_size` newest-first locale history items, resuming from
+    /// `cursor` when loading subsequent pages on scroll.
+    pub fn list_locale_history_page(
+        &self,
+        project_id: i64,
+        locale: &str,
+        cursor: Option<HistoryPageCursor>,
+        page_size: usize,
+    ) -> Result<LocaleHistoryPage, PolyglotError> {
+        if page_size == 0 {
+            return Ok(LocaleHistoryPage {
+                items: Vec::new(),
+                next_cursor: cursor,
+                has_more: false,
+            });
+        }
+        let doc_row: Option<(i64, Vec<u8>)> = self
+            .conn
+            .query_row(
+                "SELECT id, doc_snapshot FROM automerge_docs WHERE project_id = ?1 AND locale = ?2",
+                params![project_id, locale],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((doc_id, snapshot)) = doc_row else {
+            return Ok(LocaleHistoryPage {
+                items: Vec::new(),
+                next_cursor: None,
+                has_more: false,
+            });
+        };
+
+        let rows = load_locale_change_rows(&self.conn, doc_id)?;
+        if rows.is_empty() {
+            return Ok(LocaleHistoryPage {
+                items: Vec::new(),
+                next_cursor: None,
+                has_more: false,
+            });
+        }
+
+        let hashes = parse_change_hashes(&rows)?;
+        let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
+        let mut full_doc = LocaleDoc::load_from_parts(&snapshot, &all_bytes)?;
+
+        let mut commit_end = cursor.map_or(rows.len(), |c| c.next_commit_end.min(rows.len()));
+        let mut key_offset = cursor.map_or(0, |c| c.key_offset_in_commit);
+        let mut items = Vec::with_capacity(page_size);
+
+        while commit_end > 0 {
+            let idx = commit_end - 1;
+            let before = if idx == 0 {
+                &[][..]
+            } else {
+                &hashes[idx - 1..idx]
+            };
+            let after = &hashes[idx..=idx];
+            let touched = full_doc.diff_touched_keys(before, after);
+            let next_cursor = extract_locale_commit_slice(
+                &full_doc, &touched, before, after, &rows[idx], locale, commit_end, key_offset,
+                page_size, &mut items,
+            )?;
+            if items.len() >= page_size {
+                return Ok(LocaleHistoryPage {
+                    items,
+                    has_more: next_cursor.is_some(),
+                    next_cursor,
+                });
+            }
+            commit_end = idx;
+            key_offset = 0;
+        }
+
+        Ok(LocaleHistoryPage {
+            items,
+            next_cursor: None,
+            has_more: false,
+        })
+    }
+
     /// Extracts item-level historical edits (messages, attributes, terms, comments and resource
     /// comments) for `(project_id, locale)`, ordered newest-first, covering up to `limit_changes`
     /// most recent Automerge commits.
@@ -190,8 +308,8 @@ impl TranslationStore {
         let mut full_doc = LocaleDoc::load_from_parts(&snapshot, &all_bytes)?;
 
         let start_ix = rows.len().saturating_sub(limit_changes);
-        let mut per_commit: Vec<Vec<LocaleHistoryItem>> = Vec::with_capacity(rows.len() - start_ix);
-        for idx in start_ix..rows.len() {
+        let mut items = Vec::new();
+        for idx in (start_ix..rows.len()).rev() {
             let before = if idx == 0 {
                 &[][..]
             } else {
@@ -199,52 +317,114 @@ impl TranslationStore {
             };
             let after = &hashes[idx..=idx];
             let touched = full_doc.diff_touched_keys(before, after);
-            let mut batch = Vec::new();
-            for key in &touched.messages {
-                let prev = full_doc.read_entry_at("messages", key, before)?;
-                let curr = full_doc.read_entry_at("messages", key, after)?;
-                diff_single_entry(
-                    key,
-                    prev.as_ref(),
-                    curr.as_ref(),
-                    HistoryItemKind::Message,
-                    &rows[idx],
-                    locale,
-                    &mut batch,
-                );
-            }
-            for key in &touched.terms {
-                let prev = full_doc.read_entry_at("terms", key, before)?;
-                let curr = full_doc.read_entry_at("terms", key, after)?;
-                diff_single_entry(
-                    key,
-                    prev.as_ref(),
-                    curr.as_ref(),
-                    HistoryItemKind::Term,
-                    &rows[idx],
-                    locale,
-                    &mut batch,
-                );
-            }
-            for rel_path in &touched.files {
-                let prev = full_doc.read_file_at(rel_path, before)?;
-                let curr = full_doc.read_file_at(rel_path, after)?;
-                diff_single_file_comments(
-                    rel_path,
-                    prev.as_ref(),
-                    curr.as_ref(),
-                    &rows[idx],
-                    locale,
-                    &mut batch,
-                );
-            }
-            if !batch.is_empty() {
-                per_commit.push(batch);
-            }
+            let _ = extract_locale_commit_slice(
+                &full_doc,
+                &touched,
+                before,
+                after,
+                &rows[idx],
+                locale,
+                idx + 1,
+                0,
+                usize::MAX,
+                &mut items,
+            )?;
         }
 
-        per_commit.reverse();
-        Ok(per_commit.into_iter().flatten().collect())
+        Ok(items)
+    }
+
+    /// Extracts a single page of up to `page_size` newest-first glossary history items, resuming
+    /// from `cursor` when loading subsequent pages on scroll.
+    pub fn list_glossary_history_page(
+        &self,
+        glossary_id: &str,
+        cursor: Option<HistoryPageCursor>,
+        page_size: usize,
+    ) -> Result<GlossaryHistoryPage, PolyglotError> {
+        if page_size == 0 {
+            return Ok(GlossaryHistoryPage {
+                items: Vec::new(),
+                next_cursor: cursor,
+                has_more: false,
+            });
+        }
+        let doc_row: Option<(Vec<u8>, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT d.doc_snapshot, g.disk_path
+                 FROM glossary_automerge_docs d
+                 JOIN glossaries g ON g.id = d.glossary_id
+                 WHERE d.glossary_id = ?1",
+                params![glossary_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((snapshot, disk_path)) = doc_row else {
+            return Ok(GlossaryHistoryPage {
+                items: Vec::new(),
+                next_cursor: None,
+                has_more: false,
+            });
+        };
+
+        let file_label = format_glossary_file_label(disk_path.as_deref());
+        let rows = load_glossary_change_rows(&self.conn, glossary_id)?;
+        if rows.is_empty() {
+            return Ok(GlossaryHistoryPage {
+                items: Vec::new(),
+                next_cursor: None,
+                has_more: false,
+            });
+        }
+
+        let hashes = parse_change_hashes(&rows)?;
+        let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
+        let mut full_doc =
+            crate::storage::glossary_doc::GlossaryDoc::load_from_parts(&snapshot, &all_bytes)?;
+
+        let mut commit_end = cursor.map_or(rows.len(), |c| c.next_commit_end.min(rows.len()));
+        let mut key_offset = cursor.map_or(0, |c| c.key_offset_in_commit);
+        let mut items = Vec::with_capacity(page_size);
+
+        while commit_end > 0 {
+            let idx = commit_end - 1;
+            let before = if idx == 0 {
+                &[][..]
+            } else {
+                &hashes[idx - 1..idx]
+            };
+            let after = &hashes[idx..=idx];
+            let touched = full_doc.diff_touched_term_ids(before, after);
+            let next_cursor = extract_glossary_commit_slice(
+                &full_doc,
+                &touched,
+                before,
+                after,
+                &rows[idx],
+                glossary_id,
+                &file_label,
+                commit_end,
+                key_offset,
+                page_size,
+                &mut items,
+            )?;
+            if items.len() >= page_size {
+                return Ok(GlossaryHistoryPage {
+                    items,
+                    has_more: next_cursor.is_some(),
+                    next_cursor,
+                });
+            }
+            commit_end = idx;
+            key_offset = 0;
+        }
+
+        Ok(GlossaryHistoryPage {
+            items,
+            next_cursor: None,
+            has_more: false,
+        })
     }
 
     /// Extracts item-level historical edits (terms and per-locale translations) for `glossary_id`,
@@ -284,9 +464,8 @@ impl TranslationStore {
             crate::storage::glossary_doc::GlossaryDoc::load_from_parts(&snapshot, &all_bytes)?;
 
         let start_ix = rows.len().saturating_sub(limit_changes);
-        let mut per_commit: Vec<Vec<GlossaryHistoryItem>> =
-            Vec::with_capacity(rows.len() - start_ix);
-        for idx in start_ix..rows.len() {
+        let mut items = Vec::new();
+        for idx in (start_ix..rows.len()).rev() {
             let before = if idx == 0 {
                 &[][..]
             } else {
@@ -294,27 +473,22 @@ impl TranslationStore {
             };
             let after = &hashes[idx..=idx];
             let touched = full_doc.diff_touched_term_ids(before, after);
-            let mut batch = Vec::new();
-            for term_id in &touched {
-                let prev = full_doc.read_term_at(term_id, before)?;
-                let curr = full_doc.read_term_at(term_id, after)?;
-                diff_single_glossary_term(
-                    term_id,
-                    prev.as_ref(),
-                    curr.as_ref(),
-                    &rows[idx],
-                    glossary_id,
-                    &file_label,
-                    &mut batch,
-                );
-            }
-            if !batch.is_empty() {
-                per_commit.push(batch);
-            }
+            let _ = extract_glossary_commit_slice(
+                &full_doc,
+                &touched,
+                before,
+                after,
+                &rows[idx],
+                glossary_id,
+                &file_label,
+                idx + 1,
+                0,
+                usize::MAX,
+                &mut items,
+            )?;
         }
 
-        per_commit.reverse();
-        Ok(per_commit.into_iter().flatten().collect())
+        Ok(items)
     }
 
     /// Reverts a single locale item (message, attribute, term, entry comment or resource comment)
@@ -745,6 +919,182 @@ fn resolve_revert_target_hash<P: rusqlite::Params>(
         ));
     }
     Ok(hashes[pos - 1].clone())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn extract_locale_commit_slice(
+    full_doc: &LocaleDoc,
+    touched: &crate::storage::automerge_doc::LocaleTouchedKeys,
+    before: &[automerge::ChangeHash],
+    after: &[automerge::ChangeHash],
+    meta: &ChangeRowMeta,
+    locale: &str,
+    commit_end: usize,
+    key_offset: usize,
+    page_size: usize,
+    out: &mut Vec<LocaleHistoryItem>,
+) -> Result<Option<HistoryPageCursor>, PolyglotError> {
+    let total_keys = touched.messages.len() + touched.terms.len() + touched.files.len();
+    if key_offset >= total_keys {
+        return Ok(None);
+    }
+
+    let prev_msgs = if !touched.messages.is_empty() {
+        full_doc.section_map_at("messages", before)?
+    } else {
+        None
+    };
+    let curr_msgs = if !touched.messages.is_empty() {
+        full_doc.section_map_at("messages", after)?
+    } else {
+        None
+    };
+    let prev_terms = if !touched.terms.is_empty() {
+        full_doc.section_map_at("terms", before)?
+    } else {
+        None
+    };
+    let curr_terms = if !touched.terms.is_empty() {
+        full_doc.section_map_at("terms", after)?
+    } else {
+        None
+    };
+    let prev_files = if !touched.files.is_empty() {
+        full_doc.section_map_at("files", before)?
+    } else {
+        None
+    };
+    let curr_files = if !touched.files.is_empty() {
+        full_doc.section_map_at("files", after)?
+    } else {
+        None
+    };
+
+    let mut ordered_keys: Vec<(LocaleTouchedSection, &str)> = Vec::with_capacity(total_keys);
+    ordered_keys.extend(
+        touched
+            .messages
+            .iter()
+            .map(|k| (LocaleTouchedSection::Message, k.as_str())),
+    );
+    ordered_keys.extend(
+        touched
+            .terms
+            .iter()
+            .map(|k| (LocaleTouchedSection::Term, k.as_str())),
+    );
+    ordered_keys.extend(
+        touched
+            .files
+            .iter()
+            .map(|k| (LocaleTouchedSection::File, k.as_str())),
+    );
+
+    for (k_ix, (section, key)) in ordered_keys.iter().enumerate().skip(key_offset) {
+        match section {
+            LocaleTouchedSection::Message => {
+                let prev = full_doc.read_entry_in_section_at(prev_msgs.as_ref(), key, before)?;
+                let curr = full_doc.read_entry_in_section_at(curr_msgs.as_ref(), key, after)?;
+                diff_single_entry(
+                    key,
+                    prev.as_ref(),
+                    curr.as_ref(),
+                    HistoryItemKind::Message,
+                    meta,
+                    locale,
+                    out,
+                );
+            }
+            LocaleTouchedSection::Term => {
+                let prev = full_doc.read_entry_in_section_at(prev_terms.as_ref(), key, before)?;
+                let curr = full_doc.read_entry_in_section_at(curr_terms.as_ref(), key, after)?;
+                diff_single_entry(
+                    key,
+                    prev.as_ref(),
+                    curr.as_ref(),
+                    HistoryItemKind::Term,
+                    meta,
+                    locale,
+                    out,
+                );
+            }
+            LocaleTouchedSection::File => {
+                let prev = full_doc.read_file_in_section_at(prev_files.as_ref(), key, before)?;
+                let curr = full_doc.read_file_in_section_at(curr_files.as_ref(), key, after)?;
+                diff_single_file_comments(key, prev.as_ref(), curr.as_ref(), meta, locale, out);
+            }
+        }
+        if out.len() >= page_size {
+            let next_cursor = if k_ix + 1 < total_keys {
+                Some(HistoryPageCursor {
+                    next_commit_end: commit_end,
+                    key_offset_in_commit: k_ix + 1,
+                })
+            } else if commit_end > 1 {
+                Some(HistoryPageCursor {
+                    next_commit_end: commit_end - 1,
+                    key_offset_in_commit: 0,
+                })
+            } else {
+                None
+            };
+            return Ok(next_cursor);
+        }
+    }
+    Ok(None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn extract_glossary_commit_slice(
+    full_doc: &crate::storage::glossary_doc::GlossaryDoc,
+    touched: &indexmap::IndexSet<String>,
+    before: &[automerge::ChangeHash],
+    after: &[automerge::ChangeHash],
+    meta: &ChangeRowMeta,
+    glossary_id: &str,
+    file_label: &str,
+    commit_end: usize,
+    key_offset: usize,
+    page_size: usize,
+    out: &mut Vec<GlossaryHistoryItem>,
+) -> Result<Option<HistoryPageCursor>, PolyglotError> {
+    let total_keys = touched.len();
+    if key_offset >= total_keys {
+        return Ok(None);
+    }
+    let prev_terms = full_doc.terms_map_at(before)?;
+    let curr_terms = full_doc.terms_map_at(after)?;
+
+    for (k_ix, term_id) in touched.iter().enumerate().skip(key_offset) {
+        let prev = full_doc.read_term_in_section_at(prev_terms.as_ref(), term_id, before)?;
+        let curr = full_doc.read_term_in_section_at(curr_terms.as_ref(), term_id, after)?;
+        diff_single_glossary_term(
+            term_id,
+            prev.as_ref(),
+            curr.as_ref(),
+            meta,
+            glossary_id,
+            file_label,
+            out,
+        );
+        if out.len() >= page_size {
+            let next_cursor = if k_ix + 1 < total_keys {
+                Some(HistoryPageCursor {
+                    next_commit_end: commit_end,
+                    key_offset_in_commit: k_ix + 1,
+                })
+            } else if commit_end > 1 {
+                Some(HistoryPageCursor {
+                    next_commit_end: commit_end - 1,
+                    key_offset_in_commit: 0,
+                })
+            } else {
+                None
+            };
+            return Ok(next_cursor);
+        }
+    }
+    Ok(None)
 }
 
 fn diff_single_entry(

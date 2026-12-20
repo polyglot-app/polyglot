@@ -330,8 +330,57 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
     })
     .unwrap();
 
+    // 6. Initial preloader and lazy-load pagination on scroll (`LoadMore` + append).
+    cx.update_window(handle.into(), |_, window, cx| {
+        panel.update(cx, |p, cx| {
+            p.begin_loading_scope(
+                HistoryScope::Locale {
+                    project_root: PathBuf::from("/tmp/demo"),
+                    project_name: "Demo".to_string(),
+                    locale: "fr".to_string(),
+                    available_locales: vec!["en".to_string(), "fr".to_string()],
+                    is_source: false,
+                },
+                cx,
+            );
+        });
+        assert!(panel.read(cx).is_loading_initial());
+        window.render_frame(cx);
+
+        let all = sample_locale_items();
+        panel.update(cx, |p, cx| {
+            p.set_locale_history_page(
+                PathBuf::from("/tmp/demo"),
+                "Demo".to_string(),
+                "fr".to_string(),
+                vec!["en".to_string(), "fr".to_string()],
+                false,
+                vec![all[0].clone()],
+                true,
+                cx,
+            );
+        });
+        assert!(!panel.read(cx).is_loading_initial());
+        assert!(panel.read(cx).has_more());
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        let all = sample_locale_items();
+        panel.update(cx, |p, cx| {
+            p.append_locale_history_page(vec![all[3].clone()], false, cx);
+        });
+        window.render_frame(cx);
+        assert!(!panel.read(cx).has_more());
+        assert!(!panel.read(cx).is_loading_more());
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+    })
+    .unwrap();
+
     let recorded = events.lock().unwrap();
-    assert_eq!(recorded.len(), 5);
+    assert_eq!(recorded.len(), 6);
+    assert!(matches!(&recorded[5], HistoryPanelEvent::LoadMore));
     assert!(matches!(
         &recorded[0],
         HistoryPanelEvent::RevertLocaleItem {
@@ -473,6 +522,17 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
             panel.read(cx).scope(),
             HistoryScope::Locale { locale, .. } if locale == "en"
         ));
+        // Preloader is shown immediately while page 1 loads asynchronously off the UI thread.
+        assert!(panel.read(cx).is_loading_initial());
+    })
+    .unwrap();
+
+    // Wait for async page-1 load to complete, then verify grouped rows appear.
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert!(!panel.read(cx).is_loading_initial());
         // Grouped by message key: `welcome` has 2 versions collapsed into 1 primary row.
         assert_eq!(panel.read(cx).visible_row_count(), 1);
     })

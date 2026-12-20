@@ -630,7 +630,11 @@ pub struct PolyglotStudio {
     db_sync_progress: DbSyncProgress,
     db_sync_task: Option<Task<()>>,
     history_refresh_task: Option<Task<()>>,
+    history_load_more_task: Option<Task<()>>,
     history_revert_task: Option<Task<()>>,
+    history_request_gen: u64,
+    history_cursor: Option<HistoryPaginationCursor>,
+    history_page_cache: Vec<CachedHistoryPage>,
     sandbox_progress: SandboxProgress,
     sandbox_download_bytes: Option<u64>,
     sandbox_task: Option<Task<()>>,
@@ -1490,7 +1494,8 @@ impl PolyglotStudio {
             GlossaryViewEvent::GlossariesChanged => {
                 self.refresh_tree(cx);
                 self.refresh_statuses_for_glossary_change(window, cx);
-                self.schedule_history_refresh(window, cx);
+                self.invalidate_history_cache();
+                self.schedule_history_refresh(false, false, cx);
                 cx.notify();
             }
             GlossaryViewEvent::RequestNewGlossary => {
@@ -3348,7 +3353,11 @@ impl PolyglotStudio {
             db_sync_progress: DbSyncProgress::default(),
             db_sync_task: None,
             history_refresh_task: None,
+            history_load_more_task: None,
             history_revert_task: None,
+            history_request_gen: 0,
+            history_cursor: None,
+            history_page_cache: Vec::new(),
             sandbox_progress: SandboxProgress::Idle,
             sandbox_download_bytes: None,
             sandbox_task: None,
@@ -4601,7 +4610,7 @@ impl PolyglotStudio {
     fn sync_tree_selection_to_active_doc(&mut self, cx: &mut Context<Self>) {
         self.history_locale_override = None;
         if self.show_history {
-            self.refresh_history_panel(cx);
+            self.schedule_history_refresh(true, true, cx);
         }
         let Some(selected_id) = self.find_tree_id_for_active_doc() else {
             return;
@@ -5913,7 +5922,8 @@ impl PolyglotStudio {
             self.refresh_tree(cx);
             self.glossary_view.update(cx, |view, cx| view.reload(cx));
             self.refresh_statuses_for_glossary_change(window, cx);
-            self.schedule_history_refresh(window, cx);
+            self.invalidate_history_cache();
+            self.schedule_history_refresh(false, false, cx);
             cx.notify();
             return;
         };
@@ -6001,7 +6011,8 @@ impl PolyglotStudio {
 
     fn handle_db_watcher_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.reconcile_database_presence(window, cx) {
-            self.schedule_history_refresh(window, cx);
+            self.invalidate_history_cache();
+            self.schedule_history_refresh(false, false, cx);
         }
     }
 
@@ -8464,7 +8475,7 @@ impl PolyglotStudio {
             self.history_locale_override = None;
         }
         self.sync_config_editor_readonly(cx);
-        self.schedule_history_refresh(window, cx);
+        self.schedule_history_refresh(true, true, cx);
         cx.notify();
     }
 
@@ -8607,8 +8618,14 @@ impl PolyglotStudio {
                 self.open_workspace_overview(workspace_ix, window, cx);
                 self.last_observed_tree_selection = Some(node_id.to_string());
             }
+            TreeNodeKind::LocaleFolder { project_ix, locale } => {
+                if self.focus_project_from_tree(project_ix, true, window, cx) {
+                    self.persist_session(cx);
+                }
+                self.history_locale_override = Some(locale);
+                self.last_observed_tree_selection = Some(node_id.to_string());
+            }
             TreeNodeKind::GlossariesRoot { project_ix }
-            | TreeNodeKind::LocaleFolder { project_ix, .. }
             | TreeNodeKind::OutputRoot { project_ix }
             | TreeNodeKind::OutputGroup { project_ix, .. } => {
                 if self.focus_project_from_tree(project_ix, true, window, cx) {
@@ -8617,6 +8634,14 @@ impl PolyglotStudio {
                 self.last_observed_tree_selection = Some(node_id.to_string());
             }
         }
+        if !matches!(
+            self.node_meta.get(node_id),
+            Some(TreeNodeKind::LocaleFolder { .. })
+        ) {
+            self.history_locale_override = None;
+        }
+        self.sync_config_editor_readonly(cx);
+        self.schedule_history_refresh(true, true, cx);
         cx.notify();
         stop_propagation
     }
@@ -8685,9 +8710,10 @@ impl PolyglotStudio {
             let locked = self.is_active_project_ai_locked();
             self.history_panel
                 .update(cx, |panel, cx| panel.set_readonly(locked, cx));
-            self.refresh_history_panel(cx);
+            self.schedule_history_refresh(true, false, cx);
         } else {
             self.history_refresh_task = None;
+            self.history_load_more_task = None;
         }
         self.sync_app_menus(cx);
         self.persist_session(cx);
@@ -8765,8 +8791,50 @@ impl PolyglotStudio {
         }
     }
 
-    fn apply_history_snapshot(&mut self, snapshot: HistorySnapshot, cx: &mut Context<Self>) {
-        match snapshot {
+    fn invalidate_history_cache(&mut self) {
+        self.history_page_cache.clear();
+    }
+
+    fn cache_history_page(&mut self, page: &HistoryPageResult) {
+        let Some(scope) = page.snapshot.scope() else {
+            return;
+        };
+        self.history_page_cache.retain(|c| c.scope != scope);
+        self.history_page_cache.insert(
+            0,
+            CachedHistoryPage {
+                scope,
+                page: page.clone(),
+            },
+        );
+        if self.history_page_cache.len() > HISTORY_CACHE_CAPACITY {
+            self.history_page_cache.truncate(HISTORY_CACHE_CAPACITY);
+        }
+    }
+
+    fn lookup_cached_history_page(
+        &mut self,
+        scope: &crate::history_panel::HistoryScope,
+    ) -> Option<HistoryPageResult> {
+        let pos = self
+            .history_page_cache
+            .iter()
+            .position(|c| &c.scope == scope)?;
+        let entry = self.history_page_cache.remove(pos);
+        let page = entry.page.clone();
+        self.history_page_cache.insert(0, entry);
+        Some(page)
+    }
+
+    fn apply_history_page(
+        &mut self,
+        page: HistoryPageResult,
+        append: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.history_cursor = page.next_cursor;
+        let has_more = page.has_more;
+        match page.snapshot {
             HistorySnapshot::Empty => {
                 self.history_panel.update(cx, |p, cx| p.set_empty(cx));
             }
@@ -8776,7 +8844,17 @@ impl PolyglotStudio {
                 items,
             } => {
                 self.history_panel.update(cx, |p, cx| {
-                    p.set_glossary_history(glossary_id, glossary_name, items, cx);
+                    if append {
+                        p.append_glossary_history_page(items, has_more, cx);
+                    } else {
+                        p.set_glossary_history_page(
+                            glossary_id,
+                            glossary_name,
+                            items,
+                            has_more,
+                            cx,
+                        );
+                    }
                 });
             }
             HistorySnapshot::Workspace {
@@ -8787,14 +8865,19 @@ impl PolyglotStudio {
                 items,
             } => {
                 self.history_panel.update(cx, |p, cx| {
-                    p.set_workspace_history(
-                        workspace_root,
-                        workspace_name,
-                        locale,
-                        available_locales,
-                        items,
-                        cx,
-                    );
+                    if append {
+                        p.append_workspace_history_page(items, has_more, cx);
+                    } else {
+                        p.set_workspace_history_page(
+                            workspace_root,
+                            workspace_name,
+                            locale,
+                            available_locales,
+                            items,
+                            has_more,
+                            cx,
+                        );
+                    }
                 });
             }
             HistorySnapshot::Locale {
@@ -8806,51 +8889,143 @@ impl PolyglotStudio {
                 items,
             } => {
                 self.history_panel.update(cx, |p, cx| {
-                    p.set_locale_history(
-                        project_root,
-                        project_name,
-                        locale,
-                        available_locales,
-                        is_source,
-                        items,
-                        cx,
-                    );
+                    if append {
+                        p.append_locale_history_page(items, has_more, cx);
+                    } else {
+                        p.set_locale_history_page(
+                            project_root,
+                            project_name,
+                            locale,
+                            available_locales,
+                            is_source,
+                            items,
+                            has_more,
+                            cx,
+                        );
+                    }
                 });
             }
         }
     }
 
-    /// Reloads the History & Time Travel sidebar synchronously for the focused locale or glossary.
+    /// Reloads page 1 of the History & Time Travel sidebar synchronously for the focused scope.
     pub fn refresh_history_panel(&mut self, cx: &mut Context<Self>) {
         self.history_refresh_task = None;
+        self.history_load_more_task = None;
+        self.history_request_gen = self.history_request_gen.wrapping_add(1);
         let req = self.current_history_refresh_request();
-        let snapshot = load_history_snapshot(self.db_path.as_deref(), req);
-        self.apply_history_snapshot(snapshot, cx);
+        let page = load_history_page(self.db_path.as_deref(), req, None, HISTORY_PAGE_SIZE);
+        self.cache_history_page(&page);
+        self.apply_history_page(page, false, cx);
     }
 
-    /// Schedules an asynchronous off-UI-thread refresh of the History sidebar when visible.
+    /// Schedules an asynchronous off-UI-thread page-1 refresh of the History sidebar when visible.
     ///
-    /// Cancels any superseded in-flight refresh and skips all database work when hidden.
-    pub fn schedule_history_refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Uses the in-memory per-scope cache for instant language/tab switches, displays a centered
+    /// preloader immediately on cold scope switches and skips all database work when hidden.
+    pub fn schedule_history_refresh(
+        &mut self,
+        show_preloader_on_scope_change: bool,
+        debounce: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !self.show_history || self.database_missing {
             self.history_refresh_task = None;
+            self.history_load_more_task = None;
             return;
         }
         let req = self.current_history_refresh_request();
         if matches!(req, HistoryRefreshRequest::Empty) {
             self.history_refresh_task = None;
+            self.history_load_more_task = None;
+            self.history_cursor = None;
             self.history_panel.update(cx, |p, cx| p.set_empty(cx));
             return;
         }
+        let target_scope = req.target_scope();
+        if show_preloader_on_scope_change
+            && let Some(scope) = target_scope.as_ref()
+            && let Some(cached) = self.lookup_cached_history_page(scope)
+        {
+            self.history_refresh_task = None;
+            self.history_load_more_task = None;
+            self.history_request_gen = self.history_request_gen.wrapping_add(1);
+            self.apply_history_page(cached, false, cx);
+            return;
+        }
+
+        self.history_request_gen = self.history_request_gen.wrapping_add(1);
+        let req_gen = self.history_request_gen;
+        self.history_load_more_task = None;
+        let scope_changed = target_scope
+            .as_ref()
+            .is_some_and(|s| s != self.history_panel.read(cx).scope());
+        if show_preloader_on_scope_change
+            && (scope_changed || self.history_panel.read(cx).visible_row_count() == 0)
+            && let Some(scope) = target_scope
+        {
+            self.history_cursor = None;
+            self.history_panel
+                .update(cx, |p, cx| p.begin_loading_scope(scope, cx));
+        }
+
         let db_path = self.db_path.clone();
-        self.history_refresh_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let snapshot = cx
-                .background_spawn(async move { load_history_snapshot(db_path.as_deref(), req) })
+        self.history_refresh_task = Some(cx.spawn(async move |this, cx| {
+            if debounce {
+                cx.background_executor()
+                    .timer(Duration::from_millis(HISTORY_SWITCH_DEBOUNCE_MS))
+                    .await;
+            }
+            let page = cx
+                .background_spawn(async move {
+                    load_history_page(db_path.as_deref(), req, None, HISTORY_PAGE_SIZE)
+                })
                 .await;
             let _ = this.update(cx, |studio, cx| {
+                if studio.history_request_gen != req_gen {
+                    return;
+                }
                 studio.history_refresh_task = None;
                 if studio.show_history && !studio.database_missing {
-                    studio.apply_history_snapshot(snapshot, cx);
+                    studio.cache_history_page(&page);
+                    studio.apply_history_page(page, false, cx);
+                }
+            });
+        }));
+    }
+
+    fn spawn_history_load_more(&mut self, cx: &mut Context<Self>) {
+        if !self.show_history || self.database_missing {
+            self.history_panel
+                .update(cx, |p, cx| p.set_loading_more(false, cx));
+            return;
+        }
+        let Some(cursor) = self.history_cursor.clone() else {
+            self.history_panel
+                .update(cx, |p, cx| p.set_loading_more(false, cx));
+            return;
+        };
+        let req = self.current_history_refresh_request();
+        if matches!(req, HistoryRefreshRequest::Empty) {
+            self.history_panel
+                .update(cx, |p, cx| p.set_loading_more(false, cx));
+            return;
+        }
+        let req_gen = self.history_request_gen;
+        let db_path = self.db_path.clone();
+        self.history_load_more_task = Some(cx.spawn(async move |this, cx| {
+            let page = cx
+                .background_spawn(async move {
+                    load_history_page(db_path.as_deref(), req, Some(cursor), HISTORY_PAGE_SIZE)
+                })
+                .await;
+            let _ = this.update(cx, |studio, cx| {
+                if studio.history_request_gen != req_gen {
+                    return;
+                }
+                studio.history_load_more_task = None;
+                if studio.show_history && !studio.database_missing {
+                    studio.apply_history_page(page, true, cx);
                 }
             });
         }));
@@ -8867,7 +9042,10 @@ impl PolyglotStudio {
             HistoryPanelEvent::Close => self.set_history_visible(false, cx),
             HistoryPanelEvent::SelectLocale(loc) => {
                 self.history_locale_override = Some(loc.clone());
-                self.schedule_history_refresh(window, cx);
+                self.schedule_history_refresh(true, false, cx);
+            }
+            HistoryPanelEvent::LoadMore => {
+                self.spawn_history_load_more(cx);
             }
             HistoryPanelEvent::OpenFile {
                 project_root,
@@ -8947,6 +9125,9 @@ impl PolyglotStudio {
         let cfg = proj.config.clone();
         let db_path = self.db_path.clone();
         let refresh_req = self.current_history_refresh_request();
+        self.invalidate_history_cache();
+        self.history_request_gen = self.history_request_gen.wrapping_add(1);
+        let req_gen = self.history_request_gen;
         self.history_panel.update(cx, |p, cx| p.set_busy(true, cx));
 
         self.history_revert_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -8964,8 +9145,9 @@ impl PolyglotStudio {
                         &change_hash_hex,
                         restore_deleted_previous,
                     )?;
-                    let snapshot = load_history_snapshot_from_store(&store, refresh_req);
-                    Ok::<_, polyglot_lib::PolyglotError>((rev, snapshot))
+                    let page =
+                        load_history_page_from_store(&store, refresh_req, None, HISTORY_PAGE_SIZE);
+                    Ok::<_, polyglot_lib::PolyglotError>((rev, page))
                 })
                 .await;
 
@@ -8974,7 +9156,9 @@ impl PolyglotStudio {
                 studio
                     .history_panel
                     .update(cx, |p, cx| p.set_busy(false, cx));
-                studio.finish_locale_history_revert(proj_ix, &entry_key, outcome, window, cx);
+                studio.finish_locale_history_revert(
+                    proj_ix, &entry_key, req_gen, outcome, window, cx,
+                );
             });
         }));
     }
@@ -8983,15 +9167,16 @@ impl PolyglotStudio {
         &mut self,
         proj_ix: usize,
         entry_key: &str,
+        req_gen: u64,
         outcome: std::result::Result<
-            (polyglot_lib::RevertResult, HistorySnapshot),
+            (polyglot_lib::RevertResult, HistoryPageResult),
             polyglot_lib::PolyglotError,
         >,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok((rev, snapshot)) => {
+            Ok((rev, page)) => {
                 self.reload_active_source_if_materialized(
                     proj_ix,
                     &rev.materialized_paths,
@@ -8999,8 +9184,9 @@ impl PolyglotStudio {
                     cx,
                 );
                 self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
-                if self.show_history {
-                    self.apply_history_snapshot(snapshot, cx);
+                if self.show_history && self.history_request_gen == req_gen {
+                    self.cache_history_page(&page);
+                    self.apply_history_page(page, false, cx);
                 }
                 let msg = tf(
                     keys::HISTORY_NOTIFICATION_REVERTED,
@@ -9037,6 +9223,9 @@ impl PolyglotStudio {
         }
         let db_path = self.db_path.clone();
         let refresh_req = self.current_history_refresh_request();
+        self.invalidate_history_cache();
+        self.history_request_gen = self.history_request_gen.wrapping_add(1);
+        let req_gen = self.history_request_gen;
         self.history_panel.update(cx, |p, cx| p.set_busy(true, cx));
 
         self.history_revert_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -9050,8 +9239,9 @@ impl PolyglotStudio {
                         &change_hash_hex,
                         restore_deleted_previous,
                     )?;
-                    let snapshot = load_history_snapshot_from_store(&store, refresh_req);
-                    Ok::<_, polyglot_lib::PolyglotError>(snapshot)
+                    let page =
+                        load_history_page_from_store(&store, refresh_req, None, HISTORY_PAGE_SIZE);
+                    Ok::<_, polyglot_lib::PolyglotError>(page)
                 })
                 .await;
 
@@ -9063,6 +9253,7 @@ impl PolyglotStudio {
                 studio.finish_glossary_history_revert(
                     &glossary_id,
                     &term_label,
+                    req_gen,
                     outcome,
                     window,
                     cx,
@@ -9075,17 +9266,19 @@ impl PolyglotStudio {
         &mut self,
         glossary_id: &str,
         term_label: &str,
-        outcome: std::result::Result<HistorySnapshot, polyglot_lib::PolyglotError>,
+        req_gen: u64,
+        outcome: std::result::Result<HistoryPageResult, polyglot_lib::PolyglotError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok(snapshot) => {
+            Ok(page) => {
                 if let Some(proj_ix) = self.model.active_project_ix {
                     self.open_glossary_document(proj_ix, glossary_id, cx);
                 }
-                if self.show_history {
-                    self.apply_history_snapshot(snapshot, cx);
+                if self.show_history && self.history_request_gen == req_gen {
+                    self.cache_history_page(&page);
+                    self.apply_history_page(page, false, cx);
                 }
                 let msg = tf(
                     keys::HISTORY_NOTIFICATION_REVERTED,
@@ -15117,6 +15310,35 @@ fn search_doc_type_badge_label(doc_type: SearchDocType) -> Option<String> {
     }
 }
 
+/// Number of history items fetched per lazy-loaded page.
+const HISTORY_PAGE_SIZE: usize = 50;
+
+/// Maximum number of recently visited scopes cached in memory for instant language/tab switching.
+const HISTORY_CACHE_CAPACITY: usize = 8;
+
+/// Short debounce (ms) coalescing rapid tree/tab switches before spawning a SQLite/Automerge read.
+const HISTORY_SWITCH_DEBOUNCE_MS: u64 = 50;
+
+#[derive(Clone)]
+enum HistoryPaginationCursor {
+    Locale(polyglot_lib::HistoryPageCursor),
+    Glossary(polyglot_lib::HistoryPageCursor),
+    Workspace(HashMap<PathBuf, Option<polyglot_lib::HistoryPageCursor>>),
+}
+
+#[derive(Clone)]
+struct HistoryPageResult {
+    snapshot: HistorySnapshot,
+    next_cursor: Option<HistoryPaginationCursor>,
+    has_more: bool,
+}
+
+#[derive(Clone)]
+struct CachedHistoryPage {
+    scope: crate::history_panel::HistoryScope,
+    page: HistoryPageResult,
+}
+
 enum HistoryRefreshRequest {
     Empty,
     Glossary {
@@ -15138,6 +15360,44 @@ enum HistoryRefreshRequest {
     },
 }
 
+impl HistoryRefreshRequest {
+    fn target_scope(&self) -> Option<crate::history_panel::HistoryScope> {
+        match self {
+            Self::Empty => None,
+            Self::Glossary { glossary_id } => Some(crate::history_panel::HistoryScope::Glossary {
+                glossary_id: glossary_id.clone(),
+                glossary_name: glossary_id.clone(),
+            }),
+            Self::Workspace {
+                workspace_root,
+                workspace_name,
+                locale,
+                available_locales,
+                ..
+            } => Some(crate::history_panel::HistoryScope::Workspace {
+                workspace_root: workspace_root.clone(),
+                workspace_name: workspace_name.clone(),
+                locale: locale.clone(),
+                available_locales: available_locales.clone(),
+            }),
+            Self::Locale {
+                project_root,
+                project_name,
+                locale,
+                available_locales,
+                is_source,
+            } => Some(crate::history_panel::HistoryScope::Locale {
+                project_root: project_root.clone(),
+                project_name: project_name.clone(),
+                locale: locale.clone(),
+                available_locales: available_locales.clone(),
+                is_source: *is_source,
+            }),
+        }
+    }
+}
+
+#[derive(Clone)]
 enum HistorySnapshot {
     Empty,
     Glossary {
@@ -15162,6 +15422,48 @@ enum HistorySnapshot {
     },
 }
 
+impl HistorySnapshot {
+    fn scope(&self) -> Option<crate::history_panel::HistoryScope> {
+        match self {
+            Self::Empty => None,
+            Self::Glossary {
+                glossary_id,
+                glossary_name,
+                ..
+            } => Some(crate::history_panel::HistoryScope::Glossary {
+                glossary_id: glossary_id.clone(),
+                glossary_name: glossary_name.clone(),
+            }),
+            Self::Workspace {
+                workspace_root,
+                workspace_name,
+                locale,
+                available_locales,
+                ..
+            } => Some(crate::history_panel::HistoryScope::Workspace {
+                workspace_root: workspace_root.clone(),
+                workspace_name: workspace_name.clone(),
+                locale: locale.clone(),
+                available_locales: available_locales.clone(),
+            }),
+            Self::Locale {
+                project_root,
+                project_name,
+                locale,
+                available_locales,
+                is_source,
+                ..
+            } => Some(crate::history_panel::HistoryScope::Locale {
+                project_root: project_root.clone(),
+                project_name: project_name.clone(),
+                locale: locale.clone(),
+                available_locales: available_locales.clone(),
+                is_source: *is_source,
+            }),
+        }
+    }
+}
+
 fn open_store_for_path(
     db_path: Option<&Path>,
 ) -> std::result::Result<TranslationStore, polyglot_lib::PolyglotError> {
@@ -15171,56 +15473,72 @@ fn open_store_for_path(
     }
 }
 
-fn load_history_snapshot(db_path: Option<&Path>, req: HistoryRefreshRequest) -> HistorySnapshot {
-    if matches!(req, HistoryRefreshRequest::Empty) {
-        return HistorySnapshot::Empty;
-    }
-    match open_store_for_path(db_path) {
-        Ok(store) => load_history_snapshot_from_store(&store, req),
-        Err(_) => match req {
-            HistoryRefreshRequest::Empty => HistorySnapshot::Empty,
-            HistoryRefreshRequest::Glossary { glossary_id } => HistorySnapshot::Glossary {
-                glossary_name: glossary_id.clone(),
-                glossary_id,
-                items: Vec::new(),
-            },
-            HistoryRefreshRequest::Workspace {
-                workspace_root,
-                workspace_name,
-                locale,
-                available_locales,
-                ..
-            } => HistorySnapshot::Workspace {
-                workspace_root,
-                workspace_name,
-                locale,
-                available_locales,
-                items: Vec::new(),
-            },
-            HistoryRefreshRequest::Locale {
-                project_root,
-                project_name,
-                locale,
-                available_locales,
-                is_source,
-            } => HistorySnapshot::Locale {
-                project_root,
-                project_name,
-                locale,
-                available_locales,
-                is_source,
-                items: Vec::new(),
-            },
+fn empty_history_page(req: HistoryRefreshRequest) -> HistoryPageResult {
+    let snapshot = match req {
+        HistoryRefreshRequest::Empty => HistorySnapshot::Empty,
+        HistoryRefreshRequest::Glossary { glossary_id } => HistorySnapshot::Glossary {
+            glossary_name: glossary_id.clone(),
+            glossary_id,
+            items: Vec::new(),
         },
+        HistoryRefreshRequest::Workspace {
+            workspace_root,
+            workspace_name,
+            locale,
+            available_locales,
+            ..
+        } => HistorySnapshot::Workspace {
+            workspace_root,
+            workspace_name,
+            locale,
+            available_locales,
+            items: Vec::new(),
+        },
+        HistoryRefreshRequest::Locale {
+            project_root,
+            project_name,
+            locale,
+            available_locales,
+            is_source,
+        } => HistorySnapshot::Locale {
+            project_root,
+            project_name,
+            locale,
+            available_locales,
+            is_source,
+            items: Vec::new(),
+        },
+    };
+    HistoryPageResult {
+        snapshot,
+        next_cursor: None,
+        has_more: false,
     }
 }
 
-fn load_history_snapshot_from_store(
+fn load_history_page(
+    db_path: Option<&Path>,
+    req: HistoryRefreshRequest,
+    cursor: Option<HistoryPaginationCursor>,
+    page_size: usize,
+) -> HistoryPageResult {
+    if matches!(req, HistoryRefreshRequest::Empty) {
+        return empty_history_page(req);
+    }
+    match open_store_for_path(db_path) {
+        Ok(store) => load_history_page_from_store(&store, req, cursor, page_size),
+        Err(_) => empty_history_page(req),
+    }
+}
+
+fn load_history_page_from_store(
     store: &TranslationStore,
     req: HistoryRefreshRequest,
-) -> HistorySnapshot {
+    cursor: Option<HistoryPaginationCursor>,
+    page_size: usize,
+) -> HistoryPageResult {
     match req {
-        HistoryRefreshRequest::Empty => HistorySnapshot::Empty,
+        HistoryRefreshRequest::Empty => empty_history_page(HistoryRefreshRequest::Empty),
         HistoryRefreshRequest::Glossary { glossary_id } => {
             let glossary_name = store
                 .get_glossary(&glossary_id)
@@ -15228,13 +15546,29 @@ fn load_history_snapshot_from_store(
                 .flatten()
                 .map(|g| g.name)
                 .unwrap_or_else(|| glossary_id.clone());
-            let items = store
-                .list_glossary_history_items(&glossary_id, 100)
-                .unwrap_or_default();
-            HistorySnapshot::Glossary {
-                glossary_id,
-                glossary_name,
-                items,
+            let g_cursor = match cursor {
+                Some(HistoryPaginationCursor::Glossary(c)) => Some(c),
+                _ => None,
+            };
+            let page = store
+                .list_glossary_history_page(&glossary_id, g_cursor, page_size)
+                .ok();
+            let (items, next_cursor, has_more) = match page {
+                Some(p) => (
+                    p.items,
+                    p.next_cursor.map(HistoryPaginationCursor::Glossary),
+                    p.has_more,
+                ),
+                None => (Vec::new(), None, false),
+            };
+            HistoryPageResult {
+                snapshot: HistorySnapshot::Glossary {
+                    glossary_id,
+                    glossary_name,
+                    items,
+                },
+                next_cursor,
+                has_more,
             }
         }
         HistoryRefreshRequest::Workspace {
@@ -15244,28 +15578,61 @@ fn load_history_snapshot_from_store(
             available_locales,
             members,
         } => {
+            let prev_map = match cursor {
+                Some(HistoryPaginationCursor::Workspace(m)) => Some(m),
+                _ => None,
+            };
+            let per_member_limit = (page_size / members.len().max(1)).max(15);
             let mut items = Vec::new();
+            let mut next_map: HashMap<PathBuf, Option<polyglot_lib::HistoryPageCursor>> =
+                HashMap::new();
+            let mut any_more = false;
             for (project_root, project_name) in members {
-                if let Ok(Some(rec)) = store.get_project_by_root(&project_root) {
-                    let proj_items = store
-                        .list_locale_history_items(rec.id, &locale, 100)
-                        .unwrap_or_default();
-                    items.extend(proj_items.into_iter().map(|item| {
+                let member_cursor = match &prev_map {
+                    Some(map) => match map.get(&project_root) {
+                        Some(Some(c)) => Some(*c),
+                        Some(None) => {
+                            next_map.insert(project_root, None);
+                            continue;
+                        }
+                        None => None,
+                    },
+                    None => None,
+                };
+                if let Ok(Some(rec)) = store.get_project_by_root(&project_root)
+                    && let Ok(page) = store.list_locale_history_page(
+                        rec.id,
+                        &locale,
+                        member_cursor,
+                        per_member_limit,
+                    )
+                {
+                    if page.has_more {
+                        any_more = true;
+                    }
+                    next_map.insert(project_root.clone(), page.next_cursor);
+                    items.extend(page.items.into_iter().map(|item| {
                         crate::history_panel::WorkspaceHistoryItem {
                             project_root: project_root.clone(),
                             project_name: project_name.clone(),
                             item,
                         }
                     }));
+                } else {
+                    next_map.insert(project_root, None);
                 }
             }
             items.sort_by_key(|a| std::cmp::Reverse(a.item.created_at));
-            HistorySnapshot::Workspace {
-                workspace_root,
-                workspace_name,
-                locale,
-                available_locales,
-                items,
+            HistoryPageResult {
+                snapshot: HistorySnapshot::Workspace {
+                    workspace_root,
+                    workspace_name,
+                    locale,
+                    available_locales,
+                    items,
+                },
+                next_cursor: any_more.then_some(HistoryPaginationCursor::Workspace(next_map)),
+                has_more: any_more,
             }
         }
         HistoryRefreshRequest::Locale {
@@ -15275,19 +15642,38 @@ fn load_history_snapshot_from_store(
             available_locales,
             is_source,
         } => {
-            let items = match store.get_project_by_root(&project_root) {
-                Ok(Some(rec)) => store
-                    .list_locale_history_items(rec.id, &locale, 100)
-                    .unwrap_or_default(),
-                _ => Vec::new(),
+            let loc_cursor = match cursor {
+                Some(HistoryPaginationCursor::Locale(c)) => Some(c),
+                _ => None,
             };
-            HistorySnapshot::Locale {
-                project_root,
-                project_name,
-                locale,
-                available_locales,
-                is_source,
-                items,
+            let page = store
+                .get_project_by_root(&project_root)
+                .ok()
+                .flatten()
+                .and_then(|rec| {
+                    store
+                        .list_locale_history_page(rec.id, &locale, loc_cursor, page_size)
+                        .ok()
+                });
+            let (items, next_cursor, has_more) = match page {
+                Some(p) => (
+                    p.items,
+                    p.next_cursor.map(HistoryPaginationCursor::Locale),
+                    p.has_more,
+                ),
+                None => (Vec::new(), None, false),
+            };
+            HistoryPageResult {
+                snapshot: HistorySnapshot::Locale {
+                    project_root,
+                    project_name,
+                    locale,
+                    available_locales,
+                    is_source,
+                    items,
+                },
+                next_cursor,
+                has_more,
             }
         }
     }

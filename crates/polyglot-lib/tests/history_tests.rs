@@ -477,3 +477,112 @@ fn glossary_history_tracks_terms_and_translations_and_reverts() {
             .contains("Blocklist")
     );
 }
+
+#[test]
+fn paginated_locale_and_glossary_history_matches_full_list_without_duplicates() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let cfg = make_config(SourceFormat::IcuV2, &["en"]);
+    let en_path = root.join("locales/en/ui.mf2");
+    std::fs::create_dir_all(en_path.parent().unwrap()).unwrap();
+
+    // Commit 0: 12 messages in a single initial commit (exercises intra-commit pagination).
+    let mut initial = String::new();
+    for i in 0..12 {
+        initial.push_str(&format!("msg_{i:02} = Value {i}\n"));
+    }
+    std::fs::write(&en_path, &initial).unwrap();
+
+    let mut store = TranslationStore::open_in_memory().unwrap();
+    let sync = store.sync_project_from_disk(root, &cfg).unwrap();
+
+    // Commit 1 & Commit 2: modify two keys across separate commits.
+    for (idx, val) in [(0, "Updated 0"), (5, "Updated 5")] {
+        store
+            .upsert_entries(
+                root,
+                &cfg,
+                "en",
+                &[EntryUpsert {
+                    key: format!("msg_{idx:02}"),
+                    body: val.to_string(),
+                    attributes: IndexMap::new(),
+                    comment: None,
+                    file: Some("ui.mf2".to_string()),
+                }],
+                TranslationOrigin::Human,
+                Some("Alice"),
+                Some("Edit"),
+            )
+            .unwrap();
+    }
+
+    let full = store
+        .list_locale_history_items(sync.project_id, "en", 100)
+        .unwrap();
+    assert_eq!(full.len(), 14);
+
+    // Zero page_size short-circuits cleanly.
+    let zero_page = store
+        .list_locale_history_page(sync.project_id, "en", None, 0)
+        .unwrap();
+    assert!(zero_page.items.is_empty());
+    assert!(!zero_page.has_more);
+
+    // Paginate with page_size = 4 across both multi-commit and intra-commit boundaries.
+    let mut collected = Vec::new();
+    let mut cursor = None;
+    let mut pages = 0;
+    loop {
+        let page = store
+            .list_locale_history_page(sync.project_id, "en", cursor, 4)
+            .unwrap();
+        pages += 1;
+        collected.extend(page.items);
+        if !page.has_more {
+            assert!(page.next_cursor.is_none());
+            break;
+        }
+        assert!(page.next_cursor.is_some());
+        cursor = page.next_cursor;
+    }
+    assert!(pages >= 4);
+    assert_eq!(collected, full);
+
+    // Glossary pagination across a batch of 6 terms.
+    let glossary = store
+        .create_glossary(
+            "Batch Glossary",
+            GlossaryKind::Terminology,
+            "en",
+            None,
+            false,
+            Some(sync.project_id),
+        )
+        .unwrap();
+    let upserts: Vec<GlossaryTermUpsert> = (0..6)
+        .map(|i| GlossaryTermUpsert {
+            term: format!("Term {i}"),
+            ..Default::default()
+        })
+        .collect();
+    store
+        .upsert_glossary_terms(&glossary.id, &upserts, Some("Alice"))
+        .unwrap();
+
+    let full_g = store.list_glossary_history_items(&glossary.id, 50).unwrap();
+    assert_eq!(full_g.len(), 6);
+    let mut collected_g = Vec::new();
+    let mut g_cursor = None;
+    loop {
+        let page = store
+            .list_glossary_history_page(&glossary.id, g_cursor, 2)
+            .unwrap();
+        collected_g.extend(page.items);
+        if !page.has_more {
+            break;
+        }
+        g_cursor = page.next_cursor;
+    }
+    assert_eq!(collected_g, full_g);
+}

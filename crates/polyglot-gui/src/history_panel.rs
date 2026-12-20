@@ -26,6 +26,9 @@ use std::path::PathBuf;
 /// Vertical overdraw (in pixels) pre-rendered above and below the visible viewport.
 const LIST_OVERDRAW_PX: f32 = 300.0;
 
+/// Number of rows from the end of the loaded list at which scroll-triggered pagination fires.
+const LOAD_MORE_LOOKAHEAD: usize = 6;
+
 /// Active context displayed by [`HistoryPanelView`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum HistoryScope {
@@ -151,6 +154,8 @@ pub enum HistoryPanelEvent {
         /// Entry key.
         entry_key: String,
     },
+    /// Virtualized list scrolled near the bottom while older history pages remain available.
+    LoadMore,
 }
 
 /// Unified row entry rendered inside the virtualized history list.
@@ -272,7 +277,7 @@ impl HistoryRowItem {
     }
 }
 
-/// Flattened virtualized row representing either a latest-version group header or an indented older version.
+/// Flattened virtualized row representing a primary row, indented older version or pagination footer.
 #[derive(Debug, Clone)]
 enum VisibleHistoryRow {
     Primary {
@@ -284,12 +289,14 @@ enum VisibleHistoryRow {
     Child {
         item: HistoryRowItem,
     },
+    LoadingMore,
 }
 
 impl VisibleHistoryRow {
-    fn item(&self) -> &HistoryRowItem {
+    fn item(&self) -> Option<&HistoryRowItem> {
         match self {
-            Self::Primary { item, .. } | Self::Child { item } => item,
+            Self::Primary { item, .. } | Self::Child { item } => Some(item),
+            Self::LoadingMore => None,
         }
     }
 }
@@ -306,6 +313,9 @@ pub struct HistoryPanelView {
     expanded_groups: HashSet<String>,
     visible_rows: Vec<VisibleHistoryRow>,
     is_busy: bool,
+    is_loading_initial: bool,
+    is_loading_more: bool,
+    has_more: bool,
     readonly: bool,
     list_state: ListState,
     _subscriptions: Vec<Subscription>,
@@ -339,6 +349,9 @@ impl HistoryPanelView {
             expanded_groups: HashSet::new(),
             visible_rows: Vec::new(),
             is_busy: false,
+            is_loading_initial: false,
+            is_loading_more: false,
+            has_more: false,
             readonly: false,
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
             _subscriptions: vec![sub],
@@ -381,9 +394,52 @@ impl HistoryPanelView {
         }
     }
 
+    /// Returns `true` while the initial page for the active scope is loading.
+    pub fn is_loading_initial(&self) -> bool {
+        self.is_loading_initial
+    }
+
+    /// Returns `true` while an additional older history page is loading on scroll.
+    pub fn is_loading_more(&self) -> bool {
+        self.is_loading_more
+    }
+
+    /// Returns `true` when additional older history pages remain available to lazy-load.
+    pub fn has_more(&self) -> bool {
+        self.has_more
+    }
+
+    /// Sets the bottom pagination loading flag (also guards against duplicate `LoadMore` emissions).
+    pub fn set_loading_more(&mut self, loading: bool, cx: &mut Context<Self>) {
+        if self.is_loading_more != loading {
+            self.is_loading_more = loading;
+            self.rebuild_filtered_rows_preserving_scroll(true);
+            cx.notify();
+        }
+    }
+
+    /// Immediately transitions the panel header/scope and shows the centered spinning preloader
+    /// while page 1 loads asynchronously off the UI thread.
+    pub fn begin_loading_scope(&mut self, scope: HistoryScope, cx: &mut Context<Self>) {
+        self.scope = scope;
+        self.locale_items.clear();
+        self.workspace_items.clear();
+        self.glossary_items.clear();
+        self.expanded_groups.clear();
+        self.visible_rows.clear();
+        self.has_more = false;
+        self.is_loading_more = false;
+        self.is_loading_initial = true;
+        self.list_state.reset(0);
+        cx.notify();
+    }
+
     /// Returns the number of visible filtered history rows (primary rows plus any expanded older versions).
     pub fn visible_row_count(&self) -> usize {
-        self.visible_rows.len()
+        self.visible_rows
+            .iter()
+            .filter(|r| !matches!(r, VisibleHistoryRow::LoadingMore))
+            .count()
     }
 
     /// Returns `true` if row `ix` is an expanded primary group row.
@@ -422,7 +478,7 @@ impl HistoryPanelView {
         if !self.expanded_groups.remove(&key) {
             self.expanded_groups.insert(key);
         }
-        self.rebuild_filtered_rows();
+        self.rebuild_filtered_rows_preserving_scroll(true);
         cx.notify();
     }
 
@@ -432,6 +488,7 @@ impl HistoryPanelView {
             && self.locale_items.is_empty()
             && self.workspace_items.is_empty()
             && self.glossary_items.is_empty()
+            && !self.is_loading_initial
         {
             return;
         }
@@ -440,6 +497,9 @@ impl HistoryPanelView {
         self.workspace_items.clear();
         self.glossary_items.clear();
         self.expanded_groups.clear();
+        self.has_more = false;
+        self.is_loading_initial = false;
+        self.is_loading_more = false;
         self.rebuild_filtered_rows();
         cx.notify();
     }
@@ -456,6 +516,31 @@ impl HistoryPanelView {
         items: Vec<LocaleHistoryItem>,
         cx: &mut Context<Self>,
     ) {
+        self.set_locale_history_page(
+            project_root,
+            project_name,
+            locale,
+            available_locales,
+            is_source,
+            items,
+            false,
+            cx,
+        );
+    }
+
+    /// Updates the panel with page 1 of per-locale history items and pagination metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_locale_history_page(
+        &mut self,
+        project_root: PathBuf,
+        project_name: String,
+        locale: String,
+        available_locales: Vec<String>,
+        is_source: bool,
+        items: Vec<LocaleHistoryItem>,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) {
         let new_scope = HistoryScope::Locale {
             project_root,
             project_name,
@@ -463,17 +548,40 @@ impl HistoryPanelView {
             available_locales,
             is_source,
         };
-        if self.scope == new_scope && self.locale_items == items {
+        if self.scope == new_scope
+            && self.locale_items == items
+            && self.has_more == has_more
+            && !self.is_loading_initial
+            && !self.is_loading_more
+        {
             return;
         }
-        if self.scope != new_scope {
+        let same_scope = self.scope == new_scope;
+        if !same_scope {
             self.expanded_groups.clear();
         }
         self.scope = new_scope;
         self.locale_items = items;
         self.workspace_items.clear();
         self.glossary_items.clear();
-        self.rebuild_filtered_rows();
+        self.has_more = has_more;
+        self.is_loading_initial = false;
+        self.is_loading_more = false;
+        self.rebuild_filtered_rows_preserving_scroll(same_scope);
+        cx.notify();
+    }
+
+    /// Appends a subsequent page of older locale history items while preserving scroll position.
+    pub fn append_locale_history_page(
+        &mut self,
+        items: Vec<LocaleHistoryItem>,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.locale_items.extend(items);
+        self.has_more = has_more;
+        self.is_loading_more = false;
+        self.rebuild_filtered_rows_preserving_scroll(true);
         cx.notify();
     }
 
@@ -487,23 +595,69 @@ impl HistoryPanelView {
         items: Vec<WorkspaceHistoryItem>,
         cx: &mut Context<Self>,
     ) {
+        self.set_workspace_history_page(
+            workspace_root,
+            workspace_name,
+            locale,
+            available_locales,
+            items,
+            false,
+            cx,
+        );
+    }
+
+    /// Updates the panel with page 1 of workspace-wide history items and pagination metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_workspace_history_page(
+        &mut self,
+        workspace_root: PathBuf,
+        workspace_name: String,
+        locale: String,
+        available_locales: Vec<String>,
+        items: Vec<WorkspaceHistoryItem>,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) {
         let new_scope = HistoryScope::Workspace {
             workspace_root,
             workspace_name,
             locale,
             available_locales,
         };
-        if self.scope == new_scope && self.workspace_items == items {
+        if self.scope == new_scope
+            && self.workspace_items == items
+            && self.has_more == has_more
+            && !self.is_loading_initial
+            && !self.is_loading_more
+        {
             return;
         }
-        if self.scope != new_scope {
+        let same_scope = self.scope == new_scope;
+        if !same_scope {
             self.expanded_groups.clear();
         }
         self.scope = new_scope;
         self.workspace_items = items;
         self.locale_items.clear();
         self.glossary_items.clear();
-        self.rebuild_filtered_rows();
+        self.has_more = has_more;
+        self.is_loading_initial = false;
+        self.is_loading_more = false;
+        self.rebuild_filtered_rows_preserving_scroll(same_scope);
+        cx.notify();
+    }
+
+    /// Appends a subsequent page of older workspace history items while preserving scroll position.
+    pub fn append_workspace_history_page(
+        &mut self,
+        items: Vec<WorkspaceHistoryItem>,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace_items.extend(items);
+        self.has_more = has_more;
+        self.is_loading_more = false;
+        self.rebuild_filtered_rows_preserving_scroll(true);
         cx.notify();
     }
 
@@ -515,21 +669,56 @@ impl HistoryPanelView {
         items: Vec<GlossaryHistoryItem>,
         cx: &mut Context<Self>,
     ) {
+        self.set_glossary_history_page(glossary_id, glossary_name, items, false, cx);
+    }
+
+    /// Updates the panel with page 1 of glossary history items and pagination metadata.
+    pub fn set_glossary_history_page(
+        &mut self,
+        glossary_id: String,
+        glossary_name: String,
+        items: Vec<GlossaryHistoryItem>,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) {
         let new_scope = HistoryScope::Glossary {
             glossary_id,
             glossary_name,
         };
-        if self.scope == new_scope && self.glossary_items == items {
+        if self.scope == new_scope
+            && self.glossary_items == items
+            && self.has_more == has_more
+            && !self.is_loading_initial
+            && !self.is_loading_more
+        {
             return;
         }
-        if self.scope != new_scope {
+        let same_scope = self.scope == new_scope;
+        if !same_scope {
             self.expanded_groups.clear();
         }
         self.scope = new_scope;
         self.glossary_items = items;
         self.locale_items.clear();
         self.workspace_items.clear();
-        self.rebuild_filtered_rows();
+        self.has_more = has_more;
+        self.is_loading_initial = false;
+        self.is_loading_more = false;
+        self.rebuild_filtered_rows_preserving_scroll(same_scope);
+        cx.notify();
+    }
+
+    /// Appends a subsequent page of older glossary history items while preserving scroll position.
+    pub fn append_glossary_history_page(
+        &mut self,
+        items: Vec<GlossaryHistoryItem>,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.glossary_items.extend(items);
+        self.has_more = has_more;
+        self.is_loading_more = false;
+        self.rebuild_filtered_rows_preserving_scroll(true);
         cx.notify();
     }
 
@@ -566,7 +755,10 @@ impl HistoryPanelView {
         let Some(visible) = self.visible_rows.get(ix) else {
             return;
         };
-        match visible.item() {
+        let Some(item) = visible.item() else {
+            return;
+        };
+        match item {
             HistoryRowItem::Locale(item) => {
                 cx.emit(HistoryPanelEvent::RevertLocaleItem {
                     project_root: None,
@@ -602,6 +794,10 @@ impl HistoryPanelView {
     }
 
     fn rebuild_filtered_rows(&mut self) {
+        self.rebuild_filtered_rows_preserving_scroll(false);
+    }
+
+    fn rebuild_filtered_rows_preserving_scroll(&mut self, preserve_scroll: bool) {
         let query_lower = self.search_query.trim().to_lowercase();
         let matching_rows: Vec<HistoryRowItem> = match &self.scope {
             HistoryScope::None => Vec::new(),
@@ -665,8 +861,19 @@ impl HistoryPanelView {
             }
         }
 
+        if self.has_more || self.is_loading_more {
+            visible.push(VisibleHistoryRow::LoadingMore);
+        }
+
+        let prev_scroll = preserve_scroll.then(|| self.list_state.logical_scroll_top());
+        let prev_len = self.list_state.item_count();
         self.visible_rows = visible;
-        self.list_state.reset(self.visible_rows.len());
+        if let Some(scroll) = prev_scroll {
+            self.list_state.splice(0..prev_len, self.visible_rows.len());
+            self.list_state.scroll_to(scroll);
+        } else {
+            self.list_state.reset(self.visible_rows.len());
+        }
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -859,19 +1066,51 @@ impl HistoryPanelView {
         )
     }
 
-    fn render_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        if self.has_more
+            && !self.is_loading_more
+            && ix + LOAD_MORE_LOOKAHEAD >= self.visible_rows.len()
+        {
+            self.is_loading_more = true;
+            let entity = cx.entity().clone();
+            cx.defer(move |cx| {
+                entity.update(cx, |_this, cx| {
+                    cx.emit(HistoryPanelEvent::LoadMore);
+                    cx.notify();
+                });
+            });
+        }
         let Some(visible) = self.visible_rows.get(ix).cloned() else {
             return div().into_any_element();
         };
+        if matches!(visible, VisibleHistoryRow::LoadingMore) {
+            return h_flex()
+                .id("history-loading-more-row")
+                .w_full()
+                .py_3()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(Spinner::new().xsmall().color(cx.theme().primary))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(keys::HISTORY_LOADING_MORE)),
+                )
+                .into_any_element();
+        }
         let (is_child, older_count, is_expanded) = match &visible {
             VisibleHistoryRow::Primary {
                 older_count,
                 is_expanded,
                 ..
             } => (false, *older_count, *is_expanded),
-            VisibleHistoryRow::Child { .. } => (true, 0, false),
+            VisibleHistoryRow::Child { .. } | VisibleHistoryRow::LoadingMore => (true, 0, false),
         };
-        let row = visible.item().clone();
+        let Some(row) = visible.item().cloned() else {
+            return div().into_any_element();
+        };
         let key_label = row.display_key();
         let file_label = row.file_label().to_string();
         let author = row.author_label().to_string();
@@ -1134,7 +1373,26 @@ impl Render for HistoryPanelView {
             .when(!matches!(self.scope, HistoryScope::None), |el| {
                 el.child(self.render_filter_and_search(cx))
             })
-            .child(if let Some(msg) = empty_message {
+            .child(if self.is_loading_initial {
+                v_flex()
+                    .id("history-loading-preloader")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .px_4()
+                    .child(Spinner::new().small().color(cx.theme().primary))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .text_center()
+                            .child(t(keys::HISTORY_LOADING)),
+                    )
+                    .into_any_element()
+            } else if let Some(msg) = empty_message {
                 v_flex()
                     .flex_1()
                     .min_h_0()

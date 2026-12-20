@@ -35,7 +35,8 @@ pub use glossary_io::{
 };
 pub use glossary_sync::{GlossarySyncReport, load_protected_terms_from_disk};
 pub use history::{
-    GlossaryHistoryItem, HistoryChangeAction, HistoryItemKind, LocaleHistoryItem, RevertResult,
+    GlossaryHistoryItem, GlossaryHistoryPage, HistoryChangeAction, HistoryItemKind,
+    HistoryPageCursor, LocaleHistoryItem, LocaleHistoryPage, RevertResult,
     format_history_timestamp,
 };
 pub use identity::{PersonRecord, TeamMemberRecord, TeamRecord, TeamRole, detect_os_display_name};

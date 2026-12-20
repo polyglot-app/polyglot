@@ -289,22 +289,32 @@ impl GlossaryDoc {
         touched
     }
 
-    /// Reads a single glossary term snapshot at `heads` without forking the document.
-    pub(crate) fn read_term_at(
+    /// Resolves the root `"terms"` map at `heads` once per commit.
+    pub(crate) fn terms_map_at(
         &self,
-        term_id: &str,
         heads: &[ChangeHash],
-    ) -> Result<Option<GlossaryTermSnapshot>, PolyglotError> {
+    ) -> Result<Option<ObjId>, PolyglotError> {
         if heads.is_empty() {
             return Ok(None);
         }
-        let Some((Value::Object(ObjType::Map), terms_id)) =
-            self.doc.get_at(ROOT, "terms", heads).map_err(am_err)?
-        else {
+        match self.doc.get_at(ROOT, "terms", heads).map_err(am_err)? {
+            Some((Value::Object(ObjType::Map), id)) => Ok(Some(id)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Reads a single glossary term snapshot from a pre-resolved `terms_id` map at `heads`.
+    pub(crate) fn read_term_in_section_at(
+        &self,
+        terms_id: Option<&ObjId>,
+        term_id: &str,
+        heads: &[ChangeHash],
+    ) -> Result<Option<GlossaryTermSnapshot>, PolyglotError> {
+        let Some(terms_id) = terms_id else {
             return Ok(None);
         };
         let Some((Value::Object(ObjType::Map), obj)) =
-            self.doc.get_at(&terms_id, term_id, heads).map_err(am_err)?
+            self.doc.get_at(terms_id, term_id, heads).map_err(am_err)?
         else {
             return Ok(None);
         };
