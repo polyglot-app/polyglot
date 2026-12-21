@@ -71,6 +71,24 @@ pub const UI_REM_SIZE_PX: f32 = 14.0;
 /// Hover delay before tooltips appear across the GUI (up from the 500ms default).
 pub const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(900);
 
+static EDITION_LABEL: OnceLock<String> = OnceLock::new();
+
+/// Sets an optional edition badge label (for example `"Pro"`) displayed in the About dialog.
+///
+/// Subsequent calls after the label has already been set are ignored.
+pub fn set_edition_label(label: impl Into<String>) {
+    let label = label.into();
+    let trimmed = label.trim();
+    if !trimmed.is_empty() {
+        let _ = EDITION_LABEL.set(trimmed.to_string());
+    }
+}
+
+/// Returns the configured edition badge label for the About dialog, if any.
+pub fn edition_label() -> Option<&'static str> {
+    EDITION_LABEL.get().map(String::as_str)
+}
+
 /// Builds a compact tooltip view slightly smaller than the default menu/body size.
 pub fn text_tooltip(
     text: impl Into<SharedString>,

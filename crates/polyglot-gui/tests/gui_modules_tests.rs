@@ -513,3 +513,14 @@ fn project_lock_registry_is_atomic_and_releases_on_drop() {
     assert!(is_project_locked_globally(&p_b));
     assert!(is_project_locked_globally(&p_c));
 }
+
+#[test]
+fn edition_label_ignores_blank_and_locks_first_value() {
+    assert_eq!(polyglot_gui::edition_label(), None);
+    polyglot_gui::set_edition_label("   ");
+    assert_eq!(polyglot_gui::edition_label(), None);
+    polyglot_gui::set_edition_label(" Pro ");
+    assert_eq!(polyglot_gui::edition_label(), Some("Pro"));
+    polyglot_gui::set_edition_label("Enterprise");
+    assert_eq!(polyglot_gui::edition_label(), Some("Pro"));
+}

@@ -1478,12 +1478,24 @@ impl PolyglotStudio {
         } else {
             t(keys::DIALOG_ABOUT_BUILD_RELEASE)
         };
+        let edition_label = crate::edition_label();
 
         window.open_dialog(cx, move |dialog, _window, cx| {
             let build_tag = Tag::secondary()
                 .xsmall()
                 .outline()
                 .child(build_label.clone());
+
+            let mut title_row = h_flex().items_center().gap_2().child(
+                div()
+                    .text_lg()
+                    .font_bold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::MENU_APP_NAME)),
+            );
+            if let Some(edition) = edition_label {
+                title_row = title_row.child(Tag::primary().xsmall().child(edition));
+            }
 
             let body = v_flex()
                 .w_full()
@@ -1492,13 +1504,7 @@ impl PolyglotStudio {
                 .pt_2()
                 .pb_4()
                 .child(img(app_icon.clone()).w(px(72.)).h(px(72.)).rounded(px(16.)))
-                .child(
-                    div()
-                        .text_lg()
-                        .font_bold()
-                        .text_color(cx.theme().foreground)
-                        .child(t(keys::MENU_APP_NAME)),
-                )
+                .child(title_row)
                 .child(
                     h_flex()
                         .items_center()
