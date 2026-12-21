@@ -26,10 +26,12 @@ pub mod status;
 pub mod storage;
 
 pub use compiler::{
-    BuildReport, build_catalog_from_sources, compile_catalog, compile_catalog_with_protected,
-    compile_project, compile_project_async, compile_project_async_with_protected,
-    compile_project_with_protected, compile_project_with_store, discover_plain_text_files,
-    discover_source_files, load_catalog, load_catalog_async, resolve_output_file_path,
+    BuildReport, CompileScope, build_catalog_from_sources, compile_catalog,
+    compile_catalog_for_scope, compile_catalog_with_protected, compile_project,
+    compile_project_async, compile_project_async_with_protected, compile_project_for_scope,
+    compile_project_for_scope_async, compile_project_with_protected, compile_project_with_store,
+    discover_plain_text_files, discover_source_files, load_catalog, load_catalog_async,
+    load_catalog_for_scope, load_catalog_for_scope_async, resolve_output_file_path,
     scaffold_sample_project, seed_target_locale_from_source, write_build_outputs,
     write_build_outputs_async,
 };
@@ -71,11 +73,12 @@ pub use preview::{
 };
 pub use runtime::{FluentLocalizer, MessageArg};
 pub use status::{
-    EnforceableProtectedStats, ExtraKeyEntry, LocaleItemState, LocaleItemStatus,
-    LocaleStatusSummary, MessageStatusEntry, ProjectStatusSummary, ProtectedTermMatcher,
-    StaleKeysStats, SyncKeysStats, compute_project_status, compute_project_status_with_protected,
-    enforceable_protected_stats_for_summaries, hash_pattern, preview_pattern,
-    stale_keys_stats_for_summaries, sync_keys_stats_for_summaries,
+    DocumentItemState, DocumentItemStatus, EnforceableProtectedStats, ExtraKeyEntry,
+    LocaleDocumentStatusSummary, LocaleItemState, LocaleItemStatus, LocaleStatusSummary,
+    MessageStatusEntry, ProjectDocumentsStatusSummary, ProjectStatusSummary, ProtectedTermMatcher,
+    StaleKeysStats, SyncKeysStats, compute_documents_status, compute_project_status,
+    compute_project_status_with_protected, enforceable_protected_stats_for_summaries, hash_pattern,
+    preview_pattern, stale_keys_stats_for_summaries, sync_keys_stats_for_summaries,
 };
 pub use storage::{
     AnnotationRecord, ChangeSummary, DATA_DIR_ENV, DbLocaleSummary, DbProjectStatus,

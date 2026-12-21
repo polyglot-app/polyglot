@@ -1,12 +1,13 @@
 //! Sandboxed localization tools exposed to the AI assistant via `genai` tool calling.
 
 use crate::i18n::{keys, t, tf};
-use crate::workspace_model::compile_and_write_without_lock_async;
+use crate::workspace_model::compile_and_write_for_scope_without_lock_async;
 use genai::chat::{Tool, ToolCall};
 use polyglot_lib::{
-    BuildReport, EntryUpsert, GlossaryKind, GlossaryTermUpsert, PolyglotConfig, SearchDocType,
-    Severity, SourceFormat, TranslationOrigin, TranslationStateKind, TranslationStore,
-    compile_project_with_protected, discover_source_files, find_supported_locale,
+    BuildReport, CompileScope, EntryUpsert, GlossaryKind, GlossaryTermUpsert, PlainTextFormat,
+    PolyglotConfig, SearchDocType, Severity, SourceFormat, TranslationOrigin, TranslationStateKind,
+    TranslationStore, compile_project_with_protected, compute_documents_status,
+    discover_source_files, find_supported_locale, load_catalog_for_scope,
     parse_and_canonicalize_bcp47, search_supported_locales,
 };
 use serde_json::{Value, json};
@@ -139,7 +140,8 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
         Tool::new("list_source_files")
             .with_description(
                 "List the project's source format, source_dir, configured build targets, and \
-                 relative paths of localization source files grouped by locale.",
+                 relative paths of structured localization message files (.mf2/.ftl) grouped by \
+                 locale. Use list_documents for plain-text documents (.md/.mdx/.txt/.rst/.adoc).",
             )
             .with_schema(json!({
                 "type": "object",
@@ -188,15 +190,88 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
                 "required": ["path", "content"],
                 "additionalProperties": false
             })),
+        Tool::new("list_documents")
+            .with_description(
+                "List localized plain-text documents (.md, .mdx, .txt, .rst, .adoc) grouped by \
+                 locale along with each document's format and translation state (translated, \
+                 untranslated, missing or extra relative to the source locale).",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "locale": {
+                        "type": "string",
+                        "description": "Optional BCP 47 locale tag to filter documents to a single locale."
+                    }
+                },
+                "additionalProperties": false
+            })),
+        Tool::new("read_document")
+            .with_description(
+                "Read a localized plain-text document (.md, .mdx, .txt, .rst, .adoc) by locale \
+                 and relative path inside the locale directory (e.g. 'prompts/system.md'). \
+                 Optionally returns the source-locale document alongside it for translation.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "locale": {
+                        "type": "string",
+                        "description": "BCP 47 locale tag (e.g. 'en', 'fr')."
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path inside the locale directory (e.g. 'prompts/system.md')."
+                    },
+                    "include_source": {
+                        "type": "boolean",
+                        "description": "When true (default for target locales), also return the source-locale document."
+                    }
+                },
+                "required": ["locale", "path"],
+                "additionalProperties": false
+            })),
+        Tool::new("write_document")
+            .with_description(
+                "Create or update a localized plain-text document (.md, .mdx, .txt, .rst, .adoc) \
+                 through Polyglot's Automerge character-by-character text CRDT and materialize it \
+                 to disk. Follow up with compile_project(scope: 'documents') to emit document targets.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "locale": {
+                        "type": "string",
+                        "description": "Target BCP 47 locale tag (e.g. 'fr', 'id')."
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path inside the locale directory (e.g. 'prompts/system.md')."
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Complete UTF-8 contents of the localized plain-text document."
+                    }
+                },
+                "required": ["locale", "path", "content"],
+                "additionalProperties": false
+            })),
         Tool::new("compile_project")
             .with_description(
                 "Compile the Polyglot project from its source files, write build outputs when \
                  there are zero errors, and return structured compiler errors and warnings so you \
-                 can fix any issues and re-verify.",
+                 can fix any issues and re-verify. Use `scope` to compile only 'messages', only \
+                 'documents', or 'all' (default).",
             )
             .with_schema(json!({
                 "type": "object",
-                "properties": {},
+                "properties": {
+                    "scope": {
+                        "type": "string",
+                        "enum": ["all", "messages", "documents"],
+                        "description": "Optional compilation unit: 'messages' (.mf2/.ftl targets), 'documents' (plain-text document targets), or 'all' (default)."
+                    }
+                },
                 "additionalProperties": false
             })),
         Tool::new("get_project_status")
@@ -551,15 +626,87 @@ fn workspace_tool_definitions(projects: &[NamedProjectHandle]) -> Vec<Tool> {
                 "required": ["project", "path", "content"],
                 "additionalProperties": false
             })),
-        Tool::new("compile_project")
+        Tool::new("list_documents")
             .with_description(
-                "Compile a workspace project from its source files, write build outputs when \
-                 there are zero errors, and return structured compiler errors and warnings.",
+                "List localized plain-text documents (.md, .mdx, .txt, .rst, .adoc) in a workspace \
+                 project grouped by locale with translation states.",
             )
             .with_schema(json!({
                 "type": "object",
                 "properties": {
-                    "project": project_prop
+                    "project": project_prop,
+                    "locale": {
+                        "type": "string",
+                        "description": "Optional BCP 47 locale tag to filter documents."
+                    }
+                },
+                "required": ["project"],
+                "additionalProperties": false
+            })),
+        Tool::new("read_document")
+            .with_description(
+                "Read a localized plain-text document in a workspace project by locale and relative path.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop,
+                    "locale": {
+                        "type": "string",
+                        "description": "BCP 47 locale tag."
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path inside the locale directory (e.g. 'prompts/system.md')."
+                    },
+                    "include_source": {
+                        "type": "boolean",
+                        "description": "When true (default for target locales), also return the source-locale document."
+                    }
+                },
+                "required": ["project", "locale", "path"],
+                "additionalProperties": false
+            })),
+        Tool::new("write_document")
+            .with_description(
+                "Create or update a localized plain-text document in a workspace project via \
+                 Automerge character-by-character text CRDT and materialize it to disk.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop,
+                    "locale": {
+                        "type": "string",
+                        "description": "Target BCP 47 locale tag."
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path inside the locale directory (e.g. 'prompts/system.md')."
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Complete UTF-8 contents of the localized document."
+                    }
+                },
+                "required": ["project", "locale", "path", "content"],
+                "additionalProperties": false
+            })),
+        Tool::new("compile_project")
+            .with_description(
+                "Compile a workspace project from its source files, write build outputs when \
+                 there are zero errors, and return structured compiler errors and warnings. Use \
+                 `scope` to compile 'messages', 'documents' or 'all' (default).",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop,
+                    "scope": {
+                        "type": "string",
+                        "enum": ["all", "messages", "documents"],
+                        "description": "Optional compilation unit: 'messages', 'documents' or 'all' (default)."
+                    }
                 },
                 "required": ["project"],
                 "additionalProperties": false
@@ -601,6 +748,17 @@ pub fn describe_tool_call(name: &str, args: &Value) -> String {
             tf(keys::AI_CHAT_TOOL_ADDED_LOCALE, &[("locale", loc.into())])
         }
         "list_source_files" => t(keys::AI_CHAT_TOOL_LISTED_FILES),
+        "list_documents" => "Listed plain-text documents".to_string(),
+        "read_document" => {
+            let path = args.get("path").and_then(Value::as_str).unwrap_or("…");
+            let loc = args.get("locale").and_then(Value::as_str).unwrap_or("…");
+            format!("Read document {loc}/{path}")
+        }
+        "write_document" => {
+            let path = args.get("path").and_then(Value::as_str).unwrap_or("…");
+            let loc = args.get("locale").and_then(Value::as_str).unwrap_or("…");
+            format!("Wrote document {loc}/{path}")
+        }
         "read_source_file" => {
             let path = args.get("path").and_then(Value::as_str).unwrap_or("…");
             tf(keys::AI_CHAT_TOOL_READ, &[("path", path.into())])
@@ -609,7 +767,12 @@ pub fn describe_tool_call(name: &str, args: &Value) -> String {
             let path = args.get("path").and_then(Value::as_str).unwrap_or("…");
             tf(keys::AI_CHAT_TOOL_WROTE, &[("path", path.into())])
         }
-        "compile_project" => t(keys::AI_CHAT_TOOL_COMPILING),
+        "compile_project" => match args.get("scope").and_then(Value::as_str).map(str::trim) {
+            Some(s) if !s.is_empty() && !s.eq_ignore_ascii_case("all") => {
+                format!("{} ({s})", t(keys::AI_CHAT_TOOL_COMPILING))
+            }
+            _ => t(keys::AI_CHAT_TOOL_COMPILING),
+        },
         "get_project_status" => "Checked project status".to_string(),
         "get_translation_diff" => {
             let loc = args.get("locale").and_then(Value::as_str).unwrap_or("…");
@@ -706,9 +869,12 @@ pub async fn execute_tool(handle: &ProjectHandle, call: &ToolCall) -> ToolOutcom
         "list_supported_locales" => tool_list_supported_locales(&call.fn_arguments),
         "add_locale" => tool_add_locale(handle, &call.fn_arguments),
         "list_source_files" => tool_list_source_files(handle, &call.fn_arguments),
+        "list_documents" => tool_list_documents(handle, &call.fn_arguments),
+        "read_document" => tool_read_document(handle, &call.fn_arguments),
+        "write_document" => tool_write_document(handle, &call.fn_arguments),
         "read_source_file" => tool_read_source_file(handle, &call.fn_arguments),
         "write_source_file" => tool_write_source_file(handle, &call.fn_arguments),
-        "compile_project" => tool_compile_project(handle).await,
+        "compile_project" => tool_compile_project(handle, &call.fn_arguments).await,
         "get_project_status" => tool_get_project_status(handle),
         "get_translation_diff" => tool_get_translation_diff(handle, &call.fn_arguments),
         "upsert_translations" => tool_upsert_translations(handle, &call.fn_arguments),
@@ -786,6 +952,23 @@ fn project_status_to_json(st: &ComputedProjectStatus) -> Value {
             })
         })
         .collect();
+    let doc_locales: Vec<Value> = s
+        .documents
+        .locales
+        .iter()
+        .map(|loc| {
+            json!({
+                "locale": loc.locale,
+                "is_source": loc.is_source,
+                "completion_percent": loc.completion_percent(),
+                "total_source_documents": loc.total_source_documents,
+                "translated_count": loc.translated_count,
+                "untranslated_count": loc.untranslated_count,
+                "missing_count": loc.missing_count,
+                "extra_count": loc.extra_count,
+            })
+        })
+        .collect();
     json!({
         "project": st.project_name,
         "source_locale": s.source_locale,
@@ -797,6 +980,10 @@ fn project_status_to_json(st: &ComputedProjectStatus) -> Value {
         "total_missing_keys": s.total_missing_keys,
         "total_untranslated": s.total_untranslated,
         "total_extra_keys": s.total_extra_keys,
+        "documents": {
+            "total_source_documents": s.documents.total_source_documents,
+            "locales": doc_locales,
+        },
         "total_duplicate_keys": s.total_duplicate_keys,
         "error_count": st.error_count,
         "warning_count": st.warning_count,
@@ -1302,8 +1489,22 @@ fn tool_write_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
     }
 }
 
-async fn tool_compile_project(handle: &ProjectHandle) -> ToolOutcome {
-    match compile_and_write_without_lock_async(handle.config_path.clone(), true).await {
+async fn tool_compile_project(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let scope = match args.get("scope").and_then(Value::as_str) {
+        Some(raw) => match CompileScope::parse(raw) {
+            Some(s) => s,
+            None => {
+                return error_outcome(
+                    t(keys::AI_CHAT_TOOL_COMPILING),
+                    format!("Invalid scope '{raw}'. Expected 'all', 'messages' or 'documents'."),
+                );
+            }
+        },
+        None => CompileScope::All,
+    };
+    match compile_and_write_for_scope_without_lock_async(handle.config_path.clone(), scope, true)
+        .await
+    {
         Ok((config, report)) => {
             let errors = report.error_count();
             let warnings = report.warning_count();
@@ -1343,6 +1544,7 @@ async fn tool_compile_project(handle: &ProjectHandle) -> ToolOutcome {
 
             let payload = json!({
                 "ok": errors == 0,
+                "scope": scope.as_str(),
                 "errors": errors,
                 "warnings": warnings,
                 "diagnostics": diag_json,
@@ -1874,4 +2076,215 @@ fn resolve_sandboxed_write_path(
 
 fn display_rel_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+fn normalize_doc_rel_path(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().replace('\\', "/");
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err(format!("invalid relative document path: '{raw}'"));
+    }
+    if PlainTextFormat::from_path(Path::new(&trimmed)).is_none() {
+        return Err(format!(
+            "unsupported plain-text document extension for '{trimmed}' (supported: {})",
+            PlainTextFormat::ALL_EXTENSIONS.join(", ")
+        ));
+    }
+    Ok(trimmed)
+}
+
+fn tool_list_documents(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let summary = "Listed plain-text documents".to_string();
+    let config = match PolyglotConfig::load(&handle.config_path) {
+        Ok(c) => c,
+        Err(err) => return error_outcome(summary, format!("Failed to load polyglot.toml: {err}")),
+    };
+    let catalog = match load_catalog_for_scope(&handle.root_dir, &config, CompileScope::Documents) {
+        Ok(c) => c,
+        Err(err) => return error_outcome(summary, format!("Failed to load documents: {err}")),
+    };
+    let filter_locale = args
+        .get("locale")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let doc_status = compute_documents_status(&catalog);
+    let locales_json: Vec<Value> = doc_status
+        .locales
+        .iter()
+        .filter(|loc| filter_locale.is_none_or(|f| loc.locale.eq_ignore_ascii_case(f)))
+        .map(|loc| {
+            let docs: Vec<Value> = loc
+                .items
+                .iter()
+                .map(|item| {
+                    json!({
+                        "path": item.rel_path,
+                        "format": item.format.tag(),
+                        "state": item.state,
+                    })
+                })
+                .collect();
+            json!({
+                "locale": loc.locale,
+                "is_source": loc.is_source,
+                "completion_percent": loc.completion_percent(),
+                "translated_count": loc.translated_count,
+                "untranslated_count": loc.untranslated_count,
+                "missing_count": loc.missing_count,
+                "extra_count": loc.extra_count,
+                "documents": docs,
+            })
+        })
+        .collect();
+    let payload = json!({
+        "source_locale": doc_status.source_locale,
+        "total_source_documents": doc_status.total_source_documents,
+        "locales": locales_json,
+    });
+    ToolOutcome {
+        content: payload.to_string(),
+        ok: true,
+        summary,
+        detail: Some(format!(
+            "{} source document(s)",
+            doc_status.total_source_documents
+        )),
+        ui_effect: None,
+    }
+}
+
+fn tool_read_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let locale = args
+        .get("locale")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
+    let summary = format!("Read document {locale}/{raw_path}");
+    if locale.is_empty() {
+        return error_outcome(summary, "Missing required `locale` parameter.");
+    }
+    let rel_path = match normalize_doc_rel_path(raw_path) {
+        Ok(p) => p,
+        Err(err) => return error_outcome(summary, err),
+    };
+    let config = match PolyglotConfig::load(&handle.config_path) {
+        Ok(c) => c,
+        Err(err) => return error_outcome(summary, format!("Failed to load polyglot.toml: {err}")),
+    };
+    let source_root = handle.root_dir.join(&config.project.source_dir);
+    let target_file = source_root.join(locale).join(&rel_path);
+    let target_content = std::fs::read_to_string(&target_file).ok();
+    let is_source = locale.eq_ignore_ascii_case(&config.project.source_locale);
+    let include_source = args
+        .get("include_source")
+        .and_then(Value::as_bool)
+        .unwrap_or(!is_source);
+    let source_content = if include_source && !is_source {
+        let src_file = source_root
+            .join(&config.project.source_locale)
+            .join(&rel_path);
+        std::fs::read_to_string(&src_file).ok()
+    } else {
+        None
+    };
+    if target_content.is_none() && source_content.is_none() {
+        return error_outcome(
+            summary,
+            format!("Document '{locale}/{rel_path}' does not exist."),
+        );
+    }
+    let payload = json!({
+        "locale": locale,
+        "source_locale": config.project.source_locale,
+        "path": rel_path,
+        "exists": target_content.is_some(),
+        "content": target_content,
+        "source_content": source_content,
+    });
+    ToolOutcome {
+        content: payload.to_string(),
+        ok: true,
+        summary,
+        detail: None,
+        ui_effect: None,
+    }
+}
+
+fn tool_write_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
+    let locale = args
+        .get("locale")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
+    let Some(content) = args.get("content").and_then(Value::as_str) else {
+        return error_outcome(
+            format!("Wrote document {locale}/{raw_path}"),
+            "Missing required `content` parameter.",
+        );
+    };
+    let summary = format!("Wrote document {locale}/{raw_path}");
+    if locale.is_empty() {
+        return error_outcome(summary, "Missing required `locale` parameter.");
+    }
+    if content.len() > MAX_WRITE_BYTES {
+        return error_outcome(
+            summary,
+            format!("Content exceeds maximum allowed size ({MAX_WRITE_BYTES} bytes)."),
+        );
+    }
+    let rel_path = match normalize_doc_rel_path(raw_path) {
+        Ok(p) => p,
+        Err(err) => return error_outcome(summary, err),
+    };
+    let config = match PolyglotConfig::load(&handle.config_path) {
+        Ok(c) => c,
+        Err(err) => return error_outcome(summary, format!("Failed to load polyglot.toml: {err}")),
+    };
+    let mut store = match TranslationStore::open_default() {
+        Ok(s) => s,
+        Err(err) => {
+            return error_outcome(summary, format!("Failed to open translation store: {err}"));
+        }
+    };
+    let written_path = match store.upsert_document_and_materialize(
+        &handle.root_dir,
+        &config,
+        locale,
+        &rel_path,
+        content,
+    ) {
+        Ok(p) => p,
+        Err(err) => return error_outcome(summary, format!("Failed to write document: {err}")),
+    };
+    let rel_from_root = written_path
+        .strip_prefix(&handle.root_dir)
+        .unwrap_or(&written_path);
+    let format_tag = PlainTextFormat::from_path(Path::new(&rel_path))
+        .map(PlainTextFormat::tag)
+        .unwrap_or("text");
+    let payload = json!({
+        "ok": true,
+        "locale": locale,
+        "path": rel_path,
+        "written_path": display_rel_path(rel_from_root),
+        "format": format_tag,
+        "bytes": content.len(),
+    });
+    ToolOutcome {
+        content: payload.to_string(),
+        ok: true,
+        summary,
+        detail: Some(format!("{} bytes", content.len())),
+        ui_effect: Some(ToolUiEffect::ProjectFilesChanged {
+            config_path: handle.config_path.clone(),
+            modified_path: Some(written_path),
+        }),
+    }
 }

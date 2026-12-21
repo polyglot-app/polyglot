@@ -4,6 +4,7 @@
 //! and GUI have an always-up-to-date summary of translated, untranslated (source-identical or
 //! empty), missing, duplicate, and extraneous target-only keys along with source/target spans.
 
+use crate::config::PlainTextFormat;
 use crate::ir::{
     DuplicateKeyOccurrence, InlineExpr, LocaleResource, MarkupKind, MatchVariant, Pattern,
     PatternElement, ProjectCatalog, SelectVariant, SpanInfo,
@@ -285,6 +286,188 @@ pub struct ProjectStatusSummary {
     pub extra_items: Vec<ExtraKeyEntry>,
     /// All duplicate key occurrences across source and target locales.
     pub duplicates: Vec<DuplicateKeyOccurrence>,
+    /// Separate translation status summary for localized plain-text documents.
+    #[serde(default)]
+    pub documents: ProjectDocumentsStatusSummary,
+}
+
+/// Translation state for a single plain-text document within a locale.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentItemState {
+    /// Document exists in target locale and differs from the source-locale document.
+    Translated,
+    /// Document exists in target locale but is empty or identical to the source-locale document.
+    Untranslated,
+    /// Document exists in source locale but is missing from this target locale.
+    Missing,
+    /// Document exists in this target locale but not in the source locale.
+    Extra,
+}
+
+/// Per-document status entry inside a [`LocaleDocumentStatusSummary`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DocumentItemStatus {
+    /// Forward-slash relative path inside the locale directory (e.g. `"prompts/system.md"`).
+    pub rel_path: String,
+    /// Plain-text format of the document.
+    pub format: PlainTextFormat,
+    /// Translation state relative to the source locale.
+    pub state: DocumentItemState,
+}
+
+/// Per-locale plain-text document translation statistics.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocaleDocumentStatusSummary {
+    /// BCP 47 locale tag.
+    pub locale: String,
+    /// Whether this locale is the project's source locale.
+    pub is_source: bool,
+    /// Number of source documents in the project.
+    pub total_source_documents: usize,
+    /// Number of source documents translated in this locale.
+    pub translated_count: usize,
+    /// Number of source documents present but untranslated in this locale.
+    pub untranslated_count: usize,
+    /// Number of source documents missing from this locale.
+    pub missing_count: usize,
+    /// Number of extraneous target-only documents in this locale.
+    pub extra_count: usize,
+    /// Per-document status entries in deterministic path order.
+    pub items: Vec<DocumentItemStatus>,
+}
+
+impl LocaleDocumentStatusSummary {
+    /// Percentage of source documents translated in this locale (`0..=100`).
+    pub fn completion_percent(&self) -> u8 {
+        if self.total_source_documents == 0 {
+            return 100;
+        }
+        ((self.translated_count * 100) / self.total_source_documents).min(100) as u8
+    }
+}
+
+/// Project-wide translation status summary for localized plain-text documents.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectDocumentsStatusSummary {
+    /// BCP 47 tag of the project's source locale.
+    pub source_locale: String,
+    /// Total number of plain-text documents in the source locale.
+    pub total_source_documents: usize,
+    /// Per-locale document status summaries with the source locale first.
+    pub locales: Vec<LocaleDocumentStatusSummary>,
+}
+
+fn classify_target_document_state(
+    target_content: Option<&str>,
+    src_hash: Option<u64>,
+) -> DocumentItemState {
+    let Some(content) = target_content else {
+        return DocumentItemState::Missing;
+    };
+    let norm = content.replace("\r\n", "\n");
+    let trimmed = norm.trim();
+    if trimmed.is_empty() || Some(fnv1a_hash_str(trimmed)) == src_hash {
+        DocumentItemState::Untranslated
+    } else {
+        DocumentItemState::Translated
+    }
+}
+
+/// Computes per-locale translation status for plain-text documents in `catalog`.
+pub fn compute_documents_status(catalog: &ProjectCatalog) -> ProjectDocumentsStatusSummary {
+    let source_locale_str = catalog.source_locale.to_string();
+    let source_docs = catalog
+        .locales
+        .get(&catalog.source_locale)
+        .map(|r| &r.documents);
+    let total_source_documents = source_docs.map_or(0, IndexMap::len);
+
+    let mut source_hashes: HashMap<&str, (u64, PlainTextFormat)> = HashMap::new();
+    if let Some(docs) = source_docs {
+        for (rel, doc) in docs {
+            let norm = doc.content.replace("\r\n", "\n");
+            source_hashes.insert(rel.as_str(), (fnv1a_hash_str(norm.trim()), doc.format));
+        }
+    }
+
+    let mut locales = Vec::with_capacity(catalog.locales.len());
+    for (loc, res) in &catalog.locales {
+        let loc_str = loc.to_string();
+        let is_source = loc == &catalog.source_locale;
+        let mut translated_count = 0usize;
+        let mut untranslated_count = 0usize;
+        let mut missing_count = 0usize;
+        let mut extra_count = 0usize;
+        let mut items = Vec::new();
+
+        if is_source {
+            for (rel, doc) in &res.documents {
+                translated_count += 1;
+                items.push(DocumentItemStatus {
+                    rel_path: rel.clone(),
+                    format: doc.format,
+                    state: DocumentItemState::Translated,
+                });
+            }
+        } else {
+            for (rel, src_doc) in source_docs.into_iter().flatten() {
+                let src_hash = source_hashes.get(rel.as_str()).map(|(h, _)| *h);
+                let state = classify_target_document_state(
+                    res.documents.get(rel).map(|d| d.content.as_str()),
+                    src_hash,
+                );
+                match state {
+                    DocumentItemState::Missing => missing_count += 1,
+                    DocumentItemState::Untranslated => untranslated_count += 1,
+                    DocumentItemState::Translated => translated_count += 1,
+                    DocumentItemState::Extra => extra_count += 1,
+                }
+                items.push(DocumentItemStatus {
+                    rel_path: rel.clone(),
+                    format: src_doc.format,
+                    state,
+                });
+            }
+            for (rel, doc) in &res.documents {
+                if !source_hashes.contains_key(rel.as_str()) {
+                    extra_count += 1;
+                    items.push(DocumentItemStatus {
+                        rel_path: rel.clone(),
+                        format: doc.format,
+                        state: DocumentItemState::Extra,
+                    });
+                }
+            }
+        }
+
+        locales.push(LocaleDocumentStatusSummary {
+            locale: loc_str,
+            is_source,
+            total_source_documents,
+            translated_count,
+            untranslated_count,
+            missing_count,
+            extra_count,
+            items,
+        });
+    }
+
+    locales.sort_by_key(|l| !l.is_source);
+    ProjectDocumentsStatusSummary {
+        source_locale: source_locale_str,
+        total_source_documents,
+        locales,
+    }
+}
+
+fn fnv1a_hash_str(s: &str) -> u64 {
+    let mut hash = FNV1A_OFFSET_BASIS;
+    for b in s.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+    }
+    hash
 }
 
 /// Counts existing target locale entries for exact-match protected messages that currently differ
@@ -784,6 +967,7 @@ pub fn compute_project_status_with_protected(
         items,
         extra_items: all_extra_items,
         duplicates: all_duplicates,
+        documents: compute_documents_status(catalog),
     }
 }
 

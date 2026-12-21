@@ -933,7 +933,18 @@ impl PolyglotStudio {
             .get(project_ix)
             .is_some_and(|p| p.is_configured)
         {
-            self.schedule_compile(project_ix, Duration::ZERO, window, cx);
+            let scope = if PlainTextFormat::is_plain_text_path(&path) {
+                CompileScope::Documents
+            } else if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("polyglot.toml"))
+            {
+                CompileScope::All
+            } else {
+                CompileScope::Messages
+            };
+            self.schedule_compile_with_scope(project_ix, scope, Duration::ZERO, window, cx);
             self.schedule_db_sync(&[project_ix], window, cx);
         }
         cx.notify();
@@ -942,6 +953,17 @@ impl PolyglotStudio {
     pub(super) fn schedule_compile(
         &mut self,
         project_ix: usize,
+        debounce: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.schedule_compile_with_scope(project_ix, CompileScope::All, debounce, window, cx);
+    }
+
+    pub(super) fn schedule_compile_with_scope(
+        &mut self,
+        project_ix: usize,
+        scope: CompileScope,
         debounce: Duration,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -976,22 +998,29 @@ impl PolyglotStudio {
             });
 
             let result = cx
-                .background_spawn(
-                    async move { rt.block_on(compile_and_write_async(config_path, true)) },
-                )
+                .background_spawn(async move {
+                    rt.block_on(compile_and_write_for_scope_async(config_path, scope, true))
+                })
                 .await;
 
             let _ = this.update_in(cx, |studio, window, cx| {
-                studio.apply_compile_task_result(&project_key_for_task, result, window, cx);
+                studio.apply_scoped_compile_task_result(
+                    &project_key_for_task,
+                    scope,
+                    result,
+                    window,
+                    cx,
+                );
             });
         });
 
         self.compile_tasks.insert(project_key, task);
     }
 
-    pub(super) fn apply_compile_task_result(
+    pub(super) fn apply_scoped_compile_task_result(
         &mut self,
         project_key: &Path,
+        scope: CompileScope,
         result: anyhow::Result<(polyglot_lib::PolyglotConfig, polyglot_lib::BuildReport)>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1001,7 +1030,8 @@ impl PolyglotStudio {
         };
         match result {
             Ok((cfg, report)) => {
-                self.model.apply_compile_result(ix, cfg, report);
+                self.model
+                    .apply_scoped_compile_result(ix, scope, cfg, report);
                 self.restore_pending_output_selection(project_key, ix);
                 self.refresh_tree(cx);
                 if let Some(ws_ix) = self.model.active_workspace_summary_ix {

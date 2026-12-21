@@ -1036,3 +1036,5 @@ dialog-delete-folder-body = Supprimer le dossier « {$name} » et tous les fichi
 command-new-folder = Nouveau dossier
 modal-select-project-new-folder = Nouveau dossier — Sélectionner un projet
 modal-new-folder-title = Nouveau dossier — {$project}
+command-build-messages = Compiler les messages
+command-build-documents = Compiler les documents

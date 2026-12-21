@@ -408,6 +408,7 @@ mod project_summary_tests {
                 first_span: sample_span(2),
                 duplicate_span: sample_span(12),
             }],
+            documents: Default::default(),
         }
     }
 
@@ -546,6 +547,7 @@ mod project_summary_tests {
             items,
             extra_items: Vec::new(),
             duplicates: Vec::new(),
+            documents: Default::default(),
         };
 
         let built = build_summary_rows(&summary, "en", SummaryFilter::All, None, "");
@@ -720,6 +722,7 @@ mod project_summary_tests {
             ],
             extra_items: Vec::new(),
             duplicates: Vec::new(),
+            documents: Default::default(),
         };
 
         let slices = vec![
@@ -1816,5 +1819,134 @@ mod diagnostics_groups_tests {
             ),
             "de, es, fr +2"
         );
+    }
+
+    #[test]
+    fn workspace_model_apply_scoped_compile_result_merges_units_independently() {
+        use polyglot_gui::workspace_model::WorkspaceModel;
+        use polyglot_lib::{
+            CompileScope, ProtectedTermMatcher, TargetFormat, compile_project_for_scope,
+        };
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("polyglot-scoped-ws-{nanos}"));
+        std::fs::create_dir_all(root.join("locales/en")).expect("mkdir en");
+        std::fs::create_dir_all(root.join("locales/fr")).expect("mkdir fr");
+        let cfg_path = root.join("polyglot.toml");
+        std::fs::write(
+            &cfg_path,
+            r#"[project]
+name = "scoped-ws"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+
+[[targets]]
+id = "web"
+format = "i18next"
+output = "build/json"
+
+[[targets]]
+id = "docs"
+format = "documents"
+output = "build/docs"
+"#,
+        )
+        .expect("write polyglot.toml");
+        std::fs::write(root.join("locales/en/app.mf2"), "hello = Hello\n").expect("en mf2");
+        std::fs::write(root.join("locales/fr/app.mf2"), "hello = Bonjour\n").expect("fr mf2");
+        std::fs::write(root.join("locales/en/readme.md"), "# Hello\n").expect("en md");
+        std::fs::write(root.join("locales/fr/readme.md"), "# Bonjour\n").expect("fr md");
+
+        let mut model = WorkspaceModel::default();
+        let ix = model.open_project(&cfg_path).expect("open project");
+        let matcher = ProtectedTermMatcher::default();
+
+        // Initial full compile populates both i18next and documents targets.
+        let (_root, cfg_all, report_all) =
+            compile_project_for_scope(&root, None, CompileScope::All, &matcher)
+                .expect("compile all");
+        model.apply_scoped_compile_result(ix, CompileScope::All, cfg_all, report_all);
+        let proj = &model.projects[ix];
+        assert_eq!(proj.report.as_ref().expect("report").targets.len(), 2);
+        assert_eq!(
+            proj.status_summary.as_ref().map(|s| s.total_messages),
+            Some(1)
+        );
+        assert_eq!(
+            proj.status_summary
+                .as_ref()
+                .map(|s| s.documents.total_source_documents),
+            Some(1)
+        );
+
+        // Documents-only compile preserves the existing i18next target and message summary.
+        std::fs::write(root.join("locales/en/guide.md"), "# Guide\n").expect("en guide.md");
+        let (_root, cfg_doc, report_doc) =
+            compile_project_for_scope(&root, None, CompileScope::Documents, &matcher)
+                .expect("compile documents");
+        model.apply_scoped_compile_result(ix, CompileScope::Documents, cfg_doc, report_doc);
+        let proj = &model.projects[ix];
+        let doc_targets = &proj.report.as_ref().expect("report").targets;
+        assert!(
+            doc_targets
+                .iter()
+                .any(|t| t.format == TargetFormat::I18next)
+        );
+        assert!(
+            doc_targets
+                .iter()
+                .any(|t| t.format == TargetFormat::Documents)
+        );
+        assert_eq!(
+            proj.status_summary.as_ref().map(|s| s.total_messages),
+            Some(1)
+        );
+        assert_eq!(
+            proj.status_summary
+                .as_ref()
+                .map(|s| s.documents.total_source_documents),
+            Some(2)
+        );
+
+        // Messages-only compile preserves the existing documents target and document summary.
+        std::fs::write(
+            root.join("locales/en/app.mf2"),
+            "hello = Hello\nbye = Goodbye\n",
+        )
+        .expect("update en mf2");
+        let (_root, cfg_msg, report_msg) =
+            compile_project_for_scope(&root, None, CompileScope::Messages, &matcher)
+                .expect("compile messages");
+        model.apply_scoped_compile_result(ix, CompileScope::Messages, cfg_msg, report_msg);
+        let proj = &model.projects[ix];
+        let msg_targets = &proj.report.as_ref().expect("report").targets;
+        assert!(
+            msg_targets
+                .iter()
+                .any(|t| t.format == TargetFormat::I18next)
+        );
+        assert!(
+            msg_targets
+                .iter()
+                .any(|t| t.format == TargetFormat::Documents)
+        );
+        assert_eq!(
+            proj.status_summary.as_ref().map(|s| s.total_messages),
+            Some(2)
+        );
+        assert_eq!(
+            proj.status_summary
+                .as_ref()
+                .map(|s| s.documents.total_source_documents),
+            Some(2)
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

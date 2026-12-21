@@ -8,10 +8,11 @@ pub(super) type BatchCompileResult = (
 pub(super) fn compile_projects_batch(
     rt: &tokio::runtime::Runtime,
     targets: Vec<(PathBuf, PathBuf)>,
+    scope: CompileScope,
 ) -> Vec<BatchCompileResult> {
     rt.block_on(async move {
         let futs = targets.into_iter().map(|(key, config_path)| async move {
-            let res = compile_and_write_async(config_path, true).await;
+            let res = compile_and_write_for_scope_async(config_path, scope, true).await;
             (key, res)
         });
         futures::future::join_all(futs).await
@@ -612,9 +613,18 @@ impl PolyglotStudio {
     }
 
     pub(super) fn build_all_targets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.build_targets_with_scope(CompileScope::All, window, cx);
+    }
+
+    pub(super) fn build_targets_with_scope(
+        &mut self,
+        scope: CompileScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.flush_pending_source_save();
         let indices: Vec<usize> = (0..self.model.projects.len()).collect();
-        self.build_projects_with_notification(indices, window, cx);
+        self.build_projects_with_scope_notification(indices, scope, window, cx);
     }
 
     pub(super) fn format_all_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -699,6 +709,16 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.build_projects_with_scope_notification(project_indices, CompileScope::All, window, cx);
+    }
+
+    pub(super) fn build_projects_with_scope_notification(
+        &mut self,
+        project_indices: Vec<usize>,
+        scope: CompileScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let targets: Vec<(PathBuf, PathBuf)> = project_indices
             .into_iter()
             .filter_map(|ix| {
@@ -734,24 +754,25 @@ impl PolyglotStudio {
         let started_at = Instant::now();
         let task = cx.spawn_in(window, async move |this, cx| {
             let results = cx
-                .background_spawn(async move { compile_projects_batch(&rt, targets) })
+                .background_spawn(async move { compile_projects_batch(&rt, targets, scope) })
                 .await;
             let elapsed = started_at.elapsed();
 
             let _ = this.update_in(cx, |studio, window, cx| {
-                studio.finish_build_with_notification(results, elapsed, window, cx);
+                studio.finish_build_with_scope_notification(results, scope, elapsed, window, cx);
             });
         });
 
         self.build_all_task = Some(task);
     }
 
-    pub(super) fn finish_build_with_notification(
+    pub(super) fn finish_build_with_scope_notification(
         &mut self,
         results: Vec<(
             PathBuf,
             anyhow::Result<(polyglot_lib::PolyglotConfig, polyglot_lib::BuildReport)>,
         )>,
+        scope: CompileScope,
         elapsed: Duration,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -770,7 +791,7 @@ impl PolyglotStudio {
                     total_errors += 1;
                 }
             }
-            self.apply_compile_task_result(&key, res, window, cx);
+            self.apply_scoped_compile_task_result(&key, scope, res, window, cx);
         }
 
         let summary =

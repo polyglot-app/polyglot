@@ -1313,6 +1313,7 @@ fn project_summary_covers_loading_empty_filters_search_tiles_and_clicks(cx: &mut
         items: Vec::new(),
         extra_items: Vec::new(),
         duplicates: Vec::new(),
+        documents: Default::default(),
     };
     vcx.update(|window, cx| {
         view.update(cx, |v, cx| {

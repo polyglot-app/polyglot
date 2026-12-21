@@ -873,7 +873,7 @@ async fn workspace_target_routes_tools_to_matching_project_and_rejects_unknown()
     };
 
     let defs = tool_definitions_for_target(&target);
-    assert_eq!(defs.len(), 8);
+    assert_eq!(defs.len(), 11);
 
     let ws_status =
         execute_tool_for_target(&target, &make_call("get_project_status", json!({}))).await;
@@ -1092,4 +1092,258 @@ fn prompt_store_disk_save_load_reset_and_markdown_highlighter() {
     let mut hl = PolyglotHighlighter::new(PolyglotLanguage::Markdown);
     hl.retokenize("---\nmode: append\n---\n\n## Heading\nUse **bold** and `code`.\n");
     assert!(!hl.tokens().is_empty());
+}
+
+#[tokio::test]
+async fn ai_document_tools_and_scoped_compile() {
+    use polyglot_gui::ai::tools::describe_tool_call;
+
+    let tmp = TempDir::new("ai-doc-tools");
+    let root = tmp.0.clone();
+    std::fs::create_dir_all(root.join("locales/en/prompts")).expect("mkdir en");
+    std::fs::create_dir_all(root.join("locales/fr/prompts")).expect("mkdir fr");
+    let config_path = root.join("polyglot.toml");
+    std::fs::write(
+        &config_path,
+        r#"[project]
+name = "doc-ai"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+
+[[targets]]
+id = "web"
+format = "i18next"
+output = "build/json"
+
+[[targets]]
+id = "docs"
+format = "documents"
+output = "build/docs"
+"#,
+    )
+    .expect("write config");
+    std::fs::write(root.join("locales/en/app.mf2"), "greeting = Hello\n").expect("en mf2");
+    std::fs::write(root.join("locales/fr/app.mf2"), "greeting = Bonjour\n").expect("fr mf2");
+    std::fs::write(
+        root.join("locales/en/prompts/system.md"),
+        "# System\nBe concise.\n",
+    )
+    .expect("en system.md");
+
+    let handle = ProjectHandle::new(root.clone(), config_path.clone(), SourceFormat::IcuV2);
+    let single_target = ToolTarget::Project(handle.clone());
+    let ws_target = ToolTarget::Workspace {
+        projects: vec![NamedProjectHandle {
+            name: "doc-ai".to_string(),
+            handle: handle.clone(),
+        }],
+    };
+
+    // Tool definitions include the new document tools in both single and workspace modes.
+    for target in [&single_target, &ws_target] {
+        let defs = tool_definitions_for_target(target);
+        let names: Vec<&str> = defs.iter().map(|t| t.name.as_str()).collect();
+        assert!(names.contains(&"list_documents"));
+        assert!(names.contains(&"read_document"));
+        assert!(names.contains(&"write_document"));
+    }
+
+    assert!(
+        describe_tool_call("list_documents", &json!({"locale": "fr"}))
+            .to_lowercase()
+            .contains("document")
+    );
+    assert!(
+        describe_tool_call(
+            "read_document",
+            &json!({"locale": "fr", "path": "prompts/system.md"})
+        )
+        .contains("prompts/system.md")
+    );
+    assert!(
+        describe_tool_call(
+            "write_document",
+            &json!({"locale": "fr", "path": "prompts/system.md"})
+        )
+        .contains("prompts/system.md")
+    );
+    assert!(
+        describe_tool_call("compile_project", &json!({"scope": "documents"})).contains("documents")
+    );
+
+    // 1. list_documents
+    let list_out = execute_tool(&handle, &make_call("list_documents", json!({}))).await;
+    assert!(list_out.ok, "list_documents error: {}", list_out.content);
+    let list_json: Value = serde_json::from_str(&list_out.content).expect("list json");
+    assert_eq!(list_json["source_locale"], "en");
+    assert_eq!(list_json["total_source_documents"], 1);
+    let locales_arr = list_json["locales"].as_array().expect("locales array");
+    assert_eq!(locales_arr.len(), 2);
+
+    // 2. read_document (missing in fr, with include_source = true)
+    let read_missing = execute_tool(
+        &handle,
+        &make_call(
+            "read_document",
+            json!({
+                "locale": "fr",
+                "path": "prompts/system.md",
+                "include_source": true
+            }),
+        ),
+    )
+    .await;
+    assert!(read_missing.ok);
+    let read_missing_json: Value = serde_json::from_str(&read_missing.content).expect("read json");
+    assert_eq!(read_missing_json["exists"], false);
+    assert!(
+        read_missing_json["source_content"]
+            .as_str()
+            .is_some_and(|s| s.contains("Be concise."))
+    );
+
+    // 3. write_document error cases (bad extension, traversal)
+    let bad_ext = execute_tool(
+        &handle,
+        &make_call(
+            "write_document",
+            json!({
+                "locale": "fr",
+                "path": "app.mf2",
+                "content": "greeting = Salut"
+            }),
+        ),
+    )
+    .await;
+    assert!(!bad_ext.ok);
+
+    let traversal = execute_tool(
+        &handle,
+        &make_call(
+            "write_document",
+            json!({
+                "locale": "fr",
+                "path": "../escape.md",
+                "content": "bad"
+            }),
+        ),
+    )
+    .await;
+    assert!(!traversal.ok);
+
+    // 4. write_document valid call (via workspace target)
+    let write_out = execute_tool_for_target(
+        &ws_target,
+        &make_call(
+            "write_document",
+            json!({
+                "project": "doc-ai",
+                "locale": "fr",
+                "path": "prompts/system.md",
+                "content": "# Système\nSoyez concis.\n"
+            }),
+        ),
+    )
+    .await;
+    assert!(write_out.ok, "write_document error: {}", write_out.content);
+    assert!(matches!(
+        &write_out.ui_effect,
+        Some(ToolUiEffect::ProjectFilesChanged { modified_path: Some(p), .. })
+            if p.ends_with("fr/prompts/system.md")
+    ));
+    assert_eq!(
+        std::fs::read_to_string(root.join("locales/fr/prompts/system.md")).expect("read fr doc"),
+        "# Système\nSoyez concis.\n"
+    );
+
+    // 5. read_document now returns exists: true with translated content
+    let read_ok = execute_tool(
+        &handle,
+        &make_call(
+            "read_document",
+            json!({"locale": "fr", "path": "prompts/system.md"}),
+        ),
+    )
+    .await;
+    assert!(read_ok.ok);
+    let read_ok_json: Value = serde_json::from_str(&read_ok.content).expect("read ok json");
+    assert_eq!(read_ok_json["exists"], true);
+    assert!(
+        read_ok_json["content"]
+            .as_str()
+            .is_some_and(|s| s.contains("Soyez concis."))
+    );
+
+    // 6. get_project_status returns separate documents section
+    let status_out = execute_tool(&handle, &make_call("get_project_status", json!({}))).await;
+    assert!(status_out.ok);
+    let status_json: Value = serde_json::from_str(&status_out.content).expect("status json");
+    assert_eq!(status_json["documents"]["total_source_documents"], 1);
+    let fr_doc = status_json["documents"]["locales"]
+        .as_array()
+        .expect("doc locales")
+        .iter()
+        .find(|l| l["locale"] == "fr")
+        .expect("fr doc status");
+    assert_eq!(fr_doc["translated_count"], 1);
+    assert_eq!(fr_doc["missing_count"], 0);
+
+    // 7. Scoped compile_project: messages, documents, all, and invalid scope
+    let msg_compile = execute_tool(
+        &handle,
+        &make_call("compile_project", json!({"scope": "messages"})),
+    )
+    .await;
+    assert!(msg_compile.ok);
+    let msg_json: Value = serde_json::from_str(&msg_compile.content).expect("msg compile json");
+    assert_eq!(msg_json["scope"], "messages");
+    if let Some(ToolUiEffect::CompileFinished { report, .. }) = &msg_compile.ui_effect {
+        assert_eq!(report.targets.len(), 1);
+        assert_eq!(report.targets[0].format, TargetFormat::I18next);
+    } else {
+        panic!("expected CompileFinished effect for messages scope");
+    }
+
+    let doc_compile = execute_tool(
+        &handle,
+        &make_call("compile_project", json!({"scope": "documents"})),
+    )
+    .await;
+    assert!(doc_compile.ok);
+    let doc_json: Value = serde_json::from_str(&doc_compile.content).expect("doc compile json");
+    assert_eq!(doc_json["scope"], "documents");
+    if let Some(ToolUiEffect::CompileFinished { report, .. }) = &doc_compile.ui_effect {
+        assert_eq!(report.targets.len(), 1);
+        assert_eq!(report.targets[0].format, TargetFormat::Documents);
+    } else {
+        panic!("expected CompileFinished effect for documents scope");
+    }
+
+    let all_compile = execute_tool(
+        &handle,
+        &make_call("compile_project", json!({"scope": "all"})),
+    )
+    .await;
+    assert!(all_compile.ok);
+    let all_json: Value = serde_json::from_str(&all_compile.content).expect("all compile json");
+    assert_eq!(all_json["scope"], "all");
+    if let Some(ToolUiEffect::CompileFinished { report, .. }) = &all_compile.ui_effect {
+        assert_eq!(report.targets.len(), 2);
+    } else {
+        panic!("expected CompileFinished effect for all scope");
+    }
+
+    let bad_scope = execute_tool(
+        &handle,
+        &make_call("compile_project", json!({"scope": "bogus"})),
+    )
+    .await;
+    assert!(!bad_scope.ok);
+
+    // 8. System prompt mentions separate message and document tools when a project is active.
+    let prompt_text = system_prompt(Some(&sample_ctx(SourceFormat::IcuV2)));
+    assert!(prompt_text.contains("list_documents"));
+    assert!(prompt_text.contains("write_document"));
 }

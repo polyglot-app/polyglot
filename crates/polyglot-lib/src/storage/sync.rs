@@ -770,6 +770,69 @@ impl TranslationStore {
         })
     }
 
+    /// Upserts a single localized plain-text document into the locale's Automerge CRDT
+    /// (`documents.<rel_path>.content` via `ObjType::Text` `update_text`), updates the FTS5
+    /// search index and atomically materializes the file to `<source_dir>/<locale>/<rel_path>`.
+    pub fn upsert_document_and_materialize(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        rel_path: &str,
+        content: &str,
+    ) -> Result<PathBuf, PolyglotError> {
+        let normalized_rel = rel_path.trim().replace('\\', "/");
+        if normalized_rel.is_empty()
+            || normalized_rel.starts_with('/')
+            || normalized_rel
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            return Err(PolyglotError::Storage(format!(
+                "invalid relative document path: '{rel_path}'"
+            )));
+        }
+        let fmt = PlainTextFormat::from_path(Path::new(&normalized_rel)).ok_or_else(|| {
+            PolyglotError::Storage(format!(
+                "unsupported plain-text document extension for '{normalized_rel}'"
+            ))
+        })?;
+        let project = self.sync_project_config(project_root, config)?;
+        let (doc_row_id, mut locale_doc, change_count) =
+            load_or_create_locale_doc(&self.conn, project.id, locale, project.source_format)?;
+        let lf_content = content.replace("\r\n", "\n");
+        let doc_val = DocumentDocValue {
+            kind: fmt.tag().to_string(),
+            is_flat_file: false,
+            content: lf_content.clone(),
+        };
+        locale_doc.upsert_document(&normalized_rel, &doc_val)?;
+        let source_ref = format!("doc:{locale}:{normalized_rel}");
+        upsert_search_doc(
+            &self.conn,
+            project.id,
+            locale,
+            SearchDocType::Document,
+            &normalized_rel,
+            &source_ref,
+            &lf_content,
+        )?;
+        let commit_msg = format!("Update document {normalized_rel} ({locale})");
+        persist_locale_doc_commit(
+            &self.conn,
+            doc_row_id,
+            &mut locale_doc,
+            change_count,
+            Some(&self.local_person.id),
+            Some("document-upsert"),
+            Some(&commit_msg),
+        )?;
+        let source_root = project_root.join(&config.project.source_dir);
+        let out_path = resolve_disk_path(&source_root, locale, &normalized_rel, false);
+        let _ = write_source_file_atomic(&out_path, lf_content.as_bytes())?;
+        Ok(out_path)
+    }
+
     /// Returns database status for a project (entry counts, Automerge change counts and
     /// translated/untranslated/stale/missing counts per locale).
     pub fn db_project_status(

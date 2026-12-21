@@ -1,10 +1,10 @@
 use crate::i18n::{keys, t, tf};
 use anyhow::{Context, Result, bail};
 use polyglot_lib::{
-    BuildReport, CompiledFile, CompilerDiagnostic, PlainTextFormat, PolyglotConfig,
+    BuildReport, CompileScope, CompiledFile, CompilerDiagnostic, PlainTextFormat, PolyglotConfig,
     PolyglotConfigDraft, PolyglotManifest, ProjectBuildLock, ProjectConfig, ProjectStatusSummary,
     SourceFormat, TargetCompileResult, TargetFormat, TranslationStore,
-    compile_project_async_with_protected, discover_plain_text_files, discover_source_files,
+    compile_project_for_scope_async, discover_plain_text_files, discover_source_files,
     resolve_config_path, scaffold_empty_project, scaffold_sample_project,
     write_build_outputs_async,
 };
@@ -1423,6 +1423,55 @@ impl WorkspaceModel {
         self.status_cache.insert(canon_cfg, status_snapshot);
     }
 
+    /// Applies the result of a scoped compilation run (`Messages` or `Documents`), merging its
+    /// target outputs and status into the existing [`BuildReport`] so the other compilation unit
+    /// is preserved intact.
+    pub fn apply_scoped_compile_result(
+        &mut self,
+        project_ix: usize,
+        scope: CompileScope,
+        config: PolyglotConfig,
+        scoped_report: BuildReport,
+    ) {
+        if scope == CompileScope::All {
+            self.apply_compile_result(project_ix, config, scoped_report);
+            return;
+        }
+        let merged =
+            if let Some(prev) = self.projects.get(project_ix).and_then(|p| p.report.clone()) {
+                let mut targets: Vec<TargetCompileResult> = prev
+                    .targets
+                    .into_iter()
+                    .filter(|t| !scope.matches_target(t.format))
+                    .collect();
+                targets.extend(scoped_report.targets);
+                let status = if scope == CompileScope::Messages {
+                    let mut s = scoped_report.status;
+                    s.documents = prev.status.documents;
+                    s
+                } else {
+                    let mut s = prev.status;
+                    s.documents = scoped_report.status.documents;
+                    s
+                };
+                BuildReport {
+                    project_name: scoped_report.project_name,
+                    source_locale: scoped_report.source_locale,
+                    locales: scoped_report.locales,
+                    catalog_diagnostics: if scope == CompileScope::Messages {
+                        scoped_report.catalog_diagnostics
+                    } else {
+                        prev.catalog_diagnostics
+                    },
+                    targets,
+                    status,
+                }
+            } else {
+                scoped_report
+            };
+        self.apply_compile_result(project_ix, config, merged);
+    }
+
     pub fn active_diagnostics(&self) -> Vec<CompilerDiagnostic> {
         let Some(proj) = self.active_project() else {
             return Vec::new();
@@ -2118,6 +2167,15 @@ pub async fn compile_and_write_async(
     config_path: PathBuf,
     write_to_disk: bool,
 ) -> Result<(PolyglotConfig, BuildReport)> {
+    compile_and_write_for_scope_async(config_path, CompileScope::All, write_to_disk).await
+}
+
+/// Runs async `polyglot-lib` compilation restricted to `scope` and writes matching outputs.
+pub async fn compile_and_write_for_scope_async(
+    config_path: PathBuf,
+    scope: CompileScope,
+    write_to_disk: bool,
+) -> Result<(PolyglotConfig, BuildReport)> {
     let _build_lock = if write_to_disk {
         let (lock_root, _) = resolve_config_path(&config_path);
         let lock = ProjectBuildLock::acquire_async(lock_root, move |lock_path| {
@@ -2132,7 +2190,7 @@ pub async fn compile_and_write_async(
         None
     };
 
-    compile_and_write_without_lock_async(config_path, write_to_disk).await
+    compile_and_write_for_scope_without_lock_async(config_path, scope, write_to_disk).await
 }
 
 /// Runs async `polyglot-lib` compilation and writes generated targets without acquiring
@@ -2144,17 +2202,31 @@ pub async fn compile_and_write_without_lock_async(
     config_path: PathBuf,
     write_to_disk: bool,
 ) -> Result<(PolyglotConfig, BuildReport)> {
+    compile_and_write_for_scope_without_lock_async(config_path, CompileScope::All, write_to_disk)
+        .await
+}
+
+/// Runs async `polyglot-lib` compilation for `scope` without acquiring [`ProjectBuildLock`].
+pub async fn compile_and_write_for_scope_without_lock_async(
+    config_path: PathBuf,
+    scope: CompileScope,
+    write_to_disk: bool,
+) -> Result<(PolyglotConfig, BuildReport)> {
     let (project_root_hint, _) = resolve_config_path(&config_path);
-    let protected = TranslationStore::open_default()
-        .ok()
-        .and_then(|store| {
-            store
-                .protected_term_matcher_for_project(&project_root_hint)
-                .ok()
-        })
-        .unwrap_or_default();
+    let protected = if scope.includes_messages() {
+        TranslationStore::open_default()
+            .ok()
+            .and_then(|store| {
+                store
+                    .protected_term_matcher_for_project(&project_root_hint)
+                    .ok()
+            })
+            .unwrap_or_default()
+    } else {
+        polyglot_lib::ProtectedTermMatcher::default()
+    };
     let (project_root, config, report) =
-        compile_project_async_with_protected(&config_path, None, &protected).await?;
+        compile_project_for_scope_async(&config_path, None, scope, &protected).await?;
     if write_to_disk && report.error_count() == 0 {
         write_build_outputs_async(&project_root, &config, &report).await?;
     }

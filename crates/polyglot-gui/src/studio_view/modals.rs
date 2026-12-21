@@ -784,6 +784,12 @@ impl PolyglotStudio {
             "build-project" => {
                 self.build_all_targets(window, cx);
             }
+            "build-messages" => {
+                self.build_targets_with_scope(CompileScope::Messages, window, cx);
+            }
+            "build-documents" => {
+                self.build_targets_with_scope(CompileScope::Documents, window, cx);
+            }
             "format-files" => {
                 self.format_all_project_files(window, cx);
             }

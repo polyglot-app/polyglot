@@ -87,7 +87,7 @@ use crate::toolbar_search::{
 use crate::workspace_config_editor::{WorkspaceConfigEditorEvent, WorkspaceConfigEditorView};
 use crate::workspace_model::{
     ActiveDocument, CompileStatus, OpenPathResult, TreeDescriptor, TreeNodeKind, WorkspaceModel,
-    compile_and_write_async, create_empty_project,
+    compile_and_write_async, compile_and_write_for_scope_async, create_empty_project,
 };
 use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
@@ -126,9 +126,9 @@ use gpui_kit::{
 };
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use polyglot_lib::{
-    AndroidPluralStyle, GlossaryExchangeFormat, GlossaryKind, GlossaryScope, GlossaryTermUpsert,
-    SUPPORTED_LOCALES, SearchDocType, Severity, SpanInfo, TargetConfig, TargetFormat,
-    TranslationStore, seed_target_locale_from_source,
+    AndroidPluralStyle, CompileScope, GlossaryExchangeFormat, GlossaryKind, GlossaryScope,
+    GlossaryTermUpsert, PlainTextFormat, SUPPORTED_LOCALES, SearchDocType, Severity, SpanInfo,
+    TargetConfig, TargetFormat, TranslationStore, seed_target_locale_from_source,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};

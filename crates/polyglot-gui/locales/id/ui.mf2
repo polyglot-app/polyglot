@@ -1024,3 +1024,5 @@ dialog-delete-folder-body = Hapus folder "{$name}" dan semua file di dalamnya? T
 command-new-folder = Folder Baru
 modal-select-project-new-folder = Folder Baru — Pilih Proyek
 modal-new-folder-title = Folder Baru — {$project}
+command-build-messages = Bangun Pesan
+command-build-documents = Bangun Dokumen

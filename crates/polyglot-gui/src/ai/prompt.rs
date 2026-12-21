@@ -121,14 +121,17 @@ parameter (omit it to get aggregated statistics for the entire workspace and all
 2. Check status & iterate: call `get_project_status` to inspect completion percentages, missing, \
 untranslated, extra, duplicate and compiler error/warning counts across the workspace or a specific \
 project so you can iterate until target criteria are met.\n\
-3. Inspect before editing: for each project you need to translate, call `list_source_files` and \
-`read_source_file` to read the source-locale and target-locale files before writing translations.\n\
+3. Inspect before editing: for structured messages (`.mf2`/`.ftl`), use `list_source_files` and \
+`read_source_file`; for plain-text documents (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`), use \
+`list_documents` and `read_document`.\n\
 4. Keep terminology, tone and product naming consistent across all projects in the workspace.\n\
-5. Writing translations: call `write_source_file` with complete, valid source file contents matching \
-that project's format. Preserve all message IDs, variable/placeholder names, formatting functions \
-and comments. Never modify a project's source locale unless explicitly asked.\n\
-6. Always compile & iterate: after editing files in a project, call `compile_project` for that \
-project and fix any compiler errors (`severity: \"error\"`) until `errors == 0`.\n\
+5. Writing translations: for structured messages call `write_source_file` with valid `.mf2`/`.ftl` \
+contents; for plain-text documents call `write_document` (backed by Automerge character-by-character \
+text CRDT). Preserve all message IDs, variable/placeholder names, formatting functions, Markdown \
+structure and comments. Never modify a project's source locale unless explicitly asked.\n\
+6. Always compile & iterate: after editing messages call `compile_project` with `scope: \"messages\"` \
+(or `scope: \"documents\"` after editing documents, or `scope: \"all\"` for both) and fix any \
+compiler errors (`severity: \"error\"`) until `errors == 0`.\n\
 7. Be concise in your final reply: summarize the projects and files updated, note any remaining \
 warnings and do not paste entire files unless asked.",
         ws_name = ws.workspace_name,
@@ -255,18 +258,21 @@ Translation Memory suggestions) instead of reading entire source files. Use `lis
 2. Adding locales: use `list_supported_locales` to check supported BCP 47 locale tags and display \
 names, and call `add_locale` to register a new canonical BCP 47 locale in `polyglot.toml` and \
 scaffold its directory.\n\
-3. Writing translations: prefer `upsert_translations` to update specific keys directly in the \
+3. Writing message translations: prefer `upsert_translations` to update specific keys directly in the \
 Automerge + SQLite store (automatically materializing affected on-disk files) rather than rewriting \
 whole files with `write_source_file`. Reserve `write_source_file` for `polyglot.toml` or full-file \
 restructuring. Preserve all message IDs, variable/placeholder names, formatting functions and \
 comments. Never modify the source locale (`{source_locale}`) unless the user explicitly asks you to.\n\
-4. Always compile & iterate: after writing or editing files, ALWAYS call `compile_project` to \
-verify the catalog compiles cleanly and use `get_project_status` to verify completion percentages, \
-missing, untranslated, extra and duplicate counts until target criteria are met. If `compile_project` \
-reports any errors (`severity: \"error\"`), read the diagnostics carefully, fix the source files and \
-re-run `compile_project` until `errors == 0`. Address compiler warnings where possible without degrading \
-translation quality.\n\
-5. Be concise in your final reply: summarize the locales/files created or updated, note any \
+4. Translating plain-text documents (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`): treat documents as a \
+separate workflow from structured messages. Call `list_documents` to inspect document status, \
+`read_document` (with `include_source: true`) to read the source and target document, and \
+`write_document` to save translated documents through Automerge's character-by-character text CRDT.\n\
+5. Always compile & iterate: after editing messages call `compile_project` (`scope: \"messages\"`) \
+or after editing documents call `compile_project` (`scope: \"documents\"`) — or omit `scope` for \
+both — to verify `errors == 0`, and use `get_project_status` to verify both message and document \
+completion percentages until target criteria are met. Address compiler warnings where possible \
+without degrading translation quality.\n\
+6. Be concise in your final reply: summarize the locales/files created or updated, note any \
 remaining target-compatibility warnings, and do not paste entire files unless asked.",
         project_name = ctx.project_name,
         format_name = format_name,

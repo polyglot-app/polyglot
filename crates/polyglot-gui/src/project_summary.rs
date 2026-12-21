@@ -2048,6 +2048,7 @@ pub fn aggregate_workspace_slices(
         items,
         extra_items,
         duplicates,
+        documents: polyglot_lib::ProjectDocumentsStatusSummary::default(),
     };
     let agg = WorkspaceAggregation {
         project_count: slices.len(),

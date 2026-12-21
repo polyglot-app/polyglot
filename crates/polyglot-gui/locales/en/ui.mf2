@@ -1032,3 +1032,5 @@ dialog-delete-folder-body = Delete the folder "{$name}" and all files inside it?
 command-new-folder = New Folder
 modal-select-project-new-folder = New Folder — Select Project
 modal-new-folder-title = New Folder — {$project}
+command-build-messages = Build Messages
+command-build-documents = Build Documents

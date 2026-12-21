@@ -9,16 +9,70 @@ use crate::error::PolyglotError;
 use crate::ir::{DuplicateKeyOccurrence, LocaleDocument, LocaleResource, ProjectCatalog, SpanInfo};
 use crate::parser::parser_for;
 use crate::status::{
-    ProjectStatusSummary, ProtectedTermMatcher, compute_project_status_with_protected,
+    ProjectStatusSummary, ProtectedTermMatcher, compute_documents_status,
+    compute_project_status_with_protected,
 };
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use indexmap::IndexMap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tracing::debug;
 use unic_langid::LanguageIdentifier;
 use walkdir::WalkDir;
+
+/// Which compilation unit(s) to load and compile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompileScope {
+    /// Compile both structured message targets and plain-text document targets.
+    #[default]
+    All,
+    /// Compile only structured message catalogs (`.mf2`/`.ftl`) and message targets.
+    Messages,
+    /// Compile only localized plain-text documents (`.md`/`.mdx`/`.txt`/`.rst`/`.adoc`) and `documents` targets.
+    Documents,
+}
+
+impl CompileScope {
+    /// Parses a scope string (`"all"`, `"messages"`, `"documents"`), case-insensitively.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "all" => Some(Self::All),
+            "messages" => Some(Self::Messages),
+            "documents" => Some(Self::Documents),
+            _ => None,
+        }
+    }
+
+    /// Returns the canonical snake_case string for this scope.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Messages => "messages",
+            Self::Documents => "documents",
+        }
+    }
+
+    /// Returns `true` if this scope includes structured message catalogs.
+    pub fn includes_messages(self) -> bool {
+        matches!(self, Self::All | Self::Messages)
+    }
+
+    /// Returns `true` if this scope includes plain-text documents.
+    pub fn includes_documents(self) -> bool {
+        matches!(self, Self::All | Self::Documents)
+    }
+
+    /// Returns `true` if `format` belongs to this compilation unit.
+    pub fn matches_target(self, format: TargetFormat) -> bool {
+        match self {
+            Self::All => true,
+            Self::Messages => format != TargetFormat::Documents,
+            Self::Documents => format == TargetFormat::Documents,
+        }
+    }
+}
 
 /// Full compilation report returned by [`compile_project`].
 #[derive(Debug, Clone, Serialize)]
@@ -204,48 +258,62 @@ pub fn load_catalog(
     project_root: &Path,
     config: &PolyglotConfig,
 ) -> Result<ProjectCatalog, PolyglotError> {
-    let files_by_locale = discover_source_files(project_root, config)?;
-    let plain_by_locale = discover_plain_text_files(project_root, config)?;
-    let mut raw_by_locale: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
+    load_catalog_for_scope(project_root, config, CompileScope::All)
+}
 
-    for (loc, paths) in &files_by_locale {
-        let mut list = Vec::with_capacity(paths.len());
-        for path in paths {
-            let content = std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
-                path: path.clone(),
-                source,
-            })?;
-            list.push((path.clone(), content));
+/// Loads only the source unit(s) specified by `scope` synchronously.
+pub fn load_catalog_for_scope(
+    project_root: &Path,
+    config: &PolyglotConfig,
+    scope: CompileScope,
+) -> Result<ProjectCatalog, PolyglotError> {
+    let mut raw_by_locale: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
+    if scope.includes_messages() {
+        let files_by_locale = discover_source_files(project_root, config)?;
+        for (loc, paths) in &files_by_locale {
+            let mut list = Vec::with_capacity(paths.len());
+            for path in paths {
+                let content =
+                    std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
+                        path: path.clone(),
+                        source,
+                    })?;
+                list.push((path.clone(), content));
+            }
+            raw_by_locale.insert(loc.to_string(), list);
         }
-        raw_by_locale.insert(loc.to_string(), list);
     }
 
     let mut catalog = build_catalog_from_sources(config, &raw_by_locale)?;
-    let source_root = project_root.join(&config.project.source_dir);
-    for (loc, paths) in &plain_by_locale {
-        let loc_str = loc.to_string();
-        let resource = catalog
-            .locales
-            .entry(loc.clone())
-            .or_insert_with(|| LocaleResource::new(loc.clone(), config.project.source_format));
-        for path in paths {
-            let Some(format) = PlainTextFormat::from_path(path) else {
-                continue;
-            };
-            let content = std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
-                path: path.clone(),
-                source,
-            })?;
-            let rel = plain_text_relative_path(&source_root, &loc_str, path);
-            let rel_key = normalize_posix_path(&rel);
-            resource.documents.insert(
-                rel_key,
-                LocaleDocument {
-                    relative_path: rel,
-                    format,
-                    content,
-                },
-            );
+    if scope.includes_documents() {
+        let plain_by_locale = discover_plain_text_files(project_root, config)?;
+        let source_root = project_root.join(&config.project.source_dir);
+        for (loc, paths) in &plain_by_locale {
+            let loc_str = loc.to_string();
+            let resource = catalog
+                .locales
+                .entry(loc.clone())
+                .or_insert_with(|| LocaleResource::new(loc.clone(), config.project.source_format));
+            for path in paths {
+                let Some(format) = PlainTextFormat::from_path(path) else {
+                    continue;
+                };
+                let content =
+                    std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
+                        path: path.clone(),
+                        source,
+                    })?;
+                let rel = plain_text_relative_path(&source_root, &loc_str, path);
+                let rel_key = normalize_posix_path(&rel);
+                resource.documents.insert(
+                    rel_key,
+                    LocaleDocument {
+                        relative_path: rel,
+                        format,
+                        content,
+                    },
+                );
+            }
         }
     }
 
@@ -257,54 +325,66 @@ pub async fn load_catalog_async(
     project_root: &Path,
     config: &PolyglotConfig,
 ) -> Result<ProjectCatalog, PolyglotError> {
-    let files_by_locale = discover_source_files(project_root, config)?;
-    let plain_by_locale = discover_plain_text_files(project_root, config)?;
-    let mut raw_by_locale: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
+    load_catalog_for_scope_async(project_root, config, CompileScope::All).await
+}
 
-    for (loc, paths) in &files_by_locale {
-        let mut list = Vec::with_capacity(paths.len());
-        for path in paths {
-            let content =
-                tokio::fs::read_to_string(path)
-                    .await
-                    .map_err(|source| PolyglotError::Io {
-                        path: path.clone(),
-                        source,
-                    })?;
-            list.push((path.clone(), content));
+/// Loads only the source unit(s) specified by `scope` asynchronously using Tokio.
+pub async fn load_catalog_for_scope_async(
+    project_root: &Path,
+    config: &PolyglotConfig,
+    scope: CompileScope,
+) -> Result<ProjectCatalog, PolyglotError> {
+    let mut raw_by_locale: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
+    if scope.includes_messages() {
+        let files_by_locale = discover_source_files(project_root, config)?;
+        for (loc, paths) in &files_by_locale {
+            let mut list = Vec::with_capacity(paths.len());
+            for path in paths {
+                let content =
+                    tokio::fs::read_to_string(path)
+                        .await
+                        .map_err(|source| PolyglotError::Io {
+                            path: path.clone(),
+                            source,
+                        })?;
+                list.push((path.clone(), content));
+            }
+            raw_by_locale.insert(loc.to_string(), list);
         }
-        raw_by_locale.insert(loc.to_string(), list);
     }
 
     let mut catalog = build_catalog_from_sources(config, &raw_by_locale)?;
-    let source_root = project_root.join(&config.project.source_dir);
-    for (loc, paths) in &plain_by_locale {
-        let loc_str = loc.to_string();
-        let resource = catalog
-            .locales
-            .entry(loc.clone())
-            .or_insert_with(|| LocaleResource::new(loc.clone(), config.project.source_format));
-        for path in paths {
-            let Some(format) = PlainTextFormat::from_path(path) else {
-                continue;
-            };
-            let content =
-                tokio::fs::read_to_string(path)
-                    .await
-                    .map_err(|source| PolyglotError::Io {
-                        path: path.clone(),
-                        source,
-                    })?;
-            let rel = plain_text_relative_path(&source_root, &loc_str, path);
-            let rel_key = normalize_posix_path(&rel);
-            resource.documents.insert(
-                rel_key,
-                LocaleDocument {
-                    relative_path: rel,
-                    format,
-                    content,
-                },
-            );
+    if scope.includes_documents() {
+        let plain_by_locale = discover_plain_text_files(project_root, config)?;
+        let source_root = project_root.join(&config.project.source_dir);
+        for (loc, paths) in &plain_by_locale {
+            let loc_str = loc.to_string();
+            let resource = catalog
+                .locales
+                .entry(loc.clone())
+                .or_insert_with(|| LocaleResource::new(loc.clone(), config.project.source_format));
+            for path in paths {
+                let Some(format) = PlainTextFormat::from_path(path) else {
+                    continue;
+                };
+                let content =
+                    tokio::fs::read_to_string(path)
+                        .await
+                        .map_err(|source| PolyglotError::Io {
+                            path: path.clone(),
+                            source,
+                        })?;
+                let rel = plain_text_relative_path(&source_root, &loc_str, path);
+                let rel_key = normalize_posix_path(&rel);
+                resource.documents.insert(
+                    rel_key,
+                    LocaleDocument {
+                        relative_path: rel,
+                        format,
+                        content,
+                    },
+                );
+            }
         }
     }
 
@@ -485,6 +565,17 @@ pub fn compile_catalog_with_protected(
     target_filter: Option<&str>,
     protected: &ProtectedTermMatcher,
 ) -> Result<BuildReport, PolyglotError> {
+    compile_catalog_for_scope(config, catalog, target_filter, CompileScope::All, protected)
+}
+
+/// Compiles a parsed [`ProjectCatalog`] restricted to the targets belonging to `scope`.
+pub fn compile_catalog_for_scope(
+    config: &PolyglotConfig,
+    catalog: &ProjectCatalog,
+    target_filter: Option<&str>,
+    scope: CompileScope,
+    protected: &ProtectedTermMatcher,
+) -> Result<BuildReport, PolyglotError> {
     let selected_targets: Vec<&TargetConfig> = match target_filter {
         Some(id) => {
             let t = config
@@ -492,13 +583,21 @@ pub fn compile_catalog_with_protected(
                 .iter()
                 .find(|t| t.id == id)
                 .ok_or_else(|| PolyglotError::TargetNotFound(id.to_string()))?;
-            vec![t]
+            if scope.matches_target(t.format) {
+                vec![t]
+            } else {
+                Vec::new()
+            }
         }
-        None => config.targets.iter().collect(),
+        None => config
+            .targets
+            .iter()
+            .filter(|t| scope.matches_target(t.format))
+            .collect(),
     };
 
     let mut catalog_diagnostics = catalog.diagnostics.clone();
-    if !selected_targets.is_empty() {
+    if scope.includes_messages() && !selected_targets.is_empty() {
         crate::emitters::common::warn_missing_locale_messages(catalog, &mut catalog_diagnostics);
     }
 
@@ -528,7 +627,17 @@ pub fn compile_catalog_with_protected(
         });
         targets.push(target_res);
     }
-    let status = compute_project_status_with_protected(catalog, protected);
+    let mut status = if scope.includes_messages() {
+        compute_project_status_with_protected(catalog, protected)
+    } else {
+        ProjectStatusSummary {
+            source_locale: config.project.source_locale.clone(),
+            ..ProjectStatusSummary::default()
+        }
+    };
+    if scope.includes_documents() {
+        status.documents = compute_documents_status(catalog);
+    }
 
     Ok(BuildReport {
         project_name: config.project.name.clone(),
@@ -572,10 +681,21 @@ pub fn compile_project_with_protected(
     target_filter: Option<&str>,
     protected: &ProtectedTermMatcher,
 ) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
+    compile_project_for_scope(input_path, target_filter, CompileScope::All, protected)
+}
+
+/// Loads `polyglot.toml`, discovers only the source unit(s) for `scope`, and compiles matching
+/// targets synchronously.
+pub fn compile_project_for_scope(
+    input_path: &Path,
+    target_filter: Option<&str>,
+    scope: CompileScope,
+    protected: &ProtectedTermMatcher,
+) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load(&config_path)?;
-    let catalog = load_catalog(&project_root, &config)?;
-    let report = compile_catalog_with_protected(&config, &catalog, target_filter, protected)?;
+    let catalog = load_catalog_for_scope(&project_root, &config, scope)?;
+    let report = compile_catalog_for_scope(&config, &catalog, target_filter, scope, protected)?;
     Ok((project_root, config, report))
 }
 
@@ -599,10 +719,21 @@ pub async fn compile_project_async_with_protected(
     target_filter: Option<&str>,
     protected: &ProtectedTermMatcher,
 ) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
+    compile_project_for_scope_async(input_path, target_filter, CompileScope::All, protected).await
+}
+
+/// Loads `polyglot.toml`, discovers only the source unit(s) for `scope`, and compiles matching
+/// targets asynchronously via Tokio.
+pub async fn compile_project_for_scope_async(
+    input_path: &Path,
+    target_filter: Option<&str>,
+    scope: CompileScope,
+    protected: &ProtectedTermMatcher,
+) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load_async(&config_path).await?;
-    let catalog = load_catalog_async(&project_root, &config).await?;
-    let report = compile_catalog_with_protected(&config, &catalog, target_filter, protected)?;
+    let catalog = load_catalog_for_scope_async(&project_root, &config, scope).await?;
+    let report = compile_catalog_for_scope(&config, &catalog, target_filter, scope, protected)?;
     Ok((project_root, config, report))
 }
 

@@ -902,3 +902,262 @@ output = "build/documents"
         .expect("search after delete");
     assert!(after.iter().all(|h| h.entry_key != "notes.txt"));
 }
+
+#[tokio::test]
+async fn compile_scope_isolation_and_document_status() {
+    use polyglot_lib::{
+        CompileScope, DocumentItemState, PolyglotConfig, ProtectedTermMatcher, TargetFormat,
+        compile_project_for_scope, compile_project_for_scope_async, compute_project_status,
+        load_catalog_for_scope,
+    };
+
+    // Exercise CompileScope helpers.
+    assert_eq!(CompileScope::parse("all"), Some(CompileScope::All));
+    assert_eq!(
+        CompileScope::parse("MESSAGES"),
+        Some(CompileScope::Messages)
+    );
+    assert_eq!(
+        CompileScope::parse("documents"),
+        Some(CompileScope::Documents)
+    );
+    assert_eq!(CompileScope::parse("invalid"), None);
+    assert_eq!(CompileScope::All.as_str(), "all");
+    assert_eq!(CompileScope::Messages.as_str(), "messages");
+    assert_eq!(CompileScope::Documents.as_str(), "documents");
+    assert!(CompileScope::All.includes_messages() && CompileScope::All.includes_documents());
+    assert!(
+        CompileScope::Messages.includes_messages() && !CompileScope::Messages.includes_documents()
+    );
+    assert!(
+        !CompileScope::Documents.includes_messages()
+            && CompileScope::Documents.includes_documents()
+    );
+    assert!(CompileScope::Messages.matches_target(TargetFormat::I18next));
+    assert!(!CompileScope::Messages.matches_target(TargetFormat::Documents));
+    assert!(CompileScope::Documents.matches_target(TargetFormat::Documents));
+    assert!(!CompileScope::Documents.matches_target(TargetFormat::I18next));
+    assert!(CompileScope::All.matches_target(TargetFormat::I18next));
+    assert!(CompileScope::All.matches_target(TargetFormat::Documents));
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("locales/en/prompts")).expect("mkdir en");
+    std::fs::create_dir_all(root.join("locales/fr/prompts")).expect("mkdir fr");
+
+    std::fs::write(
+        root.join("polyglot.toml"),
+        r#"[project]
+name = "scoped-demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+
+[[targets]]
+id = "web"
+format = "i18next"
+output = "build/json"
+
+[[targets]]
+id = "docs"
+format = "documents"
+output = "build/docs"
+"#,
+    )
+    .expect("write polyglot.toml");
+
+    // Deliberately break the .mf2 file to prove CompileScope::Documents never parses messages.
+    std::fs::write(root.join("locales/en/app.mf2"), "hello = {{{ broken syntax")
+        .expect("write broken en mf2");
+    std::fs::write(root.join("locales/fr/app.mf2"), "hello = Bonjour\n").expect("write fr mf2");
+
+    std::fs::write(
+        root.join("locales/en/prompts/system.md"),
+        "# System\nBe helpful.\n",
+    )
+    .expect("write en system.md");
+    std::fs::write(
+        root.join("locales/fr/prompts/system.md"),
+        "# Système\nSoyez utile.\n",
+    )
+    .expect("write fr system.md");
+    std::fs::write(root.join("locales/en/same.txt"), "Untranslated body\n")
+        .expect("write en same.txt");
+    std::fs::write(root.join("locales/fr/same.txt"), "Untranslated body\n")
+        .expect("write fr same.txt");
+    std::fs::write(
+        root.join("locales/en/missing_in_fr.md"),
+        "# Missing\nOnly in source.\n",
+    )
+    .expect("write en missing_in_fr.md");
+    std::fs::write(
+        root.join("locales/fr/orphan.txt"),
+        "Extra document in fr.\n",
+    )
+    .expect("write fr orphan.txt");
+
+    let matcher = ProtectedTermMatcher::default();
+
+    // Documents-only compile succeeds even though en/app.mf2 has a syntax error!
+    let (_root, cfg, doc_report) =
+        compile_project_for_scope(root, None, CompileScope::Documents, &matcher)
+            .expect("documents-only sync compile should skip broken .mf2");
+    assert_eq!(doc_report.targets.len(), 1);
+    assert_eq!(doc_report.targets[0].format, TargetFormat::Documents);
+    let doc_cat =
+        load_catalog_for_scope(root, &cfg, CompileScope::Documents).expect("load doc catalog");
+    let en_id: unic_langid::LanguageIdentifier = "en".parse().expect("en");
+    assert!(doc_cat.locales[&en_id].messages.is_empty());
+    assert_eq!(doc_cat.locales[&en_id].documents.len(), 3);
+
+    let (_root, _cfg, async_doc_report) =
+        compile_project_for_scope_async(root, None, CompileScope::Documents, &matcher)
+            .await
+            .expect("documents-only async compile should skip broken .mf2");
+    assert_eq!(async_doc_report.targets.len(), 1);
+    assert_eq!(async_doc_report.targets[0].format, TargetFormat::Documents);
+
+    // Fix en/app.mf2 and test Messages-only compile.
+    std::fs::write(root.join("locales/en/app.mf2"), "hello = Hello\n").expect("fix en mf2");
+    let (_root, cfg, msg_report) =
+        compile_project_for_scope(root, None, CompileScope::Messages, &matcher)
+            .expect("messages-only compile");
+    assert_eq!(msg_report.targets.len(), 1);
+    assert_eq!(msg_report.targets[0].format, TargetFormat::I18next);
+    let msg_cat =
+        load_catalog_for_scope(root, &cfg, CompileScope::Messages).expect("load msg catalog");
+    assert!(!msg_cat.locales[&en_id].messages.is_empty());
+    assert!(msg_cat.locales[&en_id].documents.is_empty());
+
+    // Full compile computes both message and document status summaries.
+    let (_root, cfg, full_report) =
+        compile_project_for_scope(root, None, CompileScope::All, &matcher).expect("full compile");
+    assert_eq!(full_report.targets.len(), 2);
+    let full_cat =
+        load_catalog_for_scope(root, &cfg, CompileScope::All).expect("load full catalog");
+    let status = compute_project_status(&full_cat);
+    assert_eq!(status.documents.total_source_documents, 3);
+    let fr_doc_summary = status
+        .documents
+        .locales
+        .iter()
+        .find(|l| l.locale == "fr")
+        .expect("fr doc summary");
+    assert_eq!(fr_doc_summary.translated_count, 1);
+    assert_eq!(fr_doc_summary.untranslated_count, 1);
+    assert_eq!(fr_doc_summary.missing_count, 1);
+    assert_eq!(fr_doc_summary.extra_count, 1);
+    assert_eq!(fr_doc_summary.completion_percent(), 33);
+
+    let sys_item = fr_doc_summary
+        .items
+        .iter()
+        .find(|i| i.rel_path == "prompts/system.md")
+        .expect("system.md item");
+    assert_eq!(sys_item.state, DocumentItemState::Translated);
+    let same_item = fr_doc_summary
+        .items
+        .iter()
+        .find(|i| i.rel_path == "same.txt")
+        .expect("same.txt item");
+    assert_eq!(same_item.state, DocumentItemState::Untranslated);
+    let missing_item = fr_doc_summary
+        .items
+        .iter()
+        .find(|i| i.rel_path == "missing_in_fr.md")
+        .expect("missing_in_fr.md item");
+    assert_eq!(missing_item.state, DocumentItemState::Missing);
+    let extra_item = fr_doc_summary
+        .items
+        .iter()
+        .find(|i| i.rel_path == "orphan.txt")
+        .expect("orphan.txt item");
+    assert_eq!(extra_item.state, DocumentItemState::Extra);
+
+    let reloaded = PolyglotConfig::load(&root.join("polyglot.toml")).expect("reload config");
+    assert_eq!(reloaded.targets.len(), 2);
+}
+
+#[test]
+fn upsert_document_and_materialize_updates_automerge_fts_and_disk() {
+    use polyglot_lib::{PolyglotConfig, SearchDocType, TranslationStore};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("locales/en")).expect("mkdir en");
+    std::fs::create_dir_all(root.join("locales/fr")).expect("mkdir fr");
+    std::fs::write(
+        root.join("polyglot.toml"),
+        r#"[project]
+name = "doc-upsert"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+
+[[targets]]
+id = "docs"
+format = "documents"
+output = "build/docs"
+"#,
+    )
+    .expect("write polyglot.toml");
+    std::fs::write(root.join("locales/en/app.mf2"), "hello = Hello\n").expect("write mf2");
+
+    let config = PolyglotConfig::load(&root.join("polyglot.toml")).expect("load config");
+    let db_path = tmp.path().join("store.sqlite");
+    let mut store = TranslationStore::open_at(&db_path).expect("open store");
+    let sync = store.sync_project_from_disk(root, &config).expect("sync");
+
+    // Reject path traversal, absolute paths, and non-document extensions.
+    assert!(
+        store
+            .upsert_document_and_materialize(root, &config, "fr", "../escape.md", "nope")
+            .is_err()
+    );
+    assert!(
+        store
+            .upsert_document_and_materialize(root, &config, "fr", "/abs/path.md", "nope")
+            .is_err()
+    );
+    assert!(
+        store
+            .upsert_document_and_materialize(root, &config, "fr", "app.mf2", "hello = Bonjour")
+            .is_err()
+    );
+
+    // Valid nested markdown document upsert materializes to disk, Automerge, and FTS5.
+    let written = store
+        .upsert_document_and_materialize(
+            root,
+            &config,
+            "fr",
+            "guides/welcome.md",
+            "# Bienvenue\nGuide de démarrage rapide.\n",
+        )
+        .expect("upsert document");
+    assert_eq!(written, root.join("locales/fr/guides/welcome.md"));
+    assert_eq!(
+        std::fs::read_to_string(&written).expect("read written"),
+        "# Bienvenue\nGuide de démarrage rapide.\n"
+    );
+
+    let hydrated = store
+        .load_catalog_from_store(root, &config)
+        .expect("load from store");
+    let fr_id: unic_langid::LanguageIdentifier = "fr".parse().expect("fr");
+    assert!(
+        hydrated.locales[&fr_id]
+            .documents
+            .contains_key("guides/welcome.md")
+    );
+
+    let hits = store
+        .search_project(sync.project_id, "démarrage", Some("fr"), None, 10)
+        .expect("fts search");
+    assert!(
+        hits.iter()
+            .any(|h| h.doc_type == SearchDocType::Document && h.entry_key == "guides/welcome.md")
+    );
+}
