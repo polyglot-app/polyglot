@@ -879,9 +879,33 @@ impl PolyglotStudio {
                     Button::new(("chat-quick-prompt", ix))
                         .accessibility_id(format!("ai.quick-prompt.{ix}"))
                         .accessibility_label(item.label.clone())
-                        .xsmall()
                         .outline()
-                        .label(item.label)
+                        .w_full()
+                        .h_auto()
+                        .px_3()
+                        .py_2()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_2p5()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_left()
+                                        .text_xs()
+                                        .whitespace_normal()
+                                        .child(item.label),
+                                )
+                                .child(
+                                    Icon::new(IconName::Play)
+                                        .size_3p5()
+                                        .flex_shrink_0()
+                                        .text_color(cx.theme().muted_foreground),
+                                ),
+                        )
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.start_ai_turn(prompt_owned.clone(), window, cx);
                         })),
