@@ -249,10 +249,20 @@ pub fn set_app_menus_with_panels(
     };
 
     let brand = crate::extension::active_brand(cx);
-    let app_name = brand
+    let base_name = brand
         .product_name
         .clone()
         .unwrap_or_else(|| t(keys::MENU_APP_NAME));
+    let edition = brand
+        .edition_label
+        .clone()
+        .or_else(|| crate::edition_label().map(str::to_owned))
+        .unwrap_or_else(|| "CE".to_string());
+    let app_name = if base_name.ends_with(&edition) {
+        base_name
+    } else {
+        format!("{base_name} {edition}")
+    };
     let ext_items = crate::extension::active_extension(cx).app_menu_items();
 
     let append_ext = |mut items: Vec<MenuItem>, target: crate::ExtensionMenuTarget| {

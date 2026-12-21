@@ -20,7 +20,7 @@ targets:
       properties:
         CFBundleDevelopmentRegion: en
         CFBundleDisplayName: Polyglot
-        CFBundleName: Polyglot
+        CFBundleName: Polyglot CE
         CFBundleExecutable: Polyglot
         CFBundleIconFile: Polyglot
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
