@@ -1,19 +1,19 @@
-## List supported languages and add French (fr) with translations
+## Lister les langues prises en charge et ajouter le français (fr) avec ses traductions
 
-List supported languages and add French (fr) with translations
+Lister les langues prises en charge et ajouter le français (fr) avec ses traductions
 
-## Audit all languages for missing keys or plural errors and compile
+## Auditer toutes les langues pour les clés manquantes ou les erreurs de pluriel, puis compiler
 
-Audit all languages for missing keys or plural errors and compile
+Auditer toutes les langues pour les clés manquantes ou les erreurs de pluriel, puis compiler
 
-## Add Spanish (es-MX) translations and verify the build
+## Ajouter les traductions en espagnol (es-MX) et vérifier la compilation
 
-Add Spanish (es-MX) translations and verify the build
+Ajouter les traductions en espagnol (es-MX) et vérifier la compilation
 
-## Make me a glossary of keywords to ignore from translation
+## Crée-moi un glossaire de mots-clés à ignorer lors de la traduction
 
-Make me a glossary of keywords to ignore from translation
+Crée-moi un glossaire de mots-clés à ignorer lors de la traduction
 
-## Fix any missing keys and translate all messages that need translation, respecting terminology and protected terms. Then verify that the build compiles.
+## Corriger toutes les clés manquantes et traduire tous les messages à traduire, en respectant la terminologie et les termes protégés. Vérifier ensuite que la compilation aboutit.
 
-Fix any missing keys and translate all messages that need translation, respecting terminology and protected terms. Then verify that the build compiles.
+Corriger toutes les clés manquantes et traduire tous les messages à traduire, en respectant la terminologie et les termes protégés. Vérifier ensuite que la compilation aboutit.

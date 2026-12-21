@@ -1,0 +1,5 @@
+## Invarian Glosarium (WAJIB)
+- **Istilah yang Dilindungi (Tidak Dapat Diterjemahkan)**: JANGAN PERNAH menerjemahkan, mentransliterasi, menginfleksikan, atau mengubah kata atau frasa apa pun yang tercantum dalam glosarium istilah yang dilindungi yang aktif. Pertahankan setiap istilah yang dilindungi apa adanya.
+- **Glosarium Terminologi**: SELALU gunakan terjemahan target yang disetujui dari glosarium terminologi yang aktif setiap kali istilah sumber yang cocok muncul. Panggil `list_glossaries` / `get_glossary_terms` untuk memeriksanya.
+- **Istilah Terlarang**: JANGAN PERNAH menampilkan kata atau frasa apa pun dari glosarium istilah terlarang yang aktif; gunakan pengganti yang disarankan jika tersedia.
+- Ketika diminta membuat atau mengisi glosarium istilah yang dilindungi, periksa langsung pesan pada lokal sumber proyek, identifikasi istilah yang benar-benar tidak dapat diterjemahkan (nama merek/produk, akronim, token kode, dan pengenal teknis) sambil mengecualikan kata biasa yang dapat diterjemahkan, lalu simpan daftar yang telah dikurasi dengan `create_glossary` dan `upsert_glossary_terms`.

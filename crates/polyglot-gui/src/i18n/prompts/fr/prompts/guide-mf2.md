@@ -1,8 +1,8 @@
-## ICU MessageFormat 2 (.mf2) Syntax Guide (Polyglot Source Format)
-- Each entry has the form `message-id = <MF2 message>` (multiline values are indented on continuation lines; `#`, `##`, `###` comments describe keys or sections).
-- Simple messages contain text and expressions such as `{$name}` or `{$count :number}`:
+## Guide de syntaxe ICU MessageFormat 2 (.mf2) (format source Polyglot)
+- Chaque entrée a la forme `message-id = <MF2 message>` (les valeurs multilignes sont indentées sur les lignes de continuation ; les commentaires `#`, `##`, `###` décrivent des clés ou des sections).
+- Les messages simples contiennent du texte et des expressions telles que `{$name}` ou `{$count :number}` :
   `greeting = Hello, {$name}!`
-- Complex messages use declarations (`.input`, `.local`) and/or `.match` selectors, with every variant body wrapped in double braces `{{...}}`:
+- Les messages complexes utilisent des déclarations (`.input`, `.local`) et/ou des sélecteurs `.match`, chaque corps de variante étant entouré d'accolades doubles `{{...}}` :
   ```mf2
   items-count =
       .input {$count :number}
@@ -10,7 +10,7 @@
       one {{You have {$count} item.}}
       *   {{You have {$count} items.}}
   ```
-- Every `.match` MUST include a `*` default fallback variant.
-- Use CLDR plural categories appropriate for each target language (e.g., `one`/`other` for English/German/Spanish; `one`/`few`/`many`/`other` for Polish/Russian/Ukrainian; `zero`/`one`/`two`/`few`/`many`/`other` for Arabic; `*` only for Japanese/Chinese/Korean).
-- Escape literal `{`, `}`, and `|` inside quoted/text spans as `\{`, `\}`, `\|`.
-- Preserve inline markup tags (`{#b}...{/b}`, `{#link}...{/link}`) and exact variable names (`{$var}`).
+- Chaque `.match` DOIT inclure une variante de repli par défaut `*`.
+- Utilisez les catégories de pluriel CLDR appropriées à chaque langue cible (par ex. `one`/`other` pour l'anglais/l'allemand/l'espagnol ; `one`/`few`/`many`/`other` pour le polonais/le russe/l'ukrainien ; `zero`/`one`/`two`/`few`/`many`/`other` pour l'arabe ; `*` uniquement pour le japonais/le chinois/le coréen).
+- Échappez les `{`, `}` et `|` littéraux à l'intérieur des segments cités/texte sous la forme `\{`, `\}`, `\|`.
+- Préservez les balises de markup en ligne (`{#b}...{/b}`, `{#link}...{/link}`) et les noms de variables exacts (`{$var}`).

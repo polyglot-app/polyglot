@@ -3,7 +3,7 @@ mode: append
 ---
 
 <!--
-Custom instructions for the Polyglot AI Assistant.
-mode: append  — added after Polyglot's built-in context, syntax guides and tool instructions.
-mode: replace — replaces Polyglot's built-in system prompt entirely.
+Instructions personnalisées pour l'Assistant AI Polyglot.
+mode: append  — ajouté après le contexte intégré de Polyglot, les guides de syntaxe et les instructions d'outils.
+mode: replace — remplace entièrement le prompt système intégré de Polyglot.
 -->

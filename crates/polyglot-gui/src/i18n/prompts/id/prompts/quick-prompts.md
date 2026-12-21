@@ -1,19 +1,19 @@
-## List supported languages and add French (fr) with translations
+## Tampilkan bahasa yang didukung dan tambahkan bahasa Prancis (fr) beserta terjemahannya
 
-List supported languages and add French (fr) with translations
+Tampilkan bahasa yang didukung dan tambahkan bahasa Prancis (fr) beserta terjemahannya
 
-## Audit all languages for missing keys or plural errors and compile
+## Audit semua bahasa untuk kunci yang hilang atau kesalahan plural, lalu kompilasi
 
-Audit all languages for missing keys or plural errors and compile
+Audit semua bahasa untuk kunci yang hilang atau kesalahan plural, lalu kompilasi
 
-## Add Spanish (es-MX) translations and verify the build
+## Tambahkan terjemahan bahasa Spanyol (es-MX) dan verifikasi build
 
-Add Spanish (es-MX) translations and verify the build
+Tambahkan terjemahan bahasa Spanyol (es-MX) dan verifikasi build
 
-## Make me a glossary of keywords to ignore from translation
+## Buatkan saya glosarium kata kunci yang diabaikan saat penerjemahan
 
-Make me a glossary of keywords to ignore from translation
+Buatkan saya glosarium kata kunci yang diabaikan saat penerjemahan
 
-## Fix any missing keys and translate all messages that need translation, respecting terminology and protected terms. Then verify that the build compiles.
+## Perbaiki semua kunci yang hilang dan terjemahkan semua pesan yang perlu diterjemahkan, dengan mematuhi terminologi dan istilah yang dilindungi. Kemudian verifikasi bahwa kompilasi build berhasil.
 
-Fix any missing keys and translate all messages that need translation, respecting terminology and protected terms. Then verify that the build compiles.
+Perbaiki semua kunci yang hilang dan terjemahkan semua pesan yang perlu diterjemahkan, dengan mematuhi terminologi dan istilah yang dilindungi. Kemudian verifikasi bahwa kompilasi build berhasil.

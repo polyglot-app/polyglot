@@ -1,8 +1,8 @@
-## ICU MessageFormat 2 (.mf2) Syntax Guide (Polyglot Source Format)
-- Each entry has the form `message-id = <MF2 message>` (multiline values are indented on continuation lines; `#`, `##`, `###` comments describe keys or sections).
-- Simple messages contain text and expressions such as `{$name}` or `{$count :number}`:
+## Panduan Sintaks ICU MessageFormat 2 (.mf2) (Format Sumber Polyglot)
+- Setiap entri berbentuk `message-id = <MF2 message>` (nilai multibaris diindentasi pada baris lanjutan; komentar `#`, `##`, `###` menjelaskan kunci atau bagian).
+- Pesan sederhana berisi teks dan ekspresi seperti `{$name}` atau `{$count :number}`:
   `greeting = Hello, {$name}!`
-- Complex messages use declarations (`.input`, `.local`) and/or `.match` selectors, with every variant body wrapped in double braces `{{...}}`:
+- Pesan kompleks menggunakan deklarasi (`.input`, `.local`) dan/atau selektor `.match`, dengan setiap badan varian dibungkus kurung kurawal ganda `{{...}}`:
   ```mf2
   items-count =
       .input {$count :number}
@@ -10,7 +10,7 @@
       one {{You have {$count} item.}}
       *   {{You have {$count} items.}}
   ```
-- Every `.match` MUST include a `*` default fallback variant.
-- Use CLDR plural categories appropriate for each target language (e.g., `one`/`other` for English/German/Spanish; `one`/`few`/`many`/`other` for Polish/Russian/Ukrainian; `zero`/`one`/`two`/`few`/`many`/`other` for Arabic; `*` only for Japanese/Chinese/Korean).
-- Escape literal `{`, `}`, and `|` inside quoted/text spans as `\{`, `\}`, `\|`.
-- Preserve inline markup tags (`{#b}...{/b}`, `{#link}...{/link}`) and exact variable names (`{$var}`).
+- Setiap `.match` WAJIB menyertakan varian cadangan default `*`.
+- Gunakan kategori plural CLDR yang sesuai untuk setiap bahasa target (mis. `one`/`other` untuk bahasa Inggris/Jerman/Spanyol; `one`/`few`/`many`/`other` untuk bahasa Polandia/Rusia/Ukraina; `zero`/`one`/`two`/`few`/`many`/`other` untuk bahasa Arab; `*` hanya untuk bahasa Jepang/Tiongkok/Korea).
+- Escape `{`, `}`, dan `|` literal di dalam rentang kutipan/teks sebagai `\{`, `\}`, `\|`.
+- Pertahankan tag markup inline (`{#b}...{/b}`, `{#link}...{/link}`) dan nama variabel yang persis sama (`{$var}`).

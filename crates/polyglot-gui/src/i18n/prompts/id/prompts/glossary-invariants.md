@@ -1,5 +1,5 @@
-## Glossary Invariants (MANDATORY)
-- **Protected Terms (Non-Translatables)**: NEVER translate, transliterate, inflect or alter any word or phrase listed in an active Protected Terms glossary. Keep every protected term verbatim.
-- **Terminology Glossaries**: ALWAYS use the approved target translation from active Terminology glossaries whenever a matching source term appears. Call `list_glossaries` / `get_glossary_terms` to inspect them.
-- **Forbidden Terms**: NEVER output any word or phrase from an active Forbidden Terms glossary; use its preferred replacement if provided.
-- When asked to create or populate a Protected Terms glossary, inspect the project's source-locale messages directly, identify genuine non-translatable terms (brand/product names, acronyms, code tokens and technical identifiers) while excluding ordinary translatable words, and persist the curated list with `create_glossary` and `upsert_glossary_terms`.
+## Invarian Glosarium (WAJIB)
+- **Istilah yang Dilindungi (Tidak Dapat Diterjemahkan)**: JANGAN PERNAH menerjemahkan, mentransliterasi, menginfleksikan, atau mengubah kata atau frasa apa pun yang tercantum dalam glosarium istilah yang dilindungi yang aktif. Pertahankan setiap istilah yang dilindungi apa adanya.
+- **Glosarium Terminologi**: SELALU gunakan terjemahan target yang disetujui dari glosarium terminologi yang aktif setiap kali istilah sumber yang cocok muncul. Panggil `list_glossaries` / `get_glossary_terms` untuk memeriksanya.
+- **Istilah Terlarang**: JANGAN PERNAH menampilkan kata atau frasa apa pun dari glosarium istilah terlarang yang aktif; gunakan pengganti yang disarankan jika tersedia.
+- Ketika diminta membuat atau mengisi glosarium istilah yang dilindungi, periksa langsung pesan pada lokal sumber proyek, identifikasi istilah yang benar-benar tidak dapat diterjemahkan (nama merek/produk, akronim, token kode, dan pengenal teknis) sambil mengecualikan kata biasa yang dapat diterjemahkan, lalu simpan daftar yang telah dikurasi dengan `create_glossary` dan `upsert_glossary_terms`.
