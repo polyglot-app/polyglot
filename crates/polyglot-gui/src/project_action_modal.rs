@@ -1,13 +1,16 @@
 use crate::command_palette::step_selection;
-use crate::i18n::{keys, t, target_format_label, tf};
+use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
 use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IndexPath, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -16,8 +19,8 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, list, px,
 };
 use polyglot_lib::{
-    EnforceableProtectedStats, SUPPORTED_LOCALES, StaleKeysStats, SupportedLocale, SyncKeysStats,
-    TargetFormat,
+    EnforceableProtectedStats, PlainTextFormat, SUPPORTED_LOCALES, SourceFormat, StaleKeysStats,
+    SupportedLocale, SyncKeysStats, TargetFormat,
 };
 use std::collections::HashSet;
 
@@ -114,27 +117,69 @@ pub fn render_new_file_form_body(
         .into_any_element()
 }
 
+/// Selectable file-type option for the New Source File dropdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFileTypeOption {
+    /// File extension without leading dot (e.g. `"mf2"`, `"ftl"`, `"md"`).
+    pub ext: &'static str,
+    /// Full display label including extension in parentheses (e.g. `"Markdown (.md)"`).
+    pub label: SharedString,
+    /// Value string matching `ext`.
+    value: SharedString,
+}
+
+impl SelectItem for SourceFileTypeOption {
+    type Value = SharedString;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.value
+    }
+}
+
+/// Builds the ordered file-type dropdown options for creating a new source file
+/// (project structured format first, followed by plain-text document formats).
+pub fn new_source_file_type_options(default_ext: &str) -> Vec<SourceFileTypeOption> {
+    let (primary_ext, primary_label) = if default_ext.eq_ignore_ascii_case("ftl") {
+        ("ftl", source_format_label(SourceFormat::Fluent))
+    } else {
+        ("mf2", source_format_label(SourceFormat::IcuV2))
+    };
+    let mut opts = Vec::with_capacity(1 + PlainTextFormat::ALL.len());
+    opts.push(SourceFileTypeOption {
+        ext: primary_ext,
+        label: SharedString::from(primary_label),
+        value: SharedString::new_static(primary_ext),
+    });
+    for &fmt in PlainTextFormat::ALL {
+        let ext = fmt.extension();
+        opts.push(SourceFileTypeOption {
+            ext,
+            label: SharedString::from(format!("{} (.{ext})", fmt.display_name())),
+            value: SharedString::new_static(ext),
+        });
+    }
+    opts
+}
+
 /// Supported file extension choices for creating a new source file (project structured format
 /// plus plain-text document formats).
 pub fn new_source_file_extensions(default_ext: &str) -> Vec<&'static str> {
-    let primary = if default_ext.eq_ignore_ascii_case("ftl") {
-        "ftl"
-    } else {
-        "mf2"
-    };
-    let mut exts = vec![primary];
-    exts.extend_from_slice(polyglot_lib::PlainTextFormat::ALL_EXTENSIONS);
-    exts
+    new_source_file_type_options(default_ext)
+        .into_iter()
+        .map(|o| o.ext)
+        .collect()
 }
 
-/// Renders a row of selectable file-type pills (project structured format + plain-text formats).
-pub fn render_file_type_selector(
-    default_ext: &str,
-    selected_ext: &str,
-    on_select: impl Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
+/// Renders the file-type dropdown menu (full format name with extension in parentheses).
+pub fn render_file_type_dropdown(
+    select_state: &Entity<SelectState<SearchableVec<SourceFileTypeOption>>>,
     cx: &App,
 ) -> AnyElement {
-    let options = new_source_file_extensions(default_ext);
+    let label = t(keys::DIALOG_NEW_FILE_TYPE_LABEL);
     v_flex()
         .gap_1()
         .child(
@@ -142,28 +187,19 @@ pub fn render_file_type_selector(
                 .text_xs()
                 .font_medium()
                 .text_color(cx.theme().foreground)
-                .child(t(keys::DIALOG_NEW_FILE_TYPE_LABEL)),
+                .child(label.clone()),
         )
         .child(
-            h_flex()
-                .flex_wrap()
-                .gap_1()
-                .children(options.into_iter().enumerate().map(move |(ix, ext)| {
-                    let is_selected = selected_ext.eq_ignore_ascii_case(ext);
-                    let on_select = on_select.clone();
-                    let label = format!(".{ext}");
-                    let btn = Button::new(("new-file-type", ix))
-                        .accessibility_id(format!("dialog.new-file.type.{ext}"))
-                        .accessibility_label(label.clone())
-                        .xsmall()
-                        .label(label)
-                        .on_click(move |_, window, cx| on_select(ext, window, cx));
-                    if is_selected {
-                        btn.primary()
-                    } else {
-                        btn.outline()
-                    }
-                })),
+            div()
+                .id("dialog-new-file-type-wrap")
+                .accessibility_id("dialog.new-file.type")
+                .w_full()
+                .child(
+                    Select::new(select_state)
+                        .accessibility_label(label)
+                        .small()
+                        .w_full(),
+                ),
         )
         .into_any_element()
 }
@@ -374,6 +410,7 @@ pub struct ProjectActionModal {
     selected_project_pos: usize,
     project_scroll: ScrollHandle,
     file_name_input: Entity<InputState>,
+    file_type_select: Entity<SelectState<SearchableVec<SourceFileTypeOption>>>,
     selected_file_ext: String,
     file_error: Option<String>,
     language_search_input: Entity<InputState>,
@@ -401,6 +438,25 @@ impl ProjectActionModal {
         let file_name_input = cx.new(|cx| InputState::new(window, cx));
         let file_sub = cx.subscribe_in(&file_name_input, window, Self::on_file_input_event);
 
+        let initial_file_types = new_source_file_type_options("mf2");
+        let file_type_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(initial_file_types),
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
+        });
+        let file_type_sub = cx.subscribe_in(
+            &file_type_select,
+            window,
+            |this, _state, event: &SelectEvent<SearchableVec<SourceFileTypeOption>>, window, cx| {
+                if let SelectEvent::Confirm(Some(ext)) = event {
+                    this.set_selected_file_ext(ext.as_ref(), window, cx);
+                }
+            },
+        );
+
         let lang_placeholder = t(keys::TREE_ADD_LOCALE_SEARCH_PLACEHOLDER);
         let language_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(lang_placeholder));
@@ -427,6 +483,7 @@ impl ProjectActionModal {
             selected_project_pos: 0,
             project_scroll: ScrollHandle::new(),
             file_name_input,
+            file_type_select,
             selected_file_ext: "mf2".to_string(),
             file_error: None,
             language_search_input,
@@ -441,7 +498,7 @@ impl ProjectActionModal {
             filtered_targets: sorted_filtered_target_formats(""),
             selected_target_ix: 0,
             target_scroll: ScrollHandle::new(),
-            _subscriptions: vec![file_sub, lang_sub, target_sub],
+            _subscriptions: vec![file_sub, file_type_sub, lang_sub, target_sub],
         }
     }
 
@@ -548,6 +605,11 @@ impl ProjectActionModal {
         match self.kind {
             ProjectActionKind::NewSourceFile => {
                 self.selected_file_ext = proj.source_ext.clone();
+                let options = new_source_file_type_options(&proj.source_ext);
+                self.file_type_select.update(cx, |sel, cx| {
+                    sel.set_items(SearchableVec::new(options), window, cx);
+                    sel.set_selected_index(Some(IndexPath::default()), window, cx);
+                });
                 let placeholder = tf(
                     keys::DIALOG_NEW_FILE_PLACEHOLDER,
                     &[("ext", proj.source_ext.as_str().into())],
@@ -1273,7 +1335,6 @@ impl ProjectActionModal {
             self.selected_file_ext.as_str()
         };
         let hint = tf(keys::DIALOG_NEW_FILE_HINT, &[("ext", selected_ext.into())]);
-        let modal_type = cx.entity().clone();
         let modal_cancel = cx.entity().clone();
         let modal_create = cx.entity().clone();
 
@@ -1282,20 +1343,13 @@ impl ProjectActionModal {
             .test_support()
             .p_3()
             .gap_3()
-            .child(render_file_type_selector(
-                default_ext,
-                selected_ext,
-                move |ext, window, cx| {
-                    modal_type.update(cx, |m, cx| m.set_selected_file_ext(ext, window, cx));
-                },
-                cx,
-            ))
             .child(render_new_file_form_body(
                 &self.file_name_input,
                 hint,
                 self.file_error.clone(),
                 cx,
             ))
+            .child(render_file_type_dropdown(&self.file_type_select, cx))
             .child(render_new_file_form_footer(
                 move |_, cx| {
                     modal_cancel.update(cx, |m, cx| m.cancel(cx));

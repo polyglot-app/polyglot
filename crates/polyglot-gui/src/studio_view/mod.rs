@@ -74,7 +74,8 @@ use crate::import_wizard_modal::{ImportWizardEvent, ImportWizardModal};
 use crate::message_preview_modal::{MessagePreviewModal, MessagePreviewModalEvent};
 use crate::project_action_modal::{
     ProjectActionKind, ProjectActionModal, ProjectActionModalEvent, ProjectOption,
-    render_file_type_selector, render_new_file_form_body, render_new_file_form_footer,
+    SourceFileTypeOption, new_source_file_type_options, render_file_type_dropdown,
+    render_new_file_form_body, render_new_file_form_footer,
 };
 use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView, WorkspaceProjectSlice};
 use crate::prompts_editor::{PromptsEditorEvent, PromptsEditorTab, PromptsEditorView};
@@ -294,6 +295,7 @@ pub struct PolyglotStudio {
     file_dialog_error: Option<String>,
     file_dialog_ext: &'static str,
     file_dialog_sub: Option<Subscription>,
+    file_dialog_type_sub: Option<Subscription>,
     tokio_rt: Arc<tokio::runtime::Runtime>,
     compile_tasks: HashMap<PathBuf, Task<()>>,
     build_all_task: Option<Task<()>>,
@@ -1121,6 +1123,7 @@ impl PolyglotStudio {
             file_dialog_error: None,
             file_dialog_ext: "mf2",
             file_dialog_sub: None,
+            file_dialog_type_sub: None,
             tokio_rt,
             compile_tasks: HashMap::new(),
             build_all_task: None,

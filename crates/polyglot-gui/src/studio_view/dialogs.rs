@@ -267,6 +267,40 @@ impl PolyglotStudio {
             },
         ));
 
+        let options = new_source_file_type_options(default_ext);
+        let type_select = cx.new(|cx| {
+            SelectState::new(
+                gpui_kit::component::select::SearchableVec::new(options),
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
+        });
+        let input_for_type = name_input.clone();
+        self.file_dialog_type_sub = Some(cx.subscribe_in(
+            &type_select,
+            window,
+            move |this,
+                  _state,
+                  event: &SelectEvent<
+                gpui_kit::component::select::SearchableVec<SourceFileTypeOption>,
+            >,
+                  window,
+                  cx| {
+                if let SelectEvent::Confirm(Some(ext)) = event {
+                    let chosen: &'static str = new_source_file_type_options(default_ext)
+                        .into_iter()
+                        .find(|o| o.ext.eq_ignore_ascii_case(ext.as_ref()))
+                        .map(|o| o.ext)
+                        .unwrap_or(default_ext);
+                    this.file_dialog_ext = chosen;
+                    let ph = tf(keys::DIALOG_NEW_FILE_PLACEHOLDER, &[("ext", chosen.into())]);
+                    input_for_type.update(cx, |i, cx| i.set_placeholder(ph, window, cx));
+                    cx.notify();
+                }
+            },
+        ));
+
         let studio = cx.entity().clone();
         let title = tf(
             keys::DIALOG_NEW_FILE_TITLE,
@@ -279,8 +313,6 @@ impl PolyglotStudio {
             let err_msg = studio.read(cx).file_dialog_error.clone();
             let selected_ext = studio.read(cx).file_dialog_ext;
             let hint = tf(keys::DIALOG_NEW_FILE_HINT, &[("ext", selected_ext.into())]);
-            let studio_type = studio.clone();
-            let input_type = input_for_btn.clone();
             let studio_create = studio.clone();
             let input_create = input_for_btn.clone();
             let locale_create = locale_for_btn.clone();
@@ -292,21 +324,8 @@ impl PolyglotStudio {
                 .child(
                     v_flex()
                         .gap_2()
-                        .child(render_file_type_selector(
-                            default_ext,
-                            selected_ext,
-                            move |ext, window, cx| {
-                                let ph =
-                                    tf(keys::DIALOG_NEW_FILE_PLACEHOLDER, &[("ext", ext.into())]);
-                                input_type.update(cx, |i, cx| i.set_placeholder(ph, window, cx));
-                                studio_type.update(cx, |s, cx| {
-                                    s.file_dialog_ext = ext;
-                                    cx.notify();
-                                });
-                            },
-                            cx,
-                        ))
-                        .child(render_new_file_form_body(&name_input, hint, err_msg, cx)),
+                        .child(render_new_file_form_body(&name_input, hint, err_msg, cx))
+                        .child(render_file_type_dropdown(&type_select, cx)),
                 )
                 .footer(render_new_file_form_footer(
                     |window, cx| {
