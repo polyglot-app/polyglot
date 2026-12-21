@@ -1429,3 +1429,99 @@ fn new_empty_window_shows_only_launch_screen_and_restores_panels_on_open(cx: &mu
         assert!(window.try_find("toolbar-toggle-history").is_some());
     });
 }
+
+#[gpui_kit::test]
+fn ai_prompts_editor_visual_markdown_quick_prompts_and_reset(cx: &mut TestAppContext) {
+    use polyglot_gui::ai::prompts_store::SystemPromptMode;
+    use polyglot_gui::prompts_editor::{PromptsEditorMode, PromptsEditorTab};
+
+    let tmp = TempTestDir::new("ai-prompts-editor");
+    let proj_cfg = create_mf2_project(tmp.path(), "prompts-app", false);
+    let (window, view) = open_studio_with_settings(cx, GuiSettings::default(), vec![proj_cfg]);
+
+    // Open the AI Prompts editor from the studio and verify Visual System Prompt tab.
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |s, cx| {
+            s.open_prompts_editor(PromptsEditorTab::System, window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    let editor = view.read_with(cx, |s, _| {
+        assert!(s.is_prompts_editor_open());
+        s.prompts_editor()
+    });
+
+    // Switch System Prompt mode to Replace and toggle preview.
+    let _ = window.update(cx, |_, window, cx| {
+        editor.update(cx, |ed, cx| {
+            assert_eq!(ed.active_tab(), PromptsEditorTab::System);
+            assert_eq!(ed.mode(), PromptsEditorMode::Visual);
+            ed.set_system_mode(SystemPromptMode::Replace, window, cx);
+            ed.toggle_preview(cx);
+        });
+    });
+    cx.run_until_parked();
+
+    editor.read_with(cx, |ed, _| {
+        assert_eq!(ed.system_mode(), SystemPromptMode::Replace);
+        assert!(ed.is_preview_visible());
+    });
+
+    // Toggle to Raw Markdown mode and verify frontmatter reflects Replace mode.
+    let _ = window.update(cx, |_, window, cx| {
+        editor.update(cx, |ed, cx| {
+            ed.set_mode(PromptsEditorMode::Markdown, window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    let sys_md = editor.read_with(cx, |ed, cx| {
+        assert_eq!(ed.mode(), PromptsEditorMode::Markdown);
+        ed.current_markdown_for_tab(PromptsEditorTab::System, cx)
+    });
+    assert!(sys_md.contains("mode: replace"));
+
+    // Switch to Quick Prompts tab in Visual mode, add, reorder and delete a quick prompt.
+    let _ = window.update(cx, |_, window, cx| {
+        editor.update(cx, |ed, cx| {
+            ed.set_active_tab(PromptsEditorTab::QuickPrompts, window, cx);
+            ed.set_mode(PromptsEditorMode::Visual, window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    let initial_count = editor.read_with(cx, |ed, _| ed.quick_prompt_count());
+    assert_eq!(initial_count, 5);
+
+    let _ = window.update(cx, |_, window, cx| {
+        editor.update(cx, |ed, cx| {
+            ed.add_quick_prompt(window, cx);
+            ed.move_quick_prompt(1, -1, window, cx);
+            ed.delete_quick_prompt(0, window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    editor.read_with(cx, |ed, _| {
+        assert_eq!(ed.quick_prompt_count(), 5);
+    });
+
+    // Reset both prompt files to built-in defaults and close the editor.
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |s, cx| {
+            s.reset_ai_prompt_file(PromptsEditorTab::System, window, cx);
+            s.reset_ai_prompt_file(PromptsEditorTab::QuickPrompts, window, cx);
+            s.close_prompts_editor(cx);
+        });
+    });
+    cx.run_until_parked();
+
+    view.read_with(cx, |s, _| {
+        assert!(!s.is_prompts_editor_open());
+        assert_eq!(s.effective_quick_prompts_list().len(), 5);
+    });
+    editor.read_with(cx, |ed, _| {
+        assert_eq!(ed.system_mode(), SystemPromptMode::Append);
+    });
+}

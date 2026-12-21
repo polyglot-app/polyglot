@@ -918,3 +918,178 @@ async fn workspace_target_routes_tools_to_matching_project_and_rejects_unknown()
         Some(cfg_b.as_path())
     );
 }
+
+// ---------------------------------------------------------------------------
+// ai::prompts_store & custom system prompt composition tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn system_prompt_markdown_roundtrip_and_html_comment_stripping() {
+    use polyglot_gui::ai::prompts_store::{
+        CustomSystemPrompt, SystemPromptMode, default_system_prompt_markdown,
+        parse_system_prompt_markdown, serialize_system_prompt_markdown,
+    };
+
+    // Starter template has only frontmatter + HTML comment, so effective instructions are empty.
+    let starter = parse_system_prompt_markdown(&default_system_prompt_markdown());
+    assert_eq!(starter.mode, SystemPromptMode::Append);
+    assert!(!starter.has_instructions());
+
+    // Append mode round-trip with multi-paragraph Markdown + HTML comment ignored.
+    let raw = "---\nmode: append\n---\n\n<!-- hidden note -->\nUse formal French.\n\nKeep brand names verbatim.\n";
+    let parsed = parse_system_prompt_markdown(raw);
+    assert_eq!(parsed.mode, SystemPromptMode::Append);
+    assert_eq!(
+        parsed.instructions,
+        "Use formal French.\n\nKeep brand names verbatim."
+    );
+    let serialized = serialize_system_prompt_markdown(&parsed);
+    assert_eq!(parse_system_prompt_markdown(&serialized), parsed);
+
+    // Replace mode round-trip.
+    let replace = CustomSystemPrompt {
+        mode: SystemPromptMode::Replace,
+        instructions: "You are a concise translator.".to_string(),
+    };
+    let rep_md = serialize_system_prompt_markdown(&replace);
+    assert!(rep_md.starts_with("---\nmode: replace\n---"));
+    assert_eq!(parse_system_prompt_markdown(&rep_md), replace);
+
+    // Missing frontmatter defaults to Append.
+    let plain = parse_system_prompt_markdown("Always prefer active voice.");
+    assert_eq!(plain.mode, SystemPromptMode::Append);
+    assert_eq!(plain.instructions, "Always prefer active voice.");
+}
+
+#[test]
+fn quick_prompts_markdown_h2_and_bullet_fallback() {
+    use polyglot_gui::ai::prompts_store::{
+        QuickPromptItem, parse_quick_prompts_markdown, serialize_quick_prompts_markdown,
+    };
+
+    let md = "# Quick Prompts\n\n\
+        ## Audit Tone\n\
+        Review all French strings for formal register.\n\n\
+        Check placeholders too.\n\n\
+        ## Fix missing keys and compile\n";
+    let items = parse_quick_prompts_markdown(md);
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].label, "Audit Tone");
+    assert_eq!(
+        items[0].prompt,
+        "Review all French strings for formal register.\n\nCheck placeholders too."
+    );
+    // Heading-only section uses label as prompt.
+    assert_eq!(items[1].label, "Fix missing keys and compile");
+    assert_eq!(items[1].prompt, "Fix missing keys and compile");
+
+    let serialized = serialize_quick_prompts_markdown(&items);
+    assert_eq!(parse_quick_prompts_markdown(&serialized), items);
+
+    // Plain bullet list fallback when no H2 headings exist.
+    let bullets = "- Translate to Japanese\n- Audit plural forms\n";
+    let parsed_bullets = parse_quick_prompts_markdown(bullets);
+    assert_eq!(
+        parsed_bullets,
+        vec![
+            QuickPromptItem {
+                label: "Translate to Japanese".to_string(),
+                prompt: "Translate to Japanese".to_string(),
+            },
+            QuickPromptItem {
+                label: "Audit plural forms".to_string(),
+                prompt: "Audit plural forms".to_string(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn system_prompt_for_scope_with_custom_append_and_replace() {
+    use polyglot_gui::ai::prompt::system_prompt_for_scope_with_custom;
+    use polyglot_gui::ai::prompts_store::{CustomSystemPrompt, SystemPromptMode};
+
+    let base = system_prompt_for_scope_with_custom(None, None);
+    assert!(base.contains("Polyglot"));
+
+    let append = CustomSystemPrompt {
+        mode: SystemPromptMode::Append,
+        instructions: "Always address users politely.".to_string(),
+    };
+    let appended = system_prompt_for_scope_with_custom(None, Some(&append));
+    assert!(appended.starts_with(&base));
+    assert!(appended.contains("## Custom Instructions\nAlways address users politely."));
+
+    let replace = CustomSystemPrompt {
+        mode: SystemPromptMode::Replace,
+        instructions: "Custom full system prompt.".to_string(),
+    };
+    assert_eq!(
+        system_prompt_for_scope_with_custom(None, Some(&replace)),
+        "Custom full system prompt."
+    );
+
+    // Empty instructions fall back to built-in even in Replace mode.
+    let empty_replace = CustomSystemPrompt {
+        mode: SystemPromptMode::Replace,
+        instructions: "   \n ".to_string(),
+    };
+    assert_eq!(
+        system_prompt_for_scope_with_custom(None, Some(&empty_replace)),
+        base
+    );
+}
+
+#[test]
+fn prompt_store_disk_save_load_reset_and_markdown_highlighter() {
+    use polyglot_gui::ai::prompts_store::{
+        CustomSystemPrompt, QuickPromptItem, SystemPromptMode, effective_quick_prompts,
+        load_quick_prompts_from, load_system_prompt_from, reset_prompt_file,
+        save_prompt_markdown_to, serialize_quick_prompts_markdown,
+        serialize_system_prompt_markdown,
+    };
+    use polyglot_gui::highlighter::{PolyglotHighlighter, PolyglotLanguage};
+
+    let tmp = TempDir::new("prompts-store");
+    let sys_path = tmp.0.join("prompts/system.md");
+    let quick_path = tmp.0.join("prompts/quick-prompts.md");
+
+    assert!(!load_system_prompt_from(&sys_path).has_instructions());
+    assert!(load_quick_prompts_from(&quick_path).is_none());
+    assert_eq!(effective_quick_prompts(None).len(), 5);
+
+    let custom_sys = CustomSystemPrompt {
+        mode: SystemPromptMode::Append,
+        instructions: "Use British spelling.".to_string(),
+    };
+    save_prompt_markdown_to(&sys_path, &serialize_system_prompt_markdown(&custom_sys))
+        .expect("save system.md");
+    assert_eq!(load_system_prompt_from(&sys_path), custom_sys);
+
+    let custom_quick = vec![QuickPromptItem {
+        label: "Check UK English".to_string(),
+        prompt: "Audit en-GB spelling across all files.".to_string(),
+    }];
+    save_prompt_markdown_to(
+        &quick_path,
+        &serialize_quick_prompts_markdown(&custom_quick),
+    )
+    .expect("save quick-prompts.md");
+    assert_eq!(load_quick_prompts_from(&quick_path), Some(custom_quick));
+
+    reset_prompt_file(&sys_path).expect("reset system.md");
+    reset_prompt_file(&quick_path).expect("reset quick-prompts.md");
+    assert!(!sys_path.exists());
+    assert!(!quick_path.exists());
+    // Resetting a missing file is idempotent.
+    reset_prompt_file(&sys_path).expect("idempotent reset");
+
+    // Verify PolyglotLanguage::Markdown highlighting produces tokens.
+    assert_eq!(
+        PolyglotLanguage::from_source_path(&sys_path),
+        PolyglotLanguage::Markdown
+    );
+    let mut hl = PolyglotHighlighter::new(PolyglotLanguage::Markdown);
+    hl.retokenize("---\nmode: append\n---\n\n## Heading\nUse **bold** and `code`.\n");
+    assert!(!hl.tokens().is_empty());
+}

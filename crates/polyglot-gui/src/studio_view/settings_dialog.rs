@@ -182,6 +182,7 @@ impl PolyglotStudio {
 
                 v_flex()
                     .gap_2p5()
+                    .child(Self::render_settings_ai_prompts_row(&studio, cx))
                     .child(
                         div()
                             .text_xs()
@@ -719,6 +720,55 @@ impl PolyglotStudio {
                         )
                     }),
             )
+    }
+
+    pub(super) fn render_settings_ai_prompts_row(studio: &Entity<Self>, cx: &App) -> AnyElement {
+        let studio_for_prompts = studio.clone();
+        h_flex()
+            .p_2p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(t(keys::SETTINGS_AI_PROMPTS_LABEL)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::SETTINGS_AI_PROMPTS_DESC)),
+                    ),
+            )
+            .child(with_tooltip(
+                "settings-ai-open-prompts-tip",
+                t(keys::TOOLTIP_SETTINGS_AI_OPEN_PROMPTS),
+                Button::new("settings-ai-open-prompts-btn")
+                    .accessibility_id("settings.ai.open-prompts")
+                    .accessibility_label(t(keys::SETTINGS_AI_OPEN_PROMPTS_BTN))
+                    .outline()
+                    .xsmall()
+                    .label(t(keys::SETTINGS_AI_OPEN_PROMPTS_BTN))
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        studio_for_prompts.update(cx, |s, cx| {
+                            s.open_prompts_editor(PromptsEditorTab::System, window, cx);
+                        });
+                    }),
+            ))
+            .into_any_element()
     }
 
     pub(super) fn render_ai_provider_key_row(

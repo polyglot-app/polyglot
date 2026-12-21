@@ -1126,7 +1126,9 @@ impl PolyglotStudio {
             self.compile_tasks.remove(key);
         }
 
-        let system = system_prompt_for_scope(prompt_ctx.as_ref());
+        let custom_system = load_system_prompt_from(self.prompts_editor.read(cx).system_path());
+        self.custom_system_prompt = custom_system.clone();
+        let system = system_prompt_for_scope_with_custom(prompt_ctx.as_ref(), Some(&custom_system));
         let provider_label = SharedString::from(
             provider_label_from_spec(&model_spec).unwrap_or_else(|| model_spec.clone()),
         );

@@ -64,6 +64,7 @@ gpui-kit = "1.0.0"
 
 # AI assistant & OS credential storage
 genai = "0.7.7"
+pulldown-cmark = { version = "0.13", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 zip = { version = "9.10", default-features = false, features = ["deflate"] }
 keyring-core = "1.1.0"

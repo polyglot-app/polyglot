@@ -712,6 +712,9 @@ impl PolyglotStudio {
             "add-language" => {
                 self.open_project_action_modal(ProjectActionKind::AddLanguage, window, cx);
             }
+            "edit-ai-prompts" => {
+                self.open_prompts_editor(PromptsEditorTab::System, window, cx);
+            }
             "add-translation" => {
                 self.submit_ai_quick_prompt(t(keys::AI_CHAT_QUICK_PROMPT_5), window, cx);
             }

@@ -767,6 +767,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.editing_ai_prompts = false;
         let active_doc = self
             .model
             .projects
@@ -889,6 +890,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.editing_ai_prompts = false;
         if workspace_ix >= self.model.workspaces.len() {
             return;
         }

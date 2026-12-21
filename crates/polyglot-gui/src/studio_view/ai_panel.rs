@@ -13,13 +13,7 @@ impl PolyglotStudio {
             .active_project()
             .and_then(|p| p.draft.project.source_format)
             .map(source_format_label);
-        let quick_prompts = [
-            t(keys::AI_CHAT_QUICK_PROMPT_1),
-            t(keys::AI_CHAT_QUICK_PROMPT_2),
-            t(keys::AI_CHAT_QUICK_PROMPT_3),
-            t(keys::AI_CHAT_QUICK_PROMPT_4),
-            t(keys::AI_CHAT_QUICK_PROMPT_5),
-        ];
+        let quick_prompts = self.effective_quick_prompts_list();
 
         v_flex()
             .size_full()
@@ -84,6 +78,23 @@ impl PolyglotStudio {
                             .items_center()
                             .gap_0p5()
                             .child(with_tooltip(
+                                "ai-edit-prompts-tip",
+                                t(keys::TOOLTIP_AI_EDIT_PROMPTS),
+                                Button::new("ai-edit-prompts-btn")
+                                    .accessibility_id("ai.edit-prompts")
+                                    .accessibility_label(t(keys::TOOLTIP_AI_EDIT_PROMPTS))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::File)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_prompts_editor(
+                                            PromptsEditorTab::System,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ))
+                            .child(with_tooltip(
                                 "ai-open-keys-tip",
                                 t(keys::TOOLTIP_AI_OPEN_KEYS),
                                 Button::new("ai-open-keys-btn")
@@ -136,7 +147,10 @@ impl PolyglotStudio {
             .child(self.render_ai_chat_list_body(
                 has_project,
                 show_no_keys,
-                is_empty_conversation && self.ai_has_models && !is_streaming,
+                is_empty_conversation
+                    && self.ai_has_models
+                    && !is_streaming
+                    && !quick_prompts.is_empty(),
                 session.entries.len(),
                 quick_prompts,
                 active_project_format,
@@ -349,7 +363,7 @@ impl PolyglotStudio {
         show_no_keys: bool,
         show_quick_prompts: bool,
         entry_count: usize,
-        quick_prompts: [String; 5],
+        quick_prompts: Vec<QuickPromptItem>,
         active_project_format: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -430,7 +444,7 @@ impl PolyglotStudio {
         entry_count: usize,
         total_items: usize,
         show_quick_prompts: bool,
-        quick_prompts: &[String; 5],
+        quick_prompts: &[QuickPromptItem],
         active_project_format: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -439,7 +453,7 @@ impl PolyglotStudio {
         let inner = if let Some(entry) = self.ai_session.entries.get(ix).cloned() {
             self.render_chat_entry(ix, &entry, active_project_format, cx)
         } else if show_quick_prompts && ix == entry_count {
-            self.render_ai_quick_prompts(quick_prompts.clone(), cx)
+            self.render_ai_quick_prompts(quick_prompts.to_vec(), cx)
                 .into_any_element()
         } else {
             div().into_any_element()
@@ -818,28 +832,56 @@ impl PolyglotStudio {
 
     pub(super) fn render_ai_quick_prompts(
         &self,
-        quick_prompts: [String; 5],
+        quick_prompts: Vec<QuickPromptItem>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         v_flex()
             .pt_1()
             .gap_1p5()
             .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(t(keys::AI_CHAT_QUICK_PROMPTS_LABEL)),
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::AI_CHAT_QUICK_PROMPTS_LABEL)),
+                    )
+                    .child(with_tooltip(
+                        "chat-customize-quick-prompts-tip",
+                        t(keys::TOOLTIP_AI_EDIT_PROMPTS),
+                        Button::new("chat-customize-quick-prompts-btn")
+                            .accessibility_id("ai.quick-prompts.customize")
+                            .accessibility_label(t(keys::AI_CHAT_CUSTOMIZE_PROMPTS_BTN))
+                            .xsmall()
+                            .ghost()
+                            .label(t(keys::AI_CHAT_CUSTOMIZE_PROMPTS_BTN))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_prompts_editor(
+                                    PromptsEditorTab::QuickPrompts,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )),
             )
-            .children(quick_prompts.into_iter().enumerate().map(|(ix, prompt)| {
-                let prompt_owned = prompt.clone();
+            .children(quick_prompts.into_iter().enumerate().map(|(ix, item)| {
+                let prompt_owned = item.prompt.clone();
+                let tooltip_text = if item.label != item.prompt {
+                    item.prompt.clone()
+                } else {
+                    t(keys::TOOLTIP_AI_QUICK_PROMPT)
+                };
                 with_tooltip(
                     ("chat-quick-prompt-tip", ix),
-                    t(keys::TOOLTIP_AI_QUICK_PROMPT),
+                    tooltip_text,
                     Button::new(("chat-quick-prompt", ix))
                         .accessibility_id(format!("ai.quick-prompt.{ix}"))
+                        .accessibility_label(item.label.clone())
                         .xsmall()
                         .outline()
-                        .label(prompt)
+                        .label(item.label)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.start_ai_turn(prompt_owned.clone(), window, cx);
                         })),

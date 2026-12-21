@@ -19,6 +19,7 @@ keyring-core.workspace = true
 notify.workspace = true
 polyglot-lib.workspace = true
 postcard.workspace = true
+pulldown-cmark.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

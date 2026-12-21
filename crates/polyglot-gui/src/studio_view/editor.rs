@@ -78,6 +78,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.editing_ai_prompts = false;
         self.flush_pending_source_save();
         self.model.clear_workspace_summary();
         let content = std::fs::read_to_string(path).unwrap_or_else(|err| {
@@ -734,6 +735,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.editing_ai_prompts = false;
         self.ensure_editor_visible(cx);
         self.load_output_into_editor(target_ix, file_ix, window, cx);
     }
@@ -1066,6 +1068,12 @@ impl PolyglotStudio {
     }
 
     pub(super) fn render_center_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.editing_ai_prompts {
+            return v_flex()
+                .size_full()
+                .bg(cx.theme().background)
+                .child(self.prompts_editor.clone());
+        }
         let is_workspace_summary = self.model.is_viewing_workspace_summary();
         let is_workspace_config = is_workspace_summary && self.editing_workspace_config;
         let is_project_summary = self.model.is_viewing_project_summary();
@@ -1571,5 +1579,303 @@ impl PolyglotStudio {
                     })),
             ))
             .into_any_element()
+    }
+
+    /// Returns `true` when the center-pane AI Prompts editor is open.
+    pub fn is_prompts_editor_open(&self) -> bool {
+        self.editing_ai_prompts
+    }
+
+    /// Returns a handle to the center-pane [`PromptsEditorView`] entity.
+    pub fn prompts_editor(&self) -> Entity<PromptsEditorView> {
+        self.prompts_editor.clone()
+    }
+
+    /// Returns the effective quick prompts currently displayed in the AI chat panel.
+    pub fn effective_quick_prompts_list(&self) -> Vec<QuickPromptItem> {
+        effective_quick_prompts(self.custom_quick_prompts.as_deref())
+    }
+
+    /// Opens the global AI Prompts editor in the center pane on `tab`.
+    pub fn open_prompts_editor(
+        &mut self,
+        tab: PromptsEditorTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_editor_visible(cx);
+        self.editing_ai_prompts = true;
+        self.reload_ai_prompts_from_disk(cx);
+        let preview = self.build_effective_system_prompt_preview();
+        self.prompts_editor.update(cx, |editor, cx| {
+            editor.reload_from_disk(preview, window, cx);
+            editor.set_active_tab(tab, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Closes the AI Prompts editor and returns to the active project/workspace document.
+    pub fn close_prompts_editor(&mut self, cx: &mut Context<Self>) {
+        if !self.editing_ai_prompts {
+            return;
+        }
+        self.editing_ai_prompts = false;
+        cx.notify();
+    }
+
+    pub(super) fn reload_ai_prompts_from_disk(&mut self, cx: &App) {
+        let (sys_path, quick_path) = {
+            let editor = self.prompts_editor.read(cx);
+            (
+                editor.system_path().to_path_buf(),
+                editor.quick_path().to_path_buf(),
+            )
+        };
+        self.custom_system_prompt = load_system_prompt_from(&sys_path);
+        self.custom_quick_prompts = load_quick_prompts_from(&quick_path);
+    }
+
+    pub(super) fn build_effective_system_prompt_preview(&self) -> String {
+        let (prompt_ctx, _, _) = self.build_active_ai_scope();
+        system_prompt_for_scope_with_custom(prompt_ctx.as_ref(), Some(&self.custom_system_prompt))
+    }
+
+    pub(super) fn on_prompts_editor_event(
+        &mut self,
+        _: &Entity<PromptsEditorView>,
+        event: &PromptsEditorEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PromptsEditorEvent::Changed => {
+                self.reload_ai_prompts_from_disk(cx);
+                let preview = self.build_effective_system_prompt_preview();
+                self.prompts_editor.update(cx, |editor, cx| {
+                    editor.set_effective_preview(preview, cx);
+                });
+                cx.notify();
+            }
+            PromptsEditorEvent::RequestImport(tab) => {
+                self.prompt_import_ai_prompt(*tab, window, cx);
+            }
+            PromptsEditorEvent::RequestExport(tab) => {
+                self.prompt_export_ai_prompt(*tab, window, cx);
+            }
+            PromptsEditorEvent::RequestReset(tab) => {
+                self.confirm_reset_ai_prompt(*tab, window, cx);
+            }
+            PromptsEditorEvent::Close => {
+                self.close_prompts_editor(cx);
+            }
+        }
+    }
+
+    pub(super) fn prompt_import_ai_prompt(
+        &mut self,
+        tab: PromptsEditorTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        let target_path = match tab {
+            PromptsEditorTab::System => self.prompts_editor.read(cx).system_path().to_path_buf(),
+            PromptsEditorTab::QuickPrompts => {
+                self.prompts_editor.read(cx).quick_path().to_path_buf()
+            }
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(src_path) = paths.into_iter().next() else {
+                return;
+            };
+            let content = std::fs::read_to_string(&src_path);
+            let _ = this.update_in(cx, |studio, window, cx| match content {
+                Ok(markdown) => match save_prompt_markdown_to(&target_path, &markdown) {
+                    Ok(()) => {
+                        studio.reload_ai_prompts_from_disk(cx);
+                        let preview = studio.build_effective_system_prompt_preview();
+                        studio.prompts_editor.update(cx, |editor, cx| {
+                            editor.reload_from_disk(preview, window, cx);
+                        });
+                        window.push_notification(
+                            Notification::success(tf(
+                                keys::NOTIFICATION_PROMPTS_IMPORTED,
+                                &[("file", tab.file_name().into())],
+                            )),
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        window.push_notification(
+                            Notification::error(tf(
+                                keys::NOTIFICATION_PROMPTS_IO_ERROR,
+                                &[("error", err.to_string().into())],
+                            )),
+                            cx,
+                        );
+                    }
+                },
+                Err(err) => {
+                    window.push_notification(
+                        Notification::error(tf(
+                            keys::NOTIFICATION_PROMPTS_IO_ERROR,
+                            &[("error", err.to_string().into())],
+                        )),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn prompt_export_ai_prompt(
+        &mut self,
+        tab: PromptsEditorTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        let markdown = self
+            .prompts_editor
+            .read(cx)
+            .current_markdown_for_tab(tab, cx);
+        let file_name = tab.file_name();
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            let dest = dir.join(file_name);
+            let write_res = save_prompt_markdown_to(&dest, &markdown);
+            let _ = cx.update(|window, cx| match write_res {
+                Ok(()) => {
+                    window.push_notification(
+                        Notification::success(tf(
+                            keys::NOTIFICATION_PROMPTS_EXPORTED,
+                            &[("file", file_name.into())],
+                        )),
+                        cx,
+                    );
+                }
+                Err(err) => {
+                    window.push_notification(
+                        Notification::error(tf(
+                            keys::NOTIFICATION_PROMPTS_IO_ERROR,
+                            &[("error", err.to_string().into())],
+                        )),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn confirm_reset_ai_prompt(
+        &mut self,
+        tab: PromptsEditorTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let studio = cx.entity().clone();
+        let body = match tab {
+            PromptsEditorTab::System => t(keys::DIALOG_RESET_SYSTEM_PROMPT_BODY),
+            PromptsEditorTab::QuickPrompts => t(keys::DIALOG_RESET_QUICK_PROMPTS_BODY),
+        };
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let studio_confirm = studio.clone();
+            dialog
+                .title(t(keys::DIALOG_RESET_PROMPTS_TITLE))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().foreground)
+                        .child(body.clone()),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("reset-prompts-cancel")
+                                .accessibility_id("dialog.reset-prompts.cancel")
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("reset-prompts-confirm")
+                                .accessibility_id("dialog.reset-prompts.confirm")
+                                .danger()
+                                .label(t(keys::DIALOG_RESET_PROMPTS_CONFIRM))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    studio_confirm.update(cx, |s, cx| {
+                                        s.reset_ai_prompt_file(tab, window, cx);
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    /// Resets the prompt file for `tab` back to Polyglot's built-in defaults and reloads the editor.
+    pub fn reset_ai_prompt_file(
+        &mut self,
+        tab: PromptsEditorTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = match tab {
+            PromptsEditorTab::System => self.prompts_editor.read(cx).system_path().to_path_buf(),
+            PromptsEditorTab::QuickPrompts => {
+                self.prompts_editor.read(cx).quick_path().to_path_buf()
+            }
+        };
+        match reset_prompt_file(&path) {
+            Ok(()) => {
+                self.reload_ai_prompts_from_disk(cx);
+                let preview = self.build_effective_system_prompt_preview();
+                self.prompts_editor.update(cx, |editor, cx| {
+                    editor.reload_from_disk(preview, window, cx);
+                });
+                window.push_notification(
+                    Notification::success(tf(
+                        keys::NOTIFICATION_PROMPTS_RESET,
+                        &[("file", tab.file_name().into())],
+                    )),
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                window.push_notification(
+                    Notification::error(tf(
+                        keys::NOTIFICATION_PROMPTS_IO_ERROR,
+                        &[("error", err.to_string().into())],
+                    )),
+                    cx,
+                );
+            }
+        }
     }
 }

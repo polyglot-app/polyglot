@@ -29,7 +29,12 @@ use crate::ai::agent::{
 use crate::ai::keystore::{KeySource, KeyStore, build_genai_client};
 use crate::ai::prompt::{
     AiPromptContext, ProjectContext, WorkspacePromptContext, build_auto_translate_project_prompt,
-    build_auto_translate_workspace_prompt, system_prompt_for_scope,
+    build_auto_translate_workspace_prompt, system_prompt_for_scope_with_custom,
+};
+use crate::ai::prompts_store::{
+    CustomSystemPrompt, QuickPromptItem, effective_quick_prompts, load_quick_prompts_from,
+    load_system_prompt_from, quick_prompts_path, reset_prompt_file, save_prompt_markdown_to,
+    system_prompt_path,
 };
 use crate::ai::providers::{
     ProviderInfo, ProviderModels, all_configurable_providers, detect_available_providers,
@@ -65,6 +70,7 @@ use crate::project_action_modal::{
     render_new_file_form_body, render_new_file_form_footer,
 };
 use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView, WorkspaceProjectSlice};
+use crate::prompts_editor::{PromptsEditorEvent, PromptsEditorTab, PromptsEditorView};
 use crate::sandbox::{
     FALLBACK_SANDBOX_SIZE_BYTES, SandboxProgress, download_and_extract_sandbox,
     format_download_size, is_in_sandbox, probe_sandbox_size, sandbox_dir, sandbox_exists,
@@ -208,6 +214,10 @@ pub struct PolyglotStudio {
     config_editor: Entity<ConfigEditorView>,
     workspace_config_editor: Entity<WorkspaceConfigEditorView>,
     editing_workspace_config: bool,
+    prompts_editor: Entity<PromptsEditorView>,
+    editing_ai_prompts: bool,
+    custom_system_prompt: CustomSystemPrompt,
+    custom_quick_prompts: Option<Vec<QuickPromptItem>>,
     project_summary: Entity<ProjectSummaryView>,
     command_palette: Entity<CommandPaletteView>,
     command_palette_open: bool,
@@ -961,6 +971,16 @@ impl PolyglotStudio {
             window,
             Self::on_toolbar_search_input_event,
         );
+        let (prompts_sys_path, prompts_quick_path) = (
+            system_prompt_path().unwrap_or_else(|_| PathBuf::from("prompts/system.md")),
+            quick_prompts_path().unwrap_or_else(|_| PathBuf::from("prompts/quick-prompts.md")),
+        );
+        let custom_system_prompt = load_system_prompt_from(&prompts_sys_path);
+        let custom_quick_prompts = load_quick_prompts_from(&prompts_quick_path);
+        let prompts_editor =
+            cx.new(|cx| PromptsEditorView::new(prompts_sys_path, prompts_quick_path, window, cx));
+        let prompts_editor_sub =
+            cx.subscribe_in(&prompts_editor, window, Self::on_prompts_editor_event);
 
         Self {
             focus_handle,
@@ -978,6 +998,10 @@ impl PolyglotStudio {
             config_editor,
             workspace_config_editor,
             editing_workspace_config: false,
+            prompts_editor,
+            editing_ai_prompts: false,
+            custom_system_prompt,
+            custom_quick_prompts,
             project_summary,
             command_palette,
             command_palette_open: false,
@@ -1090,6 +1114,7 @@ impl PolyglotStudio {
                 glossary_wizard_sub,
                 history_panel_sub,
                 toolbar_search_sub,
+                prompts_editor_sub,
             ],
         }
     }

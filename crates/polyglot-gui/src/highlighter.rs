@@ -25,6 +25,7 @@ pub enum PolyglotLanguage {
     Properties,
     Yaml,
     Php,
+    Markdown,
     PlainText,
 }
 
@@ -45,6 +46,7 @@ impl PolyglotLanguage {
             "properties" | "java_properties" => Self::Properties,
             "yaml" | "yml" | "ruby_i18n" | "vue_i18n_yaml" | "neon" | "nette_neon" => Self::Yaml,
             "php" | "php_array" => Self::Php,
+            "markdown" | "md" => Self::Markdown,
             _ => Self::PlainText,
         }
     }
@@ -64,6 +66,7 @@ impl PolyglotLanguage {
             Self::Properties => "properties",
             Self::Yaml => "yaml",
             Self::Php => "php",
+            Self::Markdown => "markdown",
             Self::PlainText => "plaintext",
         }
     }
@@ -83,6 +86,7 @@ impl PolyglotLanguage {
             Self::Properties => keys::LANG_JAVA_PROPERTIES,
             Self::Yaml => keys::LANG_YAML,
             Self::Php => keys::LANG_PHP,
+            Self::Markdown => keys::LANG_MARKDOWN,
             Self::PlainText => keys::LANG_PLAIN_TEXT,
         };
         t(key)
@@ -104,6 +108,7 @@ impl PolyglotLanguage {
             Some("properties") => Self::Properties,
             Some("yaml") | Some("yml") | Some("neon") => Self::Yaml,
             Some("php") => Self::Php,
+            Some("md") | Some("markdown") => Self::Markdown,
             _ => Self::PlainText,
         }
     }
@@ -282,6 +287,7 @@ fn tokenize(lang: PolyglotLanguage, text: &str) -> Vec<(Range<usize>, &'static s
         PolyglotLanguage::Properties => tokenize_properties(text),
         PolyglotLanguage::Yaml => tokenize_yaml(text),
         PolyglotLanguage::Php => tokenize_php(text),
+        PolyglotLanguage::Markdown => tokenize_markdown(text),
         PolyglotLanguage::PlainText => Vec::new(),
     };
     normalize_spans(raw, text)
@@ -1376,5 +1382,27 @@ fn tokenize_php(text: &str) -> Vec<(Range<usize>, &'static str)> {
         }
         i += 1;
     }
+    out
+}
+
+fn tokenize_markdown(text: &str) -> Vec<(Range<usize>, &'static str)> {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+
+    let options = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    let mut out = Vec::new();
+
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        match event {
+            Event::Start(Tag::MetadataBlock(_)) => out.push((range, "attribute")),
+            Event::Start(Tag::Heading { .. }) => out.push((range, "keyword")),
+            Event::Start(Tag::CodeBlock(_)) | Event::Code(_) => out.push((range, "string")),
+            Event::Start(Tag::Strong) => out.push((range, "type")),
+            Event::Start(Tag::Emphasis) => out.push((range, "variable")),
+            Event::Start(Tag::Link { .. }) => out.push((range, "function")),
+            Event::Html(_) | Event::InlineHtml(_) => out.push((range, "comment")),
+            _ => {}
+        }
+    }
+
     out
 }

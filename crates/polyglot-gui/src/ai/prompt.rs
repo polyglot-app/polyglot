@@ -1,5 +1,6 @@
 //! Source-format-aware system prompt generation for the AI localization assistant.
 
+use crate::ai::prompts_store::{CustomSystemPrompt, SystemPromptMode};
 use polyglot_lib::{GlossaryPromptSummary, SourceFormat, TargetFormat};
 
 /// Snapshot of the currently focused Polyglot project used to construct the LLM system prompt.
@@ -33,11 +34,36 @@ pub enum AiPromptContext {
 
 /// Builds the system prompt for either a single project, a workspace, or no open project.
 pub fn system_prompt_for_scope(scope: Option<&AiPromptContext>) -> String {
-    match scope {
+    system_prompt_for_scope_with_custom(scope, None)
+}
+
+/// Builds the system prompt for `scope`, applying optional user-customized instructions.
+pub fn system_prompt_for_scope_with_custom(
+    scope: Option<&AiPromptContext>,
+    custom: Option<&CustomSystemPrompt>,
+) -> String {
+    if let Some(custom) = custom
+        && custom.mode == SystemPromptMode::Replace
+        && custom.has_instructions()
+    {
+        return custom.instructions.trim().to_string();
+    }
+
+    let mut base = match scope {
         None => system_prompt(None),
         Some(AiPromptContext::Project(ctx)) => system_prompt(Some(ctx)),
         Some(AiPromptContext::Workspace(ws)) => workspace_system_prompt(ws),
+    };
+
+    if let Some(custom) = custom
+        && custom.mode == SystemPromptMode::Append
+        && custom.has_instructions()
+    {
+        base.push_str("\n\n## Custom Instructions\n");
+        base.push_str(custom.instructions.trim());
     }
+
+    base
 }
 
 fn workspace_system_prompt(ws: &WorkspacePromptContext) -> String {

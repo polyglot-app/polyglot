@@ -590,6 +590,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.editing_ai_prompts = false;
         let is_configured = self
             .model
             .projects

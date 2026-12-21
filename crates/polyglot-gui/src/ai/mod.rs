@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod keystore;
 pub mod prompt;
+pub mod prompts_store;
 pub mod providers;
 pub mod tools;
 

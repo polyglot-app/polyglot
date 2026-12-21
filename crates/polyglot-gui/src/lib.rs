@@ -30,6 +30,8 @@ pub mod message_preview_modal;
 pub mod project_action_modal;
 #[doc(hidden)]
 pub mod project_summary;
+/// Center-pane dual-mode editor for customizable AI system and quick prompts.
+pub mod prompts_editor;
 /// Download and extraction helpers for Polyglot's built-in sandbox workspace.
 pub mod sandbox;
 /// Generic in-memory scroll position store for virtualized list views.

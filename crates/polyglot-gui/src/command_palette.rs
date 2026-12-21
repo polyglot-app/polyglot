@@ -222,6 +222,23 @@ pub fn mock_commands() -> &'static [CommandSpec] {
         },
         // AI Assistant
         CommandSpec {
+            id: "edit-ai-prompts",
+            group: CommandGroup::AiAssistant,
+            label_key: keys::COMMAND_EDIT_AI_PROMPTS,
+            keywords: &[
+                "ai",
+                "prompt",
+                "prompts",
+                "system",
+                "quick",
+                "instructions",
+                "markdown",
+                "customize",
+            ],
+            shortcut: "",
+            icon: IconName::Bot,
+        },
+        CommandSpec {
             id: "add-translation",
             group: CommandGroup::AiAssistant,
             label_key: keys::COMMAND_ADD_TRANSLATION,
