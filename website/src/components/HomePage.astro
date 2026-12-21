@@ -567,52 +567,7 @@ const pricingPlans = [
       </div>
     </section>
 
-    <section id="cli" class="section section-tinted">
-      <div class="container cli-grid">
-        <div>
-          <span class="eyebrow" set:html={trHtml('cli.eyebrow')} />
-          <h2 class="cli-heading" set:html={trHtml('cli.heading')} />
-          <p class="cli-body" set:html={trHtml('cli.body')} />
-          <div class="dogfood-box" set:html={trHtml('cli.dogfood_note')} />
-          <p class="cli-action-note">
-            <span set:html={trHtml('cli.action_note_prefix')} />{' '}
-            <a
-              href="https://github.com/polyglot-app/polyglot-action"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {tr('cli.action_link')}
-            </a>.
-          </p>
-          <p class="cli-action-note">
-            <a href={`${docsPath(locale)}cli`} title={tr('cli.learn_more_title')}>
-              {tr('cli.learn_more')} &rarr;
-            </a>
-          </p>
-        </div>
-
-        <div class="terminal-card">
-          <div class="terminal-bar" aria-hidden="true">
-            <span class="term-dot"></span>
-            <span class="term-dot"></span>
-            <span class="term-dot"></span>
-          </div>
-          <pre class="terminal-code"><code><span class="comment">{tr('cli.cmd_init_comment')}</span>
-<span class="prompt">$ </span>polyglot init
-
-<span class="comment">{tr('cli.cmd_check_comment')}</span>
-<span class="prompt">$ </span>polyglot check
-
-<span class="comment">{tr('cli.cmd_build_comment')}</span>
-<span class="prompt">$ </span>polyglot build
-
-<span class="comment">{tr('cli.cmd_watch_comment')}</span>
-<span class="prompt">$ </span>polyglot watch</code></pre>
-        </div>
-      </div>
-    </section>
-
-    <section id="pricing" class="section">
+    <section id="pricing" class="section section-tinted">
       <div class="container">
         <div class="section-header">
           <span class="eyebrow" set:html={trHtml('pricing.eyebrow')} />
@@ -699,7 +654,7 @@ const pricingPlans = [
       </div>
     </section>
 
-    <section id="downloads" class="section section-tinted">
+    <section id="downloads" class="section">
       <div class="container">
         <div class="section-header">
           <span class="eyebrow" set:html={trHtml('downloads.eyebrow', { version: RELEASE_VERSION })} />
@@ -781,7 +736,7 @@ const pricingPlans = [
       </div>
     </section>
 
-    <section id="faq" class="section">
+    <section id="faq" class="section section-tinted">
       <div class="container">
         <div class="section-header">
           <span class="eyebrow" set:html={trHtml('faq.eyebrow')} />
@@ -814,6 +769,51 @@ const pricingPlans = [
               </details>
             ))
           }
+        </div>
+      </div>
+    </section>
+
+    <section id="cli" class="section">
+      <div class="container cli-grid">
+        <div>
+          <span class="eyebrow" set:html={trHtml('cli.eyebrow')} />
+          <h2 class="cli-heading" set:html={trHtml('cli.heading')} />
+          <p class="cli-body" set:html={trHtml('cli.body')} />
+          <div class="dogfood-box" set:html={trHtml('cli.dogfood_note')} />
+          <p class="cli-action-note">
+            <span set:html={trHtml('cli.action_note_prefix')} />{' '}
+            <a
+              href="https://github.com/polyglot-app/polyglot-action"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {tr('cli.action_link')}
+            </a>.
+          </p>
+          <p class="cli-action-note">
+            <a href={`${docsPath(locale)}cli`} title={tr('cli.learn_more_title')}>
+              {tr('cli.learn_more')} &rarr;
+            </a>
+          </p>
+        </div>
+
+        <div class="terminal-card">
+          <div class="terminal-bar" aria-hidden="true">
+            <span class="term-dot"></span>
+            <span class="term-dot"></span>
+            <span class="term-dot"></span>
+          </div>
+          <pre class="terminal-code"><code><span class="comment">{tr('cli.cmd_init_comment')}</span>
+<span class="prompt">$ </span>polyglot init
+
+<span class="comment">{tr('cli.cmd_check_comment')}</span>
+<span class="prompt">$ </span>polyglot check
+
+<span class="comment">{tr('cli.cmd_build_comment')}</span>
+<span class="prompt">$ </span>polyglot build
+
+<span class="comment">{tr('cli.cmd_watch_comment')}</span>
+<span class="prompt">$ </span>polyglot watch</code></pre>
         </div>
       </div>
     </section>

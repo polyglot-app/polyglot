@@ -59,7 +59,7 @@
   --switcher-active-bg: #ffffff;
   --switcher-active-ink: #0e7a5f;
 
-  --terminal-bg: #f7faf8;
+  --terminal-bg: #ffffff;
   --terminal-bar-bg: #eef5f1;
   --terminal-border: #c2d7cd;
   --terminal-bar-border: #dce8e2;
@@ -981,7 +981,7 @@ button:focus-visible {
   min-width: 0;
   padding: 26px 24px 24px;
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--bg);
   border: 1px solid var(--border);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
@@ -1123,7 +1123,7 @@ button:focus-visible {
   margin-top: 24px;
   padding: 20px 24px;
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--bg);
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -1170,7 +1170,7 @@ button:focus-visible {
 .platform-card {
   min-width: 0;
   border-radius: var(--radius-lg);
-  background: var(--bg);
+  background: var(--surface);
   border: 1px solid var(--border);
   padding: 22px;
   transition: border-color 140ms ease, box-shadow 140ms ease;
@@ -1343,7 +1343,7 @@ button:focus-visible {
 
 .faq-item {
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--bg);
   border: 1px solid var(--border);
   overflow: hidden;
   transition: border-color 140ms ease;
