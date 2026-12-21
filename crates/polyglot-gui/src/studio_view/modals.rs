@@ -739,7 +739,11 @@ impl PolyglotStudio {
                 self.open_prompts_editor(PromptsEditorTab::System, window, cx);
             }
             "add-translation" => {
-                self.submit_ai_quick_prompt(t(keys::AI_CHAT_QUICK_PROMPT_5), window, cx);
+                self.submit_ai_quick_prompt(
+                    crate::ai::prompts_store::default_translate_all_prompt(),
+                    window,
+                    cx,
+                );
             }
             "new-glossary" => {
                 self.open_new_glossary(window, cx);

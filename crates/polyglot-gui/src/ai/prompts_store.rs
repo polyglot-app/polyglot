@@ -6,7 +6,6 @@
 //! - `quick-prompts.md`: Ordered list of quick prompts using `## <Label>` sections (or plain
 //!   Markdown bullet lists when hand-edited).
 
-use crate::i18n::{keys, t};
 use pulldown_cmark::{Event, HeadingLevel, MetadataBlockKind, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -87,37 +86,20 @@ pub fn quick_prompts_path() -> Result<PathBuf, polyglot_lib::PolyglotError> {
 
 /// Returns the starter Markdown template shown when `prompts/system.md` does not exist yet.
 pub fn default_system_prompt_markdown() -> String {
-    concat!(
-        "---\n",
-        "mode: append\n",
-        "---\n\n",
-        "<!--\n",
-        "Custom instructions for the Polyglot AI Assistant.\n",
-        "mode: append  — added after Polyglot's built-in context, syntax guides and tool instructions.\n",
-        "mode: replace — replaces Polyglot's built-in system prompt entirely.\n",
-        "-->\n"
-    )
-    .to_string()
+    crate::i18n::prompts::SYSTEM_DEFAULT.to_string()
 }
 
 /// Returns the 5 localized built-in quick prompts used when `prompts/quick-prompts.md` is absent.
 pub fn default_quick_prompts() -> Vec<QuickPromptItem> {
-    [
-        keys::AI_CHAT_QUICK_PROMPT_1,
-        keys::AI_CHAT_QUICK_PROMPT_2,
-        keys::AI_CHAT_QUICK_PROMPT_3,
-        keys::AI_CHAT_QUICK_PROMPT_4,
-        keys::AI_CHAT_QUICK_PROMPT_5,
-    ]
-    .into_iter()
-    .map(|key| {
-        let text = t(key);
-        QuickPromptItem {
-            label: text.clone(),
-            prompt: text,
-        }
-    })
-    .collect()
+    parse_quick_prompts_markdown(crate::i18n::prompts::QUICK_PROMPTS)
+}
+
+/// Returns the built-in "translate all missing/untranslated messages" quick prompt text.
+pub fn default_translate_all_prompt() -> String {
+    default_quick_prompts()
+        .last()
+        .map(|item| item.prompt.clone())
+        .unwrap_or_default()
 }
 
 /// Returns custom quick prompts when present, or the localized built-in defaults when `None`.

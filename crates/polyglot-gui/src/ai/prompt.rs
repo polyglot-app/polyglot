@@ -78,13 +78,13 @@ fn workspace_system_prompt(ws: &WorkspacePromptContext) -> String {
 
     let mut guides = String::new();
     if has_mf2 {
-        guides.push_str(MF2_SYNTAX_GUIDE);
+        guides.push_str(crate::i18n::prompts::GUIDE_MF2.trim_end());
     }
     if has_fluent {
         if !guides.is_empty() {
             guides.push_str("\n\n");
         }
-        guides.push_str(FLUENT_SYNTAX_GUIDE);
+        guides.push_str(crate::i18n::prompts::GUIDE_FLUENT.trim_end());
     }
 
     let mut project_lines = String::new();
@@ -106,37 +106,11 @@ fn workspace_system_prompt(ws: &WorkspacePromptContext) -> String {
         ));
     }
 
-    format!(
-        "You are an expert in software translation and localization. You create and refine \
-translations across the Polyglot workspace \"{ws_name}\", which contains multiple localization \
-projects.\n\n\
-{guides}\n\n\
-## Workspace Projects\n\
-{project_lines}\n\
-## Tools & Workspace Localization Workflow\n\
-1. Every project-scoped tool (`list_existing_locales`, `add_locale`, `list_source_files`, \
-`read_source_file`, `write_source_file`, `compile_project`) requires a `project` parameter matching \
-one of the workspace project names listed above. `get_project_status` accepts an optional `project` \
-parameter (omit it to get aggregated statistics for the entire workspace and all member projects).\n\
-2. Check status & iterate: call `get_project_status` to inspect completion percentages, missing, \
-untranslated, extra, duplicate and compiler error/warning counts across the workspace or a specific \
-project so you can iterate until target criteria are met.\n\
-3. Inspect before editing: for structured messages (`.mf2`/`.ftl`), use `list_source_files` and \
-`read_source_file`; for plain-text documents (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`), use \
-`list_documents` (optionally filtered by `states: [\"missing\", \"untranslated\", \"stale\"]`, which \
-also reports `updated_at` timestamps and `origin`) and `read_document`.\n\
-4. Keep terminology, tone and product naming consistent across all projects in the workspace.\n\
-5. Writing translations: for structured messages call `write_source_file` with valid `.mf2`/`.ftl` \
-contents; for plain-text documents call `write_document` (backed by Automerge character-by-character \
-text CRDT). Preserve all message IDs, variable/placeholder names, formatting functions, Markdown \
-structure and comments. Never modify a project's source locale unless explicitly asked.\n\
-6. Always compile & iterate: after editing messages call `compile_project` with `scope: \"messages\"` \
-(or `scope: \"documents\"` after editing documents, or `scope: \"all\"` for both) and fix any \
-compiler errors (`severity: \"error\"`) until `errors == 0`.\n\
-7. Be concise in your final reply: summarize the projects and files updated, note any remaining \
-warnings and do not paste entire files unless asked.",
-        ws_name = ws.workspace_name,
-    )
+    crate::i18n::prompts::SYSTEM_WORKSPACE
+        .trim_end()
+        .replace("{ws_name}", &ws.workspace_name)
+        .replace("{guides}", &guides)
+        .replace("{project_lines}", &project_lines)
 }
 
 /// Builds the user prompt sent to the AI assistant when auto-translating a newly added language
@@ -147,13 +121,12 @@ pub fn build_auto_translate_project_prompt(
     target_locale: &str,
 ) -> String {
     let target_desc = format_locale_for_prompt(target_locale);
-    format!(
-        "A new target language {target_desc} has just been added to project \"{project_name}\" \
-with its source files seeded from `{source_locale}`. Please inspect the `{source_locale}` and \
-`{target_locale}` source files, translate all messages into {target_desc} (using appropriate CLDR \
-plural rules and preserving all message IDs, variables, functions, markup, and comments), write the \
-updated `{target_locale}` files, and run `compile_project` to verify zero errors."
-    )
+    crate::i18n::prompts::AUTO_TRANSLATE_PROJECT
+        .trim_end()
+        .replace("{target_desc}", &target_desc)
+        .replace("{project_name}", project_name)
+        .replace("{source_locale}", source_locale)
+        .replace("{target_locale}", target_locale)
 }
 
 /// Builds a single user prompt sent to the AI assistant when auto-translating a newly added
@@ -169,15 +142,12 @@ pub fn build_auto_translate_workspace_prompt(
         .map(|(name, src)| format!("- {name} (source locale: `{src}`)"))
         .collect::<Vec<_>>()
         .join("\n");
-    format!(
-        "A new target language {target_desc} has just been added to the following projects in \
-workspace \"{workspace_name}\" with their source files seeded from each project's source locale:\n\
-{project_list}\n\n\
-Please translate all messages into {target_desc} across each of these projects with consistent \
-terminology and tone. For each project, inspect its source files, write the translated \
-`{target_locale}` files (preserving all message IDs, variables, functions, markup, and comments), \
-and run `compile_project` to verify zero errors."
-    )
+    crate::i18n::prompts::AUTO_TRANSLATE_WORKSPACE
+        .trim_end()
+        .replace("{target_desc}", &target_desc)
+        .replace("{workspace_name}", workspace_name)
+        .replace("{project_list}", &project_list)
+        .replace("{target_locale}", target_locale)
 }
 
 fn format_locale_for_prompt(tag: &str) -> String {
@@ -192,15 +162,9 @@ fn format_locale_for_prompt(tag: &str) -> String {
 /// localization prompt when no project is currently open).
 pub fn system_prompt(ctx: Option<&ProjectContext>) -> String {
     let Some(ctx) = ctx else {
-        return concat!(
-            "You are an expert in software translation and localization for Polyglot, ",
-            "a localization studio supporting ICU MessageFormat 2 (.mf2) and Project Fluent (.ftl) ",
-            "source files.\n\n",
-            "No localization project is currently open in the editor. You can still answer ",
-            "localization, pluralization, BCP 47, ICU MF2, and Fluent questions, or guide the user ",
-            "to open or create a project so you can inspect and edit its files directly."
-        )
-        .to_string();
+        return crate::i18n::prompts::SYSTEM_NO_PROJECT
+            .trim_end()
+            .to_string();
     };
 
     let format_name = match ctx.source_format {
@@ -209,8 +173,8 @@ pub fn system_prompt(ctx: Option<&ProjectContext>) -> String {
     };
 
     let format_guide = match ctx.source_format {
-        SourceFormat::IcuV2 => MF2_SYNTAX_GUIDE,
-        SourceFormat::Fluent => FLUENT_SYNTAX_GUIDE,
+        SourceFormat::IcuV2 => crate::i18n::prompts::GUIDE_MF2.trim_end(),
+        SourceFormat::Fluent => crate::i18n::prompts::GUIDE_FLUENT.trim_end(),
     };
 
     let locales_str = if ctx.locales.is_empty() {
@@ -237,73 +201,24 @@ pub fn system_prompt(ctx: Option<&ProjectContext>) -> String {
 
     let glossary_section = format_glossary_invariant_section(&ctx.glossary_summary);
 
-    format!(
-        "You are an expert in software translation and localization. You create and refine \
-translations for the Polyglot project \"{project_name}\", whose source of truth is {format_name} \
-source files.\n\n\
-{format_guide}\n\n\
-## Active Project Context\n\
-- Project: {project_name}\n\
-- Source format: {format_name}\n\
-- Source locale: {source_locale}\n\
-- Configured locales: {locales}\n\
-- Source directory: {source_dir}\n\
-- Configured build targets: {targets}\n\
-- Currently focused file: {active}\n\n\
-{glossary_section}\
-## Tools & Localization Workflow\n\
-1. Prefer semantic diffs over full file reads: call `get_translation_diff` for a target locale to \
-inspect only missing, untranslated and stale keys (with old vs. new source text, annotations and \
-Translation Memory suggestions) instead of reading entire source files. Use `list_existing_locales`, \
-`list_source_files`, `search_project` and `read_source_file` when you need broader context.\n\
-2. Adding locales: use `list_supported_locales` to check supported BCP 47 locale tags and display \
-names, and call `add_locale` to register a new canonical BCP 47 locale in `polyglot.toml` and \
-scaffold its directory.\n\
-3. Writing message translations: prefer `upsert_translations` to update specific keys directly in the \
-Automerge + SQLite store (automatically materializing affected on-disk files) rather than rewriting \
-whole files with `write_source_file`. Reserve `write_source_file` for `polyglot.toml` or full-file \
-restructuring. Preserve all message IDs, variable/placeholder names, formatting functions and \
-comments. Never modify the source locale (`{source_locale}`) unless the user explicitly asks you to.\n\
-4. Translating plain-text documents (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`): treat documents as a \
-separate workflow from structured messages. Call `list_documents` (optionally filtering by \
-`states: [\"missing\", \"untranslated\", \"stale\"]`) to inspect document status, last-translated \
-timestamps (`updated_at`) and `origin`, `read_document` (with `include_source: true`) to read the \
-source and target document, and `write_document` to save translated documents through Automerge's \
-character-by-character text CRDT.\n\
-5. Always compile & iterate: after editing messages call `compile_project` (`scope: \"messages\"`) \
-or after editing documents call `compile_project` (`scope: \"documents\"`) — or omit `scope` for \
-both — to verify `errors == 0`, and use `get_project_status` to verify both message and document \
-completion percentages until target criteria are met. Address compiler warnings where possible \
-without degrading translation quality.\n\
-6. Be concise in your final reply: summarize the locales/files created or updated, note any \
-remaining target-compatibility warnings, and do not paste entire files unless asked.",
-        project_name = ctx.project_name,
-        format_name = format_name,
-        format_guide = format_guide,
-        source_locale = ctx.source_locale,
-        locales = locales_str,
-        source_dir = ctx.source_dir,
-        targets = targets_str,
-        active = active_str,
-        glossary_section = glossary_section,
-    )
+    crate::i18n::prompts::SYSTEM_PROJECT
+        .trim_end()
+        .replace("{project_name}", &ctx.project_name)
+        .replace("{format_name}", format_name)
+        .replace("{format_guide}", format_guide)
+        .replace("{source_locale}", &ctx.source_locale)
+        .replace("{locales}", &locales_str)
+        .replace("{source_dir}", &ctx.source_dir)
+        .replace("{targets}", &targets_str)
+        .replace("{active}", &active_str)
+        .replace("{glossary_section}", &glossary_section)
 }
 
 fn format_glossary_invariant_section(summary: &GlossaryPromptSummary) -> String {
-    let mut out = String::from(
-        "## Glossary Invariants (MANDATORY)\n\
-- **Protected Terms (Non-Translatables)**: NEVER translate, transliterate, inflect or alter any \
-word or phrase listed in an active Protected Terms glossary. Keep every protected term verbatim.\n\
-- **Terminology Glossaries**: ALWAYS use the approved target translation from active Terminology \
-glossaries whenever a matching source term appears. Call `list_glossaries` / `get_glossary_terms` \
-to inspect them.\n\
-- **Forbidden Terms**: NEVER output any word or phrase from an active Forbidden Terms glossary; \
-use its preferred replacement if provided.\n\
-- When asked to create or populate a Protected Terms glossary, inspect the project's source-locale \
-messages directly, identify genuine non-translatable terms (brand/product names, acronyms, code \
-tokens and technical identifiers) while excluding ordinary translatable words, and persist the \
-curated list with `create_glossary` and `upsert_glossary_terms`.\n",
-    );
+    let mut out = String::from(crate::i18n::prompts::GLOSSARY_INVARIANTS);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
     if !summary.protected_terms.is_empty() {
         let joined = summary
             .protected_terms
@@ -340,37 +255,3 @@ curated list with `create_glossary` and `upsert_glossary_terms`.\n",
     out.push('\n');
     out
 }
-
-const MF2_SYNTAX_GUIDE: &str = "\
-## ICU MessageFormat 2 (.mf2) Syntax Guide (Polyglot Source Format)
-- Each entry has the form `message-id = <MF2 message>` (multiline values are indented on continuation lines; `#`, `##`, `###` comments describe keys or sections).
-- Simple messages contain text and expressions such as `{$name}` or `{$count :number}`:
-  `greeting = Hello, {$name}!`
-- Complex messages use declarations (`.input`, `.local`) and/or `.match` selectors, with every variant body wrapped in double braces `{{...}}`:
-  ```mf2
-  items-count =
-      .input {$count :number}
-      .match $count
-      one {{You have {$count} item.}}
-      *   {{You have {$count} items.}}
-  ```
-- Every `.match` MUST include a `*` default fallback variant.
-- Use CLDR plural categories appropriate for each target language (e.g., `one`/`other` for English/German/Spanish; `one`/`few`/`many`/`other` for Polish/Russian/Ukrainian; `zero`/`one`/`two`/`few`/`many`/`other` for Arabic; `*` only for Japanese/Chinese/Korean).
-- Escape literal `{`, `}`, and `|` inside quoted/text spans as `\\{`, `\\}`, `\\|`.
-- Preserve inline markup tags (`{#b}...{/b}`, `{#link}...{/link}`) and exact variable names (`{$var}`).";
-
-const FLUENT_SYNTAX_GUIDE: &str = "\
-## Project Fluent (.ftl) Syntax Guide (Polyglot Source Format)
-- Messages use `message-id = Value` with indented continuation lines for multiline patterns; `#`, `##`, `###` comments document messages or groups.
-- Placeables reference variables as `{ $name }` or call built-in functions like `{ NUMBER($count) }`.
-- Attributes attach to a message via `.attr = Value` (indented under the message).
-- Terms begin with `-` (e.g. `-brand-name = Polyglot`) and are referenced as `{ -brand-name }`.
-- Select expressions handle plurals/variants and MUST mark exactly one default variant with `*`:
-  ```ftl
-  items-count =
-      { $count ->
-          [one] You have { $count } item.
-         *[other] You have { $count } items.
-      }
-  ```
-- Use CLDR plural categories appropriate for each target language (`zero`, `one`, `two`, `few`, `many`, `other`) and preserve exact message IDs, attributes, term references, and `$variable` names.";

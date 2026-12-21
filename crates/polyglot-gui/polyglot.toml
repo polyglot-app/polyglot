@@ -25,3 +25,10 @@ format = "rust_keys"
 output = "src/i18n/keys.rs"
 plural_style = "icu"
 include_comments = true
+
+[[targets]]
+id = "prompts"
+format = "documents"
+output = "src/i18n/prompts"
+plural_style = "icu"
+include_comments = true

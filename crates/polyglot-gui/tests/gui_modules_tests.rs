@@ -27,8 +27,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 fn generated_fluent_matches_mf2_source_and_resolves_plurals() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let config_path = manifest_dir.join("polyglot.toml");
-    let (_, _, report) = polyglot_lib::compile_project(&config_path, None)
-        .expect("polyglot-gui polyglot.toml must compile cleanly");
+    let (_, _, report) = polyglot_lib::compile_project_for_scope(
+        &config_path,
+        None,
+        polyglot_lib::CompileScope::Messages,
+        &polyglot_lib::ProtectedTermMatcher::default(),
+    )
+    .expect("polyglot-gui polyglot.toml messages must compile cleanly");
     assert_eq!(report.error_count(), 0);
     assert_eq!(report.warning_count(), 0);
 

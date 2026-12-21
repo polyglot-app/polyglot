@@ -14,6 +14,50 @@ pub const EN_FTL: &str = include_str!(concat!(env!("OUT_DIR"), "/i18n/fluent/en.
 #[doc(hidden)]
 pub const GENERATED_KEYS_RS: &str = include_str!(concat!(env!("OUT_DIR"), "/i18n/keys.rs"));
 
+/// Compiled localized Markdown prompt documents embedded at build time.
+pub mod prompts {
+    pub const SYSTEM_DEFAULT: &str = include_str!(concat!(
+        env!("OUT_DIR"),
+        "/i18n/prompts/en/prompts/system-default.md"
+    ));
+    pub const QUICK_PROMPTS: &str = include_str!(concat!(
+        env!("OUT_DIR"),
+        "/i18n/prompts/en/prompts/quick-prompts.md"
+    ));
+    pub const SYSTEM_NO_PROJECT: &str = include_str!(concat!(
+        env!("OUT_DIR"),
+        "/i18n/prompts/en/prompts/system-no-project.md"
+    ));
+    pub const SYSTEM_PROJECT: &str = include_str!(concat!(
+        env!("OUT_DIR"),
+        "/i18n/prompts/en/prompts/system-project.md"
+    ));
+    pub const SYSTEM_WORKSPACE: &str = include_str!(concat!(
+        env!("OUT_DIR"),
+        "/i18n/prompts/en/prompts/system-workspace.md"
+    ));
+    pub const GUIDE_MF2: &str = include_str!(concat!(
+        env!("OUT_DIR"),
+        "/i18n/prompts/en/prompts/guide-mf2.md"
+    ));
+    pub const GUIDE_FLUENT: &str = include_str!(concat!(
+        env!("OUT_DIR"),
+        "/i18n/prompts/en/prompts/guide-fluent.md"
+    ));
+    pub const GLOSSARY_INVARIANTS: &str = include_str!(concat!(
+        env!("OUT_DIR"),
+        "/i18n/prompts/en/prompts/glossary-invariants.md"
+    ));
+    pub const AUTO_TRANSLATE_PROJECT: &str = include_str!(concat!(
+        env!("OUT_DIR"),
+        "/i18n/prompts/en/prompts/auto-translate-project.md"
+    ));
+    pub const AUTO_TRANSLATE_WORKSPACE: &str = include_str!(concat!(
+        env!("OUT_DIR"),
+        "/i18n/prompts/en/prompts/auto-translate-workspace.md"
+    ));
+}
+
 static LOCALIZER: OnceLock<FluentLocalizer> = OnceLock::new();
 
 pub fn localizer() -> &'static FluentLocalizer {

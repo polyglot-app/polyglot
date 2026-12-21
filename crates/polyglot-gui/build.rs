@@ -54,6 +54,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     });
                 }
             }
+            TargetFormat::Documents => {
+                let docs_dir = i18n_out.join("prompts");
+                for file in &target.files {
+                    let dest = docs_dir.join(&file.relative_path);
+                    if let Some(parent) = dest.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(&dest, &file.content)
+                        .unwrap_or_else(|err| panic!("failed to write {}: {err}", dest.display()));
+                }
+            }
             _ => {}
         }
     }

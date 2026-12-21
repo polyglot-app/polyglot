@@ -327,9 +327,6 @@ ai-chat-clear-btn = Effacer
 ai-chat-welcome = Choisissez un modèle ci-dessous et demandez de traduire les clés manquantes, d'ajouter une langue ou de corriger la syntaxe ICU MF2 / Fluent et les pluriels.
 ai-chat-author-you = Vous
 ai-chat-quick-prompts-label = Invites rapides
-ai-chat-quick-prompt-1 = Liste les langues prises en charge et ajoute le français (fr) avec les traductions
-ai-chat-quick-prompt-2 = Vérifie toutes les langues pour les clés manquantes ou les erreurs de pluriel, puis compile
-ai-chat-quick-prompt-3 = Ajoute les traductions en espagnol (es-MX) et vérifie la compilation
 ai-chat-input-placeholder = Demandez de traduire des clés, d'ajouter une langue ou de corriger des erreurs de compilation…
 ai-chat-model-placeholder = Sélectionnez un fournisseur et un modèle…
 ai-chat-model-search = Rechercher des fournisseurs ou des modèles…
@@ -761,8 +758,6 @@ toolbar-search-type-term = Terme
 toolbar-search-type-resource-comment = Commentaire de fichier
 
 # Glossaires et assistant de glossaire
-ai-chat-quick-prompt-4 = Cree un glossaire de mots-cles a ignorer lors de la traduction
-ai-chat-quick-prompt-5 = Corrige les clés manquantes et traduis tous les messages qui doivent être traduits en respectant la terminologie et les termes protégés. Vérifie ensuite que la compilation réussit.
 tree-glossaries-root = Glossaires
 glossary-kind-protected = Termes proteges
 glossary-kind-terminology = Terminologie

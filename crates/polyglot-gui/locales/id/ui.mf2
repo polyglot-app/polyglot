@@ -319,9 +319,6 @@ ai-chat-clear-btn = Bersihkan
 ai-chat-welcome = Pilih model di bawah lalu minta untuk menerjemahkan kunci yang hilang, menambah bahasa, atau memperbaiki sintaks dan plural ICU MF2 / Fluent.
 ai-chat-author-you = Anda
 ai-chat-quick-prompts-label = Prompt cepat
-ai-chat-quick-prompt-1 = Daftar bahasa yang didukung dan tambahkan bahasa Prancis (fr) beserta terjemahannya
-ai-chat-quick-prompt-2 = Audit semua bahasa untuk kunci yang hilang atau kesalahan plural lalu kompilasi
-ai-chat-quick-prompt-3 = Tambahkan terjemahan bahasa Spanyol (es-MX) dan verifikasi build
 ai-chat-input-placeholder = Minta untuk menerjemahkan kunci, menambah bahasa, atau memperbaiki kesalahan kompilasi…
 ai-chat-model-placeholder = Pilih penyedia & model…
 ai-chat-model-search = Cari penyedia atau model…
@@ -767,8 +764,6 @@ toolbar-search-type-term = Istilah
 toolbar-search-type-resource-comment = Komentar file
 
 # Glosarium dan wizard glosarium
-ai-chat-quick-prompt-4 = Buatkan saya glosarium kata kunci yang diabaikan dari terjemahan
-ai-chat-quick-prompt-5 = Perbaiki kunci yang hilang dan terjemahkan semua pesan yang perlu diterjemahkan dengan menghormati terminologi dan istilah yang dilindungi. Lalu verifikasi bahwa build berhasil dikompilasi.
 tree-glossaries-root = Glosarium
 glossary-kind-protected = Istilah Dilindungi
 glossary-kind-terminology = Terminologi

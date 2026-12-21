@@ -327,9 +327,6 @@ ai-chat-clear-btn = Clear
 ai-chat-welcome = Choose a model below and ask to translate missing keys, add a language, or fix ICU MF2 / Fluent syntax and plurals.
 ai-chat-author-you = You
 ai-chat-quick-prompts-label = Quick prompts
-ai-chat-quick-prompt-1 = List supported languages and add French (fr) with translations
-ai-chat-quick-prompt-2 = Audit all languages for missing keys or plural errors and compile
-ai-chat-quick-prompt-3 = Add Spanish (es-MX) translations and verify the build
 ai-chat-input-placeholder = Ask to translate keys, add a language, or fix compile errors…
 ai-chat-model-placeholder = Select provider & model…
 ai-chat-model-search = Search providers or models…
@@ -845,8 +842,6 @@ toolbar-search-type-term = Term
 toolbar-search-type-resource-comment = File comment
 
 # Glossaries & Glossary Wizard
-ai-chat-quick-prompt-4 = Make me a glossary of keywords to ignore from translation
-ai-chat-quick-prompt-5 = Fix any missing keys and translate all messages that need translation, respecting terminology and protected terms. Then verify that the build compiles.
 tree-glossaries-root = Glossaries
 glossary-kind-protected = Protected Terms
 glossary-kind-terminology = Terminology
