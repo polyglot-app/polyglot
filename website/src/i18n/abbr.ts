@@ -33,6 +33,7 @@ const ACRONYMS_EN: Record<string, string> = {
   RESW: 'Windows Resource File',
   RESX: '.NET XML Resource File',
   RHEL: 'Red Hat Enterprise Linux',
+  SCM: 'Source Control Management',
   TBX: 'TermBase eXchange',
   TOML: "Tom's Obvious, Minimal Language",
   TSV: 'Tab-Separated Values',
@@ -60,6 +61,7 @@ const ACRONYMS_FR: Record<string, string> = {
   ID: 'Identifiant',
   IR: 'Représentation Intermédiaire',
   P2P: 'Pair-à-pair',
+  SCM: 'Gestion de Code Source',
   TAO: 'Traduction Assistée par Ordinateur',
   TSV: 'Valeurs Séparées par des Tabulations',
   UI: 'Interface Utilisateur',
@@ -71,6 +73,7 @@ const ACRONYMS_ID: Record<string, string> = {
   CLI: 'Antarmuka Baris Perintah',
   FAQ: 'Pertanyaan yang Sering Diajukan',
   GUI: 'Antarmuka Pengguna Grafis',
+  SCM: 'Manajemen Kode Sumber',
   UI: 'Antarmuka Pengguna',
 };
 
