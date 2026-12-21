@@ -15,6 +15,8 @@ nav.downloads = Downloads
 nav.downloads_title = Download Polyglot
 nav.docs = Docs
 nav.docs_title = Read Polyglot documentation
+nav.faq = FAQ
+nav.faq_title = Frequently Asked Questions
 theme.switcher_label = Color theme
 theme.system = System
 theme.light = Light
@@ -185,3 +187,20 @@ footer.language_label = Language
 # Screenshot Lightbox Modal
 lightbox.title = Screenshot preview
 lightbox.close = Close screenshot preview
+
+# FAQ section
+faq.eyebrow = FAQ
+faq.heading = Frequently asked questions
+faq.subtitle = Answers about who Polyglot is built for, how Polyglot CE and Polyglot Pro compare and how Polyglot fits into your workflow.
+faq.audience.question = Who is Polyglot for?
+faq.audience.answer = Polyglot CE is built for individual developers and open-source maintainers who want a fast, local studio for their own apps. Polyglot Pro is designed for software labs, translation studios and freelance translators working across client projects and team workflows.
+faq.ce_vs_pro.question = What is the difference between Polyglot CE and Polyglot Pro?
+faq.ce_vs_pro.answer = Polyglot CE is free and open source under AGPL-3.0-or-later. It includes the full desktop studio, CLI compiler, all supported formats, glossaries, local revision history and the built-in AI assistant with your own API keys or local Ollama models. Polyglot Pro builds on CE with a commercial license and dedicated features for studios, teams and client workflows—full Pro plan details will be published soon.
+faq.existing_projects.question = Can I use Polyglot with my existing localization files?
+faq.existing_projects.answer = Yes. Use the Import Wizard or CLI to scan existing Apple, Android, web, gettext, XLIFF and other localization files and convert them into ICU MessageFormat v2 or Project Fluent sources. Polyglot compiles back to your existing native formats so your app runtime code does not need to change.
+faq.offline_privacy.question = Does Polyglot require a cloud account or send my translations to a server?
+faq.offline_privacy.answer = No. Polyglot CE is local-first—your source files, glossaries and revision history stay on your machine and in your repository. The AI assistant is optional, connects directly to your chosen provider or a local Ollama server and stores API keys only in your operating system keyring.
+faq.ci_workflow.question = Can I run Polyglot in CI and automated builds?
+faq.ci_workflow.answer = Yes. The desktop studio and CLI share the same compiler engine. You can run polyglot check in strict mode on pull requests and polyglot build in any CI pipeline, or use the official polyglot-action for GitHub Actions.
+faq.licensing.question = How is Polyglot licensed?
+faq.licensing.answer = Polyglot CE is licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). Polyglot Pro will be offered under a commercial license tailored to software labs, translation studios and freelance translators—more details on Pro plans and licensing are coming soon.

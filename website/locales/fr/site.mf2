@@ -15,6 +15,8 @@ nav.downloads = Téléchargements
 nav.downloads_title = Télécharger Polyglot
 nav.docs = Docs
 nav.docs_title = Lire la documentation de Polyglot
+nav.faq = FAQ
+nav.faq_title = Foire aux Questions
 theme.switcher_label = Thème de couleur
 theme.system = Système
 theme.light = Clair
@@ -185,3 +187,20 @@ footer.language_label = Language
 # Fenêtre modale d'aperçu des captures d'écran
 lightbox.title = Aperçu de la capture d'écran
 lightbox.close = Fermer l'aperçu de la capture d'écran
+
+# Section FAQ
+faq.eyebrow = FAQ
+faq.heading = Questions fréquentes
+faq.subtitle = Réponses sur le public visé par Polyglot, les différences entre Polyglot CE et Polyglot Pro et l'intégration de Polyglot dans votre flux de travail.
+faq.audience.question = À qui s'adresse Polyglot ?
+faq.audience.answer = Polyglot CE est conçu pour les développeurs individuels et les mainteneurs open source qui veulent un studio local rapide pour leurs propres applications. Polyglot Pro s'adresse aux ateliers logiciels, aux studios de traduction et aux traducteurs indépendants qui gèrent des projets clients et des flux de travail collaboratifs.
+faq.ce_vs_pro.question = Quelle est la différence entre Polyglot CE et Polyglot Pro ?
+faq.ce_vs_pro.answer = Polyglot CE est gratuit et open source sous licence AGPL-3.0-or-later. Il inclut le studio de bureau complet, le compilateur CLI, tous les formats pris en charge, les glossaires, l'historique local des révisions et l'assistant IA intégré avec vos propres clés d'API ou des modèles Ollama locaux. Polyglot Pro s'appuie sur CE avec une licence commerciale et des fonctionnalités dédiées aux studios, aux équipes et aux projets clients — les détails complets des offres Pro seront publiés prochainement.
+faq.existing_projects.question = Puis-je utiliser Polyglot avec mes fichiers de localisation existants ?
+faq.existing_projects.answer = Oui. Utilisez l'assistant d'import ou la CLI pour analyser vos fichiers Apple, Android, web, gettext, XLIFF et d'autres formats existants puis les convertir en sources ICU MessageFormat v2 ou Project Fluent. Polyglot compile ensuite vers vos formats natifs existants sans modifier le code d'exécution de votre application.
+faq.offline_privacy.question = Polyglot nécessite-t-il un compte cloud ou envoie-t-il mes traductions sur un serveur ?
+faq.offline_privacy.answer = Non. Polyglot CE fonctionne d'abord en local : vos fichiers source, vos glossaires et votre historique de révisions restent sur votre machine et dans votre dépôt. L'assistant IA est facultatif, se connecte directement au fournisseur de votre choix ou à un serveur Ollama local et ne stocke vos clés d'API que dans le trousseau de votre système d'exploitation.
+faq.ci_workflow.question = Puis-je exécuter Polyglot en CI et dans des compilations automatisées ?
+faq.ci_workflow.answer = Oui. Le studio de bureau et la CLI partagent le même moteur de compilation. Vous pouvez exécuter polyglot check en mode strict sur vos demandes de tirage et polyglot build dans n'importe quel pipeline CI, ou utiliser l'action officielle polyglot-action pour GitHub Actions.
+faq.licensing.question = Quelle est la licence de Polyglot ?
+faq.licensing.answer = Polyglot CE est distribué sous la licence GNU Affero General Public License v3.0 ou ultérieure (AGPL-3.0-or-later). Polyglot Pro sera proposé sous licence commerciale adaptée aux ateliers logiciels, aux studios de traduction et aux traducteurs indépendants — plus d'informations sur les offres Pro et les licences arriveront bientôt.
