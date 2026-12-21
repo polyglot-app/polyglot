@@ -2038,8 +2038,9 @@ impl ProjectSummaryView {
             .overall_completion_pct
             .map(|p| format!("{p}%"))
             .unwrap_or_else(|| "—".to_string());
+        let untranslated_total = st.total_untranslated + st.total_missing + st.total_stale;
         let coverage_accent = st.overall_completion_pct.map(|p| {
-            if p == 100 && st.total_stale == 0 && st.total_extra == 0 {
+            if p == 100 && untranslated_total == 0 {
                 cx.theme().success
             } else if p >= 50 {
                 cx.theme().warning
@@ -2054,16 +2055,6 @@ impl ProjectSummaryView {
             .flex_wrap()
             .gap_2p5()
             .child(self.render_document_stat_tile(
-                "stat-documents",
-                "summary.doc.stat.documents",
-                t(keys::SUMMARY_STAT_DOCUMENTS),
-                st.total_source_documents.to_string(),
-                t(keys::TOOLTIP_SUMMARY_STAT_DOCUMENTS),
-                None,
-                DocumentSummaryFilter::All,
-                cx,
-            ))
-            .child(self.render_document_stat_tile(
                 "stat-doc-coverage",
                 "summary.doc.stat.coverage",
                 t(keys::SUMMARY_STAT_COVERAGE),
@@ -2074,43 +2065,13 @@ impl ProjectSummaryView {
                 cx,
             ))
             .child(self.render_document_stat_tile(
-                "stat-doc-missing",
-                "summary.doc.stat.missing",
-                t(keys::SUMMARY_STAT_MISSING),
-                st.total_missing.to_string(),
-                t(keys::TOOLTIP_SUMMARY_STAT_MISSING),
-                (st.total_missing > 0).then(|| cx.theme().danger),
-                DocumentSummaryFilter::Missing,
-                cx,
-            ))
-            .child(self.render_document_stat_tile(
                 "stat-doc-untranslated",
                 "summary.doc.stat.untranslated",
                 t(keys::SUMMARY_STAT_UNTRANSLATED),
-                st.total_untranslated.to_string(),
+                untranslated_total.to_string(),
                 t(keys::TOOLTIP_SUMMARY_STAT_UNTRANSLATED),
-                (st.total_untranslated > 0).then(|| cx.theme().warning),
-                DocumentSummaryFilter::Untranslated,
-                cx,
-            ))
-            .child(self.render_document_stat_tile(
-                "stat-doc-stale",
-                "summary.doc.stat.stale",
-                t(keys::SUMMARY_STAT_STALE),
-                st.total_stale.to_string(),
-                t(keys::TOOLTIP_SUMMARY_STAT_STALE),
-                (st.total_stale > 0).then(|| cx.theme().warning),
-                DocumentSummaryFilter::Stale,
-                cx,
-            ))
-            .child(self.render_document_stat_tile(
-                "stat-doc-extra",
-                "summary.doc.stat.extra",
-                t(keys::SUMMARY_STAT_EXTRA),
-                st.total_extra.to_string(),
-                t(keys::TOOLTIP_SUMMARY_STAT_EXTRA),
-                (st.total_extra > 0).then(|| cx.theme().warning),
-                DocumentSummaryFilter::Extra,
+                (untranslated_total > 0).then(|| cx.theme().warning),
+                DocumentSummaryFilter::Issues,
                 cx,
             ))
             .into_any_element()

@@ -1946,10 +1946,10 @@ fn project_summary_documents_tab_renders_filters_and_opens_documents(cx: &mut Te
         assert_eq!(view.read(cx).active_tab(), SummaryTab::Documents);
     });
 
-    // Exercise stat tile, locale row, filter pills and clicking a document row.
+    // Exercise stat tiles, filter pills and clicking a document row.
     for id in [
-        "stat-doc-stale",
-        "stat-doc-missing",
+        "stat-doc-coverage",
+        "stat-doc-untranslated",
         "doc-filter-issues",
         "doc-filter-all",
         "summary-doc-item",
