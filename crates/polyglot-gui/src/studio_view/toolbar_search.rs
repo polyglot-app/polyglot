@@ -46,6 +46,7 @@ pub(super) fn search_doc_type_color(doc_type: SearchDocType, cx: &App) -> Hsla {
         SearchDocType::Comment | SearchDocType::ResourceComment => cx.theme().muted_foreground,
         SearchDocType::Annotation => cx.theme().warning,
         SearchDocType::GlossaryTerm => cx.theme().warning,
+        SearchDocType::Document => cx.theme().primary,
     }
 }
 
@@ -57,6 +58,7 @@ pub(super) fn search_doc_type_badge_label(doc_type: SearchDocType) -> Option<Str
         SearchDocType::ResourceComment => Some(t(keys::TOOLBAR_SEARCH_TYPE_RESOURCE_COMMENT)),
         SearchDocType::Annotation => Some(t(keys::TOOLBAR_SEARCH_TYPE_ANNOTATION)),
         SearchDocType::GlossaryTerm => Some(t(keys::TOOLBAR_SEARCH_TYPE_GLOSSARY)),
+        SearchDocType::Document => Some(t(keys::TOOLBAR_SEARCH_TYPE_DOCUMENT)),
     }
 }
 

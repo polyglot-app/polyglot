@@ -211,6 +211,107 @@ pub enum TargetFormat {
     AngularTranslateJson,
     /// Nette NEON (`.neon`).
     NetteNeon,
+    /// Pass-through localized plain-text documents (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`).
+    Documents,
+}
+
+/// Supported plain-text source document formats that live alongside `.mf2`/`.ftl` catalogs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlainTextFormat {
+    /// Markdown document (`.md`).
+    Markdown,
+    /// MDX document (`.mdx`).
+    Mdx,
+    /// Plain text document (`.txt`).
+    PlainText,
+    /// reStructuredText document (`.rst`).
+    RestructuredText,
+    /// AsciiDoc document (`.adoc`).
+    AsciiDoc,
+}
+
+impl PlainTextFormat {
+    /// All supported plain-text source formats in display order.
+    pub const ALL: &'static [Self] = &[
+        Self::Markdown,
+        Self::Mdx,
+        Self::PlainText,
+        Self::RestructuredText,
+        Self::AsciiDoc,
+    ];
+
+    /// Lowercase file extensions (without leading dot) recognized as plain-text source documents.
+    pub const ALL_EXTENSIONS: &'static [&'static str] = &["md", "mdx", "txt", "rst", "adoc"];
+
+    /// Detects a [`PlainTextFormat`] from a file extension (case-insensitive, with or without dot).
+    pub fn from_extension(ext: &str) -> Option<Self> {
+        match ext.trim_start_matches('.').to_ascii_lowercase().as_str() {
+            "md" | "markdown" => Some(Self::Markdown),
+            "mdx" => Some(Self::Mdx),
+            "txt" => Some(Self::PlainText),
+            "rst" => Some(Self::RestructuredText),
+            "adoc" | "asciidoc" => Some(Self::AsciiDoc),
+            _ => None,
+        }
+    }
+
+    /// Detects a [`PlainTextFormat`] from a filesystem path's extension.
+    pub fn from_path(path: &Path) -> Option<Self> {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .and_then(Self::from_extension)
+    }
+
+    /// Returns `true` when `path` has a supported plain-text source document extension.
+    pub fn is_plain_text_path(path: &Path) -> bool {
+        Self::from_path(path).is_some()
+    }
+
+    /// Canonical lowercase extension without leading dot.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Markdown => "md",
+            Self::Mdx => "mdx",
+            Self::PlainText => "txt",
+            Self::RestructuredText => "rst",
+            Self::AsciiDoc => "adoc",
+        }
+    }
+
+    /// Stable Automerge / SQLite kind tag for this format.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Markdown => "markdown",
+            Self::Mdx => "mdx",
+            Self::PlainText => "text",
+            Self::RestructuredText => "rst",
+            Self::AsciiDoc => "asciidoc",
+        }
+    }
+
+    /// Parses a stored Automerge / SQLite kind tag back into [`PlainTextFormat`].
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        match tag.trim().to_ascii_lowercase().as_str() {
+            "markdown" | "md" => Some(Self::Markdown),
+            "mdx" => Some(Self::Mdx),
+            "text" | "txt" | "plain_text" => Some(Self::PlainText),
+            "rst" | "restructured_text" => Some(Self::RestructuredText),
+            "asciidoc" | "adoc" => Some(Self::AsciiDoc),
+            _ => None,
+        }
+    }
+
+    /// Human-readable display label for CLI/GUI controls.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Markdown => "Markdown (.md)",
+            Self::Mdx => "MDX (.mdx)",
+            Self::PlainText => "Plain Text (.txt)",
+            Self::RestructuredText => "reStructuredText (.rst)",
+            Self::AsciiDoc => "AsciiDoc (.adoc)",
+        }
+    }
 }
 
 impl TargetFormat {
@@ -260,12 +361,13 @@ impl TargetFormat {
         Self::NetteNeon,
         Self::Csv,
         Self::Tsv,
+        Self::Documents,
     ];
 
     /// Returns `true` if this target format carries localization messages that can be imported
-    /// back into Polyglot IR (`RustKeys` only emits Rust key constants and is not importable).
+    /// back into Polyglot IR (`RustKeys` and `Documents` are not structured message imports).
     pub fn is_importable(self) -> bool {
-        !matches!(self, Self::RustKeys)
+        !matches!(self, Self::RustKeys | Self::Documents)
     }
 
     /// Human-readable display label for CLI/GUI output.
@@ -315,6 +417,7 @@ impl TargetFormat {
             Self::ReactIntlJson => "React Intl JSON (.json)",
             Self::AngularTranslateJson => "Angular Translate JSON (.json)",
             Self::NetteNeon => "Nette NEON (.neon)",
+            Self::Documents => "Plain-Text Documents (.md/.txt)",
         }
     }
 
@@ -365,6 +468,7 @@ impl TargetFormat {
             Self::ReactIntlJson => "react_intl_json",
             Self::AngularTranslateJson => "angular_translate_json",
             Self::NetteNeon => "nette_neon",
+            Self::Documents => "documents",
         }
     }
 
@@ -415,6 +519,7 @@ impl TargetFormat {
             Self::ReactIntlJson => "build/react_intl",
             Self::AngularTranslateJson => "build/angular_translate",
             Self::NetteNeon => "build/neon",
+            Self::Documents => "build/documents",
         })
     }
 

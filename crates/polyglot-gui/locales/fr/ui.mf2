@@ -1017,3 +1017,22 @@ notification-prompts-imported = {$file} importé.
 notification-prompts-exported = {$file} exporté.
 notification-prompts-reset = {$file} réinitialisé aux valeurs par défaut.
 notification-prompts-io-error = Échec de la mise à jour du fichier de prompts : {$error}
+
+# Plain-Text Documents & Nested Folders
+target-format-documents = Documents texte brut (.md/.txt)
+output-group-documents = Documents
+toolbar-search-type-document = Document
+tree-ctx-new-folder = Nouveau dossier…
+tree-ctx-rename-folder = Renommer le dossier…
+tree-ctx-delete-folder = Supprimer le dossier…
+tooltip-tree-source-folder = Dossier {$name}
+dialog-new-file-type-label = Type de fichier
+dialog-new-folder-title = Nouveau dossier dans {$locale}
+dialog-new-folder-label = Nom du dossier
+dialog-new-folder-placeholder = ex. prompts
+dialog-rename-folder-title = Renommer le dossier
+dialog-delete-folder-title = Supprimer le dossier
+dialog-delete-folder-body = Supprimer le dossier « {$name} » et tous les fichiers qu'il contient ? Cette action est irréversible.
+command-new-folder = Nouveau dossier
+modal-select-project-new-folder = Nouveau dossier — Sélectionner un projet
+modal-new-folder-title = Nouveau dossier — {$project}

@@ -12,6 +12,7 @@ pub(super) fn tree_node_icon(kind: Option<&TreeNodeKind>, expanded: bool) -> Ico
         Some(TreeNodeKind::ProjectRoot { .. }) => IconName::Languages,
         Some(
             TreeNodeKind::LocaleFolder { .. }
+            | TreeNodeKind::SourceFolder { .. }
             | TreeNodeKind::GlossariesRoot { .. }
             | TreeNodeKind::WorkspaceGlossariesRoot { .. }
             | TreeNodeKind::OutputRoot { .. }
@@ -54,6 +55,18 @@ impl PolyglotStudio {
                     )
                 })
             }
+            TreeNodeKind::SourceFolder {
+                project_ix,
+                locale,
+                rel_path,
+                ..
+            } => self.model.projects.get(*project_ix).map(|p| {
+                format!(
+                    "dir:{}:{locale}:{}",
+                    canonical_config_key(&p.config_path).display(),
+                    rel_path.display()
+                )
+            }),
             TreeNodeKind::GlossariesRoot { project_ix } => {
                 let p = self.model.projects.get(*project_ix)?;
                 Some(format!(
@@ -414,6 +427,7 @@ impl PolyglotStudio {
                 self.open_workspace_overview(workspace_ix, window, cx);
             }
             TreeNodeKind::LocaleFolder { project_ix, .. }
+            | TreeNodeKind::SourceFolder { project_ix, .. }
             | TreeNodeKind::GlossariesRoot { project_ix }
             | TreeNodeKind::OutputRoot { project_ix }
             | TreeNodeKind::OutputGroup { project_ix, .. } => {
@@ -569,6 +583,7 @@ impl PolyglotStudio {
                 self.last_observed_tree_selection = Some(node_id.to_string());
             }
             TreeNodeKind::LocaleFolder { project_ix, .. }
+            | TreeNodeKind::SourceFolder { project_ix, .. }
             | TreeNodeKind::GlossariesRoot { project_ix }
             | TreeNodeKind::OutputRoot { project_ix }
             | TreeNodeKind::OutputGroup { project_ix, .. } => {
@@ -784,6 +799,10 @@ impl PolyglotStudio {
                                 Some(TreeNodeKind::LocaleFolder { locale, .. }) => tf(
                                     keys::TOOLTIP_TREE_LOCALE,
                                     &[("locale", locale.as_str().into())],
+                                ),
+                                Some(TreeNodeKind::SourceFolder { .. }) => tf(
+                                    keys::TOOLTIP_TREE_SOURCE_FOLDER,
+                                    &[("name", item_label.as_str().into())],
                                 ),
                                 Some(TreeNodeKind::SourceFile { .. }) => tf(
                                     keys::TOOLTIP_TREE_SOURCE_FILE,

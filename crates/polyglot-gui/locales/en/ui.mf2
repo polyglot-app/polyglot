@@ -1013,3 +1013,22 @@ notification-prompts-imported = Imported {$file}.
 notification-prompts-exported = Exported {$file}.
 notification-prompts-reset = Reset {$file} to built-in defaults.
 notification-prompts-io-error = Failed to update prompt file: {$error}
+
+# Plain-Text Documents & Nested Folders
+target-format-documents = Plain-Text Documents (.md/.txt)
+output-group-documents = Documents
+toolbar-search-type-document = Document
+tree-ctx-new-folder = New Folder…
+tree-ctx-rename-folder = Rename Folder…
+tree-ctx-delete-folder = Delete Folder…
+tooltip-tree-source-folder = Folder {$name}
+dialog-new-file-type-label = File type
+dialog-new-folder-title = New Folder in {$locale}
+dialog-new-folder-label = Folder name
+dialog-new-folder-placeholder = e.g. prompts
+dialog-rename-folder-title = Rename Folder
+dialog-delete-folder-title = Delete Folder
+dialog-delete-folder-body = Delete the folder "{$name}" and all files inside it? This action cannot be undone.
+command-new-folder = New Folder
+modal-select-project-new-folder = New Folder — Select Project
+modal-new-folder-title = New Folder — {$project}

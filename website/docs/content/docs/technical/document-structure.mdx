@@ -37,6 +37,10 @@ Root Map
 │   ├── body: String
 │   ├── attributes: Map<attr_name, String>
 │   └── comment: String | Null
+├── documents: Map<rel_path, Map>
+│   ├── kind: "markdown" | "mdx" | "text" | "rst" | "asciidoc"
+│   ├── is_flat_file: bool
+│   └── content: Text
 └── annotations: Map<annotation_id, Map>
     ├── entry_key: String
     ├── parent_id: String | Null
@@ -58,6 +62,7 @@ Root Map
 | `files` | `Map` | <T id="docs.doc_structure.fields.files" /> |
 | `messages` | `Map` | <T id="docs.doc_structure.fields.messages" /> |
 | `terms` | `Map` | <T id="docs.doc_structure.fields.terms" /> |
+| `documents` | `Map` | <T id="docs.doc_structure.fields.documents" /> |
 | `annotations` | `Map` | <T id="docs.doc_structure.fields.annotations" /> |
 
 ## {t('docs.doc_structure.glossary.heading')} [#glossary-document]

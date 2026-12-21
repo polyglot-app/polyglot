@@ -80,6 +80,7 @@ pub fn target_format_label(format: TargetFormat) -> String {
         TargetFormat::ReactIntlJson => keys::TARGET_FORMAT_REACT_INTL_JSON,
         TargetFormat::AngularTranslateJson => keys::TARGET_FORMAT_ANGULAR_TRANSLATE_JSON,
         TargetFormat::NetteNeon => keys::TARGET_FORMAT_NETTE_NEON,
+        TargetFormat::Documents => keys::TARGET_FORMAT_DOCUMENTS,
     };
     t(key)
 }

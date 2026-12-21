@@ -162,3 +162,5 @@ cli-glossary-about = Kelola glosarium CAT (Istilah Dilindungi, Terminologi dan I
 cli-glossary-list-about = Daftar glosarium aktif untuk proyek atau ruang kerja
 cli-glossary-import-about = Impor glosarium dari file TBX, CSV, TSV atau JSON
 cli-glossary-export-about = Ekspor glosarium ke TBX, CSV, TSV atau JSON
+
+target-format-documents = Dokumen Teks Biasa (.md/.txt)

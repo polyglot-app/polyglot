@@ -114,6 +114,60 @@ pub fn render_new_file_form_body(
         .into_any_element()
 }
 
+/// Supported file extension choices for creating a new source file (project structured format
+/// plus plain-text document formats).
+pub fn new_source_file_extensions(default_ext: &str) -> Vec<&'static str> {
+    let primary = if default_ext.eq_ignore_ascii_case("ftl") {
+        "ftl"
+    } else {
+        "mf2"
+    };
+    let mut exts = vec![primary];
+    exts.extend_from_slice(polyglot_lib::PlainTextFormat::ALL_EXTENSIONS);
+    exts
+}
+
+/// Renders a row of selectable file-type pills (project structured format + plain-text formats).
+pub fn render_file_type_selector(
+    default_ext: &str,
+    selected_ext: &str,
+    on_select: impl Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> AnyElement {
+    let options = new_source_file_extensions(default_ext);
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .font_medium()
+                .text_color(cx.theme().foreground)
+                .child(t(keys::DIALOG_NEW_FILE_TYPE_LABEL)),
+        )
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_1()
+                .children(options.into_iter().enumerate().map(move |(ix, ext)| {
+                    let is_selected = selected_ext.eq_ignore_ascii_case(ext);
+                    let on_select = on_select.clone();
+                    let label = format!(".{ext}");
+                    let btn = Button::new(("new-file-type", ix))
+                        .accessibility_id(format!("dialog.new-file.type.{ext}"))
+                        .accessibility_label(label.clone())
+                        .xsmall()
+                        .label(label)
+                        .on_click(move |_, window, cx| on_select(ext, window, cx));
+                    if is_selected {
+                        btn.primary()
+                    } else {
+                        btn.outline()
+                    }
+                })),
+        )
+        .into_any_element()
+}
+
 /// Renders the shared Cancel / Create footer for the new source file view.
 ///
 /// Reused by both the tree view New File dialog and the floating New Source File modal.
@@ -154,6 +208,8 @@ pub fn render_new_file_form_footer(
 pub enum ProjectActionKind {
     /// Create a new localization source file in the source locale.
     NewSourceFile,
+    /// Create a new nested folder inside the source locale.
+    NewFolder,
     /// Add a new target locale to a project or workspace.
     AddLanguage,
     /// Add a new output target format to a project.
@@ -218,6 +274,7 @@ impl ProjectOption {
                 ProjectActionKind::SyncMissingKeys => !self.sync_keys.is_empty(),
                 ProjectActionKind::RemoveStaleKeys => !self.stale_keys.is_empty(),
                 ProjectActionKind::NewSourceFile
+                | ProjectActionKind::NewFolder
                 | ProjectActionKind::AddLanguage
                 | ProjectActionKind::AddTarget
                 | ProjectActionKind::ManageDatabase => true,
@@ -241,6 +298,17 @@ pub enum ProjectActionModalEvent {
         /// Source locale tag where the file will be created.
         locale: String,
         /// Unnormalized file name entered by the user.
+        raw_name: String,
+        /// Selected file extension (e.g. `"mf2"`, `"ftl"`, `"md"`, `"txt"`).
+        ext: String,
+    },
+    /// Emitted when the user submits a new nested folder name.
+    SubmitNewFolder {
+        /// Index of the target project.
+        project_ix: usize,
+        /// Source locale tag where the folder will be created.
+        locale: String,
+        /// Unnormalized folder name entered by the user.
         raw_name: String,
     },
     /// Emitted when the user selects a locale to add.
@@ -306,6 +374,7 @@ pub struct ProjectActionModal {
     selected_project_pos: usize,
     project_scroll: ScrollHandle,
     file_name_input: Entity<InputState>,
+    selected_file_ext: String,
     file_error: Option<String>,
     language_search_input: Entity<InputState>,
     filtered_locales: Vec<&'static SupportedLocale>,
@@ -358,6 +427,7 @@ impl ProjectActionModal {
             selected_project_pos: 0,
             project_scroll: ScrollHandle::new(),
             file_name_input,
+            selected_file_ext: "mf2".to_string(),
             file_error: None,
             language_search_input,
             filtered_locales: initial_locales,
@@ -477,10 +547,19 @@ impl ProjectActionModal {
 
         match self.kind {
             ProjectActionKind::NewSourceFile => {
+                self.selected_file_ext = proj.source_ext.clone();
                 let placeholder = tf(
                     keys::DIALOG_NEW_FILE_PLACEHOLDER,
                     &[("ext", proj.source_ext.as_str().into())],
                 );
+                self.file_name_input.update(cx, |input, cx| {
+                    input.set_placeholder(placeholder, window, cx);
+                    input.set_value("", window, cx);
+                    input.focus(window, cx);
+                });
+            }
+            ProjectActionKind::NewFolder => {
+                let placeholder = t(keys::DIALOG_NEW_FOLDER_PLACEHOLDER);
                 self.file_name_input.update(cx, |input, cx| {
                     input.set_placeholder(placeholder, window, cx);
                     input.set_value("", window, cx);
@@ -527,12 +606,45 @@ impl ProjectActionModal {
         cx.notify();
     }
 
+    /// Selects the file extension used when creating a new source file.
+    pub fn set_selected_file_ext(
+        &mut self,
+        ext: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_file_ext = ext.to_string();
+        let placeholder = tf(keys::DIALOG_NEW_FILE_PLACEHOLDER, &[("ext", ext.into())]);
+        self.file_name_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+        });
+        cx.notify();
+    }
+
     fn submit_new_file(&mut self, cx: &mut Context<Self>) {
         let Some(proj) = self.current_project().cloned() else {
             return;
         };
         let raw_name = self.file_name_input.read(cx).value().to_string();
+        let ext = if self.selected_file_ext.is_empty() {
+            proj.source_ext.clone()
+        } else {
+            self.selected_file_ext.clone()
+        };
         cx.emit(ProjectActionModalEvent::SubmitNewSourceFile {
+            project_ix: proj.project_ix,
+            locale: proj.source_locale,
+            raw_name,
+            ext,
+        });
+    }
+
+    fn submit_new_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(proj) = self.current_project().cloned() else {
+            return;
+        };
+        let raw_name = self.file_name_input.read(cx).value().to_string();
+        cx.emit(ProjectActionModalEvent::SubmitNewFolder {
             project_ix: proj.project_ix,
             locale: proj.source_locale,
             raw_name,
@@ -588,6 +700,9 @@ impl ProjectActionModal {
             }
             InputEvent::PressEnter { .. } if self.kind == ProjectActionKind::NewSourceFile => {
                 self.submit_new_file(cx);
+            }
+            InputEvent::PressEnter { .. } if self.kind == ProjectActionKind::NewFolder => {
+                self.submit_new_folder(cx);
             }
             _ => {}
         }
@@ -653,6 +768,7 @@ impl ProjectActionModal {
                 self.handle_target_list_key(event, cx);
             }
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile)
+            | (ModalStep::Action(_), ProjectActionKind::NewFolder)
             | (ModalStep::Action(_), ProjectActionKind::EnforceProtectedTerms)
             | (ModalStep::Action(_), ProjectActionKind::SyncMissingKeys)
             | (ModalStep::Action(_), ProjectActionKind::RemoveStaleKeys)
@@ -752,6 +868,9 @@ impl ProjectActionModal {
             (ModalStep::SelectProject, ProjectActionKind::NewSourceFile) => {
                 t(keys::MODAL_SELECT_PROJECT_NEW_FILE)
             }
+            (ModalStep::SelectProject, ProjectActionKind::NewFolder) => {
+                t(keys::MODAL_SELECT_PROJECT_NEW_FOLDER)
+            }
             (ModalStep::SelectProject, ProjectActionKind::AddLanguage) => {
                 t(keys::MODAL_SELECT_PROJECT_ADD_LANGUAGE)
             }
@@ -776,6 +895,13 @@ impl ProjectActionModal {
                     .map(|p| p.source_locale.as_str())
                     .unwrap_or_default();
                 tf(keys::DIALOG_NEW_FILE_TITLE, &[("locale", locale.into())])
+            }
+            (ModalStep::Action(_), ProjectActionKind::NewFolder) => {
+                let project = self
+                    .current_project()
+                    .map(|p| p.display_name.as_str())
+                    .unwrap_or_default();
+                tf(keys::MODAL_NEW_FOLDER_TITLE, &[("project", project.into())])
             }
             (ModalStep::Action(_), ProjectActionKind::AddLanguage) => {
                 let project = self
@@ -1137,11 +1263,17 @@ impl ProjectActionModal {
     }
 
     fn render_new_source_file_step(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ext = self
+        let default_ext = self
             .current_project()
             .map(|p| p.source_ext.as_str())
             .unwrap_or("mf2");
-        let hint = tf(keys::DIALOG_NEW_FILE_HINT, &[("ext", ext.into())]);
+        let selected_ext = if self.selected_file_ext.is_empty() {
+            default_ext
+        } else {
+            self.selected_file_ext.as_str()
+        };
+        let hint = tf(keys::DIALOG_NEW_FILE_HINT, &[("ext", selected_ext.into())]);
+        let modal_type = cx.entity().clone();
         let modal_cancel = cx.entity().clone();
         let modal_create = cx.entity().clone();
 
@@ -1150,6 +1282,14 @@ impl ProjectActionModal {
             .test_support()
             .p_3()
             .gap_3()
+            .child(render_file_type_selector(
+                default_ext,
+                selected_ext,
+                move |ext, window, cx| {
+                    modal_type.update(cx, |m, cx| m.set_selected_file_ext(ext, window, cx));
+                },
+                cx,
+            ))
             .child(render_new_file_form_body(
                 &self.file_name_input,
                 hint,
@@ -1164,6 +1304,66 @@ impl ProjectActionModal {
                     modal_create.update(cx, |m, cx| m.submit_new_file(cx));
                 },
             ))
+            .into_any_element()
+    }
+
+    fn render_new_folder_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let modal_cancel = cx.entity().clone();
+        let modal_create = cx.entity().clone();
+
+        v_flex()
+            .id("project-action-new-folder-body")
+            .test_support()
+            .p_3()
+            .gap_3()
+            .child(
+                v_flex()
+                    .gap_2()
+                    .py_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(cx.theme().foreground)
+                            .child(t(keys::DIALOG_NEW_FOLDER_LABEL)),
+                    )
+                    .child(
+                        Input::new(&self.file_name_input)
+                            .accessibility_id("dialog.new-folder.name")
+                            .aria_label(t(keys::DIALOG_NEW_FOLDER_LABEL))
+                            .small(),
+                    )
+                    .when_some(self.file_error.clone(), |col, err| {
+                        col.child(div().text_xs().text_color(cx.theme().danger).child(err))
+                    }),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("new-folder-cancel-btn")
+                            .accessibility_id("dialog.new-folder.cancel")
+                            .small()
+                            .outline()
+                            .label(t(keys::DIALOG_CANCEL_BTN))
+                            .on_click(move |_, _, cx| {
+                                modal_cancel.update(cx, |m, cx| m.cancel(cx));
+                            }),
+                    )
+                    .child(
+                        Button::new("new-folder-create-btn")
+                            .accessibility_id("dialog.new-folder.create")
+                            .small()
+                            .primary()
+                            .icon(IconName::FolderPlus)
+                            .label(t(keys::DIALOG_NEW_FILE_BTN))
+                            .on_click(move |_, _, cx| {
+                                modal_create.update(cx, |m, cx| m.submit_new_folder(cx));
+                            }),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -1846,6 +2046,7 @@ impl Render for ProjectActionModal {
             (ModalStep::Action(_), ProjectActionKind::NewSourceFile) => {
                 self.render_new_source_file_step(cx)
             }
+            (ModalStep::Action(_), ProjectActionKind::NewFolder) => self.render_new_folder_step(cx),
             (ModalStep::Action(_), ProjectActionKind::AddLanguage) => {
                 self.render_add_language_step(cx)
             }

@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use annotations::AnnotationRecord;
-pub use automerge_doc::{ChangeSummary, EntryDocValue, FileDocMeta, LocaleDoc};
+pub use automerge_doc::{ChangeSummary, DocumentDocValue, EntryDocValue, FileDocMeta, LocaleDoc};
 pub use glossary::{
     GlossaryKind, GlossaryPromptSummary, GlossaryRecord, GlossaryScope, GlossaryTermRecord,
     GlossaryTermUpsert, GlossaryTranslationRecord,

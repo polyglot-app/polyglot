@@ -627,8 +627,31 @@ impl PolyglotStudio {
                 project_ix,
                 locale,
                 raw_name,
+                ext,
             } => {
-                self.submit_new_locale_file(*project_ix, locale, raw_name, window, cx);
+                self.submit_new_locale_file(
+                    *project_ix,
+                    locale,
+                    None,
+                    raw_name,
+                    Some(ext.as_str()),
+                    window,
+                    cx,
+                );
+                if let Some(err) = self.file_dialog_error.clone() {
+                    self.project_action_modal.update(cx, |modal, cx| {
+                        modal.set_file_error(Some(err), cx);
+                    });
+                } else {
+                    self.close_project_action_modal(window, cx);
+                }
+            }
+            ProjectActionModalEvent::SubmitNewFolder {
+                project_ix,
+                locale,
+                raw_name,
+            } => {
+                self.submit_new_locale_folder(*project_ix, locale, None, raw_name, window, cx);
                 if let Some(err) = self.file_dialog_error.clone() {
                     self.project_action_modal.update(cx, |modal, cx| {
                         modal.set_file_error(Some(err), cx);
@@ -766,6 +789,9 @@ impl PolyglotStudio {
             }
             "new-source-file" => {
                 self.open_project_action_modal(ProjectActionKind::NewSourceFile, window, cx);
+            }
+            "new-folder" => {
+                self.open_project_action_modal(ProjectActionKind::NewFolder, window, cx);
             }
             "add-target" => {
                 self.open_project_action_modal(ProjectActionKind::AddTarget, window, cx);

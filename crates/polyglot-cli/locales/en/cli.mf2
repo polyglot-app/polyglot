@@ -169,3 +169,5 @@ cli-glossary-about = Manage CAT glossaries (Protected Terms, Terminology and For
 cli-glossary-list-about = List active glossaries for a project or workspace
 cli-glossary-import-about = Import a glossary from a TBX, CSV, TSV or JSON file
 cli-glossary-export-about = Export a glossary to TBX, CSV, TSV or JSON
+
+target-format-documents = Plain-Text Documents (.md/.txt)

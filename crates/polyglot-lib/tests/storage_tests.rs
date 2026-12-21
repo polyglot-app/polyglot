@@ -688,3 +688,217 @@ fn materialize_project_skips_unchanged_files_and_tracks_disk_size() -> TestResul
     assert_eq!(recorded_size, Some(actual_size));
     Ok(())
 }
+
+#[test]
+fn plain_text_format_and_automerge_text_crdt_concurrent_merge() {
+    use polyglot_lib::{DocumentDocValue, LocaleDoc, PlainTextFormat, SourceFormat};
+    use std::path::Path;
+
+    for fmt in PlainTextFormat::ALL {
+        let ext = fmt.extension();
+        assert_eq!(PlainTextFormat::from_extension(ext), Some(*fmt));
+        assert_eq!(PlainTextFormat::from_tag(fmt.tag()), Some(*fmt));
+        assert!(!fmt.display_name().is_empty());
+        assert!(PlainTextFormat::is_plain_text_path(Path::new(&format!(
+            "prompts/sample.{ext}"
+        ))));
+    }
+    assert_eq!(PlainTextFormat::from_extension("mf2"), None);
+    assert_eq!(PlainTextFormat::from_tag("unknown"), None);
+
+    // Initialize a base LocaleDoc with a multi-paragraph Markdown document.
+    let mut doc_a = LocaleDoc::new(SourceFormat::IcuV2).expect("new doc");
+    let base_text = "# System Prompt\n\nParagraph one original.\n\nParagraph two original.\n";
+    doc_a
+        .upsert_document(
+            "prompts/system.md",
+            &DocumentDocValue {
+                kind: "markdown".to_string(),
+                is_flat_file: false,
+                content: base_text.to_string(),
+            },
+        )
+        .expect("upsert base");
+    let _ = doc_a.commit_incremental(Some("initial")).expect("commit");
+    let heads_v1 = doc_a.heads();
+
+    // Fork into a second actor (`doc_b`) by loading from snapshot.
+    let (snap, _) = doc_a.save_snapshot();
+    let mut doc_b = LocaleDoc::load_from_parts(&snap, &[]).expect("load doc_b");
+
+    // Actor A edits paragraph 1; Actor B concurrently edits paragraph 2.
+    doc_a
+        .upsert_document(
+            "prompts/system.md",
+            &DocumentDocValue {
+                kind: "markdown".to_string(),
+                is_flat_file: false,
+                content:
+                    "# System Prompt\n\nParagraph one edited by A.\n\nParagraph two original.\n"
+                        .to_string(),
+            },
+        )
+        .expect("edit A");
+    let _ = doc_a.commit_incremental(Some("edit A")).expect("commit A");
+
+    doc_b
+        .upsert_document(
+            "prompts/system.md",
+            &DocumentDocValue {
+                kind: "markdown".to_string(),
+                is_flat_file: false,
+                content:
+                    "# System Prompt\n\nParagraph one original.\n\nParagraph two edited by B.\n"
+                        .to_string(),
+            },
+        )
+        .expect("edit B");
+    let _ = doc_b.commit_incremental(Some("edit B")).expect("commit B");
+
+    // Merge both ways and verify character-by-character CRDT preserves BOTH edits!
+    doc_a.merge(&mut doc_b).expect("merge b into a");
+    let merged = doc_a.read_documents().expect("read merged");
+    let merged_text = &merged["prompts/system.md"].content;
+    assert!(
+        merged_text.contains("Paragraph one edited by A."),
+        "merged text missing A's edit: {merged_text}"
+    );
+    assert!(
+        merged_text.contains("Paragraph two edited by B."),
+        "merged text missing B's edit: {merged_text}"
+    );
+
+    // Time-travel read at v1 heads returns the original text.
+    let historical = doc_a.read_documents_at(&heads_v1).expect("read_at v1");
+    assert_eq!(historical["prompts/system.md"].content, base_text);
+
+    // Delete removes the document cleanly.
+    doc_a.delete_document("prompts/system.md").expect("delete");
+    assert!(
+        doc_a
+            .read_documents()
+            .expect("read after delete")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn plain_text_documents_sync_search_materialize_seed_and_emit() {
+    use polyglot_lib::{
+        PolyglotConfig, SearchDocType, TargetFormat, TranslationStore, compile_project,
+        compile_project_async, load_catalog_async, seed_target_locale_from_source,
+    };
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("locales/en/prompts")).expect("mkdir en/prompts");
+    std::fs::create_dir_all(root.join("locales/fr")).expect("mkdir fr");
+    std::fs::write(root.join("locales/en/ui.mf2"), "hello = Hello\n").expect("write en ui.mf2");
+    std::fs::write(root.join("locales/fr/ui.mf2"), "hello = Bonjour\n").expect("write fr ui.mf2");
+    std::fs::write(
+        root.join("locales/en/prompts/system.md"),
+        "## Instructions\nUse clear technical phrasing.\n",
+    )
+    .expect("write en system.md");
+    std::fs::write(root.join("locales/en/notes.txt"), "Release notes body\n")
+        .expect("write en notes.txt");
+
+    let config_toml = r#"
+version = 1
+
+[project]
+name = "docs-demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+
+[[targets]]
+id = "docs"
+format = "documents"
+output = "build/documents"
+"#;
+    std::fs::write(root.join("polyglot.toml"), config_toml).expect("write toml");
+    let config = PolyglotConfig::load(&root.join("polyglot.toml")).expect("load config");
+    assert_eq!(TargetFormat::Documents.default_id(), "documents");
+    assert!(!TargetFormat::Documents.is_importable());
+    assert!(!TargetFormat::Documents.display_name().is_empty());
+    let _ = TargetFormat::Documents.default_output();
+
+    // Sync to SQLite + Automerge, verify FTS5 search finds Document hits, and compile via store.
+    let db_path = root.join("store.db");
+    let mut store = TranslationStore::open_at(&db_path).expect("open store");
+    let sync = store.sync_project_from_disk(root, &config).expect("sync");
+    assert!(sync.files_ingested >= 2);
+
+    let hits = store
+        .search_project(sync.project_id, "technical phrasing", None, None, 10)
+        .expect("search");
+    let doc_hit = hits
+        .iter()
+        .find(|h| h.doc_type == SearchDocType::Document)
+        .expect("expected SearchDocType::Document hit");
+    assert_eq!(doc_hit.entry_key, "prompts/system.md");
+    assert!(
+        doc_hit
+            .file_path
+            .as_ref()
+            .is_some_and(|p| p.ends_with("prompts/system.md"))
+    );
+
+    // Load catalog from store and verify documents are hydrated.
+    let store_cat = store
+        .load_catalog_from_store(root, &config)
+        .expect("load_catalog_from_store");
+    let en_id: unic_langid::LanguageIdentifier = "en".parse().expect("en");
+    assert_eq!(store_cat.locales[&en_id].documents.len(), 2);
+
+    // Delete on-disk file and verify materialize_project_to_disk restores it from Automerge!
+    let sys_md = root.join("locales/en/prompts/system.md");
+    std::fs::remove_file(&sys_md).expect("remove system.md");
+    let mat = store
+        .materialize_project_to_disk(root, &config, Some("en"))
+        .expect("materialize");
+    assert!(mat.files_written.iter().any(|p| p.ends_with("system.md")));
+    assert!(sys_md.is_file());
+
+    // Compile sync & async: fr is missing prompts/system.md so DocumentsEmitter falls back with warning.
+    let (_, _, report) = compile_project(root, None).expect("compile sync");
+    let docs_target = report
+        .targets
+        .iter()
+        .find(|t| t.format == TargetFormat::Documents)
+        .expect("documents target");
+    assert!(
+        docs_target
+            .files
+            .iter()
+            .any(|f| f.relative_path.ends_with("en/prompts/system.md"))
+    );
+    assert!(
+        docs_target
+            .files
+            .iter()
+            .any(|f| f.relative_path.ends_with("fr/prompts/system.md"))
+    );
+    assert!(!docs_target.diagnostics.is_empty());
+
+    let async_cat = load_catalog_async(root, &config).await.expect("load async");
+    assert_eq!(async_cat.locales[&en_id].documents.len(), 2);
+    let _ = compile_project_async(root, None)
+        .await
+        .expect("compile async");
+
+    // Seed a brand new target locale (`de`) and verify nested plain-text files are seeded too.
+    let seeded = seed_target_locale_from_source(root, &config, "de").expect("seed de");
+    assert!(seeded.iter().any(|p| p.ends_with("de/prompts/system.md")));
+    assert!(seeded.iter().any(|p| p.ends_with("de/notes.txt")));
+
+    // Removing a plain-text file from disk removes it from Automerge & FTS5 on next sync.
+    std::fs::remove_file(root.join("locales/en/notes.txt")).expect("remove notes.txt");
+    let _ = store.sync_project_from_disk(root, &config).expect("resync");
+    let after = store
+        .search_project(sync.project_id, "Release notes body", None, None, 10)
+        .expect("search after delete");
+    assert!(after.iter().all(|h| h.entry_key != "notes.txt"));
+}

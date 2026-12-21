@@ -213,6 +213,7 @@ impl PolyglotStudio {
         &mut self,
         project_ix: usize,
         locale: String,
+        parent_dir: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -224,16 +225,21 @@ impl PolyglotStudio {
         {
             return;
         }
-        let Some(ext) = self.model.project_source_extension(project_ix) else {
+        let Some(default_ext) = self.model.project_source_extension(project_ix) else {
             return;
         };
 
         self.file_dialog_error = None;
-        let placeholder = tf(keys::DIALOG_NEW_FILE_PLACEHOLDER, &[("ext", ext.into())]);
+        self.file_dialog_ext = default_ext;
+        let placeholder = tf(
+            keys::DIALOG_NEW_FILE_PLACEHOLDER,
+            &[("ext", default_ext.into())],
+        );
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         name_input.read(cx).focus_handle(cx).focus(window, cx);
 
         let locale_for_enter = locale.clone();
+        let parent_for_enter = parent_dir.clone();
         self.file_dialog_sub = Some(cx.subscribe_in(
             &name_input,
             window,
@@ -246,7 +252,16 @@ impl PolyglotStudio {
                 }
                 InputEvent::PressEnter { .. } => {
                     let raw = state.read(cx).value().to_string();
-                    this.submit_new_locale_file(project_ix, &locale_for_enter, &raw, window, cx);
+                    let ext = this.file_dialog_ext;
+                    this.submit_new_locale_file(
+                        project_ix,
+                        &locale_for_enter,
+                        parent_for_enter.as_deref(),
+                        &raw,
+                        Some(ext),
+                        window,
+                        cx,
+                    );
                 }
                 _ => {}
             },
@@ -257,25 +272,42 @@ impl PolyglotStudio {
             keys::DIALOG_NEW_FILE_TITLE,
             &[("locale", locale.as_str().into())],
         );
-        let hint = tf(keys::DIALOG_NEW_FILE_HINT, &[("ext", ext.into())]);
         let locale_for_btn = locale;
         let input_for_btn = name_input.clone();
 
         window.open_dialog(cx, move |dialog, _window, cx| {
             let err_msg = studio.read(cx).file_dialog_error.clone();
+            let selected_ext = studio.read(cx).file_dialog_ext;
+            let hint = tf(keys::DIALOG_NEW_FILE_HINT, &[("ext", selected_ext.into())]);
+            let studio_type = studio.clone();
+            let input_type = input_for_btn.clone();
             let studio_create = studio.clone();
             let input_create = input_for_btn.clone();
             let locale_create = locale_for_btn.clone();
+            let parent_create = parent_dir.clone();
 
             dialog
                 .title(title.clone())
-                .w(px(420.))
-                .child(render_new_file_form_body(
-                    &name_input,
-                    hint.clone(),
-                    err_msg,
-                    cx,
-                ))
+                .w(px(440.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(render_file_type_selector(
+                            default_ext,
+                            selected_ext,
+                            move |ext, window, cx| {
+                                let ph =
+                                    tf(keys::DIALOG_NEW_FILE_PLACEHOLDER, &[("ext", ext.into())]);
+                                input_type.update(cx, |i, cx| i.set_placeholder(ph, window, cx));
+                                studio_type.update(cx, |s, cx| {
+                                    s.file_dialog_ext = ext;
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        ))
+                        .child(render_new_file_form_body(&name_input, hint, err_msg, cx)),
+                )
                 .footer(render_new_file_form_footer(
                     |window, cx| {
                         window.close_dialog(cx);
@@ -283,22 +315,41 @@ impl PolyglotStudio {
                     move |window, cx| {
                         let raw = input_create.read(cx).value().to_string();
                         studio_create.update(cx, |s, cx| {
-                            s.submit_new_locale_file(project_ix, &locale_create, &raw, window, cx);
+                            let ext = s.file_dialog_ext;
+                            s.submit_new_locale_file(
+                                project_ix,
+                                &locale_create,
+                                parent_create.as_deref(),
+                                &raw,
+                                Some(ext),
+                                window,
+                                cx,
+                            );
                         });
                     },
                 ))
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn submit_new_locale_file(
         &mut self,
         project_ix: usize,
         locale: &str,
+        parent_dir: Option<&Path>,
         raw_name: &str,
+        ext: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.model.create_locale_file(project_ix, locale, raw_name) {
+        let Some(default_ext) = self.model.project_source_extension(project_ix) else {
+            return;
+        };
+        let chosen_ext = ext.unwrap_or(default_ext);
+        match self
+            .model
+            .create_locale_file_in(project_ix, locale, parent_dir, raw_name, chosen_ext)
+        {
             Ok(new_path) => {
                 self.file_dialog_error = None;
                 self.file_dialog_sub = None;
@@ -322,6 +373,405 @@ impl PolyglotStudio {
             Err(err) => {
                 self.file_dialog_error = Some(err.to_string());
                 cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn open_new_folder_dialog(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        parent_dir: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .model
+            .projects
+            .get(project_ix)
+            .is_none_or(|p| self.is_project_ai_running(&p.config_path))
+        {
+            return;
+        }
+        self.file_dialog_error = None;
+        let name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(keys::DIALOG_NEW_FOLDER_PLACEHOLDER))
+        });
+        name_input.read(cx).focus_handle(cx).focus(window, cx);
+
+        let locale_for_enter = locale.clone();
+        let parent_for_enter = parent_dir.clone();
+        self.file_dialog_sub = Some(cx.subscribe_in(
+            &name_input,
+            window,
+            move |this, state, event, window, cx| match event {
+                InputEvent::Change => {
+                    if this.file_dialog_error.is_some() {
+                        this.file_dialog_error = None;
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    let raw = state.read(cx).value().to_string();
+                    this.submit_new_locale_folder(
+                        project_ix,
+                        &locale_for_enter,
+                        parent_for_enter.as_deref(),
+                        &raw,
+                        window,
+                        cx,
+                    );
+                }
+                _ => {}
+            },
+        ));
+
+        let studio = cx.entity().clone();
+        let title = tf(
+            keys::DIALOG_NEW_FOLDER_TITLE,
+            &[("locale", locale.as_str().into())],
+        );
+        let locale_for_btn = locale;
+        let input_for_btn = name_input.clone();
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let err_msg = studio.read(cx).file_dialog_error.clone();
+            let studio_create = studio.clone();
+            let input_create = input_for_btn.clone();
+            let locale_create = locale_for_btn.clone();
+            let parent_create = parent_dir.clone();
+
+            dialog
+                .title(title.clone())
+                .w(px(420.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .py_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().foreground)
+                                .child(t(keys::DIALOG_NEW_FOLDER_LABEL)),
+                        )
+                        .child(
+                            Input::new(&name_input)
+                                .accessibility_id("dialog.new-folder.name")
+                                .aria_label(t(keys::DIALOG_NEW_FOLDER_LABEL))
+                                .small(),
+                        )
+                        .when_some(err_msg, |col, err| {
+                            col.child(div().text_xs().text_color(cx.theme().danger).child(err))
+                        }),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("new-folder-cancel-btn")
+                                .accessibility_id("dialog.new-folder.cancel")
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("new-folder-create-btn")
+                                .accessibility_id("dialog.new-folder.create")
+                                .small()
+                                .primary()
+                                .icon(IconName::FolderPlus)
+                                .label(t(keys::DIALOG_NEW_FILE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    let raw = input_create.read(cx).value().to_string();
+                                    studio_create.update(cx, |s, cx| {
+                                        s.submit_new_locale_folder(
+                                            project_ix,
+                                            &locale_create,
+                                            parent_create.as_deref(),
+                                            &raw,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    pub(super) fn submit_new_locale_folder(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        parent_dir: Option<&Path>,
+        raw_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self
+            .model
+            .create_locale_folder(project_ix, locale, parent_dir, raw_name)
+        {
+            Ok(_) => {
+                self.file_dialog_error = None;
+                self.file_dialog_sub = None;
+                window.close_dialog(cx);
+                self.refresh_tree(cx);
+                self.rebuild_watchers(window, cx);
+                cx.notify();
+            }
+            Err(err) => {
+                self.file_dialog_error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn open_rename_folder_dialog(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        old_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .model
+            .projects
+            .get(project_ix)
+            .is_none_or(|p| self.is_project_ai_running(&p.config_path))
+        {
+            return;
+        }
+        let initial_name = old_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.file_dialog_error = None;
+        let name_input = cx.new(|cx| InputState::new(window, cx).default_value(initial_name));
+        name_input.read(cx).focus_handle(cx).focus(window, cx);
+
+        let locale_for_enter = locale.clone();
+        let path_for_enter = old_path.clone();
+        self.file_dialog_sub = Some(cx.subscribe_in(
+            &name_input,
+            window,
+            move |this, state, event, window, cx| match event {
+                InputEvent::Change => {
+                    if this.file_dialog_error.is_some() {
+                        this.file_dialog_error = None;
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    let raw = state.read(cx).value().to_string();
+                    this.submit_rename_locale_folder(
+                        project_ix,
+                        &locale_for_enter,
+                        &path_for_enter,
+                        &raw,
+                        window,
+                        cx,
+                    );
+                }
+                _ => {}
+            },
+        ));
+
+        let studio = cx.entity().clone();
+        let input_for_btn = name_input.clone();
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let err_msg = studio.read(cx).file_dialog_error.clone();
+            let studio_ok = studio.clone();
+            let input_ok = input_for_btn.clone();
+            let locale_ok = locale.clone();
+            let path_ok = old_path.clone();
+
+            dialog
+                .title(t(keys::DIALOG_RENAME_FOLDER_TITLE))
+                .w(px(420.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .py_1()
+                        .child(
+                            Input::new(&name_input)
+                                .accessibility_id("dialog.rename-folder.name")
+                                .aria_label(t(keys::DIALOG_NEW_FOLDER_LABEL))
+                                .small(),
+                        )
+                        .when_some(err_msg, |col, err| {
+                            col.child(div().text_xs().text_color(cx.theme().danger).child(err))
+                        }),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("rename-folder-cancel-btn")
+                                .accessibility_id("dialog.rename-folder.cancel")
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("rename-folder-confirm-btn")
+                                .accessibility_id("dialog.rename-folder.confirm")
+                                .small()
+                                .primary()
+                                .label(t(keys::DIALOG_RENAME_FILE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    let raw = input_ok.read(cx).value().to_string();
+                                    studio_ok.update(cx, |s, cx| {
+                                        s.submit_rename_locale_folder(
+                                            project_ix, &locale_ok, &path_ok, &raw, window, cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    pub(super) fn submit_rename_locale_folder(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        old_path: &Path,
+        new_raw_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self
+            .model
+            .rename_locale_folder(project_ix, locale, old_path, new_raw_name)
+        {
+            Ok(_) => {
+                self.file_dialog_error = None;
+                self.file_dialog_sub = None;
+                window.close_dialog(cx);
+                self.refresh_tree(cx);
+                self.rebuild_watchers(window, cx);
+                self.persist_session(cx);
+                self.schedule_compile(
+                    project_ix,
+                    Duration::from_millis(COMPILE_DEBOUNCE_MS),
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.file_dialog_error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn open_delete_folder_dialog(
+        &mut self,
+        project_ix: usize,
+        folder_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .model
+            .projects
+            .get(project_ix)
+            .is_none_or(|p| self.is_project_ai_running(&p.config_path))
+        {
+            return;
+        }
+        let name = folder_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| folder_path.display().to_string());
+        let body = tf(keys::DIALOG_DELETE_FOLDER_BODY, &[("name", name.into())]);
+        let studio = cx.entity().clone();
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_del = studio.clone();
+            let path_del = folder_path.clone();
+            dialog
+                .title(t(keys::DIALOG_DELETE_FOLDER_TITLE))
+                .w(px(420.))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().foreground)
+                        .child(body.clone()),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("delete-folder-cancel-btn")
+                                .accessibility_id("dialog.delete-folder.cancel")
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("delete-folder-confirm-btn")
+                                .accessibility_id("dialog.delete-folder.confirm")
+                                .small()
+                                .danger()
+                                .label(t(keys::DIALOG_DELETE_FILE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    studio_del.update(cx, |s, cx| {
+                                        s.confirm_delete_locale_folder(
+                                            project_ix, &path_del, window, cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    pub(super) fn confirm_delete_locale_folder(
+        &mut self,
+        project_ix: usize,
+        folder_path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.model.delete_locale_folder(project_ix, folder_path) {
+            Ok(replacement) => {
+                if let Some(next_path) = replacement {
+                    self.load_file_into_editor(&next_path, window, cx);
+                }
+                self.refresh_tree(cx);
+                self.rebuild_watchers(window, cx);
+                self.persist_session(cx);
+                self.schedule_compile(
+                    project_ix,
+                    Duration::from_millis(COMPILE_DEBOUNCE_MS),
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                Self::open_error_dialog(
+                    t(keys::DIALOG_DELETE_FOLDER_TITLE),
+                    err.to_string(),
+                    window,
+                    cx,
+                );
             }
         }
     }

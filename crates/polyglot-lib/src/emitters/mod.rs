@@ -7,6 +7,8 @@ pub mod apple;
 pub mod common;
 /// Compose Multiplatform XML resources emitter.
 pub mod compose;
+/// Pass-through localized plain-text documents emitter.
+pub mod documents;
 /// Project Fluent (`.ftl`) and Rust key constants emitters.
 pub mod fluent;
 /// Flutter ARB (`.arb`) emitter.
@@ -111,5 +113,6 @@ pub fn compile_target(
             web_formats::emit_angular_translate_json(catalog, target)
         }
         TargetFormat::NetteNeon => Ok(web_formats::emit_nette_neon(catalog, target)),
+        TargetFormat::Documents => documents::emit_documents(catalog, target),
     }
 }

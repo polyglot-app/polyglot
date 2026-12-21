@@ -2,16 +2,18 @@
 //! Automerge documents and the SQLite materialized read-model (`entries` + `ir_postcard` +
 //! `translation_state` + `tm_segments` + `search_documents`).
 
-use crate::compiler::discover_source_files;
-use crate::config::{PolyglotConfig, SourceFormat, parse_langid};
+use crate::compiler::{discover_plain_text_files, discover_source_files};
+use crate::config::{PlainTextFormat, PolyglotConfig, SourceFormat, parse_langid};
 use crate::diagnostics::CompilerDiagnostic;
 use crate::error::PolyglotError;
-use crate::ir::{LocaleResource, MessageEntry, Pattern, ProjectCatalog, SpanInfo, TermEntry};
+use crate::ir::{
+    LocaleDocument, LocaleResource, MessageEntry, Pattern, ProjectCatalog, SpanInfo, TermEntry,
+};
 use crate::parser::parser_for;
 use crate::status::{hash_pattern, preview_pattern};
 use crate::storage::automerge_doc::{
-    COMPACTION_THRESHOLD, ChangeSummary, EntryDocValue, FileDocMeta, LocaleDoc, bytes_to_hex,
-    parse_source_format_tag, source_format_tag,
+    COMPACTION_THRESHOLD, ChangeSummary, DocumentDocValue, EntryDocValue, FileDocMeta, LocaleDoc,
+    bytes_to_hex, parse_source_format_tag, source_format_tag,
 };
 use crate::storage::search::{SearchDocType, delete_search_doc, upsert_search_doc};
 use crate::storage::{
@@ -128,12 +130,11 @@ pub fn canonicalize_project_root(project_root: &Path) -> String {
     resolved.to_string_lossy().to_string()
 }
 
-pub(crate) fn load_or_create_locale_doc(
+pub(crate) fn load_existing_locale_doc(
     conn: &Connection,
     project_id: i64,
     locale: &str,
-    source_format: SourceFormat,
-) -> Result<(i64, LocaleDoc, i64), PolyglotError> {
+) -> Result<Option<(i64, LocaleDoc, i64)>, PolyglotError> {
     let existing: Option<(i64, Vec<u8>, i64)> = conn
         .query_row(
             "SELECT id, doc_snapshot, change_count
@@ -143,18 +144,30 @@ pub(crate) fn load_or_create_locale_doc(
         )
         .optional()?;
 
-    if let Some((doc_id, snapshot, change_count)) = existing {
-        let mut stmt = conn.prepare(
-            "SELECT change_bytes FROM automerge_changes
-             WHERE doc_id = ?1 ORDER BY id ASC",
-        )?;
-        let rows = stmt.query_map(params![doc_id], |row| row.get::<_, Vec<u8>>(0))?;
-        let mut inc = Vec::new();
-        for r in rows {
-            inc.push(r?);
-        }
-        let doc = LocaleDoc::load_from_parts(&snapshot, &inc)?;
-        return Ok((doc_id, doc, change_count));
+    let Some((doc_id, snapshot, change_count)) = existing else {
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT change_bytes FROM automerge_changes
+         WHERE doc_id = ?1 ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map(params![doc_id], |row| row.get::<_, Vec<u8>>(0))?;
+    let mut inc = Vec::new();
+    for r in rows {
+        inc.push(r?);
+    }
+    let doc = LocaleDoc::load_from_parts(&snapshot, &inc)?;
+    Ok(Some((doc_id, doc, change_count)))
+}
+
+pub(crate) fn load_or_create_locale_doc(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+    source_format: SourceFormat,
+) -> Result<(i64, LocaleDoc, i64), PolyglotError> {
+    if let Some(existing) = load_existing_locale_doc(conn, project_id, locale)? {
+        return Ok(existing);
     }
 
     let mut doc = LocaleDoc::new(source_format)?;
@@ -344,6 +357,7 @@ impl TranslationStore {
     ) -> Result<SyncReport, PolyglotError> {
         let project = self.sync_project_config(project_root, config)?;
         let files_by_locale = discover_source_files(project_root, config)?;
+        let plain_by_locale = discover_plain_text_files(project_root, config)?;
         let source_root = project_root.join(&config.project.source_dir);
 
         let mut report = SyncReport {
@@ -356,9 +370,17 @@ impl TranslationStore {
 
         for (loc, paths) in &files_by_locale {
             let locale_str = loc.to_string();
-            let locale_changed =
+            let files_changed =
                 self.sync_locale_files(&project, &locale_str, &source_root, paths, &mut report)?;
-            if locale_changed {
+            let plain_paths = plain_by_locale.get(loc).map(Vec::as_slice).unwrap_or(&[]);
+            let docs_changed = self.sync_locale_documents(
+                &project,
+                &locale_str,
+                &source_root,
+                plain_paths,
+                &mut report,
+            )?;
+            if files_changed || docs_changed {
                 report.locales_updated += 1;
                 changed_locales.insert(locale_str.clone());
                 if locale_str == project.source_locale {
@@ -519,6 +541,109 @@ impl TranslationStore {
         Ok(true)
     }
 
+    fn sync_locale_documents(
+        &mut self,
+        project: &ProjectRecord,
+        locale: &str,
+        source_root: &Path,
+        paths: &[PathBuf],
+        report: &mut SyncReport,
+    ) -> Result<bool, PolyglotError> {
+        let mut disk_docs: IndexMap<String, DocumentDocValue> = IndexMap::new();
+        for path in paths {
+            let Some(fmt) = PlainTextFormat::from_path(path) else {
+                continue;
+            };
+            report.files_checked += 1;
+            let (rel_path, is_flat) = compute_rel_path(source_root, locale, path);
+            let raw = std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            let content = raw.replace("\r\n", "\n");
+            disk_docs.insert(
+                rel_path,
+                DocumentDocValue {
+                    kind: fmt.tag().to_string(),
+                    is_flat_file: is_flat,
+                    content,
+                },
+            );
+        }
+
+        let existing_doc_opt = load_existing_locale_doc(&self.conn, project.id, locale)?;
+        let existing_docs = match &existing_doc_opt {
+            Some((_, doc, _)) => doc.read_documents()?,
+            None => IndexMap::new(),
+        };
+
+        if disk_docs.is_empty() && existing_docs.is_empty() {
+            return Ok(false);
+        }
+
+        let mut changed_paths = Vec::new();
+        for (rel, val) in &disk_docs {
+            if existing_docs.get(rel) != Some(val) {
+                changed_paths.push(rel.clone());
+            }
+        }
+        let mut removed_paths = Vec::new();
+        for rel in existing_docs.keys() {
+            if !disk_docs.contains_key(rel) {
+                removed_paths.push(rel.clone());
+            }
+        }
+
+        if changed_paths.is_empty() && removed_paths.is_empty() {
+            return Ok(false);
+        }
+
+        let (doc_row_id, mut locale_doc, change_count) = match existing_doc_opt {
+            Some(existing) => existing,
+            None => {
+                load_or_create_locale_doc(&self.conn, project.id, locale, project.source_format)?
+            }
+        };
+
+        for rel in &changed_paths {
+            if let Some(val) = disk_docs.get(rel) {
+                report.files_ingested += 1;
+                locale_doc.upsert_document(rel, val)?;
+                let source_ref = format!("doc:{locale}:{rel}");
+                upsert_search_doc(
+                    &self.conn,
+                    project.id,
+                    locale,
+                    SearchDocType::Document,
+                    rel,
+                    &source_ref,
+                    &val.content,
+                )?;
+            }
+        }
+        for rel in &removed_paths {
+            locale_doc.delete_document(rel)?;
+            let source_ref = format!("doc:{locale}:{rel}");
+            delete_search_doc(&self.conn, project.id, SearchDocType::Document, &source_ref)?;
+        }
+
+        let commit_msg = format!(
+            "Sync {} document(s) from disk ({locale})",
+            changed_paths.len() + removed_paths.len()
+        );
+        persist_locale_doc_commit(
+            &self.conn,
+            doc_row_id,
+            &mut locale_doc,
+            change_count,
+            Some(&self.local_person.id),
+            Some("disk-sync"),
+            Some(&commit_msg),
+        )?;
+
+        Ok(true)
+    }
+
     /// Loads a [`ProjectCatalog`] directly from SQLite's `entries.ir_postcard` cache.
     ///
     /// Runs a fast `mtime`-based disk sync first so external edits are always picked up while
@@ -544,7 +669,7 @@ impl TranslationStore {
 
         for loc in configured_locales {
             let loc_str = loc.to_string();
-            let resource = hydrate_locale_resource(
+            let mut resource = hydrate_locale_resource(
                 &self.conn,
                 project.id,
                 &loc,
@@ -553,6 +678,23 @@ impl TranslationStore {
                 &source_root,
                 &mut diagnostics,
             )?;
+            if let Some((_, locale_doc, _)) =
+                load_existing_locale_doc(&self.conn, project.id, &loc_str)?
+            {
+                for (rel_key, doc_val) in locale_doc.read_documents()? {
+                    let format = PlainTextFormat::from_tag(&doc_val.kind)
+                        .or_else(|| PlainTextFormat::from_path(Path::new(&rel_key)))
+                        .unwrap_or(PlainTextFormat::PlainText);
+                    resource.documents.insert(
+                        rel_key.clone(),
+                        LocaleDocument {
+                            relative_path: PathBuf::from(&rel_key),
+                            format,
+                            content: doc_val.content,
+                        },
+                    );
+                }
+            }
             diagnostics.extend(parser.validate_locale(&loc, &resource));
             locales.insert(loc, resource);
         }
@@ -612,6 +754,15 @@ impl TranslationStore {
             )?;
             written.push(out_path);
         }
+
+        materialize_locale_documents(
+            &self.conn,
+            project.id,
+            &source_root,
+            config,
+            locale_filter,
+            &mut written,
+        )?;
 
         Ok(MaterializeReport {
             project_id: project.id,
@@ -1982,4 +2133,37 @@ fn _ensure_langid_imported(raw: &str) -> Result<unic_langid::LanguageIdentifier,
 #[allow(dead_code)]
 fn _default_span() -> SpanInfo {
     SpanInfo::default()
+}
+
+fn materialize_locale_documents(
+    conn: &Connection,
+    project_id: i64,
+    source_root: &Path,
+    config: &PolyglotConfig,
+    locale_filter: Option<&str>,
+    written: &mut Vec<PathBuf>,
+) -> Result<(), PolyglotError> {
+    for loc in config.parsed_locales()? {
+        let loc_str = loc.to_string();
+        if let Some(filter) = locale_filter
+            && filter != loc_str
+        {
+            continue;
+        }
+        let Some((_, locale_doc, _)) = load_existing_locale_doc(conn, project_id, &loc_str)? else {
+            continue;
+        };
+        for (rel_path, doc_val) in locale_doc.read_documents()? {
+            let out_path =
+                resolve_disk_path(source_root, &loc_str, &rel_path, doc_val.is_flat_file);
+            let unchanged = std::fs::read_to_string(&out_path)
+                .is_ok_and(|existing| existing.replace("\r\n", "\n") == doc_val.content);
+            if unchanged {
+                continue;
+            }
+            let _ = write_source_file_atomic(&out_path, doc_val.content.as_bytes())?;
+            written.push(out_path);
+        }
+    }
+    Ok(())
 }

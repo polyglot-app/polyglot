@@ -28,14 +28,15 @@ pub mod storage;
 pub use compiler::{
     BuildReport, build_catalog_from_sources, compile_catalog, compile_catalog_with_protected,
     compile_project, compile_project_async, compile_project_async_with_protected,
-    compile_project_with_protected, compile_project_with_store, discover_source_files,
-    load_catalog, load_catalog_async, resolve_output_file_path, scaffold_sample_project,
-    seed_target_locale_from_source, write_build_outputs, write_build_outputs_async,
+    compile_project_with_protected, compile_project_with_store, discover_plain_text_files,
+    discover_source_files, load_catalog, load_catalog_async, resolve_output_file_path,
+    scaffold_sample_project, seed_target_locale_from_source, write_build_outputs,
+    write_build_outputs_async,
 };
 pub use config::{
-    AndroidPluralStyle, DEFAULT_GLOSSARIES_DIR, PolyglotConfig, PolyglotConfigDraft,
-    PolyglotManifest, ProjectConfig, ProjectConfigDraft, ResolvedWorkspace, SourceFormat,
-    TargetConfig, TargetFormat, WorkspaceConfig, WorkspaceTable, resolve_config_path,
+    AndroidPluralStyle, DEFAULT_GLOSSARIES_DIR, PlainTextFormat, PolyglotConfig,
+    PolyglotConfigDraft, PolyglotManifest, ProjectConfig, ProjectConfigDraft, ResolvedWorkspace,
+    SourceFormat, TargetConfig, TargetFormat, WorkspaceConfig, WorkspaceTable, resolve_config_path,
     scaffold_empty_project,
 };
 pub use diagnostics::{CompilerDiagnostic, RelatedLocation, Severity, WarningCode};
@@ -51,8 +52,8 @@ pub use importers::{
     write_imported_project,
 };
 pub use ir::{
-    DuplicateKeyOccurrence, LocaleResource, MarkupKind, MatchVariant, MessageEntry, Pattern,
-    PatternElement, ProjectCatalog, SpanInfo, TermEntry,
+    DuplicateKeyOccurrence, LocaleDocument, LocaleResource, MarkupKind, MatchVariant, MessageEntry,
+    Pattern, PatternElement, ProjectCatalog, SpanInfo, TermEntry,
 };
 pub use locales::{
     SUPPORTED_LOCALES, SupportedLocale, detect_host_locale, find_supported_locale,
@@ -78,15 +79,15 @@ pub use status::{
 };
 pub use storage::{
     AnnotationRecord, ChangeSummary, DATA_DIR_ENV, DbLocaleSummary, DbProjectStatus,
-    DeleteWorkspaceDataReport, EnforceProtectedReport, EntryDocValue, EntryUpsert, FileDocMeta,
-    GlossaryDoc, GlossaryExchangeFormat, GlossaryHistoryItem, GlossaryHistoryPage,
-    GlossaryImportPreview, GlossaryKind, GlossaryPromptSummary, GlossaryRecord, GlossaryScope,
-    GlossarySyncReport, GlossaryTermRecord, GlossaryTermSnapshot, GlossaryTermUpsert,
-    GlossaryTranslationRecord, HistoryChangeAction, HistoryItemKind, HistoryPageCursor, LocaleDoc,
-    LocaleHistoryItem, LocaleHistoryPage, MaterializeReport, PersonRecord, ProjectRecord,
-    RemoveStaleKeysReport, RevertResult, SearchDocType, SearchHit, SemanticDiffItem,
-    SemanticDiffReport, SyncReport, SyncTargetKeysReport, TeamMemberRecord, TeamRecord, TeamRole,
-    TmSuggestion, TranslationOrigin, TranslationStateKind, TranslationStore,
+    DeleteWorkspaceDataReport, DocumentDocValue, EnforceProtectedReport, EntryDocValue,
+    EntryUpsert, FileDocMeta, GlossaryDoc, GlossaryExchangeFormat, GlossaryHistoryItem,
+    GlossaryHistoryPage, GlossaryImportPreview, GlossaryKind, GlossaryPromptSummary,
+    GlossaryRecord, GlossaryScope, GlossarySyncReport, GlossaryTermRecord, GlossaryTermSnapshot,
+    GlossaryTermUpsert, GlossaryTranslationRecord, HistoryChangeAction, HistoryItemKind,
+    HistoryPageCursor, LocaleDoc, LocaleHistoryItem, LocaleHistoryPage, MaterializeReport,
+    PersonRecord, ProjectRecord, RemoveStaleKeysReport, RevertResult, SearchDocType, SearchHit,
+    SemanticDiffItem, SemanticDiffReport, SyncReport, SyncTargetKeysReport, TeamMemberRecord,
+    TeamRecord, TeamRole, TmSuggestion, TranslationOrigin, TranslationStateKind, TranslationStore,
     canonicalize_project_root, default_db_path, detect_os_display_name, export_glossary_to_string,
     format_history_timestamp, load_protected_terms_from_disk, parse_glossary_file,
     parse_glossary_str, resolve_storage_dir, storage_app_identifier,

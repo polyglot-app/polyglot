@@ -27,6 +27,7 @@ docs.doc_structure.fields.source_format = Tag format sumber proyek (`icu_v2` ata
 docs.doc_structure.fields.files = Peta jalur file relatif ke tanda file datar, komentar sumber daya dan daftar `entry_order`.
 docs.doc_structure.fields.messages = Peta ID pesan ke file target, string `body`, atribut Fluent dan komentar penerjemah opsional.
 docs.doc_structure.fields.terms = Peta ID istilah Fluent (tanpa `-`) ke file target, string `body`, atribut dan komentar.
+docs.doc_structure.fields.documents = Peta jalur relatif dokumen teks biasa (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) ke `kind`, `is_flat_file` dan bidang CRDT Automerge `Text` `content` yang menggabungkan suntingan bersamaan karakter demi karakter.
 docs.doc_structure.fields.annotations = Peta ID anotasi tinjauan UUIDv4 ke `entry_key`, `parent_id`, `author_person_id`, `author_label`, `body`, status `resolved` dan stempel waktu.
 
 # Dokumen glosarium

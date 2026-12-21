@@ -783,7 +783,10 @@ async fn config_formats_drafts_and_workspaces() {
         assert!(!fmt.default_output().as_os_str().is_empty());
         assert_eq!(fmt.is_native_fluent(), fmt == TargetFormat::Fluent);
         assert_eq!(fmt.is_native_mf2(), fmt == TargetFormat::IcuV2);
-        assert_eq!(fmt.is_importable(), fmt != TargetFormat::RustKeys);
+        assert_eq!(
+            fmt.is_importable(),
+            !matches!(fmt, TargetFormat::RustKeys | TargetFormat::Documents)
+        );
         assert_eq!(
             fmt.supports_inline_markup(),
             matches!(fmt, TargetFormat::IcuV2 | TargetFormat::NextIntl)

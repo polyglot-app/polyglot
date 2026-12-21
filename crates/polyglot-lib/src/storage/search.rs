@@ -26,6 +26,8 @@ pub enum SearchDocType {
     Annotation,
     /// Glossary term entry.
     GlossaryTerm,
+    /// Localized plain-text source document (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`).
+    Document,
 }
 
 impl SearchDocType {
@@ -39,6 +41,7 @@ impl SearchDocType {
             Self::ResourceComment => "resource_comment",
             Self::Annotation => "annotation",
             Self::GlossaryTerm => "glossary_term",
+            Self::Document => "document",
         }
     }
 
@@ -52,6 +55,7 @@ impl SearchDocType {
             "resource_comment" => Some(Self::ResourceComment),
             "annotation" => Some(Self::Annotation),
             "glossary_term" => Some(Self::GlossaryTerm),
+            "document" => Some(Self::Document),
             _ => None,
         }
     }
@@ -464,6 +468,17 @@ fn resolve_hit_location(
             let line = find_resource_comment_line(&path, &hit.content).or(Some(1));
             (path, line)
         }));
+    }
+    if let Some(rest) = hit.source_ref.strip_prefix("doc:")
+        && let Some((loc, rel)) = rest.split_once(':')
+    {
+        let nested = source_root.join(loc).join(rel);
+        let path = if nested.is_file() {
+            nested
+        } else {
+            source_root.join(rel)
+        };
+        return Ok(Some((path, Some(1))));
     }
     if hit.source_ref.starts_with("annotation:") {
         let target_locale = if hit.locale.is_empty() {

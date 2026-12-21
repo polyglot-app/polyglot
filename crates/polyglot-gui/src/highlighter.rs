@@ -108,7 +108,7 @@ impl PolyglotLanguage {
             Some("properties") => Self::Properties,
             Some("yaml") | Some("yml") | Some("neon") => Self::Yaml,
             Some("php") => Self::Php,
-            Some("md") | Some("markdown") => Self::Markdown,
+            Some("md") | Some("markdown") | Some("mdx") => Self::Markdown,
             _ => Self::PlainText,
         }
     }
@@ -171,6 +171,7 @@ impl PolyglotLanguage {
             | TargetFormat::VueI18nYaml
             | TargetFormat::NetteNeon => Self::Yaml,
             TargetFormat::PhpArray => Self::Php,
+            TargetFormat::Documents => Self::from_source_path(relative_path),
             TargetFormat::WindowsRc => Self::PlainText,
         }
     }

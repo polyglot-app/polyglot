@@ -1,11 +1,12 @@
 use crate::config::{
-    PolyglotConfig, SourceFormat, TargetConfig, TargetFormat, parse_langid, resolve_config_path,
+    PlainTextFormat, PolyglotConfig, SourceFormat, TargetConfig, TargetFormat, parse_langid,
+    resolve_config_path,
 };
 use crate::diagnostics::{CompilerDiagnostic, Severity, WarningCode};
 use crate::emitters::common::{CompiledFile, TargetCompileResult};
 use crate::emitters::compile_target;
 use crate::error::PolyglotError;
-use crate::ir::{DuplicateKeyOccurrence, LocaleResource, ProjectCatalog, SpanInfo};
+use crate::ir::{DuplicateKeyOccurrence, LocaleDocument, LocaleResource, ProjectCatalog, SpanInfo};
 use crate::parser::parser_for;
 use crate::status::{
     ProjectStatusSummary, ProtectedTermMatcher, compute_project_status_with_protected,
@@ -128,12 +129,83 @@ pub fn discover_source_files(
     Ok(by_locale)
 }
 
+/// Discovers plain-text localized documents (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) grouped by
+/// `LanguageIdentifier` under `<source_dir>/<locale>/**/*` and flat `<source_dir>/<locale>.<ext>`.
+pub fn discover_plain_text_files(
+    project_root: &Path,
+    config: &PolyglotConfig,
+) -> Result<IndexMap<LanguageIdentifier, Vec<PathBuf>>, PolyglotError> {
+    let source_root = project_root.join(&config.project.source_dir);
+    let configured_locales = config.parsed_locales()?;
+    let mut by_locale: IndexMap<LanguageIdentifier, Vec<PathBuf>> = IndexMap::new();
+    for loc in &configured_locales {
+        by_locale.insert(loc.clone(), Vec::new());
+    }
+
+    if !source_root.exists() {
+        return Ok(by_locale);
+    }
+
+    for loc in &configured_locales {
+        for ext in PlainTextFormat::ALL_EXTENSIONS {
+            let single_file = source_root.join(format!("{loc}.{ext}"));
+            if single_file.is_file() {
+                by_locale.entry(loc.clone()).or_default().push(single_file);
+            }
+        }
+    }
+
+    for loc in &configured_locales {
+        let loc_dir = source_root.join(loc.to_string());
+        if !loc_dir.is_dir() {
+            continue;
+        }
+        let mut found = Vec::new();
+        for entry in WalkDir::new(&loc_dir).into_iter().filter_map(Result::ok) {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if PlainTextFormat::is_plain_text_path(path) {
+                found.push(path.to_path_buf());
+            }
+        }
+        found.sort();
+        by_locale.entry(loc.clone()).or_default().extend(found);
+    }
+
+    for files in by_locale.values_mut() {
+        files.sort();
+        files.dedup();
+    }
+
+    Ok(by_locale)
+}
+
+fn plain_text_relative_path(source_root: &Path, locale: &str, path: &Path) -> PathBuf {
+    let loc_dir = source_root.join(locale);
+    if let Ok(rel) = path.strip_prefix(&loc_dir) {
+        return rel.to_path_buf();
+    }
+    path.file_name()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+fn normalize_posix_path(path: &Path) -> String {
+    path.components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// Loads and parses all configured source files in a project synchronously.
 pub fn load_catalog(
     project_root: &Path,
     config: &PolyglotConfig,
 ) -> Result<ProjectCatalog, PolyglotError> {
     let files_by_locale = discover_source_files(project_root, config)?;
+    let plain_by_locale = discover_plain_text_files(project_root, config)?;
     let mut raw_by_locale: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
 
     for (loc, paths) in &files_by_locale {
@@ -148,7 +220,36 @@ pub fn load_catalog(
         raw_by_locale.insert(loc.to_string(), list);
     }
 
-    build_catalog_from_sources(config, &raw_by_locale)
+    let mut catalog = build_catalog_from_sources(config, &raw_by_locale)?;
+    let source_root = project_root.join(&config.project.source_dir);
+    for (loc, paths) in &plain_by_locale {
+        let loc_str = loc.to_string();
+        let resource = catalog
+            .locales
+            .entry(loc.clone())
+            .or_insert_with(|| LocaleResource::new(loc.clone(), config.project.source_format));
+        for path in paths {
+            let Some(format) = PlainTextFormat::from_path(path) else {
+                continue;
+            };
+            let content = std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            let rel = plain_text_relative_path(&source_root, &loc_str, path);
+            let rel_key = normalize_posix_path(&rel);
+            resource.documents.insert(
+                rel_key,
+                LocaleDocument {
+                    relative_path: rel,
+                    format,
+                    content,
+                },
+            );
+        }
+    }
+
+    Ok(catalog)
 }
 
 /// Loads and parses all configured source files in a project asynchronously using Tokio.
@@ -157,6 +258,7 @@ pub async fn load_catalog_async(
     config: &PolyglotConfig,
 ) -> Result<ProjectCatalog, PolyglotError> {
     let files_by_locale = discover_source_files(project_root, config)?;
+    let plain_by_locale = discover_plain_text_files(project_root, config)?;
     let mut raw_by_locale: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
 
     for (loc, paths) in &files_by_locale {
@@ -174,7 +276,39 @@ pub async fn load_catalog_async(
         raw_by_locale.insert(loc.to_string(), list);
     }
 
-    build_catalog_from_sources(config, &raw_by_locale)
+    let mut catalog = build_catalog_from_sources(config, &raw_by_locale)?;
+    let source_root = project_root.join(&config.project.source_dir);
+    for (loc, paths) in &plain_by_locale {
+        let loc_str = loc.to_string();
+        let resource = catalog
+            .locales
+            .entry(loc.clone())
+            .or_insert_with(|| LocaleResource::new(loc.clone(), config.project.source_format));
+        for path in paths {
+            let Some(format) = PlainTextFormat::from_path(path) else {
+                continue;
+            };
+            let content =
+                tokio::fs::read_to_string(path)
+                    .await
+                    .map_err(|source| PolyglotError::Io {
+                        path: path.clone(),
+                        source,
+                    })?;
+            let rel = plain_text_relative_path(&source_root, &loc_str, path);
+            let rel_key = normalize_posix_path(&rel);
+            resource.documents.insert(
+                rel_key,
+                LocaleDocument {
+                    relative_path: rel,
+                    format,
+                    content,
+                },
+            );
+        }
+    }
+
+    Ok(catalog)
 }
 
 /// Parses in-memory source files into a [`ProjectCatalog`] using the configured [`crate::config::SourceFormat`].
@@ -720,10 +854,14 @@ pub fn seed_target_locale_from_source(
 
     let source_lang = config.parsed_source_locale()?;
     let files_by_locale = discover_source_files(project_root, config)?;
-    let source_files = files_by_locale
+    let plain_by_locale = discover_plain_text_files(project_root, config)?;
+    let mut source_files = files_by_locale
         .get(&source_lang)
         .cloned()
         .unwrap_or_default();
+    if let Some(plain_files) = plain_by_locale.get(&source_lang) {
+        source_files.extend(plain_files.iter().cloned());
+    }
 
     let source_root = project_root.join(&config.project.source_dir);
     let src_locale_dir = source_root.join(source_lang.to_string());

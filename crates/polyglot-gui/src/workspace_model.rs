@@ -1,14 +1,15 @@
 use crate::i18n::{keys, t, tf};
 use anyhow::{Context, Result, bail};
 use polyglot_lib::{
-    BuildReport, CompiledFile, CompilerDiagnostic, PolyglotConfig, PolyglotConfigDraft,
-    PolyglotManifest, ProjectBuildLock, ProjectConfig, ProjectStatusSummary, SourceFormat,
-    TargetCompileResult, TargetFormat, TranslationStore, compile_project_async_with_protected,
-    discover_source_files, resolve_config_path, scaffold_empty_project, scaffold_sample_project,
+    BuildReport, CompiledFile, CompilerDiagnostic, PlainTextFormat, PolyglotConfig,
+    PolyglotConfigDraft, PolyglotManifest, ProjectBuildLock, ProjectConfig, ProjectStatusSummary,
+    SourceFormat, TargetCompileResult, TargetFormat, TranslationStore,
+    compile_project_async_with_protected, discover_plain_text_files, discover_source_files,
+    resolve_config_path, scaffold_empty_project, scaffold_sample_project,
     write_build_outputs_async,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Toolbar and project compilation status indicator.
@@ -62,6 +63,12 @@ pub enum TreeNodeKind {
     LocaleFolder {
         project_ix: usize,
         locale: String,
+    },
+    SourceFolder {
+        project_ix: usize,
+        locale: String,
+        rel_path: PathBuf,
+        path: PathBuf,
     },
     SourceFile {
         project_ix: usize,
@@ -154,6 +161,7 @@ pub fn output_group_name(format: TargetFormat) -> String {
         TargetFormat::ReactIntlJson => keys::OUTPUT_GROUP_REACT,
         TargetFormat::AngularTranslateJson => keys::OUTPUT_GROUP_ANGULAR,
         TargetFormat::NetteNeon => keys::OUTPUT_GROUP_NETTE,
+        TargetFormat::Documents => keys::OUTPUT_GROUP_DOCUMENTS,
     };
     t(key)
 }
@@ -243,11 +251,7 @@ impl LoadedProject {
 
         let (config, is_configured, files_by_locale, status) = match draft.try_into_config() {
             Ok(config) => {
-                let files_by_locale: Vec<(String, Vec<PathBuf>)> =
-                    discover_source_files(&root_dir, &config)?
-                        .into_iter()
-                        .map(|(loc, files)| (loc.to_string(), files))
-                        .collect();
+                let files_by_locale = discover_all_locale_files(&root_dir, &config)?;
                 (config, true, files_by_locale, CompileStatus::Dirty)
             }
             Err(_) => {
@@ -977,29 +981,154 @@ impl WorkspaceModel {
         locale: &str,
         raw_name: &str,
     ) -> Result<PathBuf> {
+        let ext = self
+            .project_source_extension(project_ix)
+            .ok_or_else(|| anyhow::anyhow!("project not found"))?;
+        self.create_locale_file_in(project_ix, locale, None, raw_name, ext)
+    }
+
+    /// Creates a new localization or plain-text source file inside `parent_dir` (or
+    /// `<source_dir>/<locale>/` when `parent_dir` is `None`), reloads the project and returns
+    /// the new file path.
+    pub fn create_locale_file_in(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        parent_dir: Option<&Path>,
+        raw_name: &str,
+        preferred_ext: &str,
+    ) -> Result<PathBuf> {
         let Some(proj) = self.projects.get(project_ix) else {
             bail!("project not found");
         };
-        let ext = source_file_extension(proj.config.project.source_format);
-        let file_name = normalize_locale_file_name(raw_name, ext)?;
-        let locale_dir = proj
-            .root_dir
-            .join(&proj.config.project.source_dir)
-            .join(locale);
-        let target_path = locale_dir.join(&file_name);
+        let file_name = normalize_locale_file_name(raw_name, preferred_ext)?;
+        let base_dir = match parent_dir {
+            Some(dir) => dir.to_path_buf(),
+            None => proj
+                .root_dir
+                .join(&proj.config.project.source_dir)
+                .join(locale),
+        };
+        let target_path = base_dir.join(&file_name);
         if target_path.exists() {
             bail!("file \"{file_name}\" already exists in language \"{locale}\"");
         }
-        std::fs::create_dir_all(&locale_dir)
-            .with_context(|| format!("failed to create {}", locale_dir.display()))?;
+        if let Some(parent) = target_path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create {}", parent.display()))?;
+        }
         std::fs::write(&target_path, "")
             .with_context(|| format!("failed to create {}", target_path.display()))?;
         self.reload_project(project_ix)?;
         Ok(target_path)
     }
 
-    /// Renames a localization source file inside its locale folder while enforcing the project's
-    /// source format extension, updates active document state if needed, and reloads the project.
+    /// Creates a new nested folder inside `parent_dir` (or `<source_dir>/<locale>/`), reloads
+    /// the project and returns the created directory path.
+    pub fn create_locale_folder(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        parent_dir: Option<&Path>,
+        raw_name: &str,
+    ) -> Result<PathBuf> {
+        let Some(proj) = self.projects.get(project_ix) else {
+            bail!("project not found");
+        };
+        let folder_name = normalize_folder_name(raw_name)?;
+        let base_dir = match parent_dir {
+            Some(dir) => dir.to_path_buf(),
+            None => proj
+                .root_dir
+                .join(&proj.config.project.source_dir)
+                .join(locale),
+        };
+        let target_dir = base_dir.join(&folder_name);
+        if target_dir.exists() {
+            bail!("folder \"{folder_name}\" already exists in language \"{locale}\"");
+        }
+        std::fs::create_dir_all(&target_dir)
+            .with_context(|| format!("failed to create {}", target_dir.display()))?;
+        self.reload_project(project_ix)?;
+        Ok(target_dir)
+    }
+
+    /// Renames a nested folder inside a locale directory, updates active document state if a
+    /// file inside that folder was open, and reloads the project.
+    pub fn rename_locale_folder(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        old_dir: &Path,
+        new_raw_name: &str,
+    ) -> Result<PathBuf> {
+        if self.projects.get(project_ix).is_none() {
+            bail!("project not found");
+        }
+        if !old_dir.is_dir() {
+            bail!("folder no longer exists: {}", old_dir.display());
+        }
+        let folder_name = normalize_folder_name(new_raw_name)?;
+        let parent = old_dir.parent().context("cannot determine parent folder")?;
+        let new_dir = parent.join(&folder_name);
+        if new_dir == old_dir {
+            return Ok(new_dir);
+        }
+        let is_case_only = old_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|old_name| old_name.eq_ignore_ascii_case(&folder_name));
+        if new_dir.exists() && !is_case_only {
+            bail!("folder \"{folder_name}\" already exists");
+        }
+        std::fs::rename(old_dir, &new_dir).with_context(|| {
+            format!(
+                "failed to rename {} to {}",
+                old_dir.display(),
+                new_dir.display()
+            )
+        })?;
+        if let Some(proj) = self.projects.get_mut(project_ix)
+            && let Some(active) = proj.active_file.clone()
+            && let Ok(rel) = active.strip_prefix(old_dir)
+        {
+            proj.set_active_source(new_dir.join(rel), Some(locale.to_string()));
+        }
+        self.reload_project(project_ix)?;
+        Ok(new_dir)
+    }
+
+    /// Deletes a nested folder (and its contents) inside a locale directory, reloads the project
+    /// and returns a fallback active file path if the active file was inside the deleted folder.
+    pub fn delete_locale_folder(
+        &mut self,
+        project_ix: usize,
+        folder_path: &Path,
+    ) -> Result<Option<PathBuf>> {
+        if self.projects.get(project_ix).is_none() {
+            bail!("project not found");
+        }
+        let active_inside = self
+            .projects
+            .get(project_ix)
+            .and_then(|p| p.active_file.as_deref())
+            .is_some_and(|active| active.starts_with(folder_path));
+        std::fs::remove_dir_all(folder_path)
+            .with_context(|| format!("failed to delete {}", folder_path.display()))?;
+        self.reload_project(project_ix)?;
+
+        let mut replacement = None;
+        if active_inside && let Some(proj) = self.projects.get_mut(project_ix) {
+            let fallback = proj.default_open_file();
+            let loc = proj.locale_for_file(&fallback);
+            proj.set_active_source(fallback.clone(), loc);
+            replacement = Some(fallback);
+        }
+        Ok(replacement)
+    }
+
+    /// Renames a localization or plain-text source file inside its folder while preserving its
+    /// format extension, updates active document state if needed, and reloads the project.
     pub fn rename_locale_file(
         &mut self,
         project_ix: usize,
@@ -1013,7 +1142,9 @@ impl WorkspaceModel {
         if !old_path.exists() {
             bail!("file no longer exists: {}", old_path.display());
         }
-        let ext = source_file_extension(proj.config.project.source_format);
+        let ext = PlainTextFormat::from_path(old_path)
+            .map(PlainTextFormat::extension)
+            .unwrap_or_else(|| source_file_extension(proj.config.project.source_format));
         let file_name = normalize_locale_file_name(new_raw_name, ext)?;
 
         let source_root = proj.root_dir.join(&proj.config.project.source_dir);
@@ -1246,11 +1377,8 @@ impl WorkspaceModel {
         proj.draft = PolyglotConfigDraft::from(&config);
         proj.is_configured = true;
         proj.config = config;
-        if let Ok(files) = discover_source_files(&proj.root_dir, &proj.config) {
-            proj.files_by_locale = files
-                .into_iter()
-                .map(|(loc, f)| (loc.to_string(), f))
-                .collect();
+        if let Ok(files) = discover_all_locale_files(&proj.root_dir, &proj.config) {
+            proj.files_by_locale = files;
         }
         proj.status = CompileStatus::from_report(&report);
         proj.last_compile_error = None;
@@ -1448,31 +1576,18 @@ impl WorkspaceModel {
             };
             self.node_lookup.insert(loc_id.clone(), loc_kind);
 
-            let mut file_nodes = Vec::with_capacity(files.len());
-            for (f_ix, file_path) in files.iter().enumerate() {
-                let file_id = format!("ftl:{project_ix}:{loc_str}:{f_ix}");
-                let rel = file_path
-                    .strip_prefix(&proj.root_dir)
-                    .unwrap_or(file_path)
-                    .to_string_lossy()
-                    .into_owned();
-                let label = file_path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or(rel);
-                let f_kind = TreeNodeKind::SourceFile {
-                    project_ix,
-                    locale: loc_str.clone(),
-                    path: file_path.clone(),
-                };
-                self.node_lookup.insert(file_id.clone(), f_kind);
-                file_nodes.push(TreeDescriptor {
-                    id: file_id,
-                    label,
-                    expanded: false,
-                    children: Vec::new(),
-                });
-            }
+            let locale_dir = proj
+                .root_dir
+                .join(&proj.config.project.source_dir)
+                .join(&loc_str);
+            let file_nodes = build_locale_source_nodes(
+                project_ix,
+                &loc_str,
+                &locale_dir,
+                &proj.root_dir,
+                files,
+                &mut self.node_lookup,
+            );
 
             let is_source = *loc_str == proj.config.project.source_locale;
             let loc_label = if is_source {
@@ -1759,6 +1874,21 @@ pub fn source_file_extension(format: SourceFormat) -> &'static str {
     format.extensions().first().copied().unwrap_or("mf2")
 }
 
+/// Validates a user-entered folder name for a locale subdirectory.
+pub fn normalize_folder_name(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!("folder name cannot be empty");
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\0') {
+        bail!("folder name cannot contain path separators");
+    }
+    if trimmed == "." || trimmed == ".." || trimmed.contains("..") || trimmed.starts_with('.') {
+        bail!("invalid folder name");
+    }
+    Ok(trimmed.to_string())
+}
+
 /// Validates a user-entered file name for a locale folder and ensures it uses `.expected_ext`.
 pub fn normalize_locale_file_name(raw: &str, expected_ext: &str) -> Result<String> {
     let trimmed = raw.trim();
@@ -1773,14 +1903,10 @@ pub fn normalize_locale_file_name(raw: &str, expected_ext: &str) -> Result<Strin
     }
 
     let suffix = format!(".{expected_ext}");
-    let stem = if trimmed.to_ascii_lowercase().ends_with(&suffix) {
+    let lower = trimmed.to_ascii_lowercase();
+    let stem = if lower.ends_with(&suffix) {
         &trimmed[..trimmed.len() - suffix.len()]
-    } else if let Some(stripped) = trimmed
-        .strip_suffix(".mf2")
-        .or_else(|| trimmed.strip_suffix(".MF2"))
-        .or_else(|| trimmed.strip_suffix(".ftl"))
-        .or_else(|| trimmed.strip_suffix(".FTL"))
-    {
+    } else if let Some(stripped) = strip_known_source_extension(trimmed) {
         stripped
     } else {
         trimmed
@@ -1791,6 +1917,197 @@ pub fn normalize_locale_file_name(raw: &str, expected_ext: &str) -> Result<Strin
         bail!("file name must include a non-empty name before .{expected_ext}");
     }
     Ok(format!("{stem}.{expected_ext}"))
+}
+
+fn strip_known_source_extension(name: &str) -> Option<&str> {
+    let lower = name.to_ascii_lowercase();
+    for ext in ["mf2", "ftl", "md", "markdown", "mdx", "txt", "rst", "adoc"] {
+        let dot_ext = format!(".{ext}");
+        if lower.ends_with(&dot_ext) {
+            return Some(&name[..name.len() - dot_ext.len()]);
+        }
+    }
+    None
+}
+
+fn discover_all_locale_files(
+    project_root: &Path,
+    config: &PolyglotConfig,
+) -> Result<Vec<(String, Vec<PathBuf>)>> {
+    let structured = discover_source_files(project_root, config)?;
+    let plain = discover_plain_text_files(project_root, config)?;
+    let mut out = Vec::with_capacity(structured.len());
+    for (loc, mut files) in structured {
+        if let Some(plain_files) = plain.get(&loc) {
+            files.extend(plain_files.iter().cloned());
+        }
+        files.sort();
+        files.dedup();
+        out.push((loc.to_string(), files));
+    }
+    Ok(out)
+}
+
+#[derive(Default)]
+struct FolderTrie {
+    subfolders: BTreeMap<String, FolderTrie>,
+    files: Vec<(String, PathBuf)>,
+}
+
+impl FolderTrie {
+    fn ensure_folder(&mut self, rel_dir: &Path) {
+        let mut node = self;
+        for comp in rel_dir.components() {
+            let name = comp.as_os_str().to_string_lossy().into_owned();
+            if !name.is_empty() {
+                node = node.subfolders.entry(name).or_default();
+            }
+        }
+    }
+
+    fn insert_file(&mut self, rel_path: &Path, full_path: PathBuf) {
+        let mut node = self;
+        if let Some(parent) = rel_path.parent() {
+            for comp in parent.components() {
+                let name = comp.as_os_str().to_string_lossy().into_owned();
+                if !name.is_empty() {
+                    node = node.subfolders.entry(name).or_default();
+                }
+            }
+        }
+        let label = rel_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| full_path.display().to_string());
+        node.files.push((label, full_path));
+    }
+
+    fn into_descriptors(
+        self,
+        project_ix: usize,
+        locale: &str,
+        locale_dir: &Path,
+        rel_prefix: &Path,
+        file_counter: &mut usize,
+        node_lookup: &mut HashMap<String, TreeNodeKind>,
+    ) -> Vec<TreeDescriptor> {
+        let mut nodes = Vec::new();
+        for (folder_name, child_trie) in self.subfolders {
+            let rel_path = rel_prefix.join(&folder_name);
+            let full_path = locale_dir.join(&rel_path);
+            let rel_posix = rel_path
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            let folder_id = format!("dir:{project_ix}:{locale}:{rel_posix}");
+            node_lookup.insert(
+                folder_id.clone(),
+                TreeNodeKind::SourceFolder {
+                    project_ix,
+                    locale: locale.to_string(),
+                    rel_path: rel_path.clone(),
+                    path: full_path,
+                },
+            );
+            let children = child_trie.into_descriptors(
+                project_ix,
+                locale,
+                locale_dir,
+                &rel_path,
+                file_counter,
+                node_lookup,
+            );
+            nodes.push(TreeDescriptor {
+                id: folder_id,
+                label: folder_name,
+                expanded: true,
+                children,
+            });
+        }
+
+        let mut files = self.files;
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        for (label, file_path) in files {
+            let f_ix = *file_counter;
+            *file_counter += 1;
+            let file_id = format!("ftl:{project_ix}:{locale}:{f_ix}");
+            node_lookup.insert(
+                file_id.clone(),
+                TreeNodeKind::SourceFile {
+                    project_ix,
+                    locale: locale.to_string(),
+                    path: file_path,
+                },
+            );
+            nodes.push(TreeDescriptor {
+                id: file_id,
+                label,
+                expanded: false,
+                children: Vec::new(),
+            });
+        }
+        nodes
+    }
+}
+
+fn collect_subdirectories(root: &Path, current: &Path, trie: &mut FolderTrie) {
+    let Ok(entries) = std::fs::read_dir(current) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let is_hidden = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with('.'));
+        if is_hidden {
+            continue;
+        }
+        if let Ok(rel) = path.strip_prefix(root) {
+            trie.ensure_folder(rel);
+            collect_subdirectories(root, &path, trie);
+        }
+    }
+}
+
+fn build_locale_source_nodes(
+    project_ix: usize,
+    locale: &str,
+    locale_dir: &Path,
+    project_root: &Path,
+    files: &[PathBuf],
+    node_lookup: &mut HashMap<String, TreeNodeKind>,
+) -> Vec<TreeDescriptor> {
+    let mut trie = FolderTrie::default();
+    if locale_dir.is_dir() {
+        collect_subdirectories(locale_dir, locale_dir, &mut trie);
+    }
+    for file_path in files {
+        let rel = if let Ok(r) = file_path.strip_prefix(locale_dir) {
+            r.to_path_buf()
+        } else {
+            file_path.file_name().map(PathBuf::from).unwrap_or_else(|| {
+                file_path
+                    .strip_prefix(project_root)
+                    .unwrap_or(file_path)
+                    .to_path_buf()
+            })
+        };
+        trie.insert_file(&rel, file_path.clone());
+    }
+    let mut counter = 0usize;
+    trie.into_descriptors(
+        project_ix,
+        locale,
+        locale_dir,
+        Path::new(""),
+        &mut counter,
+        node_lookup,
+    )
 }
 
 /// Runs async `polyglot-lib` compilation and writes generated targets on a Tokio runtime.

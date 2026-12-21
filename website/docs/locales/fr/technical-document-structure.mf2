@@ -27,6 +27,7 @@ docs.doc_structure.fields.source_format = Format source du projet (`icu_v2` ou `
 docs.doc_structure.fields.files = Carte des chemins relatifs vers les drapeaux de fichier plat, commentaires de ressource et listes `entry_order`.
 docs.doc_structure.fields.messages = Carte des identifiants de messages vers le fichier cible, la chaine `body`, les attributs Fluent et le commentaire traducteur.
 docs.doc_structure.fields.terms = Carte des identifiants de termes Fluent (sans `-`) vers le fichier cible, la chaine `body`, les attributs et le commentaire.
+docs.doc_structure.fields.documents = Map des chemins relatifs des documents texte brut (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) vers `kind`, `is_flat_file` et un champ CRDT Automerge `Text` `content` qui fusionne les modifications concurrentes caractère par caractère.
 docs.doc_structure.fields.annotations = Carte des identifiants UUIDv4 d'annotations vers `entry_key`, `parent_id`, `author_person_id`, `author_label`, `body`, `resolved` et l'horodatage.
 
 # Document de glossaire

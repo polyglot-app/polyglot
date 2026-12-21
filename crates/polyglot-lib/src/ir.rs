@@ -1,4 +1,4 @@
-use crate::config::SourceFormat;
+use crate::config::{PlainTextFormat, SourceFormat};
 use crate::diagnostics::CompilerDiagnostic;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,17 @@ pub struct ProjectCatalog {
     pub diagnostics: Vec<CompilerDiagnostic>,
 }
 
+/// A localized plain-text source document (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocaleDocument {
+    /// Path relative to the locale directory (or flat filename), using forward slashes when serialized.
+    pub relative_path: PathBuf,
+    /// Detected plain-text format of the document.
+    pub format: PlainTextFormat,
+    /// Raw UTF-8 document text.
+    pub content: String,
+}
+
 /// All source entries aggregated for a single locale.
 #[derive(Debug, Clone)]
 pub struct LocaleResource {
@@ -60,6 +71,8 @@ pub struct LocaleResource {
     pub messages: IndexMap<String, MessageEntry>,
     /// Parsed terms keyed by term identifier.
     pub terms: IndexMap<String, TermEntry>,
+    /// Localized plain-text documents keyed by POSIX-normalized relative path (e.g. `"prompts/system.md"`).
+    pub documents: IndexMap<String, LocaleDocument>,
     /// Top-level resource comments collected from source files.
     pub resource_comments: Vec<String>,
     /// Duplicate message keys detected within this locale.
@@ -76,6 +89,7 @@ impl LocaleResource {
             raw_sources: Vec::new(),
             messages: IndexMap::new(),
             terms: IndexMap::new(),
+            documents: IndexMap::new(),
             resource_comments: Vec::new(),
             duplicate_keys: Vec::new(),
         }

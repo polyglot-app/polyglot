@@ -366,9 +366,26 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             id: "new-source-file",
             group: CommandGroup::Projects,
             label_key: keys::COMMAND_NEW_SOURCE_FILE,
-            keywords: &["file", "ftl", "mf2", "source", "create"],
+            keywords: &[
+                "file", "ftl", "mf2", "md", "txt", "markdown", "source", "create",
+            ],
             shortcut: NEW_SOURCE_FILE_SHORTCUT,
             icon: IconName::FileCode,
+        },
+        CommandSpec {
+            id: "new-folder",
+            group: CommandGroup::Projects,
+            label_key: keys::COMMAND_NEW_FOLDER,
+            keywords: &[
+                "folder",
+                "directory",
+                "nested",
+                "subfolder",
+                "create",
+                "new",
+            ],
+            shortcut: "",
+            icon: IconName::FolderPlus,
         },
         CommandSpec {
             id: "add-target",

@@ -27,6 +27,20 @@ pub struct FileDocMeta {
     pub entry_order: Vec<String>,
 }
 
+/// Plain-text document payload stored under `documents.<rel_path>` in a locale Automerge document.
+///
+/// Unlike structured messages (stored as atomic `ScalarValue::Str`), plain-text document contents
+/// use Automerge's [`ObjType::Text`] CRDT so concurrent edits merge character-by-character.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DocumentDocValue {
+    /// Plain-text format tag (`"markdown"`, `"mdx"`, `"text"`, `"rst"`, `"asciidoc"`).
+    pub kind: String,
+    /// Whether this file uses a flat `<locale>.<ext>` layout rather than a locale subdirectory.
+    pub is_flat_file: bool,
+    /// Full UTF-8 document text stored as an Automerge `ObjType::Text` CRDT.
+    pub content: String,
+}
+
 /// Entry payload stored under `messages.<id>` or `terms.<id>` in a locale Automerge document.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EntryDocValue {
@@ -99,6 +113,7 @@ pub(crate) struct LocaleTouchedKeys {
     pub files: IndexSet<String>,
     pub messages: IndexSet<String>,
     pub terms: IndexSet<String>,
+    pub documents: IndexSet<String>,
 }
 
 /// Typed wrapper around `automerge::AutoCommit` for one `(project, locale)` document.
@@ -119,6 +134,8 @@ impl LocaleDoc {
         doc.put_object(ROOT, "messages", ObjType::Map)
             .map_err(am_err)?;
         doc.put_object(ROOT, "terms", ObjType::Map)
+            .map_err(am_err)?;
+        doc.put_object(ROOT, "documents", ObjType::Map)
             .map_err(am_err)?;
         doc.put_object(ROOT, "annotations", ObjType::Map)
             .map_err(am_err)?;
@@ -183,6 +200,60 @@ impl LocaleDoc {
         let map_id = self.ensure_root_map("terms")?;
         self.doc.delete(&map_id, id).map_err(am_err)?;
         Ok(())
+    }
+
+    /// Upserts a plain-text document under `documents.<rel_path>`, updating `content` via
+    /// Automerge's [`ObjType::Text`] character-by-character CRDT (`update_text`).
+    pub fn upsert_document(
+        &mut self,
+        rel_path: &str,
+        doc_val: &DocumentDocValue,
+    ) -> Result<(), PolyglotError> {
+        let docs_id = self.ensure_root_map("documents")?;
+        let obj = self.ensure_child_map(&docs_id, rel_path)?;
+        self.put_or_update_text(&obj, "kind", &doc_val.kind)?;
+        let existing_flat = match self.doc.get(&obj, "is_flat_file").map_err(am_err)? {
+            Some((Value::Scalar(s), _)) => {
+                matches!(s.as_ref(), ScalarValue::Boolean(b) if *b == doc_val.is_flat_file)
+            }
+            _ => false,
+        };
+        if !existing_flat {
+            self.doc
+                .put(&obj, "is_flat_file", doc_val.is_flat_file)
+                .map_err(am_err)?;
+        }
+        let text_id = match self.doc.get(&obj, "content").map_err(am_err)? {
+            Some((Value::Object(ObjType::Text), id)) => id,
+            _ => self
+                .doc
+                .put_object(&obj, "content", ObjType::Text)
+                .map_err(am_err)?,
+        };
+        let current = self.doc.text(&text_id).map_err(am_err)?;
+        if current != doc_val.content {
+            self.doc
+                .update_text(&text_id, &doc_val.content)
+                .map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    /// Removes a plain-text document entry from `documents`.
+    pub fn delete_document(&mut self, rel_path: &str) -> Result<(), PolyglotError> {
+        let docs_id = self.ensure_root_map("documents")?;
+        self.doc.delete(&docs_id, rel_path).map_err(am_err)?;
+        Ok(())
+    }
+
+    /// Merges all changes from `other` into `self` (commutatively merging `ObjType::Text` CRDTs).
+    pub fn merge(&mut self, other: &mut Self) -> Result<Vec<ChangeHash>, PolyglotError> {
+        self.doc.merge(&mut other.doc).map_err(am_err)
+    }
+
+    /// Returns the current Automerge head hashes of this document.
+    pub fn heads(&mut self) -> Vec<ChangeHash> {
+        self.doc.get_heads()
     }
 
     /// Upserts a review annotation under `annotations.<id>`.
@@ -318,6 +389,96 @@ impl LocaleDoc {
         self.read_entry_map("terms")
     }
 
+    /// Reads all plain-text documents currently stored under `documents`.
+    pub fn read_documents(&self) -> Result<IndexMap<String, DocumentDocValue>, PolyglotError> {
+        let mut out = IndexMap::new();
+        let Some((Value::Object(ObjType::Map), docs_id)) =
+            self.doc.get(ROOT, "documents").map_err(am_err)?
+        else {
+            return Ok(out);
+        };
+        let keys: Vec<String> = self.doc.keys(&docs_id).collect();
+        for rel_path in keys {
+            if let Some((Value::Object(ObjType::Map), obj)) =
+                self.doc.get(&docs_id, rel_path.as_str()).map_err(am_err)?
+            {
+                let kind = read_string(&self.doc, &obj, "kind").unwrap_or_default();
+                let is_flat_file = match self.doc.get(&obj, "is_flat_file").map_err(am_err)? {
+                    Some((Value::Scalar(s), _)) => {
+                        matches!(s.as_ref(), ScalarValue::Boolean(true))
+                    }
+                    _ => false,
+                };
+                let content = match self.doc.get(&obj, "content").map_err(am_err)? {
+                    Some((Value::Object(ObjType::Text), text_id)) => {
+                        self.doc.text(&text_id).map_err(am_err)?
+                    }
+                    _ => read_string(&self.doc, &obj, "content").unwrap_or_default(),
+                };
+                out.insert(
+                    rel_path,
+                    DocumentDocValue {
+                        kind,
+                        is_flat_file,
+                        content,
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    /// Reads all plain-text documents stored under `documents` at historical `heads`.
+    pub fn read_documents_at(
+        &self,
+        heads: &[ChangeHash],
+    ) -> Result<IndexMap<String, DocumentDocValue>, PolyglotError> {
+        let mut out = IndexMap::new();
+        if heads.is_empty() {
+            return Ok(out);
+        }
+        let Some((Value::Object(ObjType::Map), docs_id)) =
+            self.doc.get_at(ROOT, "documents", heads).map_err(am_err)?
+        else {
+            return Ok(out);
+        };
+        let keys: Vec<String> = self.doc.keys_at(&docs_id, heads).collect();
+        for rel_path in keys {
+            if let Some((Value::Object(ObjType::Map), obj)) = self
+                .doc
+                .get_at(&docs_id, rel_path.as_str(), heads)
+                .map_err(am_err)?
+            {
+                let kind = read_string_at(&self.doc, &obj, "kind", heads).unwrap_or_default();
+                let is_flat_file = match self
+                    .doc
+                    .get_at(&obj, "is_flat_file", heads)
+                    .map_err(am_err)?
+                {
+                    Some((Value::Scalar(s), _)) => {
+                        matches!(s.as_ref(), ScalarValue::Boolean(true))
+                    }
+                    _ => false,
+                };
+                let content = match self.doc.get_at(&obj, "content", heads).map_err(am_err)? {
+                    Some((Value::Object(ObjType::Text), text_id)) => {
+                        self.doc.text_at(&text_id, heads).map_err(am_err)?
+                    }
+                    _ => read_string_at(&self.doc, &obj, "content", heads).unwrap_or_default(),
+                };
+                out.insert(
+                    rel_path,
+                    DocumentDocValue {
+                        kind,
+                        is_flat_file,
+                        content,
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+
     /// Computes only the file, message and term keys touched between `before` and `after` heads
     /// without cloning or forking the Automerge document.
     pub(crate) fn diff_touched_keys(
@@ -354,6 +515,9 @@ impl LocaleDoc {
                 }
                 "terms" => {
                     touched.terms.insert(key.to_string());
+                }
+                "documents" => {
+                    touched.documents.insert(key.to_string());
                 }
                 _ => {}
             }

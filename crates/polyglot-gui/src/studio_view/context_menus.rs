@@ -194,6 +194,19 @@ pub(super) fn build_tree_context_menu(
             window,
             cx,
         ),
+        TreeNodeKind::SourceFolder {
+            project_ix,
+            locale,
+            path,
+            ..
+        } => append_standard_project_menu_items(
+            menu,
+            &view,
+            project_ix,
+            ProjectMenuContext::SourceFolder { locale, path },
+            window,
+            cx,
+        ),
         TreeNodeKind::SourceFile {
             project_ix,
             locale,
@@ -247,6 +260,10 @@ pub(super) enum ProjectMenuContext {
     Project,
     LocaleFolder {
         locale: String,
+    },
+    SourceFolder {
+        locale: String,
+        path: PathBuf,
     },
     SourceFile {
         locale: String,
@@ -370,26 +387,49 @@ pub(super) fn append_standard_project_menu_items(
             None => (false, false, None),
         }
     };
-    let explicit_locale = match &item_ctx {
-        ProjectMenuContext::Project | ProjectMenuContext::Target { .. } => None,
-        ProjectMenuContext::LocaleFolder { locale }
-        | ProjectMenuContext::SourceFile { locale, .. } => Some(locale.clone()),
+    let (explicit_locale, parent_dir) = match &item_ctx {
+        ProjectMenuContext::Project | ProjectMenuContext::Target { .. } => (None, None),
+        ProjectMenuContext::LocaleFolder { locale } => (Some(locale.clone()), None),
+        ProjectMenuContext::SourceFolder { locale, path } => {
+            (Some(locale.clone()), Some(path.clone()))
+        }
+        ProjectMenuContext::SourceFile { locale, path } => {
+            (Some(locale.clone()), path.parent().map(Path::to_path_buf))
+        }
     };
     let target_locale = explicit_locale.or_else(|| source_locale.clone());
 
-    // 1. Item actions: New File, plus context-specific actions (Delete Target, Delete Language,
-    //    or Rename & Delete for source files).
+    // 1. Item actions: New File, New Folder, plus context-specific actions.
     let new_file_disabled = !is_configured || locked || target_locale.is_none();
     let view_new_file = view.clone();
-    let new_file_locale = target_locale;
+    let new_file_locale = target_locale.clone();
+    let new_file_parent = parent_dir.clone();
     menu = menu.item(
         PopupMenuItem::new(t(keys::TREE_CTX_NEW_FILE))
             .icon(IconName::FilePlus)
             .disabled(new_file_disabled)
             .on_click(move |_, window, cx| {
                 if let Some(locale) = new_file_locale.clone() {
+                    let parent = new_file_parent.clone();
                     view_new_file.update(cx, |studio, cx| {
-                        studio.open_new_file_dialog(project_ix, locale, window, cx);
+                        studio.open_new_file_dialog(project_ix, locale, parent, window, cx);
+                    });
+                }
+            }),
+    );
+
+    let view_new_folder = view.clone();
+    let new_folder_locale = target_locale;
+    let new_folder_parent = parent_dir;
+    menu = menu.item(
+        PopupMenuItem::new(t(keys::TREE_CTX_NEW_FOLDER))
+            .icon(IconName::FolderPlus)
+            .disabled(new_file_disabled)
+            .on_click(move |_, window, cx| {
+                if let Some(locale) = new_folder_locale.clone() {
+                    let parent = new_folder_parent.clone();
+                    view_new_folder.update(cx, |studio, cx| {
+                        studio.open_new_folder_dialog(project_ix, locale, parent, window, cx);
                     });
                 }
             }),
@@ -442,6 +482,39 @@ pub(super) fn append_standard_project_menu_items(
                         }),
                 );
             }
+        }
+        ProjectMenuContext::SourceFolder { locale, path } => {
+            let view_rename = view.clone();
+            let view_delete = view.clone();
+            let locale_rename = locale.clone();
+            let path_rename = path.clone();
+            menu = menu
+                .item(
+                    PopupMenuItem::new(t(keys::TREE_CTX_RENAME_FOLDER))
+                        .icon(IconName::Pencil)
+                        .disabled(locked)
+                        .on_click(move |_, window, cx| {
+                            let locale = locale_rename.clone();
+                            let path = path_rename.clone();
+                            view_rename.update(cx, |studio, cx| {
+                                studio.open_rename_folder_dialog(
+                                    project_ix, locale, path, window, cx,
+                                );
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(t(keys::TREE_CTX_DELETE_FOLDER))
+                        .icon(IconName::Trash)
+                        .danger()
+                        .disabled(locked)
+                        .on_click(move |_, window, cx| {
+                            let path = path.clone();
+                            view_delete.update(cx, |studio, cx| {
+                                studio.open_delete_folder_dialog(project_ix, path, window, cx);
+                            });
+                        }),
+                );
         }
         ProjectMenuContext::SourceFile { locale, path } => {
             let view_rename = view.clone();

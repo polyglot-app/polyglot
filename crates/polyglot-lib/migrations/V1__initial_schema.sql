@@ -307,7 +307,7 @@ CREATE TABLE search_documents (
     doc_type    TEXT    NOT NULL CHECK (
         doc_type IN (
             'message', 'term', 'attribute', 'comment',
-            'resource_comment', 'annotation', 'glossary_term'
+            'resource_comment', 'annotation', 'glossary_term', 'document'
         )
     ),
     entry_key   TEXT    NOT NULL DEFAULT '',

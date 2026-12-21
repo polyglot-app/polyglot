@@ -27,6 +27,7 @@ docs.doc_structure.fields.source_format = Project source syntax tag (`icu_v2` or
 docs.doc_structure.fields.files = Map of relative file paths to flat-file flags, resource comments and deterministic `entry_order` lists.
 docs.doc_structure.fields.messages = Map of message IDs to target file, native `body` String, Fluent `attributes` and optional translator `comment`.
 docs.doc_structure.fields.terms = Map of Fluent term IDs (without leading `-`) to target file, `body` String, `attributes` and `comment`.
+docs.doc_structure.fields.documents = Map of relative paths for plain-text documents (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) to `kind`, `is_flat_file` and an Automerge `Text` CRDT `content` field that merges concurrent edits character by character.
 docs.doc_structure.fields.annotations = Map of UUIDv4 review annotation IDs to `entry_key`, optional `parent_id`, `author_person_id`, `author_label`, `body`, `resolved` flag and timestamp.
 
 # Glossary document

@@ -169,3 +169,5 @@ cli-glossary-about = Gerer les glossaires TAO (Termes proteges, Terminologie et 
 cli-glossary-list-about = Lister les glossaires actifs pour un projet ou espace de travail
 cli-glossary-import-about = Importer un glossaire depuis un fichier TBX, CSV, TSV ou JSON
 cli-glossary-export-about = Exporter un glossaire vers TBX, CSV, TSV ou JSON
+
+target-format-documents = Documents texte brut (.md/.txt)

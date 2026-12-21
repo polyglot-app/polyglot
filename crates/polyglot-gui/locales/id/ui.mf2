@@ -1005,3 +1005,22 @@ notification-prompts-imported = Mengimpor {$file}.
 notification-prompts-exported = Mengekspor {$file}.
 notification-prompts-reset = Mengatur ulang {$file} ke bawaan.
 notification-prompts-io-error = Gagal memperbarui file prompt: {$error}
+
+# Plain-Text Documents & Nested Folders
+target-format-documents = Dokumen Teks Biasa (.md/.txt)
+output-group-documents = Dokumen
+toolbar-search-type-document = Dokumen
+tree-ctx-new-folder = Folder Baru…
+tree-ctx-rename-folder = Ubah Nama Folder…
+tree-ctx-delete-folder = Hapus Folder…
+tooltip-tree-source-folder = Folder {$name}
+dialog-new-file-type-label = Jenis file
+dialog-new-folder-title = Folder Baru di {$locale}
+dialog-new-folder-label = Nama folder
+dialog-new-folder-placeholder = mis. prompts
+dialog-rename-folder-title = Ubah Nama Folder
+dialog-delete-folder-title = Hapus Folder
+dialog-delete-folder-body = Hapus folder "{$name}" dan semua file di dalamnya? Tindakan ini tidak dapat dibatalkan.
+command-new-folder = Folder Baru
+modal-select-project-new-folder = Folder Baru — Pilih Proyek
+modal-new-folder-title = Folder Baru — {$project}

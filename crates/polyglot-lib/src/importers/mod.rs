@@ -1673,7 +1673,10 @@ fn import_single_selection(
                 locales,
             )?;
         }
-        TargetFormat::AppleXcloc | TargetFormat::GettextPo | TargetFormat::RustKeys => {}
+        TargetFormat::AppleXcloc
+        | TargetFormat::GettextPo
+        | TargetFormat::RustKeys
+        | TargetFormat::Documents => {}
     }
 
     Ok(())

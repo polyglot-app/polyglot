@@ -1525,3 +1525,83 @@ fn ai_prompts_editor_visual_markdown_quick_prompts_and_reset(cx: &mut TestAppCon
         assert_eq!(ed.system_mode(), SystemPromptMode::Append);
     });
 }
+
+#[gpui_kit::test]
+fn nested_source_folders_and_plain_text_files_workflow(cx: &mut TestAppContext) {
+    use polyglot_gui::project_action_modal::{ProjectActionKind, new_source_file_extensions};
+    use polyglot_gui::workspace_model::{TreeNodeKind, WorkspaceModel, normalize_folder_name};
+
+    assert!(normalize_folder_name("prompts").is_ok());
+    assert!(normalize_folder_name("").is_err());
+    assert!(normalize_folder_name("a/b").is_err());
+    assert!(normalize_folder_name("../bad").is_err());
+    assert!(new_source_file_extensions("mf2").contains(&"md"));
+    assert!(new_source_file_extensions("ftl").contains(&"txt"));
+
+    let tmp = TempTestDir::new("nested-folders-and-md");
+    let proj_cfg = create_mf2_project(tmp.path(), "nested-app", false);
+
+    // Exercise WorkspaceModel folder + plain-text file CRUD and hierarchical tree building.
+    let mut model = WorkspaceModel::new();
+    let _ = model.open_path(&proj_cfg).expect("open project");
+
+    let prompts_dir = model
+        .create_locale_folder(0, "en", None, "prompts")
+        .expect("create prompts folder");
+    assert!(prompts_dir.is_dir());
+
+    let md_path = model
+        .create_locale_file_in(0, "en", Some(&prompts_dir), "system", "md")
+        .expect("create system.md");
+    assert!(md_path.ends_with("locales/en/prompts/system.md"));
+
+    // Rename plain-text file preserves .md extension.
+    let renamed_md = model
+        .rename_locale_file(0, "en", &md_path, "assistant")
+        .expect("rename system.md");
+    assert!(renamed_md.ends_with("locales/en/prompts/assistant.md"));
+
+    // Tree descriptors contain a SourceFolder node for `prompts` with `assistant.md` inside.
+    let tree = model.build_tree_descriptors();
+    let has_folder = model.node_lookup.values().any(|k| {
+        matches!(
+            k,
+            TreeNodeKind::SourceFolder { locale, rel_path, .. }
+            if locale == "en" && rel_path == std::path::Path::new("prompts")
+        )
+    });
+    assert!(has_folder, "expected SourceFolder in tree: {tree:?}");
+
+    // Rename and delete folder.
+    let renamed_dir = model
+        .rename_locale_folder(0, "en", &prompts_dir, "ai-prompts")
+        .expect("rename folder");
+    assert!(renamed_dir.is_dir());
+    let _ = model
+        .delete_locale_folder(0, &renamed_dir)
+        .expect("delete folder");
+    assert!(!renamed_dir.exists());
+
+    // Headless Studio flow: open ProjectActionModal for NewFolder and NewSourceFile (.md).
+    let (window, view) = open_studio_with_settings(cx, GuiSettings::default(), vec![proj_cfg]);
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |s, cx| {
+            s.open_project_action_modal_for_project(ProjectActionKind::NewFolder, 0, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |s, _| s.is_project_action_modal_open()));
+
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |s, cx| {
+            s.open_project_action_modal_for_project(
+                ProjectActionKind::NewSourceFile,
+                0,
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |s, _| s.is_project_action_modal_open()));
+}
