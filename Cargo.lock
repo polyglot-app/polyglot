@@ -6144,7 +6144,7 @@ dependencies = [
 
 [[package]]
 name = "polyglot-cli"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "annotate-snippets",
  "anstream",
@@ -6163,7 +6163,7 @@ dependencies = [
 
 [[package]]
 name = "polyglot-gui"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -6189,7 +6189,7 @@ dependencies = [
 
 [[package]]
 name = "polyglot-lib"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "automerge",
  "csv",
