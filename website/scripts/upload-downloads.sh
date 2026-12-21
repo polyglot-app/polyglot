@@ -58,6 +58,8 @@ for filepath in "${files[@]}"; do
         content_type="application/json; charset=utf-8"
     elif [[ "$filename" == *.zip ]]; then
         content_type="application/zip"
+    elif [[ "$filename" == "LICENSE" || "$filename" == "LICENSE-PRO" ]]; then
+        content_type="text/plain; charset=utf-8"
     fi
 
     echo "Uploading ${filename} -> r2://${bucket}/${tag}/${filename}..."

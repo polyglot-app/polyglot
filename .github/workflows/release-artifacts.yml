@@ -214,6 +214,10 @@ jobs:
             cp "$bom" "release-assets/${base}-${VERSION}-ce.cdx.json"
           done
 
+      - name: Include license files
+        run: |
+          cp LICENSE LICENSE-PRO release-assets/
+
       - name: Generate SHA256 checksums
         run: |
           cd release-assets
