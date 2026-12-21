@@ -541,7 +541,7 @@ const pricingPlans = [
                 </h3>
                 <div class="targets-grid">
                   {group.keys.map((key) => (
-                    <span class="target-pill">
+                    <span class="target-pill" title={tr(key)}>
                       <span class="target-dot" aria-hidden="true" />
                       <span set:html={trHtml(key)} />
                     </span>
@@ -575,7 +575,7 @@ const pricingPlans = [
             <div class="targets-grid">
               {
                 moreTargetKeys.map((key) => (
-                  <span class="target-pill">
+                  <span class="target-pill" title={tr(key)}>
                     <span class="target-dot" aria-hidden="true" />
                     <span set:html={trHtml(key)} />
                   </span>

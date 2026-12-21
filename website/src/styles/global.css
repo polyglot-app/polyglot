@@ -733,6 +733,8 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  max-width: 100%;
+  min-width: 0;
   padding: 7px 12px;
   border-radius: 999px;
   background: var(--bg);
@@ -740,11 +742,19 @@ button:focus-visible {
   font-size: 0.84rem;
   font-weight: 500;
   color: var(--ink);
+  white-space: nowrap;
+}
+
+.target-pill > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .target-dot {
   width: 6px;
   height: 6px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: var(--accent-dot);
 }
