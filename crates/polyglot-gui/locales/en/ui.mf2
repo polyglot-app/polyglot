@@ -1029,3 +1029,24 @@ modal-select-project-new-folder = New Folder — Select Project
 modal-new-folder-title = New Folder — {$project}
 command-build-messages = Build Messages
 command-build-documents = Build Documents
+
+# Summary Documents Tab
+summary-tab-messages = Messages ({$count :number})
+summary-tab-documents = Documents ({$count :number})
+tooltip-summary-tab-messages = View structured message statistics and translation status
+tooltip-summary-tab-documents = View localized plain-text document statistics and translation status
+summary-stat-documents = Documents
+summary-stat-stale = Stale
+tooltip-summary-stat-documents = Total source plain-text documents in this scope
+tooltip-summary-stat-stale = Documents whose source file changed since their last translation
+summary-filter-stale = Stale
+tooltip-summary-filter-stale = Show documents whose source changed since translation
+summary-locale-stale = {$count :number} stale
+summary-badge-stale = {$locale} · stale
+summary-badge-extra = {$locale} · extra
+summary-documents-heading = Documents ({$shown :number} of {$total :number})
+summary-documents-empty = No documents match the current filters.
+summary-documents-search-placeholder = Filter documents by path or format…
+tooltip-summary-doc-open-source = Open source document {$path}
+tooltip-summary-doc-open-locale = Open {$locale} document {$path}
+tooltip-summary-doc-last-translated = Last translated {$timestamp} ({$origin})

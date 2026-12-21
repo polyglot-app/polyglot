@@ -1021,3 +1021,24 @@ modal-select-project-new-folder = Folder Baru — Pilih Proyek
 modal-new-folder-title = Folder Baru — {$project}
 command-build-messages = Bangun Pesan
 command-build-documents = Bangun Dokumen
+
+# Tab Dokumen Ringkasan
+summary-tab-messages = Pesan ({$count :number})
+summary-tab-documents = Dokumen ({$count :number})
+tooltip-summary-tab-messages = Lihat statistik dan status terjemahan pesan terstruktur
+tooltip-summary-tab-documents = Lihat statistik dan status terjemahan dokumen teks biasa terlokalisasi
+summary-stat-documents = Dokumen
+summary-stat-stale = Usang
+tooltip-summary-stat-documents = Total dokumen teks biasa sumber dalam cakupan ini
+tooltip-summary-stat-stale = Dokumen yang file sumbernya berubah sejak terjemahan terakhir
+summary-filter-stale = Usang
+tooltip-summary-filter-stale = Tampilkan dokumen yang sumbernya berubah sejak diterjemahkan
+summary-locale-stale = {$count :number} usang
+summary-badge-stale = {$locale} · usang
+summary-badge-extra = {$locale} · ekstra
+summary-documents-heading = Dokumen ({$shown :number} dari {$total :number})
+summary-documents-empty = Tidak ada dokumen yang cocok dengan filter saat ini.
+summary-documents-search-placeholder = Saring dokumen berdasarkan jalur atau format…
+tooltip-summary-doc-open-source = Buka dokumen sumber {$path}
+tooltip-summary-doc-open-locale = Buka dokumen {$locale} {$path}
+tooltip-summary-doc-last-translated = Terakhir diterjemahkan {$timestamp} ({$origin})

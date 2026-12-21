@@ -2225,12 +2225,39 @@ pub async fn compile_and_write_for_scope_without_lock_async(
     } else {
         polyglot_lib::ProtectedTermMatcher::default()
     };
-    let (project_root, config, report) =
+    let (project_root, config, mut report) =
         compile_project_for_scope_async(&config_path, None, scope, &protected).await?;
+    if scope.includes_documents() && report.status.documents.total_source_documents > 0 {
+        enrich_document_status_from_store(&project_root, &config, &mut report.status.documents);
+    }
     if write_to_disk && report.error_count() == 0 {
         write_build_outputs_async(&project_root, &config, &report).await?;
     }
     Ok((config, report))
+}
+
+fn enrich_document_status_from_store(
+    project_root: &Path,
+    config: &PolyglotConfig,
+    out_docs: &mut polyglot_lib::ProjectDocumentsStatusSummary,
+) {
+    let Ok(store) = TranslationStore::open_default() else {
+        return;
+    };
+    let Ok(Some(project)) = store.get_project_by_root(project_root) else {
+        return;
+    };
+    let Ok(states) = store.load_document_states(project.id) else {
+        return;
+    };
+    if states.is_empty() {
+        return;
+    }
+    if let Ok(cat) =
+        polyglot_lib::load_catalog_for_scope(project_root, config, CompileScope::Documents)
+    {
+        *out_docs = polyglot_lib::compute_documents_status_with_states(&cat, &states);
+    }
 }
 
 /// Scaffolds a starter `polyglot.toml` inside `dir` defaulting to ICU MessageFormat v2 (`.mf2`)

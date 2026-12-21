@@ -1844,3 +1844,157 @@ fn project_summary_remembers_scroll_position_across_project_and_workspace_switch
     });
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[gpui_kit::test]
+fn project_summary_documents_tab_renders_filters_and_opens_documents(cx: &mut TestAppContext) {
+    use polyglot_gui::project_summary::SummaryTab;
+    use polyglot_lib::{
+        DocumentItemState, DocumentItemStatus, LocaleDocumentStatusSummary, PlainTextFormat,
+        ProjectDocumentsStatusSummary, TranslationOrigin,
+    };
+
+    let (handle, view, _events) =
+        open_view_window(cx, size(px(1280.), px(960.)), ProjectSummaryView::new);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    let root = std::env::temp_dir().join(format!(
+        "polyglot-summary-docs-tab-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let summary_with_docs = ProjectStatusSummary {
+        source_locale: "en".to_string(),
+        target_locales: vec!["fr".to_string()],
+        total_messages: 0,
+        total_translated: 0,
+        total_protected: 0,
+        total_missing_keys: 0,
+        total_untranslated: 0,
+        total_duplicate_keys: 0,
+        total_extra_keys: 0,
+        locales: Vec::new(),
+        items: Vec::new(),
+        extra_items: Vec::new(),
+        duplicates: Vec::new(),
+        documents: ProjectDocumentsStatusSummary {
+            source_locale: "en".to_string(),
+            total_source_documents: 2,
+            locales: vec![
+                LocaleDocumentStatusSummary {
+                    locale: "en".to_string(),
+                    is_source: true,
+                    total_source_documents: 2,
+                    translated_count: 2,
+                    ..LocaleDocumentStatusSummary::default()
+                },
+                LocaleDocumentStatusSummary {
+                    locale: "fr".to_string(),
+                    is_source: false,
+                    total_source_documents: 2,
+                    translated_count: 1,
+                    stale_count: 1,
+                    items: vec![
+                        DocumentItemStatus {
+                            rel_path: "prompts/system.md".to_string(),
+                            format: PlainTextFormat::Markdown,
+                            state: DocumentItemState::Translated,
+                            updated_at: Some(1_700_000_000_000),
+                            origin: Some(TranslationOrigin::Ai),
+                        },
+                        DocumentItemStatus {
+                            rel_path: "prompts/quick.md".to_string(),
+                            format: PlainTextFormat::Markdown,
+                            state: DocumentItemState::Stale,
+                            updated_at: Some(1_699_000_000_000),
+                            origin: Some(TranslationOrigin::Human),
+                        },
+                    ],
+                    ..LocaleDocumentStatusSummary::default()
+                },
+            ],
+        },
+    };
+
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.sync_project(
+                "DocApp".to_string(),
+                root.clone(),
+                SourceFormat::IcuV2,
+                "en".to_string(),
+                1,
+                CompileStatus::UpToDate,
+                Some(summary_with_docs.clone()),
+                true,
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).active_tab(), SummaryTab::Messages);
+    });
+
+    // Switch to Documents tab and render stats, locale bars, filters and document rows.
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_active_tab(SummaryTab::Documents, window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).active_tab(), SummaryTab::Documents);
+    });
+
+    // Exercise stat tile, locale row, filter pills and clicking a document row.
+    for id in [
+        "stat-doc-stale",
+        "stat-doc-missing",
+        "doc-filter-issues",
+        "doc-filter-all",
+        "summary-doc-item",
+    ] {
+        if let Some(b) = vcx.debug_bounds(id) {
+            vcx.simulate_click(b.center(), Modifiers::none());
+            vcx.update(|window, cx| window.render_frame(cx));
+        }
+    }
+
+    // Switching to a project with zero documents automatically resets tab back to Messages.
+    let empty_summary = ProjectStatusSummary {
+        source_locale: "en".to_string(),
+        target_locales: Vec::new(),
+        total_messages: 0,
+        total_translated: 0,
+        total_protected: 0,
+        total_missing_keys: 0,
+        total_untranslated: 0,
+        total_duplicate_keys: 0,
+        total_extra_keys: 0,
+        locales: Vec::new(),
+        items: Vec::new(),
+        extra_items: Vec::new(),
+        duplicates: Vec::new(),
+        documents: ProjectDocumentsStatusSummary::default(),
+    };
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.sync_project(
+                "EmptyApp".to_string(),
+                root.clone(),
+                SourceFormat::IcuV2,
+                "en".to_string(),
+                0,
+                CompileStatus::UpToDate,
+                Some(empty_summary),
+                false,
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).active_tab(), SummaryTab::Messages);
+    });
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -1949,4 +1949,221 @@ output = "build/docs"
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn document_summary_rows_filters_and_workspace_aggregation() {
+        use polyglot_gui::project_summary::{
+            DocumentSummaryFilter, SummaryRow, WorkspaceProjectSlice, aggregate_workspace_slices,
+            build_document_entries_from_summary, build_document_summary_rows,
+            compute_document_summary_stats,
+        };
+        use polyglot_gui::workspace_model::CompileStatus;
+        use polyglot_lib::{
+            DocumentItemState, DocumentItemStatus, LocaleDocumentStatusSummary, PlainTextFormat,
+            ProjectDocumentsStatusSummary, ProjectStatusSummary, SourceFormat, TranslationOrigin,
+        };
+        use std::path::PathBuf;
+
+        let docs_summary = ProjectDocumentsStatusSummary {
+            source_locale: "en".to_string(),
+            total_source_documents: 4,
+            locales: vec![
+                LocaleDocumentStatusSummary {
+                    locale: "en".to_string(),
+                    is_source: true,
+                    total_source_documents: 4,
+                    translated_count: 4,
+                    untranslated_count: 0,
+                    stale_count: 0,
+                    missing_count: 0,
+                    extra_count: 0,
+                    items: vec![
+                        DocumentItemStatus {
+                            rel_path: "prompts/system.md".to_string(),
+                            format: PlainTextFormat::Markdown,
+                            state: DocumentItemState::Translated,
+                            updated_at: None,
+                            origin: None,
+                        },
+                        DocumentItemStatus {
+                            rel_path: "prompts/stale.md".to_string(),
+                            format: PlainTextFormat::Markdown,
+                            state: DocumentItemState::Translated,
+                            updated_at: None,
+                            origin: None,
+                        },
+                        DocumentItemStatus {
+                            rel_path: "notes.txt".to_string(),
+                            format: PlainTextFormat::PlainText,
+                            state: DocumentItemState::Translated,
+                            updated_at: None,
+                            origin: None,
+                        },
+                        DocumentItemStatus {
+                            rel_path: "missing.md".to_string(),
+                            format: PlainTextFormat::Markdown,
+                            state: DocumentItemState::Translated,
+                            updated_at: None,
+                            origin: None,
+                        },
+                    ],
+                },
+                LocaleDocumentStatusSummary {
+                    locale: "fr".to_string(),
+                    is_source: false,
+                    total_source_documents: 4,
+                    translated_count: 1,
+                    untranslated_count: 1,
+                    stale_count: 1,
+                    missing_count: 1,
+                    extra_count: 1,
+                    items: vec![
+                        DocumentItemStatus {
+                            rel_path: "prompts/system.md".to_string(),
+                            format: PlainTextFormat::Markdown,
+                            state: DocumentItemState::Translated,
+                            updated_at: Some(1_700_000_000_000),
+                            origin: Some(TranslationOrigin::Ai),
+                        },
+                        DocumentItemStatus {
+                            rel_path: "prompts/stale.md".to_string(),
+                            format: PlainTextFormat::Markdown,
+                            state: DocumentItemState::Stale,
+                            updated_at: Some(1_699_000_000_000),
+                            origin: Some(TranslationOrigin::Human),
+                        },
+                        DocumentItemStatus {
+                            rel_path: "notes.txt".to_string(),
+                            format: PlainTextFormat::PlainText,
+                            state: DocumentItemState::Untranslated,
+                            updated_at: None,
+                            origin: None,
+                        },
+                        DocumentItemStatus {
+                            rel_path: "missing.md".to_string(),
+                            format: PlainTextFormat::Markdown,
+                            state: DocumentItemState::Missing,
+                            updated_at: None,
+                            origin: None,
+                        },
+                        DocumentItemStatus {
+                            rel_path: "orphan.rst".to_string(),
+                            format: PlainTextFormat::RestructuredText,
+                            state: DocumentItemState::Extra,
+                            updated_at: None,
+                            origin: None,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        let entries = build_document_entries_from_summary(None, &docs_summary);
+        assert_eq!(entries.len(), 5);
+        let stats = compute_document_summary_stats(&docs_summary, &entries, None);
+        assert!(stats.has_documents);
+        assert_eq!(stats.total_source_documents, 4);
+        assert_eq!(stats.total_translated, 1);
+        assert_eq!(stats.total_stale, 1);
+        assert_eq!(stats.total_untranslated, 1);
+        assert_eq!(stats.total_missing, 1);
+        assert_eq!(stats.total_extra, 1);
+        assert_eq!(stats.overall_completion_pct, Some(25));
+        assert_eq!(stats.issues_count, 4);
+
+        let count_doc_items = |filter: DocumentSummaryFilter, query: &str| {
+            build_document_summary_rows(&docs_summary, &entries, &[], filter, Some("fr"), query)
+                .rows
+                .iter()
+                .filter(|r| matches!(r, SummaryRow::DocumentItem { .. }))
+                .count()
+        };
+        assert_eq!(count_doc_items(DocumentSummaryFilter::All, ""), 5);
+        assert_eq!(count_doc_items(DocumentSummaryFilter::Issues, ""), 4);
+        assert_eq!(count_doc_items(DocumentSummaryFilter::Missing, ""), 1);
+        assert_eq!(count_doc_items(DocumentSummaryFilter::Untranslated, ""), 1);
+        assert_eq!(count_doc_items(DocumentSummaryFilter::Stale, ""), 1);
+        assert_eq!(count_doc_items(DocumentSummaryFilter::Extra, ""), 1);
+        assert_eq!(count_doc_items(DocumentSummaryFilter::Translated, ""), 1);
+        assert_eq!(count_doc_items(DocumentSummaryFilter::All, "prompts/"), 2);
+        assert_eq!(
+            count_doc_items(DocumentSummaryFilter::All, "nonexistent"),
+            0
+        );
+
+        // Workspace aggregation merges documents across member projects.
+        let proj_with_docs = ProjectStatusSummary {
+            source_locale: "en".to_string(),
+            target_locales: vec!["fr".to_string()],
+            total_messages: 0,
+            total_translated: 0,
+            total_protected: 0,
+            total_missing_keys: 0,
+            total_untranslated: 0,
+            total_duplicate_keys: 0,
+            total_extra_keys: 0,
+            locales: Vec::new(),
+            items: Vec::new(),
+            extra_items: Vec::new(),
+            duplicates: Vec::new(),
+            documents: docs_summary,
+        };
+        let proj_without_docs = ProjectStatusSummary {
+            source_locale: "en".to_string(),
+            target_locales: vec!["fr".to_string()],
+            total_messages: 0,
+            total_translated: 0,
+            total_protected: 0,
+            total_missing_keys: 0,
+            total_untranslated: 0,
+            total_duplicate_keys: 0,
+            total_extra_keys: 0,
+            locales: Vec::new(),
+            items: Vec::new(),
+            extra_items: Vec::new(),
+            duplicates: Vec::new(),
+            documents: ProjectDocumentsStatusSummary::default(),
+        };
+        let slices = vec![
+            WorkspaceProjectSlice {
+                project_ix: 0,
+                project_name: "GUI".to_string(),
+                project_root: PathBuf::from("/ws/gui"),
+                source_format: SourceFormat::IcuV2,
+                source_locale: "en".to_string(),
+                target_count: 1,
+                compile_status: CompileStatus::UpToDate,
+                summary: Some(proj_with_docs),
+            },
+            WorkspaceProjectSlice {
+                project_ix: 1,
+                project_name: "CLI".to_string(),
+                project_root: PathBuf::from("/ws/cli"),
+                source_format: SourceFormat::IcuV2,
+                source_locale: "en".to_string(),
+                target_count: 1,
+                compile_status: CompileStatus::UpToDate,
+                summary: Some(proj_without_docs),
+            },
+        ];
+        let (ws_summary, ws_agg) = aggregate_workspace_slices(&slices);
+        let ws_summary = ws_summary.expect("ws summary");
+        let ws_agg = ws_agg.expect("ws agg");
+        assert_eq!(ws_summary.documents.total_source_documents, 4);
+        assert_eq!(ws_agg.overall_documents_completion_pct, Some(25));
+        assert_eq!(ws_agg.doc_entries.len(), 5);
+
+        let ws_rows = build_document_summary_rows(
+            &ws_summary.documents,
+            &ws_agg.doc_entries,
+            &ws_agg.groups,
+            DocumentSummaryFilter::All,
+            None,
+            "",
+        );
+        assert!(ws_rows.rows.iter().any(|r| matches!(
+            r,
+            SummaryRow::DocumentProjectGroupHeading { group_ix: 0, .. }
+        )));
+    }
 }

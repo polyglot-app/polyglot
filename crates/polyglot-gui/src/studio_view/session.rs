@@ -957,6 +957,33 @@ impl PolyglotStudio {
                 self.model.clear_workspace_summary();
                 self.jump_to_span(span, window, cx);
             }
+            ProjectSummaryEvent::OpenDocument {
+                project_ix,
+                locale,
+                rel_path,
+            } => {
+                if let Some(proj_ix) = *project_ix {
+                    self.focus_project_from_tree(proj_ix, false, window, cx);
+                }
+                self.model.clear_workspace_summary();
+                if let Some(proj) = self.model.active_project() {
+                    let source_root = proj.root_dir.join(&proj.config.project.source_dir);
+                    let target_path = source_root.join(locale).join(rel_path);
+                    let open_path = if target_path.is_file() {
+                        target_path
+                    } else {
+                        source_root
+                            .join(&proj.config.project.source_locale)
+                            .join(rel_path)
+                    };
+                    if open_path.is_file() {
+                        self.ensure_editor_visible(cx);
+                        self.load_file_into_editor(&open_path, window, cx);
+                        self.sync_tree_selection_to_active_doc(cx);
+                        self.persist_session(cx);
+                    }
+                }
+            }
             ProjectSummaryEvent::OpenConfig => {
                 self.ensure_editor_visible(cx);
                 self.model.clear_workspace_summary();

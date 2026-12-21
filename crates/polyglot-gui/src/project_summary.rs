@@ -11,6 +11,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,8 +22,10 @@ use gpui_kit::{
     list, px,
 };
 use polyglot_lib::{
-    DuplicateKeyOccurrence, ExtraKeyEntry, LocaleItemState, LocaleStatusSummary,
-    MessageStatusEntry, ProjectStatusSummary, SourceFormat, SpanInfo,
+    DocumentItemState, DocumentItemStatus, DuplicateKeyOccurrence, ExtraKeyEntry,
+    LocaleDocumentStatusSummary, LocaleItemState, LocaleStatusSummary, MessageStatusEntry,
+    PlainTextFormat, ProjectDocumentsStatusSummary, ProjectStatusSummary, SourceFormat, SpanInfo,
+    TranslationOrigin, format_history_timestamp,
 };
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -37,6 +40,12 @@ pub enum ProjectSummaryEvent {
     JumpToSpan {
         project_ix: Option<usize>,
         span: SpanInfo,
+    },
+    /// Open a localized plain-text document in the editor (falling back to source locale if missing).
+    OpenDocument {
+        project_ix: Option<usize>,
+        locale: String,
+        rel_path: String,
     },
     /// Open `polyglot.toml` to configure locales or targets.
     OpenConfig,
@@ -84,6 +93,7 @@ pub struct WorkspaceProjectGroup {
     source_format: SourceFormat,
     source_locale: String,
     item_range: Range<usize>,
+    doc_range: Range<usize>,
 }
 
 #[doc(hidden)]
@@ -91,10 +101,62 @@ pub struct WorkspaceProjectGroup {
 pub struct WorkspaceAggregation {
     project_count: usize,
     pub overall_completion_pct: Option<u8>,
+    pub overall_documents_completion_pct: Option<u8>,
     pub groups: Vec<WorkspaceProjectGroup>,
     pub item_group_ix: Vec<usize>,
     dup_group_ix: Vec<usize>,
     extra_group_ix: Vec<usize>,
+    pub doc_entries: Vec<DocumentRowEntry>,
+}
+
+/// Active top-level tab inside [`ProjectSummaryView`] when plain-text documents exist.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SummaryTab {
+    #[default]
+    Messages,
+    Documents,
+}
+
+/// Filter pills for the Documents tab inside [`ProjectSummaryView`].
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DocumentSummaryFilter {
+    #[default]
+    All,
+    Issues,
+    Missing,
+    Untranslated,
+    Stale,
+    Extra,
+    Translated,
+}
+
+/// Aggregated row entry for a localized plain-text document across target locales.
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct DocumentRowEntry {
+    pub project_ix: Option<usize>,
+    pub source_locale: String,
+    pub rel_path: String,
+    pub format: PlainTextFormat,
+    pub is_extra_only: bool,
+    pub locales: BTreeMap<String, DocumentItemStatus>,
+}
+
+/// Aggregated statistics for the Documents tab.
+#[doc(hidden)]
+#[derive(Debug, Clone, Default)]
+pub struct DocumentSummaryStats {
+    pub total_source_documents: usize,
+    pub total_translated: usize,
+    pub total_untranslated: usize,
+    pub total_stale: usize,
+    pub total_missing: usize,
+    pub total_extra: usize,
+    pub issues_count: usize,
+    pub overall_completion_pct: Option<u8>,
+    pub has_documents: bool,
 }
 
 #[doc(hidden)]
@@ -165,6 +227,23 @@ pub enum SummaryRow {
         is_last: bool,
         is_group_end: bool,
     },
+    DocumentsHeading {
+        shown: usize,
+        total: usize,
+    },
+    DocumentsEmpty,
+    DocumentProjectGroupHeading {
+        group_ix: usize,
+        shown: usize,
+        total: usize,
+        is_first_group: bool,
+    },
+    DocumentItem {
+        doc_ix: usize,
+        is_first: bool,
+        is_last: bool,
+        is_group_end: bool,
+    },
 }
 
 /// Interactive project or workspace overview backed by [`ProjectStatusSummary`].
@@ -187,10 +266,15 @@ pub struct ProjectSummaryView {
     scroll_memory: ScrollPositionMemory<SummaryScrollKey>,
     cached_rows: Vec<SummaryRow>,
     cached_visible_locales: Vec<usize>,
+    cached_visible_doc_locales: Vec<usize>,
     cached_issues_count: usize,
+    cached_doc_entries: Vec<DocumentRowEntry>,
+    cached_doc_stats: DocumentSummaryStats,
     search_input: Entity<InputState>,
     search_query: String,
+    active_tab: SummaryTab,
     filter: SummaryFilter,
+    doc_filter: DocumentSummaryFilter,
     locale_filter: Option<String>,
     has_protected_glossary: bool,
     _subscriptions: Vec<Subscription>,
@@ -217,14 +301,46 @@ impl ProjectSummaryView {
             scroll_memory: ScrollPositionMemory::new(),
             cached_rows: Vec::new(),
             cached_visible_locales: Vec::new(),
+            cached_visible_doc_locales: Vec::new(),
             cached_issues_count: 0,
+            cached_doc_entries: Vec::new(),
+            cached_doc_stats: DocumentSummaryStats::default(),
             search_input,
             search_query: String::new(),
+            active_tab: SummaryTab::Messages,
             filter: SummaryFilter::All,
+            doc_filter: DocumentSummaryFilter::All,
             locale_filter: None,
             has_protected_glossary: false,
             _subscriptions: vec![search_sub],
         }
+    }
+
+    /// Returns the currently active summary tab (`Messages` or `Documents`).
+    pub fn active_tab(&self) -> SummaryTab {
+        self.active_tab
+    }
+
+    /// Switches between the `Messages` and `Documents` tabs (ignored if no documents exist).
+    pub fn set_active_tab(&mut self, tab: SummaryTab, window: &mut Window, cx: &mut Context<Self>) {
+        let next = if tab == SummaryTab::Documents && !self.cached_doc_stats.has_documents {
+            SummaryTab::Messages
+        } else {
+            tab
+        };
+        if self.active_tab == next {
+            return;
+        }
+        self.active_tab = next;
+        let placeholder = match next {
+            SummaryTab::Messages => t(keys::SUMMARY_SEARCH_PLACEHOLDER),
+            SummaryTab::Documents => t(keys::SUMMARY_DOCUMENTS_SEARCH_PLACEHOLDER),
+        };
+        self.search_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+        });
+        self.rebuild_rows(true, cx);
+        cx.notify();
     }
 
     /// Returns the current logical scroll offset of the summary list.
@@ -315,6 +431,7 @@ impl ProjectSummaryView {
     ) {
         if reset_filters {
             self.filter = SummaryFilter::All;
+            self.doc_filter = DocumentSummaryFilter::All;
             self.locale_filter = None;
             if !self.search_query.is_empty() {
                 self.search_query.clear();
@@ -323,13 +440,40 @@ impl ProjectSummaryView {
                 });
             }
         } else if let Some(ref active_loc) = self.locale_filter {
-            let still_present = self
-                .summary
-                .as_ref()
-                .is_some_and(|s| s.locales.iter().any(|l| l.locale == *active_loc));
+            let still_present = self.summary.as_ref().is_some_and(|s| {
+                s.locales.iter().any(|l| l.locale == *active_loc)
+                    || s.documents.locales.iter().any(|l| l.locale == *active_loc)
+            });
             if !still_present {
                 self.locale_filter = None;
             }
+        }
+
+        // Refresh cached document entries & stats and fall back to Messages if no documents exist.
+        if let Some(ref summary) = self.summary {
+            let (entries, stats) = if let Some(ref agg) = self.workspace_agg {
+                let stats = compute_document_summary_stats(
+                    &summary.documents,
+                    &agg.doc_entries,
+                    agg.overall_documents_completion_pct,
+                );
+                (agg.doc_entries.clone(), stats)
+            } else {
+                let entries = build_document_entries_from_summary(None, &summary.documents);
+                let stats = compute_document_summary_stats(&summary.documents, &entries, None);
+                (entries, stats)
+            };
+            self.cached_doc_entries = entries;
+            self.cached_doc_stats = stats;
+        } else {
+            self.cached_doc_entries.clear();
+            self.cached_doc_stats = DocumentSummaryStats::default();
+        }
+        if !self.cached_doc_stats.has_documents && self.active_tab == SummaryTab::Documents {
+            self.active_tab = SummaryTab::Messages;
+            self.search_input.update(cx, |input, cx| {
+                input.set_placeholder(t(keys::SUMMARY_SEARCH_PLACEHOLDER), window, cx);
+            });
         }
     }
 
@@ -338,6 +482,7 @@ impl ProjectSummaryView {
         let Some(summary) = self.summary.as_ref() else {
             self.cached_rows.clear();
             self.cached_visible_locales.clear();
+            self.cached_visible_doc_locales.clear();
             self.cached_issues_count = 0;
             self.list_state.reset(0);
             return;
@@ -348,17 +493,34 @@ impl ProjectSummaryView {
             .as_ref()
             .map(|a| a.groups.as_slice())
             .unwrap_or(&[]);
-        let built = build_summary_rows_with_groups(
-            summary,
-            &self.source_locale,
-            groups,
-            self.filter,
-            self.locale_filter.as_deref(),
-            &self.search_query,
-        );
-        self.cached_visible_locales = built.visible_locales;
-        self.cached_issues_count = built.issues_count;
-        self.cached_rows = built.rows;
+
+        match self.active_tab {
+            SummaryTab::Messages => {
+                let built = build_summary_rows_with_groups(
+                    summary,
+                    &self.source_locale,
+                    groups,
+                    self.filter,
+                    self.locale_filter.as_deref(),
+                    &self.search_query,
+                );
+                self.cached_visible_locales = built.visible_locales;
+                self.cached_issues_count = built.issues_count;
+                self.cached_rows = built.rows;
+            }
+            SummaryTab::Documents => {
+                let built = build_document_summary_rows(
+                    &summary.documents,
+                    &self.cached_doc_entries,
+                    groups,
+                    self.doc_filter,
+                    self.locale_filter.as_deref(),
+                    &self.search_query,
+                );
+                self.cached_visible_doc_locales = built.visible_locales;
+                self.cached_rows = built.rows;
+            }
+        }
 
         let new_len = self.cached_rows.len();
         if reset_scroll || old_len < PREFIX_ROW_COUNT {
@@ -1285,322 +1447,25 @@ impl ProjectSummaryView {
         let inner: AnyElement = match row {
             SummaryRow::Header => self.render_header_row(cx),
             SummaryRow::StatsStrip => {
-                let completion_pct = self
-                    .workspace_agg
-                    .as_ref()
-                    .map(|a| a.overall_completion_pct)
-                    .unwrap_or_else(|| summary.overall_completion_percent());
-                let coverage_text = completion_pct
-                    .map(|p| format!("{p}%"))
-                    .unwrap_or_else(|| "—".to_string());
-                let coverage_accent = completion_pct.map(|p| {
-                    if p == 100
-                        && summary.total_duplicate_keys == 0
-                        && summary.total_extra_keys == 0
-                    {
-                        cx.theme().success
-                    } else if p >= 50 {
-                        cx.theme().warning
-                    } else {
-                        cx.theme().danger
-                    }
-                });
-
-                h_flex()
-                    .w_full()
-                    .pb_5()
-                    .flex_wrap()
-                    .gap_2p5()
-                    .child(self.render_stat_tile(
-                        "stat-messages",
-                        "summary.stat.messages",
-                        t(keys::SUMMARY_STAT_MESSAGES),
-                        summary.total_messages.to_string(),
-                        t(keys::TOOLTIP_SUMMARY_STAT_MESSAGES),
-                        None,
-                        Some(SummaryFilter::All),
-                        cx,
-                    ))
-                    .child(self.render_stat_tile(
-                        "stat-coverage",
-                        "summary.stat.coverage",
-                        t(keys::SUMMARY_STAT_COVERAGE),
-                        coverage_text,
-                        t(keys::TOOLTIP_SUMMARY_STAT_COVERAGE),
-                        coverage_accent,
-                        Some(SummaryFilter::Translated),
-                        cx,
-                    ))
-                    .child(self.render_stat_tile(
-                        "stat-missing",
-                        "summary.stat.missing",
-                        t(keys::SUMMARY_STAT_MISSING),
-                        summary.total_missing_keys.to_string(),
-                        t(keys::TOOLTIP_SUMMARY_STAT_MISSING),
-                        (summary.total_missing_keys > 0).then(|| cx.theme().danger),
-                        Some(SummaryFilter::Missing),
-                        cx,
-                    ))
-                    .child(self.render_stat_tile(
-                        "stat-untranslated",
-                        "summary.stat.untranslated",
-                        t(keys::SUMMARY_STAT_UNTRANSLATED),
-                        summary.total_untranslated.to_string(),
-                        t(keys::TOOLTIP_SUMMARY_STAT_UNTRANSLATED),
-                        (summary.total_untranslated > 0).then(|| cx.theme().warning),
-                        Some(SummaryFilter::Untranslated),
-                        cx,
-                    ))
-                    .when(
-                        summary.total_protected > 0 || self.has_protected_glossary,
-                        |row| {
-                            row.child(self.render_stat_tile(
-                                "stat-protected",
-                                "summary.stat.protected",
-                                t(keys::SUMMARY_STAT_PROTECTED),
-                                summary.total_protected.to_string(),
-                                t(keys::TOOLTIP_SUMMARY_STAT_PROTECTED),
-                                (summary.total_protected > 0).then(|| cx.theme().info),
-                                Some(SummaryFilter::Protected),
-                                cx,
-                            ))
-                        },
-                    )
-                    .child(self.render_stat_tile(
-                        "stat-duplicates",
-                        "summary.stat.duplicates",
-                        t(keys::SUMMARY_STAT_DUPLICATES),
-                        summary.total_duplicate_keys.to_string(),
-                        t(keys::TOOLTIP_SUMMARY_STAT_DUPLICATES),
-                        (summary.total_duplicate_keys > 0).then(|| cx.theme().danger),
-                        Some(SummaryFilter::Duplicates),
-                        cx,
-                    ))
-                    .child(self.render_stat_tile(
-                        "stat-extra",
-                        "summary.stat.extra",
-                        t(keys::SUMMARY_STAT_EXTRA),
-                        summary.total_extra_keys.to_string(),
-                        t(keys::TOOLTIP_SUMMARY_STAT_EXTRA),
-                        (summary.total_extra_keys > 0).then(|| cx.theme().warning),
-                        Some(SummaryFilter::Extra),
-                        cx,
-                    ))
-                    .into_any_element()
-            }
-            SummaryRow::LocalesSection => v_flex()
-                .w_full()
-                .pb_5()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(t(keys::SUMMARY_LOCALES_HEADING)),
-                )
-                .child(if self.cached_visible_locales.is_empty() {
-                    h_flex()
-                        .w_full()
-                        .px_3()
-                        .py_2p5()
-                        .gap_3()
-                        .items_center()
-                        .justify_between()
-                        .rounded(cx.theme().radius)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(t(keys::SUMMARY_NO_TARGET_LOCALES)),
-                        )
-                        .when(self.workspace_agg.is_none(), |row| {
-                            row.child(with_tooltip(
-                                "summary-configure-locales-tip",
-                                t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES),
-                                Button::new("summary-configure-locales-btn")
-                                    .accessibility_id("summary.configure-locales")
-                                    .xsmall()
-                                    .outline()
-                                    .icon(IconName::Settings2)
-                                    .label(t(keys::SUMMARY_ADD_LOCALES_BTN))
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(ProjectSummaryEvent::OpenConfig);
-                                    })),
-                            ))
-                        })
-                        .into_any_element()
+                if self.active_tab == SummaryTab::Documents {
+                    self.render_document_stats_strip(cx)
                 } else {
-                    v_flex()
-                        .w_full()
-                        .gap_1p5()
-                        .children(self.cached_visible_locales.iter().enumerate().filter_map(
-                            |(row_ix, &loc_ix)| {
-                                summary
-                                    .locales
-                                    .get(loc_ix)
-                                    .map(|loc| self.render_locale_row(row_ix, loc, cx))
-                            },
-                        ))
-                        .into_any_element()
-                })
-                .into_any_element(),
+                    self.render_message_stats_strip(&summary, cx)
+                }
+            }
+            SummaryRow::LocalesSection => {
+                if self.active_tab == SummaryTab::Documents {
+                    self.render_document_locales_section(&summary, cx)
+                } else {
+                    self.render_message_locales_section(&summary, cx)
+                }
+            }
             SummaryRow::FilterToolbar => {
-                let has_search = !self.search_query.is_empty();
-                let active_locale_filter = self.locale_filter.clone();
-                let issues_count = self.cached_issues_count;
-
-                v_flex()
-                    .w_full()
-                    .pb_5()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .id("summary-search-wrap")
-                                    .flex_1()
-                                    .min_w_0()
-                                    .tooltip(text_tooltip(t(keys::TOOLTIP_SUMMARY_SEARCH)))
-                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                    .child(
-                                        Input::new(&self.search_input)
-                                            .accessibility_id("summary.search")
-                                            .aria_label(t(keys::TOOLTIP_SUMMARY_SEARCH))
-                                            .small()
-                                            .suffix(if has_search {
-                                                with_tooltip(
-                                                    "summary-search-clear-tip",
-                                                    t(keys::TOOLTIP_SUMMARY_SEARCH_CLEAR),
-                                                    Button::new("summary-search-clear-btn")
-                                                        .accessibility_id("summary.search.clear")
-                                                        .accessibility_label(t(
-                                                            keys::TOOLTIP_SUMMARY_SEARCH_CLEAR,
-                                                        ))
-                                                        .xsmall()
-                                                        .ghost()
-                                                        .icon(IconName::X)
-                                                        .on_click(cx.listener(
-                                                            |this, _, window, cx| {
-                                                                this.clear_search(window, cx);
-                                                            },
-                                                        )),
-                                                )
-                                                .into_any_element()
-                                            } else {
-                                                div().into_any_element()
-                                            }),
-                                    ),
-                            )
-                            .when_some(active_locale_filter, |bar, loc| {
-                                let clear_tip = tf(
-                                    keys::TOOLTIP_SUMMARY_LOCALE_FILTER_CLEAR,
-                                    &[("locale", loc.as_str().into())],
-                                );
-                                bar.child(with_tooltip(
-                                    "summary-clear-locale-filter-tip",
-                                    clear_tip,
-                                    Button::new("summary-clear-locale-filter")
-                                        .accessibility_id("summary.locale-filter.clear")
-                                        .xsmall()
-                                        .primary()
-                                        .icon(IconName::X)
-                                        .label(tf(
-                                            keys::SUMMARY_LOCALE_FILTER_CLEAR,
-                                            &[("locale", loc.as_str().into())],
-                                        ))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.locale_filter = None;
-                                            this.rebuild_rows(false, cx);
-                                            cx.notify();
-                                        })),
-                                ))
-                            }),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .gap_1p5()
-                            .child(self.render_filter_pill(
-                                "filter-all",
-                                "summary.filter.all",
-                                SummaryFilter::All,
-                                t(keys::SUMMARY_FILTER_ALL),
-                                t(keys::TOOLTIP_SUMMARY_FILTER_ALL),
-                                Some(summary.total_messages),
-                                cx,
-                            ))
-                            .child(self.render_filter_pill(
-                                "filter-issues",
-                                "summary.filter.issues",
-                                SummaryFilter::Issues,
-                                t(keys::SUMMARY_FILTER_ISSUES),
-                                t(keys::TOOLTIP_SUMMARY_FILTER_ISSUES),
-                                Some(issues_count),
-                                cx,
-                            ))
-                            .child(self.render_filter_pill(
-                                "filter-missing",
-                                "summary.filter.missing",
-                                SummaryFilter::Missing,
-                                t(keys::SUMMARY_FILTER_MISSING),
-                                t(keys::TOOLTIP_SUMMARY_FILTER_MISSING),
-                                Some(summary.total_missing_keys),
-                                cx,
-                            ))
-                            .child(self.render_filter_pill(
-                                "filter-untranslated",
-                                "summary.filter.untranslated",
-                                SummaryFilter::Untranslated,
-                                t(keys::SUMMARY_FILTER_UNTRANSLATED),
-                                t(keys::TOOLTIP_SUMMARY_FILTER_UNTRANSLATED),
-                                Some(summary.total_untranslated),
-                                cx,
-                            ))
-                            .child(self.render_filter_pill(
-                                "filter-protected",
-                                "summary.filter.protected",
-                                SummaryFilter::Protected,
-                                t(keys::SUMMARY_FILTER_PROTECTED),
-                                t(keys::TOOLTIP_SUMMARY_FILTER_PROTECTED),
-                                Some(summary.total_protected),
-                                cx,
-                            ))
-                            .child(self.render_filter_pill(
-                                "filter-duplicates",
-                                "summary.filter.duplicates",
-                                SummaryFilter::Duplicates,
-                                t(keys::SUMMARY_FILTER_DUPLICATES),
-                                t(keys::TOOLTIP_SUMMARY_FILTER_DUPLICATES),
-                                Some(summary.total_duplicate_keys),
-                                cx,
-                            ))
-                            .child(self.render_filter_pill(
-                                "filter-extra",
-                                "summary.filter.extra",
-                                SummaryFilter::Extra,
-                                t(keys::SUMMARY_FILTER_EXTRA),
-                                t(keys::TOOLTIP_SUMMARY_FILTER_EXTRA),
-                                Some(summary.total_extra_keys),
-                                cx,
-                            ))
-                            .child(self.render_filter_pill(
-                                "filter-translated",
-                                "summary.filter.translated",
-                                SummaryFilter::Translated,
-                                t(keys::SUMMARY_FILTER_TRANSLATED),
-                                t(keys::TOOLTIP_SUMMARY_FILTER_TRANSLATED),
-                                None,
-                                cx,
-                            )),
-                    )
-                    .into_any_element()
+                if self.active_tab == SummaryTab::Documents {
+                    self.render_document_filter_toolbar(cx)
+                } else {
+                    self.render_message_filter_toolbar(&summary, cx)
+                }
             }
             SummaryRow::DuplicatesHeading { count } => h_flex()
                 .w_full()
@@ -1714,6 +1579,54 @@ impl ProjectSummaryView {
                     .child(self.render_item_row(item_ix, item, is_first, is_last, cx))
                     .into_any_element()
             }
+            SummaryRow::DocumentsHeading { shown, total } => h_flex()
+                .w_full()
+                .pb_1p5()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tf(
+                            keys::SUMMARY_DOCUMENTS_HEADING,
+                            &[("shown", shown.into()), ("total", total.into())],
+                        )),
+                )
+                .into_any_element(),
+            SummaryRow::DocumentsEmpty => div()
+                .w_full()
+                .px_3()
+                .py_4()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(keys::SUMMARY_DOCUMENTS_EMPTY))
+                .into_any_element(),
+            SummaryRow::DocumentProjectGroupHeading {
+                group_ix,
+                shown,
+                total: _,
+                is_first_group,
+            } => self.render_project_group_heading(group_ix, shown, is_first_group, cx),
+            SummaryRow::DocumentItem {
+                doc_ix,
+                is_first,
+                is_last,
+                is_group_end,
+            } => {
+                let Some(doc) = self.cached_doc_entries.get(doc_ix).cloned() else {
+                    return div().into_any_element();
+                };
+                div()
+                    .w_full()
+                    .when(is_group_end && !is_very_last, |d| d.pb_4())
+                    .child(self.render_document_item_row(doc_ix, &doc, is_first, is_last, cx))
+                    .into_any_element()
+            }
         };
 
         div()
@@ -1722,6 +1635,989 @@ impl ProjectSummaryView {
             .when(is_very_last, |d| d.pb_5())
             .child(inner)
             .into_any_element()
+    }
+
+    fn render_message_stats_strip(
+        &self,
+        summary: &ProjectStatusSummary,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let completion_pct = self
+            .workspace_agg
+            .as_ref()
+            .map(|a| a.overall_completion_pct)
+            .unwrap_or_else(|| summary.overall_completion_percent());
+        let coverage_text = completion_pct
+            .map(|p| format!("{p}%"))
+            .unwrap_or_else(|| "—".to_string());
+        let coverage_accent = completion_pct.map(|p| {
+            if p == 100 && summary.total_duplicate_keys == 0 && summary.total_extra_keys == 0 {
+                cx.theme().success
+            } else if p >= 50 {
+                cx.theme().warning
+            } else {
+                cx.theme().danger
+            }
+        });
+
+        h_flex()
+            .w_full()
+            .pb_5()
+            .flex_wrap()
+            .gap_2p5()
+            .child(self.render_stat_tile(
+                "stat-messages",
+                "summary.stat.messages",
+                t(keys::SUMMARY_STAT_MESSAGES),
+                summary.total_messages.to_string(),
+                t(keys::TOOLTIP_SUMMARY_STAT_MESSAGES),
+                None,
+                Some(SummaryFilter::All),
+                cx,
+            ))
+            .child(self.render_stat_tile(
+                "stat-coverage",
+                "summary.stat.coverage",
+                t(keys::SUMMARY_STAT_COVERAGE),
+                coverage_text,
+                t(keys::TOOLTIP_SUMMARY_STAT_COVERAGE),
+                coverage_accent,
+                Some(SummaryFilter::Translated),
+                cx,
+            ))
+            .child(self.render_stat_tile(
+                "stat-missing",
+                "summary.stat.missing",
+                t(keys::SUMMARY_STAT_MISSING),
+                summary.total_missing_keys.to_string(),
+                t(keys::TOOLTIP_SUMMARY_STAT_MISSING),
+                (summary.total_missing_keys > 0).then(|| cx.theme().danger),
+                Some(SummaryFilter::Missing),
+                cx,
+            ))
+            .child(self.render_stat_tile(
+                "stat-untranslated",
+                "summary.stat.untranslated",
+                t(keys::SUMMARY_STAT_UNTRANSLATED),
+                summary.total_untranslated.to_string(),
+                t(keys::TOOLTIP_SUMMARY_STAT_UNTRANSLATED),
+                (summary.total_untranslated > 0).then(|| cx.theme().warning),
+                Some(SummaryFilter::Untranslated),
+                cx,
+            ))
+            .when(
+                summary.total_protected > 0 || self.has_protected_glossary,
+                |row| {
+                    row.child(self.render_stat_tile(
+                        "stat-protected",
+                        "summary.stat.protected",
+                        t(keys::SUMMARY_STAT_PROTECTED),
+                        summary.total_protected.to_string(),
+                        t(keys::TOOLTIP_SUMMARY_STAT_PROTECTED),
+                        (summary.total_protected > 0).then(|| cx.theme().info),
+                        Some(SummaryFilter::Protected),
+                        cx,
+                    ))
+                },
+            )
+            .child(self.render_stat_tile(
+                "stat-duplicates",
+                "summary.stat.duplicates",
+                t(keys::SUMMARY_STAT_DUPLICATES),
+                summary.total_duplicate_keys.to_string(),
+                t(keys::TOOLTIP_SUMMARY_STAT_DUPLICATES),
+                (summary.total_duplicate_keys > 0).then(|| cx.theme().danger),
+                Some(SummaryFilter::Duplicates),
+                cx,
+            ))
+            .child(self.render_stat_tile(
+                "stat-extra",
+                "summary.stat.extra",
+                t(keys::SUMMARY_STAT_EXTRA),
+                summary.total_extra_keys.to_string(),
+                t(keys::TOOLTIP_SUMMARY_STAT_EXTRA),
+                (summary.total_extra_keys > 0).then(|| cx.theme().warning),
+                Some(SummaryFilter::Extra),
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn render_message_locales_section(
+        &self,
+        summary: &ProjectStatusSummary,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        v_flex()
+            .w_full()
+            .pb_5()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::SUMMARY_LOCALES_HEADING)),
+            )
+            .child(if self.cached_visible_locales.is_empty() {
+                h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2p5()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::SUMMARY_NO_TARGET_LOCALES)),
+                    )
+                    .when(self.workspace_agg.is_none(), |row| {
+                        row.child(with_tooltip(
+                            "summary-configure-locales-tip",
+                            t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES),
+                            Button::new("summary-configure-locales-btn")
+                                .accessibility_id("summary.configure-locales")
+                                .xsmall()
+                                .outline()
+                                .icon(IconName::Settings2)
+                                .label(t(keys::SUMMARY_ADD_LOCALES_BTN))
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(ProjectSummaryEvent::OpenConfig);
+                                })),
+                        ))
+                    })
+                    .into_any_element()
+            } else {
+                v_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .children(self.cached_visible_locales.iter().enumerate().filter_map(
+                        |(row_ix, &loc_ix)| {
+                            summary
+                                .locales
+                                .get(loc_ix)
+                                .map(|loc| self.render_locale_row(row_ix, loc, cx))
+                        },
+                    ))
+                    .into_any_element()
+            })
+            .into_any_element()
+    }
+
+    fn render_message_filter_toolbar(
+        &self,
+        summary: &ProjectStatusSummary,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let issues_count = self.cached_issues_count;
+        v_flex()
+            .w_full()
+            .pb_5()
+            .gap_2()
+            .child(self.render_search_and_locale_clear_row(cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .child(self.render_filter_pill(
+                        "filter-all",
+                        "summary.filter.all",
+                        SummaryFilter::All,
+                        t(keys::SUMMARY_FILTER_ALL),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_ALL),
+                        Some(summary.total_messages),
+                        cx,
+                    ))
+                    .child(self.render_filter_pill(
+                        "filter-issues",
+                        "summary.filter.issues",
+                        SummaryFilter::Issues,
+                        t(keys::SUMMARY_FILTER_ISSUES),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_ISSUES),
+                        Some(issues_count),
+                        cx,
+                    ))
+                    .child(self.render_filter_pill(
+                        "filter-missing",
+                        "summary.filter.missing",
+                        SummaryFilter::Missing,
+                        t(keys::SUMMARY_FILTER_MISSING),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_MISSING),
+                        Some(summary.total_missing_keys),
+                        cx,
+                    ))
+                    .child(self.render_filter_pill(
+                        "filter-untranslated",
+                        "summary.filter.untranslated",
+                        SummaryFilter::Untranslated,
+                        t(keys::SUMMARY_FILTER_UNTRANSLATED),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_UNTRANSLATED),
+                        Some(summary.total_untranslated),
+                        cx,
+                    ))
+                    .child(self.render_filter_pill(
+                        "filter-protected",
+                        "summary.filter.protected",
+                        SummaryFilter::Protected,
+                        t(keys::SUMMARY_FILTER_PROTECTED),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_PROTECTED),
+                        Some(summary.total_protected),
+                        cx,
+                    ))
+                    .child(self.render_filter_pill(
+                        "filter-duplicates",
+                        "summary.filter.duplicates",
+                        SummaryFilter::Duplicates,
+                        t(keys::SUMMARY_FILTER_DUPLICATES),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_DUPLICATES),
+                        Some(summary.total_duplicate_keys),
+                        cx,
+                    ))
+                    .child(self.render_filter_pill(
+                        "filter-extra",
+                        "summary.filter.extra",
+                        SummaryFilter::Extra,
+                        t(keys::SUMMARY_FILTER_EXTRA),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_EXTRA),
+                        Some(summary.total_extra_keys),
+                        cx,
+                    ))
+                    .child(self.render_filter_pill(
+                        "filter-translated",
+                        "summary.filter.translated",
+                        SummaryFilter::Translated,
+                        t(keys::SUMMARY_FILTER_TRANSLATED),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_TRANSLATED),
+                        None,
+                        cx,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn render_search_and_locale_clear_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_search = !self.search_query.is_empty();
+        let active_locale_filter = self.locale_filter.clone();
+        h_flex()
+            .w_full()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .id("summary-search-wrap")
+                    .flex_1()
+                    .min_w_0()
+                    .tooltip(text_tooltip(t(keys::TOOLTIP_SUMMARY_SEARCH)))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .child(
+                        Input::new(&self.search_input)
+                            .accessibility_id("summary.search")
+                            .aria_label(t(keys::TOOLTIP_SUMMARY_SEARCH))
+                            .small()
+                            .suffix(if has_search {
+                                with_tooltip(
+                                    "summary-search-clear-tip",
+                                    t(keys::TOOLTIP_SUMMARY_SEARCH_CLEAR),
+                                    Button::new("summary-search-clear-btn")
+                                        .accessibility_id("summary.search.clear")
+                                        .accessibility_label(t(keys::TOOLTIP_SUMMARY_SEARCH_CLEAR))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(IconName::X)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.clear_search(window, cx);
+                                        })),
+                                )
+                                .into_any_element()
+                            } else {
+                                div().into_any_element()
+                            }),
+                    ),
+            )
+            .when_some(active_locale_filter, |bar, loc| {
+                let clear_tip = tf(
+                    keys::TOOLTIP_SUMMARY_LOCALE_FILTER_CLEAR,
+                    &[("locale", loc.as_str().into())],
+                );
+                bar.child(with_tooltip(
+                    "summary-clear-locale-filter-tip",
+                    clear_tip,
+                    Button::new("summary-clear-locale-filter")
+                        .accessibility_id("summary.locale-filter.clear")
+                        .xsmall()
+                        .primary()
+                        .icon(IconName::X)
+                        .label(tf(
+                            keys::SUMMARY_LOCALE_FILTER_CLEAR,
+                            &[("locale", loc.as_str().into())],
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.locale_filter = None;
+                            this.rebuild_rows(false, cx);
+                            cx.notify();
+                        })),
+                ))
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_document_stat_tile(
+        &self,
+        id: &'static str,
+        accessibility_id: &'static str,
+        label: String,
+        value: String,
+        tooltip_text: String,
+        accent: Option<gpui_kit::Hsla>,
+        filter_target: DocumentSummaryFilter,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let is_selected = self.doc_filter == filter_target;
+        let border_col = if is_selected {
+            cx.theme().primary
+        } else {
+            cx.theme().border
+        };
+        let value_col = accent.unwrap_or(cx.theme().foreground);
+        let aria = format!("{label}: {value}");
+
+        v_flex()
+            .id(id)
+            .accessibility_id(accessibility_id)
+            .aria_label(aria)
+            .tooltip(text_tooltip(tooltip_text))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+            .flex_1()
+            .min_w(px(116.))
+            .px_3()
+            .py_2()
+            .gap_0p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(border_col)
+            .bg(if is_selected {
+                cx.theme().primary.opacity(0.08)
+            } else {
+                cx.theme().secondary.opacity(0.35)
+            })
+            .cursor_pointer()
+            .hover(|s| s.border_color(cx.theme().primary.opacity(0.65)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.doc_filter = if this.doc_filter == filter_target {
+                    DocumentSummaryFilter::All
+                } else {
+                    filter_target
+                };
+                this.rebuild_rows(false, cx);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_lg()
+                    .font_semibold()
+                    .text_color(value_col)
+                    .child(value),
+            )
+    }
+
+    fn render_document_stats_strip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let st = &self.cached_doc_stats;
+        let coverage_text = st
+            .overall_completion_pct
+            .map(|p| format!("{p}%"))
+            .unwrap_or_else(|| "—".to_string());
+        let coverage_accent = st.overall_completion_pct.map(|p| {
+            if p == 100 && st.total_stale == 0 && st.total_extra == 0 {
+                cx.theme().success
+            } else if p >= 50 {
+                cx.theme().warning
+            } else {
+                cx.theme().danger
+            }
+        });
+
+        h_flex()
+            .w_full()
+            .pb_5()
+            .flex_wrap()
+            .gap_2p5()
+            .child(self.render_document_stat_tile(
+                "stat-documents",
+                "summary.doc.stat.documents",
+                t(keys::SUMMARY_STAT_DOCUMENTS),
+                st.total_source_documents.to_string(),
+                t(keys::TOOLTIP_SUMMARY_STAT_DOCUMENTS),
+                None,
+                DocumentSummaryFilter::All,
+                cx,
+            ))
+            .child(self.render_document_stat_tile(
+                "stat-doc-coverage",
+                "summary.doc.stat.coverage",
+                t(keys::SUMMARY_STAT_COVERAGE),
+                coverage_text,
+                t(keys::TOOLTIP_SUMMARY_STAT_COVERAGE),
+                coverage_accent,
+                DocumentSummaryFilter::Translated,
+                cx,
+            ))
+            .child(self.render_document_stat_tile(
+                "stat-doc-missing",
+                "summary.doc.stat.missing",
+                t(keys::SUMMARY_STAT_MISSING),
+                st.total_missing.to_string(),
+                t(keys::TOOLTIP_SUMMARY_STAT_MISSING),
+                (st.total_missing > 0).then(|| cx.theme().danger),
+                DocumentSummaryFilter::Missing,
+                cx,
+            ))
+            .child(self.render_document_stat_tile(
+                "stat-doc-untranslated",
+                "summary.doc.stat.untranslated",
+                t(keys::SUMMARY_STAT_UNTRANSLATED),
+                st.total_untranslated.to_string(),
+                t(keys::TOOLTIP_SUMMARY_STAT_UNTRANSLATED),
+                (st.total_untranslated > 0).then(|| cx.theme().warning),
+                DocumentSummaryFilter::Untranslated,
+                cx,
+            ))
+            .child(self.render_document_stat_tile(
+                "stat-doc-stale",
+                "summary.doc.stat.stale",
+                t(keys::SUMMARY_STAT_STALE),
+                st.total_stale.to_string(),
+                t(keys::TOOLTIP_SUMMARY_STAT_STALE),
+                (st.total_stale > 0).then(|| cx.theme().warning),
+                DocumentSummaryFilter::Stale,
+                cx,
+            ))
+            .child(self.render_document_stat_tile(
+                "stat-doc-extra",
+                "summary.doc.stat.extra",
+                t(keys::SUMMARY_STAT_EXTRA),
+                st.total_extra.to_string(),
+                t(keys::TOOLTIP_SUMMARY_STAT_EXTRA),
+                (st.total_extra > 0).then(|| cx.theme().warning),
+                DocumentSummaryFilter::Extra,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn render_document_locales_section(
+        &self,
+        summary: &ProjectStatusSummary,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        v_flex()
+            .w_full()
+            .pb_5()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::SUMMARY_LOCALES_HEADING)),
+            )
+            .child(if self.cached_visible_doc_locales.is_empty() {
+                div()
+                    .w_full()
+                    .px_3()
+                    .py_2p5()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::SUMMARY_NO_TARGET_LOCALES))
+                    .into_any_element()
+            } else {
+                v_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .children(
+                        self.cached_visible_doc_locales
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(row_ix, &loc_ix)| {
+                                summary
+                                    .documents
+                                    .locales
+                                    .get(loc_ix)
+                                    .map(|loc| self.render_document_locale_row(row_ix, loc, cx))
+                            }),
+                    )
+                    .into_any_element()
+            })
+            .into_any_element()
+    }
+
+    fn render_document_locale_row(
+        &self,
+        ix: usize,
+        loc: &LocaleDocumentStatusSummary,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let is_selected = self.locale_filter.as_deref() == Some(loc.locale.as_str());
+        let pct = loc.completion_percent();
+        let locale_owned = loc.locale.clone();
+        let bar_color = if loc.missing_count > 0 {
+            cx.theme().danger
+        } else if loc.stale_count > 0 || loc.untranslated_count > 0 || loc.extra_count > 0 {
+            cx.theme().warning
+        } else {
+            cx.theme().success
+        };
+        let locale_tip = tf(
+            keys::TOOLTIP_SUMMARY_LOCALE_ROW,
+            &[("locale", loc.locale.as_str().into())],
+        );
+
+        h_flex()
+            .id(("summary-doc-locale-row", ix))
+            .accessibility_id(format!("summary.doc.locale.{}", loc.locale))
+            .aria_label(locale_tip.clone())
+            .tooltip(text_tooltip(locale_tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_3()
+            .items_center()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(if is_selected {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .bg(if is_selected {
+                cx.theme().primary.opacity(0.08)
+            } else {
+                cx.theme().background
+            })
+            .cursor_pointer()
+            .hover(|s| s.bg(cx.theme().secondary.opacity(0.35)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.locale_filter.as_deref() == Some(locale_owned.as_str()) {
+                    this.locale_filter = None;
+                } else {
+                    this.locale_filter = Some(locale_owned.clone());
+                }
+                this.rebuild_rows(false, cx);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .w(px(72.))
+                    .flex_shrink_0()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(loc.locale.clone()),
+            )
+            .child(
+                h_flex()
+                    .w(px(140.))
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(6.))
+                            .rounded_full()
+                            .bg(cx.theme().secondary)
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(gpui_kit::relative(f32::from(pct) / 100.0))
+                                    .bg(bar_color),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(34.))
+                            .text_xs()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("{pct}%")),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .items_center()
+                    .child(status_chip(
+                        tf(
+                            keys::SUMMARY_LOCALE_TRANSLATED,
+                            &[("count", loc.translated_count.into())],
+                        ),
+                        cx.theme().success,
+                        cx,
+                    ))
+                    .when(loc.stale_count > 0, |chips| {
+                        chips.child(status_chip(
+                            tf(
+                                keys::SUMMARY_LOCALE_STALE,
+                                &[("count", loc.stale_count.into())],
+                            ),
+                            cx.theme().warning,
+                            cx,
+                        ))
+                    })
+                    .when(loc.untranslated_count > 0, |chips| {
+                        chips.child(status_chip(
+                            tf(
+                                keys::SUMMARY_LOCALE_UNTRANSLATED,
+                                &[("count", loc.untranslated_count.into())],
+                            ),
+                            cx.theme().warning,
+                            cx,
+                        ))
+                    })
+                    .when(loc.missing_count > 0, |chips| {
+                        chips.child(status_chip(
+                            tf(
+                                keys::SUMMARY_LOCALE_MISSING,
+                                &[("count", loc.missing_count.into())],
+                            ),
+                            cx.theme().danger,
+                            cx,
+                        ))
+                    })
+                    .when(loc.extra_count > 0, |chips| {
+                        chips.child(status_chip(
+                            tf(
+                                keys::SUMMARY_LOCALE_EXTRA,
+                                &[("count", loc.extra_count.into())],
+                            ),
+                            cx.theme().warning,
+                            cx,
+                        ))
+                    }),
+            )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_document_filter_pill(
+        &self,
+        id: &'static str,
+        accessibility_id: &'static str,
+        target: DocumentSummaryFilter,
+        label: String,
+        tooltip_text: String,
+        count: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let active = self.doc_filter == target;
+        let text = match count {
+            Some(c) if c > 0 => format!("{label} ({c})"),
+            _ => label,
+        };
+        with_tooltip(
+            SharedString::from(format!("summary-doc-filter-tip-{id}")),
+            tooltip_text,
+            Button::new(id)
+                .accessibility_id(accessibility_id)
+                .xsmall()
+                .map(|btn| if active { btn.primary() } else { btn.outline() })
+                .label(text)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.doc_filter = target;
+                    this.rebuild_rows(false, cx);
+                    cx.notify();
+                })),
+        )
+    }
+
+    fn render_document_filter_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let st = &self.cached_doc_stats;
+        v_flex()
+            .w_full()
+            .pb_5()
+            .gap_2()
+            .child(self.render_search_and_locale_clear_row(cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .child(self.render_document_filter_pill(
+                        "doc-filter-all",
+                        "summary.doc.filter.all",
+                        DocumentSummaryFilter::All,
+                        t(keys::SUMMARY_FILTER_ALL),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_ALL),
+                        Some(self.cached_doc_entries.len()),
+                        cx,
+                    ))
+                    .child(self.render_document_filter_pill(
+                        "doc-filter-issues",
+                        "summary.doc.filter.issues",
+                        DocumentSummaryFilter::Issues,
+                        t(keys::SUMMARY_FILTER_ISSUES),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_ISSUES),
+                        Some(st.issues_count),
+                        cx,
+                    ))
+                    .child(self.render_document_filter_pill(
+                        "doc-filter-missing",
+                        "summary.doc.filter.missing",
+                        DocumentSummaryFilter::Missing,
+                        t(keys::SUMMARY_FILTER_MISSING),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_MISSING),
+                        Some(st.total_missing),
+                        cx,
+                    ))
+                    .child(self.render_document_filter_pill(
+                        "doc-filter-untranslated",
+                        "summary.doc.filter.untranslated",
+                        DocumentSummaryFilter::Untranslated,
+                        t(keys::SUMMARY_FILTER_UNTRANSLATED),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_UNTRANSLATED),
+                        Some(st.total_untranslated),
+                        cx,
+                    ))
+                    .child(self.render_document_filter_pill(
+                        "doc-filter-stale",
+                        "summary.doc.filter.stale",
+                        DocumentSummaryFilter::Stale,
+                        t(keys::SUMMARY_FILTER_STALE),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_STALE),
+                        Some(st.total_stale),
+                        cx,
+                    ))
+                    .child(self.render_document_filter_pill(
+                        "doc-filter-extra",
+                        "summary.doc.filter.extra",
+                        DocumentSummaryFilter::Extra,
+                        t(keys::SUMMARY_FILTER_EXTRA),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_EXTRA),
+                        Some(st.total_extra),
+                        cx,
+                    ))
+                    .child(self.render_document_filter_pill(
+                        "doc-filter-translated",
+                        "summary.doc.filter.translated",
+                        DocumentSummaryFilter::Translated,
+                        t(keys::SUMMARY_FILTER_TRANSLATED),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_TRANSLATED),
+                        None,
+                        cx,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn render_document_item_row(
+        &self,
+        ix: usize,
+        doc: &DocumentRowEntry,
+        is_first: bool,
+        is_last: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let project_ix = doc.project_ix;
+        let open_locale = if doc.is_extra_only {
+            doc.locales
+                .keys()
+                .next()
+                .cloned()
+                .unwrap_or_else(|| doc.source_locale.clone())
+        } else {
+            doc.source_locale.clone()
+        };
+        let row_rel = doc.rel_path.clone();
+        let row_tip = tf(
+            keys::TOOLTIP_SUMMARY_DOC_OPEN_SOURCE,
+            &[("path", doc.rel_path.as_str().into())],
+        );
+
+        let visible_locales: Vec<(String, DocumentItemStatus)> = doc
+            .locales
+            .iter()
+            .filter(|(loc, _)| {
+                self.locale_filter
+                    .as_deref()
+                    .is_none_or(|f| f == loc.as_str())
+            })
+            .map(|(l, s)| (l.clone(), s.clone()))
+            .collect();
+
+        div()
+            .id(("summary-doc-item", ix))
+            .accessibility_id(format!("summary.doc.item.{ix}"))
+            .aria_label(row_tip.clone())
+            .tooltip(text_tooltip(row_tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+            .w_full()
+            .px_3()
+            .py_2p5()
+            .bg(cx.theme().background)
+            .border_l_1()
+            .border_r_1()
+            .border_b_1()
+            .when(is_first, |d| {
+                d.border_t_1()
+                    .rounded_tl(cx.theme().radius)
+                    .rounded_tr(cx.theme().radius)
+            })
+            .when(is_last, |d| {
+                d.rounded_bl(cx.theme().radius)
+                    .rounded_br(cx.theme().radius)
+            })
+            .border_color(cx.theme().border)
+            .cursor_pointer()
+            .hover(|s| s.bg(cx.theme().secondary.opacity(0.3)))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(ProjectSummaryEvent::OpenDocument {
+                    project_ix,
+                    locale: open_locale.clone(),
+                    rel_path: row_rel.clone(),
+                });
+            }))
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Icon::new(IconName::FileText)
+                                    .size_3p5()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(SharedString::from(doc.rel_path.clone())),
+                            )
+                            .child(
+                                Tag::secondary()
+                                    .xsmall()
+                                    .outline()
+                                    .child(doc.format.display_name()),
+                            ),
+                    )
+                    .when(!visible_locales.is_empty(), |col| {
+                        let doc_rel = doc.rel_path.clone();
+                        let src_loc = doc.source_locale.clone();
+                        col.child(h_flex().flex_wrap().gap_1p5().pt_0p5().children(
+                            visible_locales.into_iter().enumerate().map(
+                                move |(loc_ix, (loc_code, item_st))| {
+                                    let (label, color, target_loc) = match item_st.state {
+                                        DocumentItemState::Translated => (
+                                            tf(
+                                                keys::SUMMARY_BADGE_TRANSLATED,
+                                                &[("locale", loc_code.as_str().into())],
+                                            ),
+                                            cx.theme().success,
+                                            loc_code.clone(),
+                                        ),
+                                        DocumentItemState::Stale => (
+                                            tf(
+                                                keys::SUMMARY_BADGE_STALE,
+                                                &[("locale", loc_code.as_str().into())],
+                                            ),
+                                            cx.theme().warning,
+                                            loc_code.clone(),
+                                        ),
+                                        DocumentItemState::Untranslated => (
+                                            tf(
+                                                keys::SUMMARY_BADGE_UNTRANSLATED,
+                                                &[("locale", loc_code.as_str().into())],
+                                            ),
+                                            cx.theme().warning,
+                                            loc_code.clone(),
+                                        ),
+                                        DocumentItemState::Missing => (
+                                            tf(
+                                                keys::SUMMARY_BADGE_MISSING,
+                                                &[("locale", loc_code.as_str().into())],
+                                            ),
+                                            cx.theme().danger,
+                                            src_loc.clone(),
+                                        ),
+                                        DocumentItemState::Extra => (
+                                            tf(
+                                                keys::SUMMARY_BADGE_EXTRA,
+                                                &[("locale", loc_code.as_str().into())],
+                                            ),
+                                            cx.theme().warning,
+                                            loc_code.clone(),
+                                        ),
+                                    };
+                                    let mut tip = tf(
+                                        keys::TOOLTIP_SUMMARY_DOC_OPEN_LOCALE,
+                                        &[
+                                            ("locale", loc_code.as_str().into()),
+                                            ("path", doc_rel.as_str().into()),
+                                        ],
+                                    );
+                                    if let Some(ts) = item_st.updated_at {
+                                        let ts_str = format_history_timestamp(ts);
+                                        let origin_str = item_st
+                                            .origin
+                                            .map(TranslationOrigin::as_str)
+                                            .unwrap_or("import");
+                                        tip.push_str(" — ");
+                                        tip.push_str(&tf(
+                                            keys::TOOLTIP_SUMMARY_DOC_LAST_TRANSLATED,
+                                            &[
+                                                ("timestamp", ts_str.into()),
+                                                ("origin", origin_str.into()),
+                                            ],
+                                        ));
+                                    }
+                                    let rel_for_click = doc_rel.clone();
+                                    div()
+                                        .id(("summary-doc-item-loc", ix * 1024 + loc_ix))
+                                        .accessibility_id(format!(
+                                            "summary.doc.item.{ix}.locale.{loc_code}"
+                                        ))
+                                        .aria_label(tip.clone())
+                                        .tooltip(text_tooltip(tip))
+                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.stop_propagation();
+                                            cx.emit(ProjectSummaryEvent::OpenDocument {
+                                                project_ix,
+                                                locale: target_loc.clone(),
+                                                rel_path: rel_for_click.clone(),
+                                            });
+                                        }))
+                                        .child(status_chip(label, color, cx))
+                                },
+                            ),
+                        ))
+                    }),
+            )
     }
 
     fn render_header_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1821,16 +2717,61 @@ impl ProjectSummaryView {
                     })),
             ));
 
-        h_flex()
+        let top_bar = h_flex()
             .w_full()
-            .pt_5()
-            .pb_5()
             .items_center()
             .justify_between()
             .gap_2()
             .flex_wrap()
             .child(left)
-            .child(right)
+            .child(right);
+
+        let show_tabs = self.cached_doc_stats.has_documents;
+        let msg_count = self.summary.as_ref().map_or(0, |s| s.total_messages);
+        let doc_count = self.cached_doc_entries.len();
+        let selected_tab_ix = match self.active_tab {
+            SummaryTab::Messages => 0,
+            SummaryTab::Documents => 1,
+        };
+
+        v_flex()
+            .w_full()
+            .pt_5()
+            .pb_5()
+            .gap_3()
+            .child(top_bar)
+            .when(show_tabs, |col| {
+                col.child(
+                    TabBar::new("summary-unit-tabs")
+                        .underline()
+                        .small()
+                        .selected_index(selected_tab_ix)
+                        .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                            let tab = if *ix == 1 {
+                                SummaryTab::Documents
+                            } else {
+                                SummaryTab::Messages
+                            };
+                            this.set_active_tab(tab, window, cx);
+                        }))
+                        .child(
+                            Tab::new()
+                                .accessibility_id("summary.tab.messages")
+                                .label(tf(
+                                    keys::SUMMARY_TAB_MESSAGES,
+                                    &[("count", msg_count.into())],
+                                )),
+                        )
+                        .child(
+                            Tab::new()
+                                .accessibility_id("summary.tab.documents")
+                                .label(tf(
+                                    keys::SUMMARY_TAB_DOCUMENTS,
+                                    &[("count", doc_count.into())],
+                                )),
+                        ),
+                )
+            })
             .into_any_element()
     }
 
@@ -1983,10 +2924,15 @@ pub fn aggregate_workspace_slices(
     let mut total_extra_keys = 0usize;
     let mut total_target_slots = 0usize;
     let mut locales_map: BTreeMap<String, LocaleStatusSummary> = BTreeMap::new();
+    let mut doc_locales_map: BTreeMap<String, LocaleDocumentStatusSummary> = BTreeMap::new();
+    let mut total_source_documents = 0usize;
+    let mut total_doc_translated = 0usize;
+    let mut total_doc_target_slots = 0usize;
     let mut target_locales_set: Vec<String> = Vec::new();
     let mut items = Vec::new();
     let mut extra_items = Vec::new();
     let mut duplicates = Vec::new();
+    let mut doc_entries = Vec::new();
     let mut groups = Vec::with_capacity(slices.len());
     let mut item_group_ix = Vec::new();
     let mut dup_group_ix = Vec::new();
@@ -1995,6 +2941,7 @@ pub fn aggregate_workspace_slices(
     for slice in slices {
         let group_ix = groups.len();
         let item_start = items.len();
+        let doc_start = doc_entries.len();
         if let Some(ref s) = slice.summary {
             total_messages += s.total_messages;
             total_translated += s.total_translated;
@@ -2012,6 +2959,18 @@ pub fn aggregate_workspace_slices(
             for loc in &s.locales {
                 merge_locale_summary(&mut locales_map, loc);
             }
+            total_source_documents += s.documents.total_source_documents;
+            for dloc in &s.documents.locales {
+                if !dloc.is_source {
+                    total_doc_translated += dloc.translated_count;
+                    total_doc_target_slots += dloc.total_source_documents;
+                }
+                merge_document_locale_summary(&mut doc_locales_map, dloc);
+            }
+            doc_entries.extend(build_document_entries_from_summary(
+                Some(slice.project_ix),
+                &s.documents,
+            ));
             item_group_ix.resize(items.len() + s.items.len(), group_ix);
             items.extend(s.items.iter().cloned());
             dup_group_ix.resize(duplicates.len() + s.duplicates.len(), group_ix);
@@ -2020,6 +2979,7 @@ pub fn aggregate_workspace_slices(
             extra_items.extend(s.extra_items.iter().cloned());
         }
         let item_end = items.len();
+        let doc_end = doc_entries.len();
         groups.push(WorkspaceProjectGroup {
             project_ix: slice.project_ix,
             project_name: slice.project_name.clone(),
@@ -2027,11 +2987,15 @@ pub fn aggregate_workspace_slices(
             source_format: slice.source_format,
             source_locale: slice.source_locale.clone(),
             item_range: item_start..item_end,
+            doc_range: doc_start..doc_end,
         });
     }
 
     let overall_completion_pct = ((total_translated + total_protected) * 100)
         .checked_div(total_target_slots)
+        .map(|p| p.min(100) as u8);
+    let overall_documents_completion_pct = (total_doc_translated * 100)
+        .checked_div(total_doc_target_slots)
         .map(|p| p.min(100) as u8);
 
     let summary = ProjectStatusSummary {
@@ -2048,15 +3012,21 @@ pub fn aggregate_workspace_slices(
         items,
         extra_items,
         duplicates,
-        documents: polyglot_lib::ProjectDocumentsStatusSummary::default(),
+        documents: ProjectDocumentsStatusSummary {
+            source_locale: String::new(),
+            total_source_documents,
+            locales: doc_locales_map.into_values().collect(),
+        },
     };
     let agg = WorkspaceAggregation {
         project_count: slices.len(),
         overall_completion_pct,
+        overall_documents_completion_pct,
         groups,
         item_group_ix,
         dup_group_ix,
         extra_group_ix,
+        doc_entries,
     };
     (Some(summary), Some(agg))
 }
@@ -2430,6 +3400,278 @@ pub fn build_summary_rows_with_groups(
                 locale_filter,
                 &query_lower,
             );
+        }
+    }
+
+    BuiltSummaryRows {
+        rows,
+        visible_locales,
+        issues_count,
+    }
+}
+
+fn merge_document_locale_summary(
+    by_locale: &mut BTreeMap<String, LocaleDocumentStatusSummary>,
+    loc: &LocaleDocumentStatusSummary,
+) {
+    let entry =
+        by_locale
+            .entry(loc.locale.clone())
+            .or_insert_with(|| LocaleDocumentStatusSummary {
+                locale: loc.locale.clone(),
+                is_source: loc.is_source,
+                ..LocaleDocumentStatusSummary::default()
+            });
+    if !loc.is_source {
+        entry.is_source = false;
+    }
+    entry.total_source_documents += loc.total_source_documents;
+    entry.translated_count += loc.translated_count;
+    entry.untranslated_count += loc.untranslated_count;
+    entry.stale_count += loc.stale_count;
+    entry.missing_count += loc.missing_count;
+    entry.extra_count += loc.extra_count;
+}
+
+/// Flattens a project's [`ProjectDocumentsStatusSummary`] into per-document rows across target locales.
+#[doc(hidden)]
+pub fn build_document_entries_from_summary(
+    project_ix: Option<usize>,
+    docs: &ProjectDocumentsStatusSummary,
+) -> Vec<DocumentRowEntry> {
+    let mut by_path: BTreeMap<String, DocumentRowEntry> = BTreeMap::new();
+    for loc in &docs.locales {
+        if loc.is_source {
+            for item in &loc.items {
+                by_path
+                    .entry(item.rel_path.clone())
+                    .or_insert_with(|| DocumentRowEntry {
+                        project_ix,
+                        source_locale: docs.source_locale.clone(),
+                        rel_path: item.rel_path.clone(),
+                        format: item.format,
+                        is_extra_only: false,
+                        locales: BTreeMap::new(),
+                    });
+            }
+        }
+    }
+    for loc in &docs.locales {
+        if loc.is_source {
+            continue;
+        }
+        for item in &loc.items {
+            let entry = by_path
+                .entry(item.rel_path.clone())
+                .or_insert_with(|| DocumentRowEntry {
+                    project_ix,
+                    source_locale: docs.source_locale.clone(),
+                    rel_path: item.rel_path.clone(),
+                    format: item.format,
+                    is_extra_only: item.state == DocumentItemState::Extra,
+                    locales: BTreeMap::new(),
+                });
+            entry.locales.insert(loc.locale.clone(), item.clone());
+        }
+    }
+    by_path.into_values().collect()
+}
+
+/// Computes aggregate statistics for the Documents tab.
+#[doc(hidden)]
+pub fn compute_document_summary_stats(
+    docs: &ProjectDocumentsStatusSummary,
+    entries: &[DocumentRowEntry],
+    workspace_pct_override: Option<u8>,
+) -> DocumentSummaryStats {
+    let mut total_translated = 0usize;
+    let mut total_untranslated = 0usize;
+    let mut total_stale = 0usize;
+    let mut total_missing = 0usize;
+    let mut total_extra = 0usize;
+    let mut total_slots = 0usize;
+    for loc in &docs.locales {
+        if loc.is_source {
+            continue;
+        }
+        total_translated += loc.translated_count;
+        total_untranslated += loc.untranslated_count;
+        total_stale += loc.stale_count;
+        total_missing += loc.missing_count;
+        total_extra += loc.extra_count;
+        total_slots += loc.total_source_documents;
+    }
+    let overall_completion_pct = workspace_pct_override.or_else(|| {
+        (total_translated * 100)
+            .checked_div(total_slots)
+            .map(|p| p.min(100) as u8)
+    });
+    let issues_count = entries
+        .iter()
+        .filter(|e| document_matches_filters(e, DocumentSummaryFilter::Issues, None, ""))
+        .count();
+    let has_documents = docs.total_source_documents > 0 || !entries.is_empty();
+    DocumentSummaryStats {
+        total_source_documents: docs.total_source_documents,
+        total_translated,
+        total_untranslated,
+        total_stale,
+        total_missing,
+        total_extra,
+        issues_count,
+        overall_completion_pct,
+        has_documents,
+    }
+}
+
+fn document_matches_filters(
+    doc: &DocumentRowEntry,
+    filter: DocumentSummaryFilter,
+    locale_filter: Option<&str>,
+    query_lower: &str,
+) -> bool {
+    if !query_lower.is_empty()
+        && !contains_ascii_ignore_case(&doc.rel_path, query_lower)
+        && !contains_ascii_ignore_case(doc.format.display_name(), query_lower)
+    {
+        return false;
+    }
+    let check_locales = |pred: &dyn Fn(&DocumentItemStatus) -> bool| -> bool {
+        if let Some(loc) = locale_filter {
+            doc.locales.get(loc).is_some_and(pred)
+        } else {
+            doc.locales.values().any(pred)
+        }
+    };
+    match filter {
+        DocumentSummaryFilter::All => true,
+        DocumentSummaryFilter::Issues => check_locales(&|s| {
+            matches!(
+                s.state,
+                DocumentItemState::Missing
+                    | DocumentItemState::Untranslated
+                    | DocumentItemState::Stale
+                    | DocumentItemState::Extra
+            )
+        }),
+        DocumentSummaryFilter::Missing => check_locales(&|s| s.state == DocumentItemState::Missing),
+        DocumentSummaryFilter::Untranslated => {
+            check_locales(&|s| s.state == DocumentItemState::Untranslated)
+        }
+        DocumentSummaryFilter::Stale => check_locales(&|s| s.state == DocumentItemState::Stale),
+        DocumentSummaryFilter::Extra => {
+            doc.is_extra_only || check_locales(&|s| s.state == DocumentItemState::Extra)
+        }
+        DocumentSummaryFilter::Translated => {
+            !doc.is_extra_only
+                && !doc.locales.is_empty()
+                && if let Some(loc) = locale_filter {
+                    doc.locales
+                        .get(loc)
+                        .is_some_and(|s| s.state == DocumentItemState::Translated)
+                } else {
+                    doc.locales
+                        .values()
+                        .all(|s| s.state == DocumentItemState::Translated)
+                }
+        }
+    }
+}
+
+/// Builds the virtualized row list for the Documents tab of [`ProjectSummaryView`].
+#[doc(hidden)]
+pub fn build_document_summary_rows(
+    docs: &ProjectDocumentsStatusSummary,
+    entries: &[DocumentRowEntry],
+    groups: &[WorkspaceProjectGroup],
+    filter: DocumentSummaryFilter,
+    locale_filter: Option<&str>,
+    search_query: &str,
+) -> BuiltSummaryRows {
+    let query_lower = search_query.trim().to_ascii_lowercase();
+    let visible_locales: Vec<usize> = docs
+        .locales
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| !l.is_source)
+        .map(|(i, _)| i)
+        .collect();
+    let issues_count = entries
+        .iter()
+        .filter(|e| document_matches_filters(e, DocumentSummaryFilter::Issues, None, ""))
+        .count();
+
+    let mut rows = vec![
+        SummaryRow::Header,
+        SummaryRow::StatsStrip,
+        SummaryRow::LocalesSection,
+        SummaryRow::FilterToolbar,
+    ];
+
+    if !groups.is_empty() {
+        let mut any_shown = false;
+        let mut is_first_group = true;
+        for (group_ix, group) in groups.iter().enumerate() {
+            let group_total = group.doc_range.len();
+            if group_total == 0 {
+                continue;
+            }
+            let matching: Vec<usize> = group
+                .doc_range
+                .clone()
+                .filter(|&doc_ix| {
+                    entries.get(doc_ix).is_some_and(|e| {
+                        document_matches_filters(e, filter, locale_filter, &query_lower)
+                    })
+                })
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
+            any_shown = true;
+            rows.push(SummaryRow::DocumentProjectGroupHeading {
+                group_ix,
+                shown: matching.len(),
+                total: group_total,
+                is_first_group,
+            });
+            is_first_group = false;
+            let len = matching.len();
+            for (pos, doc_ix) in matching.into_iter().enumerate() {
+                rows.push(SummaryRow::DocumentItem {
+                    doc_ix,
+                    is_first: pos == 0,
+                    is_last: pos + 1 == len,
+                    is_group_end: pos + 1 == len,
+                });
+            }
+        }
+        if !any_shown {
+            rows.push(SummaryRow::DocumentsEmpty);
+        }
+    } else {
+        let matching: Vec<usize> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| document_matches_filters(e, filter, locale_filter, &query_lower))
+            .map(|(ix, _)| ix)
+            .collect();
+        rows.push(SummaryRow::DocumentsHeading {
+            shown: matching.len(),
+            total: entries.len(),
+        });
+        if matching.is_empty() {
+            rows.push(SummaryRow::DocumentsEmpty);
+        } else {
+            let len = matching.len();
+            for (pos, doc_ix) in matching.into_iter().enumerate() {
+                rows.push(SummaryRow::DocumentItem {
+                    doc_ix,
+                    is_first: pos == 0,
+                    is_last: pos + 1 == len,
+                    is_group_end: pos + 1 == len,
+                });
+            }
         }
     }
 
