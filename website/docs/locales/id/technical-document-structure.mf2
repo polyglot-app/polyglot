@@ -27,7 +27,7 @@ docs.doc_structure.fields.source_format = Tag format sumber proyek (`icu_v2` ata
 docs.doc_structure.fields.files = Peta jalur file relatif ke tanda file datar, komentar sumber daya dan daftar `entry_order`.
 docs.doc_structure.fields.messages = Peta ID pesan ke file target, string `body`, atribut Fluent dan komentar penerjemah opsional.
 docs.doc_structure.fields.terms = Peta ID istilah Fluent (tanpa `-`) ke file target, string `body`, atribut dan komentar.
-docs.doc_structure.fields.documents = Peta jalur relatif dokumen teks biasa (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) ke `kind`, `is_flat_file` dan bidang CRDT Automerge `Text` `content` yang menggabungkan suntingan bersamaan karakter demi karakter.
+docs.doc_structure.fields.documents = Peta jalur relatif dokumen teks biasa (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`) ke `kind`, `is_flat_file`, bidang CRDT Automerge `Text` `content` yang menggabungkan suntingan bersamaan karakter demi karakter dan metadata asal terjemahan opsional (`source_hash_at_translation`, `updated_at`, `origin`).
 docs.doc_structure.fields.annotations = Peta ID anotasi tinjauan UUIDv4 ke `entry_key`, `parent_id`, `author_person_id`, `author_label`, `body`, status `resolved` dan stempel waktu.
 
 # Dokumen glosarium
@@ -38,5 +38,5 @@ docs.doc_structure.glossary.body = Polyglot juga menyimpan setiap glosarium CAT 
 docs.doc_structure.sqlite.heading = Model baca SQLite dan cache IR
 docs.doc_structure.sqlite.body = SQLite menyimpan cuplikan Automerge ringkas, log perubahan inkremental dan tabel turunan untuk kompilasi serta pencarian cepat.
 docs.doc_structure.sqlite.point1 = Tabel `entries` menyimpan cache IR kompilator berformat `postcard` agar kompilasi ulang tidak mem-parsing ulang teks sumber.
-docs.doc_structure.sqlite.point2 = Tabel `translation_state` dan `tm_segments` melacak hash sumber saat terjemahan dibuat untuk mendeteksi kunci usang dan menyediakan saran TM.
+docs.doc_structure.sqlite.point2 = Tabel `translation_state`, `document_state` dan `tm_segments` melacak hash sumber saat terjemahan dibuat untuk mendeteksi pesan serta dokumen usang dan menyediakan saran TM.
 docs.doc_structure.sqlite.point3 = Tabel `search_documents` mengisi indeks FTS5 trigram pada pesan, istilah, atribut, komentar, anotasi dan istilah glosarium.

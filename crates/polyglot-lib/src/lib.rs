@@ -76,7 +76,8 @@ pub use status::{
     DocumentItemState, DocumentItemStatus, EnforceableProtectedStats, ExtraKeyEntry,
     LocaleDocumentStatusSummary, LocaleItemState, LocaleItemStatus, LocaleStatusSummary,
     MessageStatusEntry, ProjectDocumentsStatusSummary, ProjectStatusSummary, ProtectedTermMatcher,
-    StaleKeysStats, SyncKeysStats, compute_documents_status, compute_project_status,
+    StaleKeysStats, StoredDocumentState, SyncKeysStats, compute_documents_status,
+    compute_documents_status_with_states, compute_project_status,
     compute_project_status_with_protected, enforceable_protected_stats_for_summaries, hash_pattern,
     preview_pattern, stale_keys_stats_for_summaries, sync_keys_stats_for_summaries,
 };

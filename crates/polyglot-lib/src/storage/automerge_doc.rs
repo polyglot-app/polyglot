@@ -39,6 +39,15 @@ pub struct DocumentDocValue {
     pub is_flat_file: bool,
     /// Full UTF-8 document text stored as an Automerge `ObjType::Text` CRDT.
     pub content: String,
+    /// LF-normalized FNV-1a hash of the source-locale document when last translated.
+    #[serde(default)]
+    pub source_hash_at_translation: Option<i64>,
+    /// Unix epoch milliseconds when this document was last updated or translated.
+    #[serde(default)]
+    pub updated_at: Option<i64>,
+    /// Origin of the last translation update (`"human"`, `"ai"`, `"import"`, `"seed"`).
+    #[serde(default)]
+    pub origin: Option<String>,
 }
 
 /// Entry payload stored under `messages.<id>` or `terms.<id>` in a locale Automerge document.
@@ -236,6 +245,23 @@ impl LocaleDoc {
                 .update_text(&text_id, &doc_val.content)
                 .map_err(am_err)?;
         }
+        if let Some(hash) = doc_val.source_hash_at_translation {
+            let existing = read_i64(&self.doc, &obj, "source_hash_at_translation");
+            if existing != Some(hash) {
+                self.doc
+                    .put(&obj, "source_hash_at_translation", hash)
+                    .map_err(am_err)?;
+            }
+        }
+        if let Some(ts) = doc_val.updated_at {
+            let existing = read_i64(&self.doc, &obj, "updated_at");
+            if existing != Some(ts) {
+                self.doc.put(&obj, "updated_at", ts).map_err(am_err)?;
+            }
+        }
+        if let Some(ref origin) = doc_val.origin {
+            self.put_or_update_text(&obj, "origin", origin)?;
+        }
         Ok(())
     }
 
@@ -415,12 +441,19 @@ impl LocaleDoc {
                     }
                     _ => read_string(&self.doc, &obj, "content").unwrap_or_default(),
                 };
+                let source_hash_at_translation =
+                    read_i64(&self.doc, &obj, "source_hash_at_translation");
+                let updated_at = read_i64(&self.doc, &obj, "updated_at");
+                let origin = read_string(&self.doc, &obj, "origin");
                 out.insert(
                     rel_path,
                     DocumentDocValue {
                         kind,
                         is_flat_file,
                         content,
+                        source_hash_at_translation,
+                        updated_at,
+                        origin,
                     },
                 );
             }
@@ -466,12 +499,19 @@ impl LocaleDoc {
                     }
                     _ => read_string_at(&self.doc, &obj, "content", heads).unwrap_or_default(),
                 };
+                let source_hash_at_translation =
+                    read_i64_at(&self.doc, &obj, "source_hash_at_translation", heads);
+                let updated_at = read_i64_at(&self.doc, &obj, "updated_at", heads);
+                let origin = read_string_at(&self.doc, &obj, "origin", heads);
                 out.insert(
                     rel_path,
                     DocumentDocValue {
                         kind,
                         is_flat_file,
                         content,
+                        source_hash_at_translation,
+                        updated_at,
+                        origin,
                     },
                 );
             }
@@ -901,6 +941,28 @@ pub(crate) fn bytes_to_hex(bytes: &[u8]) -> String {
         let _ = write!(&mut out, "{b:02x}");
     }
     out
+}
+
+fn read_i64(doc: &AutoCommit, obj: &ObjId, key: &str) -> Option<i64> {
+    match doc.get(obj, key).ok()?? {
+        (Value::Scalar(s), _) => match s.as_ref() {
+            ScalarValue::Int(v) => Some(*v),
+            ScalarValue::Uint(v) => i64::try_from(*v).ok(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn read_i64_at(doc: &AutoCommit, obj: &ObjId, key: &str, heads: &[ChangeHash]) -> Option<i64> {
+    match doc.get_at(obj, key, heads).ok()?? {
+        (Value::Scalar(s), _) => match s.as_ref() {
+            ScalarValue::Int(v) => Some(*v),
+            ScalarValue::Uint(v) => i64::try_from(*v).ok(),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn am_err(err: automerge::AutomergeError) -> PolyglotError {

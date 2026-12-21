@@ -5,10 +5,11 @@ use crate::workspace_model::compile_and_write_for_scope_without_lock_async;
 use genai::chat::{Tool, ToolCall};
 use polyglot_lib::{
     BuildReport, CompileScope, EntryUpsert, GlossaryKind, GlossaryTermUpsert, PlainTextFormat,
-    PolyglotConfig, SearchDocType, Severity, SourceFormat, TranslationOrigin, TranslationStateKind,
-    TranslationStore, compile_project_with_protected, compute_documents_status,
-    discover_source_files, find_supported_locale, load_catalog_for_scope,
-    parse_and_canonicalize_bcp47, search_supported_locales,
+    PolyglotConfig, SearchDocType, Severity, SourceFormat, StoredDocumentState, TranslationOrigin,
+    TranslationStateKind, TranslationStore, compile_project_with_protected,
+    compute_documents_status_with_states, discover_source_files, find_supported_locale,
+    format_history_timestamp, load_catalog_for_scope, parse_and_canonicalize_bcp47,
+    search_supported_locales,
 };
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
@@ -193,8 +194,8 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
         Tool::new("list_documents")
             .with_description(
                 "List localized plain-text documents (.md, .mdx, .txt, .rst, .adoc) grouped by \
-                 locale along with each document's format and translation state (translated, \
-                 untranslated, missing or extra relative to the source locale).",
+                 locale along with each document's format, translation state (translated, \
+                 untranslated, stale, missing or extra), last-translated timestamp and origin.",
             )
             .with_schema(json!({
                 "type": "object",
@@ -202,6 +203,14 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
                     "locale": {
                         "type": "string",
                         "description": "Optional BCP 47 locale tag to filter documents to a single locale."
+                    },
+                    "states": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["translated", "untranslated", "stale", "missing", "extra"]
+                        },
+                        "description": "Optional list of states to filter returned documents (e.g. ['missing', 'untranslated', 'stale'])."
                     }
                 },
                 "additionalProperties": false
@@ -629,7 +638,8 @@ fn workspace_tool_definitions(projects: &[NamedProjectHandle]) -> Vec<Tool> {
         Tool::new("list_documents")
             .with_description(
                 "List localized plain-text documents (.md, .mdx, .txt, .rst, .adoc) in a workspace \
-                 project grouped by locale with translation states.",
+                 project grouped by locale with translation states (including stale), timestamps \
+                 and origins.",
             )
             .with_schema(json!({
                 "type": "object",
@@ -638,6 +648,14 @@ fn workspace_tool_definitions(projects: &[NamedProjectHandle]) -> Vec<Tool> {
                     "locale": {
                         "type": "string",
                         "description": "Optional BCP 47 locale tag to filter documents."
+                    },
+                    "states": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["translated", "untranslated", "stale", "missing", "extra"]
+                        },
+                        "description": "Optional list of states to filter returned documents (e.g. ['missing', 'untranslated', 'stale'])."
                     }
                 },
                 "required": ["project"],
@@ -921,9 +939,17 @@ fn compute_handle_status(handle: &ProjectHandle) -> Result<ComputedProjectStatus
                 .ok()
         })
         .unwrap_or_default();
-    let (_root, config, report) =
+    let (_root, config, mut report) =
         compile_project_with_protected(&handle.config_path, None, &protected)
             .map_err(|err| format!("Failed to compile project for status: {err}"))?;
+    if let Ok(mut store) = TranslationStore::open_default()
+        && let Ok(sync) = store.sync_project_from_disk(&handle.root_dir, &config)
+        && let Ok(doc_states) = store.load_document_states(sync.project_id)
+        && let Ok(doc_cat) =
+            load_catalog_for_scope(&handle.root_dir, &config, CompileScope::Documents)
+    {
+        report.status.documents = compute_documents_status_with_states(&doc_cat, &doc_states);
+    }
     Ok(ComputedProjectStatus {
         project_name: config.project.name,
         error_count: report.error_count(),
@@ -964,6 +990,7 @@ fn project_status_to_json(st: &ComputedProjectStatus) -> Value {
                 "total_source_documents": loc.total_source_documents,
                 "translated_count": loc.translated_count,
                 "untranslated_count": loc.untranslated_count,
+                "stale_count": loc.stale_count,
                 "missing_count": loc.missing_count,
                 "extra_count": loc.extra_count,
             })
@@ -2097,6 +2124,31 @@ fn normalize_doc_rel_path(raw: &str) -> Result<String, String> {
     Ok(trimmed)
 }
 
+fn load_synced_document_states(
+    handle: &ProjectHandle,
+    config: &PolyglotConfig,
+) -> std::collections::HashMap<(String, String), StoredDocumentState> {
+    TranslationStore::open_default()
+        .ok()
+        .and_then(|mut store| {
+            let sync = store
+                .sync_project_from_disk(&handle.root_dir, config)
+                .ok()?;
+            store.load_document_states(sync.project_id).ok()
+        })
+        .unwrap_or_default()
+}
+
+fn doc_state_str(state: polyglot_lib::DocumentItemState) -> &'static str {
+    match state {
+        polyglot_lib::DocumentItemState::Translated => "translated",
+        polyglot_lib::DocumentItemState::Untranslated => "untranslated",
+        polyglot_lib::DocumentItemState::Stale => "stale",
+        polyglot_lib::DocumentItemState::Missing => "missing",
+        polyglot_lib::DocumentItemState::Extra => "extra",
+    }
+}
+
 fn tool_list_documents(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
     let summary = "Listed plain-text documents".to_string();
     let config = match PolyglotConfig::load(&handle.config_path) {
@@ -2112,7 +2164,18 @@ fn tool_list_documents(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let doc_status = compute_documents_status(&catalog);
+    let filter_states: Option<Vec<String>> = args
+        .get("states")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_ascii_lowercase()))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| !v.is_empty());
+    let stored_states = load_synced_document_states(handle, &config);
+    let doc_status = compute_documents_status_with_states(&catalog, &stored_states);
     let locales_json: Vec<Value> = doc_status
         .locales
         .iter()
@@ -2121,11 +2184,19 @@ fn tool_list_documents(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
             let docs: Vec<Value> = loc
                 .items
                 .iter()
+                .filter(|item| {
+                    filter_states
+                        .as_ref()
+                        .is_none_or(|fs| fs.iter().any(|s| s == doc_state_str(item.state)))
+                })
                 .map(|item| {
                     json!({
                         "path": item.rel_path,
                         "format": item.format.tag(),
                         "state": item.state,
+                        "updated_at": item.updated_at,
+                        "updated_at_display": item.updated_at.map(format_history_timestamp),
+                        "origin": item.origin.map(TranslationOrigin::as_str),
                     })
                 })
                 .collect();
@@ -2135,6 +2206,7 @@ fn tool_list_documents(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
                 "completion_percent": loc.completion_percent(),
                 "translated_count": loc.translated_count,
                 "untranslated_count": loc.untranslated_count,
+                "stale_count": loc.stale_count,
                 "missing_count": loc.missing_count,
                 "extra_count": loc.extra_count,
                 "documents": docs,
@@ -2199,11 +2271,26 @@ fn tool_read_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
             format!("Document '{locale}/{rel_path}' does not exist."),
         );
     }
+    let stored_states = load_synced_document_states(handle, &config);
+    let stored = stored_states.get(&(locale.to_string(), rel_path.clone()));
+    let state_str = if is_source {
+        "translated"
+    } else if target_content.is_none() {
+        "missing"
+    } else if let Some(st) = stored {
+        st.state.as_str()
+    } else {
+        "translated"
+    };
     let payload = json!({
         "locale": locale,
         "source_locale": config.project.source_locale,
         "path": rel_path,
         "exists": target_content.is_some(),
+        "state": state_str,
+        "updated_at": stored.map(|s| s.updated_at),
+        "updated_at_display": stored.map(|s| format_history_timestamp(s.updated_at)),
+        "origin": stored.map(|s| s.origin.as_str()),
         "content": target_content,
         "source_content": source_content,
     });
@@ -2259,6 +2346,7 @@ fn tool_write_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         locale,
         &rel_path,
         content,
+        TranslationOrigin::Ai,
     ) {
         Ok(p) => p,
         Err(err) => return error_outcome(summary, format!("Failed to write document: {err}")),
@@ -2269,6 +2357,12 @@ fn tool_write_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
     let format_tag = PlainTextFormat::from_path(Path::new(&rel_path))
         .map(PlainTextFormat::tag)
         .unwrap_or("text");
+    let state_row = store
+        .get_project_by_root(&handle.root_dir)
+        .ok()
+        .flatten()
+        .and_then(|p| store.load_document_states(p.id).ok())
+        .and_then(|mut map| map.remove(&(locale.to_string(), rel_path.clone())));
     let payload = json!({
         "ok": true,
         "locale": locale,
@@ -2276,6 +2370,10 @@ fn tool_write_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         "written_path": display_rel_path(rel_from_root),
         "format": format_tag,
         "bytes": content.len(),
+        "origin": TranslationOrigin::Ai.as_str(),
+        "state": state_row.as_ref().map(|s| s.state.as_str()).unwrap_or("translated"),
+        "updated_at": state_row.as_ref().map(|s| s.updated_at),
+        "updated_at_display": state_row.as_ref().map(|s| format_history_timestamp(s.updated_at)),
     });
     ToolOutcome {
         content: payload.to_string(),

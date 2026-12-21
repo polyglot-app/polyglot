@@ -1258,7 +1258,7 @@ output = "build/docs"
         "# Système\nSoyez concis.\n"
     );
 
-    // 5. read_document now returns exists: true with translated content
+    // 5. read_document now returns exists: true with translated content, origin = "ai", updated_at
     let read_ok = execute_tool(
         &handle,
         &make_call(
@@ -1270,6 +1270,9 @@ output = "build/docs"
     assert!(read_ok.ok);
     let read_ok_json: Value = serde_json::from_str(&read_ok.content).expect("read ok json");
     assert_eq!(read_ok_json["exists"], true);
+    assert_eq!(read_ok_json["state"], "translated");
+    assert_eq!(read_ok_json["origin"], "ai");
+    assert!(read_ok_json["updated_at"].as_i64().is_some());
     assert!(
         read_ok_json["content"]
             .as_str()
@@ -1288,7 +1291,59 @@ output = "build/docs"
         .find(|l| l["locale"] == "fr")
         .expect("fr doc status");
     assert_eq!(fr_doc["translated_count"], 1);
+    assert_eq!(fr_doc["stale_count"], 0);
     assert_eq!(fr_doc["missing_count"], 0);
+
+    // 6b. Modify source document -> fr/prompts/system.md becomes stale in list_documents,
+    //     read_document and get_project_status.
+    std::fs::write(
+        root.join("locales/en/prompts/system.md"),
+        "# System\nBe concise and always cite sources.\n",
+    )
+    .expect("update en system.md");
+    let stale_list = execute_tool(
+        &handle,
+        &make_call(
+            "list_documents",
+            json!({"locale": "fr", "states": ["stale"]}),
+        ),
+    )
+    .await;
+    assert!(stale_list.ok);
+    let stale_list_json: Value = serde_json::from_str(&stale_list.content).expect("stale list");
+    assert_eq!(stale_list_json["locales"][0]["stale_count"], 1);
+    assert_eq!(
+        stale_list_json["locales"][0]["documents"][0]["state"],
+        "stale"
+    );
+    assert_eq!(
+        stale_list_json["locales"][0]["documents"][0]["origin"],
+        "ai"
+    );
+
+    let read_stale = execute_tool(
+        &handle,
+        &make_call(
+            "read_document",
+            json!({"locale": "fr", "path": "prompts/system.md"}),
+        ),
+    )
+    .await;
+    assert!(read_stale.ok);
+    let read_stale_json: Value = serde_json::from_str(&read_stale.content).expect("read stale");
+    assert_eq!(read_stale_json["state"], "stale");
+
+    let stale_status_out = execute_tool(&handle, &make_call("get_project_status", json!({}))).await;
+    assert!(stale_status_out.ok);
+    let stale_status_json: Value =
+        serde_json::from_str(&stale_status_out.content).expect("stale status");
+    let fr_stale_doc = stale_status_json["documents"]["locales"]
+        .as_array()
+        .expect("doc locales")
+        .iter()
+        .find(|l| l["locale"] == "fr")
+        .expect("fr stale doc status");
+    assert_eq!(fr_stale_doc["stale_count"], 1);
 
     // 7. Scoped compile_project: messages, documents, all, and invalid scope
     let msg_compile = execute_tool(

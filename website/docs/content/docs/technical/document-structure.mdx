@@ -40,7 +40,10 @@ Root Map
 ├── documents: Map<rel_path, Map>
 │   ├── kind: "markdown" | "mdx" | "text" | "rst" | "asciidoc"
 │   ├── is_flat_file: bool
-│   └── content: Text
+│   ├── content: Text
+│   ├── source_hash_at_translation: i64 | Null
+│   ├── updated_at: i64 | Null
+│   └── origin: "human" | "ai" | "import" | "seed" | Null
 └── annotations: Map<annotation_id, Map>
     ├── entry_key: String
     ├── parent_id: String | Null

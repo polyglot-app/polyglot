@@ -299,10 +299,27 @@ pub enum DocumentItemState {
     Translated,
     /// Document exists in target locale but is empty or identical to the source-locale document.
     Untranslated,
+    /// Document was previously translated, but the source-locale document changed since then.
+    Stale,
     /// Document exists in source locale but is missing from this target locale.
     Missing,
     /// Document exists in this target locale but not in the source locale.
     Extra,
+}
+
+/// Persisted per-document translation tracking row loaded from SQLite `document_state`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoredDocumentState {
+    /// Persisted state (`"untranslated"`, `"draft"`, `"translated"`, `"stale"`, `"needs_review"`, `"approved"`).
+    pub state: String,
+    /// Origin of the last translation update (`human`, `ai`, `import`, `seed`).
+    pub origin: crate::storage::TranslationOrigin,
+    /// LF-normalized FNV-1a hash of the source-locale document when last translated.
+    pub source_hash_at_translation: Option<i64>,
+    /// LF-normalized FNV-1a hash of the target-locale document at the last recorded update.
+    pub target_hash: Option<i64>,
+    /// Unix epoch milliseconds when this target document was last translated or updated.
+    pub updated_at: i64,
 }
 
 /// Per-document status entry inside a [`LocaleDocumentStatusSummary`].
@@ -314,6 +331,12 @@ pub struct DocumentItemStatus {
     pub format: PlainTextFormat,
     /// Translation state relative to the source locale.
     pub state: DocumentItemState,
+    /// Unix epoch milliseconds when this document was last translated or updated, if tracked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    /// Origin of the last translation update (`human`, `ai`, `import`, `seed`), if tracked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::storage::TranslationOrigin>,
 }
 
 /// Per-locale plain-text document translation statistics.
@@ -329,6 +352,9 @@ pub struct LocaleDocumentStatusSummary {
     pub translated_count: usize,
     /// Number of source documents present but untranslated in this locale.
     pub untranslated_count: usize,
+    /// Number of source documents whose source changed since the last translation.
+    #[serde(default)]
+    pub stale_count: usize,
     /// Number of source documents missing from this locale.
     pub missing_count: usize,
     /// Number of extraneous target-only documents in this locale.
@@ -361,21 +387,41 @@ pub struct ProjectDocumentsStatusSummary {
 fn classify_target_document_state(
     target_content: Option<&str>,
     src_hash: Option<u64>,
+    stored: Option<&StoredDocumentState>,
 ) -> DocumentItemState {
     let Some(content) = target_content else {
         return DocumentItemState::Missing;
     };
     let norm = content.replace("\r\n", "\n");
     let trimmed = norm.trim();
-    if trimmed.is_empty() || Some(fnv1a_hash_str(trimmed)) == src_hash {
-        DocumentItemState::Untranslated
-    } else {
-        DocumentItemState::Translated
+    let tgt_hash = fnv1a_hash_str(trimmed);
+    if trimmed.is_empty() || Some(tgt_hash) == src_hash {
+        return DocumentItemState::Untranslated;
     }
+    if let Some(st) = stored {
+        let src_i64 = src_hash.map(|h| h as i64);
+        let tgt_i64 = Some(tgt_hash as i64);
+        if st.state == "stale"
+            || (st.target_hash == tgt_i64 && st.source_hash_at_translation != src_i64)
+        {
+            return DocumentItemState::Stale;
+        }
+    }
+    DocumentItemState::Translated
 }
 
 /// Computes per-locale translation status for plain-text documents in `catalog`.
 pub fn compute_documents_status(catalog: &ProjectCatalog) -> ProjectDocumentsStatusSummary {
+    compute_documents_status_with_states(catalog, &HashMap::new())
+}
+
+/// Computes per-locale translation status for plain-text documents in `catalog`, overlaying
+/// persisted [`StoredDocumentState`] rows keyed by `(locale, rel_path)` to surface `Stale`
+/// documents, `updated_at` timestamps and `origin` provenance.
+pub fn compute_documents_status_with_states(
+    catalog: &ProjectCatalog,
+    stored_states: &HashMap<(String, String), StoredDocumentState>,
+) -> ProjectDocumentsStatusSummary {
     let source_locale_str = catalog.source_locale.to_string();
     let source_docs = catalog
         .locales
@@ -397,6 +443,7 @@ pub fn compute_documents_status(catalog: &ProjectCatalog) -> ProjectDocumentsSta
         let is_source = loc == &catalog.source_locale;
         let mut translated_count = 0usize;
         let mut untranslated_count = 0usize;
+        let mut stale_count = 0usize;
         let mut missing_count = 0usize;
         let mut extra_count = 0usize;
         let mut items = Vec::new();
@@ -404,22 +451,28 @@ pub fn compute_documents_status(catalog: &ProjectCatalog) -> ProjectDocumentsSta
         if is_source {
             for (rel, doc) in &res.documents {
                 translated_count += 1;
+                let stored = stored_states.get(&(loc_str.clone(), rel.clone()));
                 items.push(DocumentItemStatus {
                     rel_path: rel.clone(),
                     format: doc.format,
                     state: DocumentItemState::Translated,
+                    updated_at: stored.map(|s| s.updated_at),
+                    origin: stored.map(|s| s.origin),
                 });
             }
         } else {
             for (rel, src_doc) in source_docs.into_iter().flatten() {
                 let src_hash = source_hashes.get(rel.as_str()).map(|(h, _)| *h);
+                let stored = stored_states.get(&(loc_str.clone(), rel.clone()));
                 let state = classify_target_document_state(
                     res.documents.get(rel).map(|d| d.content.as_str()),
                     src_hash,
+                    stored,
                 );
                 match state {
                     DocumentItemState::Missing => missing_count += 1,
                     DocumentItemState::Untranslated => untranslated_count += 1,
+                    DocumentItemState::Stale => stale_count += 1,
                     DocumentItemState::Translated => translated_count += 1,
                     DocumentItemState::Extra => extra_count += 1,
                 }
@@ -427,15 +480,20 @@ pub fn compute_documents_status(catalog: &ProjectCatalog) -> ProjectDocumentsSta
                     rel_path: rel.clone(),
                     format: src_doc.format,
                     state,
+                    updated_at: stored.map(|s| s.updated_at),
+                    origin: stored.map(|s| s.origin),
                 });
             }
             for (rel, doc) in &res.documents {
                 if !source_hashes.contains_key(rel.as_str()) {
                     extra_count += 1;
+                    let stored = stored_states.get(&(loc_str.clone(), rel.clone()));
                     items.push(DocumentItemStatus {
                         rel_path: rel.clone(),
                         format: doc.format,
                         state: DocumentItemState::Extra,
+                        updated_at: stored.map(|s| s.updated_at),
+                        origin: stored.map(|s| s.origin),
                     });
                 }
             }
@@ -447,6 +505,7 @@ pub fn compute_documents_status(catalog: &ProjectCatalog) -> ProjectDocumentsSta
             total_source_documents,
             translated_count,
             untranslated_count,
+            stale_count,
             missing_count,
             extra_count,
             items,

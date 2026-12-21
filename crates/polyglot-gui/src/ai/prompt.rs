@@ -123,7 +123,8 @@ untranslated, extra, duplicate and compiler error/warning counts across the work
 project so you can iterate until target criteria are met.\n\
 3. Inspect before editing: for structured messages (`.mf2`/`.ftl`), use `list_source_files` and \
 `read_source_file`; for plain-text documents (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`), use \
-`list_documents` and `read_document`.\n\
+`list_documents` (optionally filtered by `states: [\"missing\", \"untranslated\", \"stale\"]`, which \
+also reports `updated_at` timestamps and `origin`) and `read_document`.\n\
 4. Keep terminology, tone and product naming consistent across all projects in the workspace.\n\
 5. Writing translations: for structured messages call `write_source_file` with valid `.mf2`/`.ftl` \
 contents; for plain-text documents call `write_document` (backed by Automerge character-by-character \
@@ -264,9 +265,11 @@ whole files with `write_source_file`. Reserve `write_source_file` for `polyglot.
 restructuring. Preserve all message IDs, variable/placeholder names, formatting functions and \
 comments. Never modify the source locale (`{source_locale}`) unless the user explicitly asks you to.\n\
 4. Translating plain-text documents (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`): treat documents as a \
-separate workflow from structured messages. Call `list_documents` to inspect document status, \
-`read_document` (with `include_source: true`) to read the source and target document, and \
-`write_document` to save translated documents through Automerge's character-by-character text CRDT.\n\
+separate workflow from structured messages. Call `list_documents` (optionally filtering by \
+`states: [\"missing\", \"untranslated\", \"stale\"]`) to inspect document status, last-translated \
+timestamps (`updated_at`) and `origin`, `read_document` (with `include_source: true`) to read the \
+source and target document, and `write_document` to save translated documents through Automerge's \
+character-by-character text CRDT.\n\
 5. Always compile & iterate: after editing messages call `compile_project` (`scope: \"messages\"`) \
 or after editing documents call `compile_project` (`scope: \"documents\"`) — or omit `scope` for \
 both — to verify `errors == 0`, and use `get_project_status` to verify both message and document \

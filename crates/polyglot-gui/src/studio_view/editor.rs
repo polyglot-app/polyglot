@@ -927,13 +927,14 @@ impl PolyglotStudio {
             cx.notify();
             return;
         }
-        if self
+        if let Some(proj) = self
             .model
             .projects
             .get(project_ix)
-            .is_some_and(|p| p.is_configured)
+            .filter(|p| p.is_configured)
         {
-            let scope = if PlainTextFormat::is_plain_text_path(&path) {
+            let is_plain_text = PlainTextFormat::is_plain_text_path(&path);
+            let scope = if is_plain_text {
                 CompileScope::Documents
             } else if path
                 .file_name()
@@ -944,8 +945,13 @@ impl PolyglotStudio {
             } else {
                 CompileScope::Messages
             };
+            if is_plain_text {
+                spawn_human_document_persist(proj, &path, cx);
+            }
             self.schedule_compile_with_scope(project_ix, scope, Duration::ZERO, window, cx);
-            self.schedule_db_sync(&[project_ix], window, cx);
+            if !is_plain_text {
+                self.schedule_db_sync(&[project_ix], window, cx);
+            }
         }
         cx.notify();
     }
@@ -1907,5 +1913,59 @@ impl PolyglotStudio {
                 );
             }
         }
+    }
+}
+
+fn extract_plain_text_locale_and_rel(source_root: &Path, path: &Path) -> Option<(String, String)> {
+    let rel_under_source = path.strip_prefix(source_root).ok()?;
+    let mut comps = rel_under_source.components();
+    let std::path::Component::Normal(loc_os) = comps.next()? else {
+        return None;
+    };
+    let locale = loc_os.to_string_lossy().to_string();
+    let rel_path = comps.as_path().to_string_lossy().replace('\\', "/");
+    if locale.is_empty() || rel_path.is_empty() {
+        return None;
+    }
+    Some((locale, rel_path))
+}
+
+fn spawn_human_document_persist(
+    proj: &crate::workspace_model::LoadedProject,
+    path: &Path,
+    cx: &App,
+) {
+    let source_root = proj.root_dir.join(&proj.config.project.source_dir);
+    let Some((locale, rel_path)) = extract_plain_text_locale_and_rel(&source_root, path) else {
+        return;
+    };
+    let root_dir = proj.root_dir.clone();
+    let config = proj.config.clone();
+    let doc_path = path.to_path_buf();
+    cx.background_executor()
+        .spawn(async move {
+            persist_human_document_edit(&root_dir, &config, &locale, &rel_path, &doc_path);
+        })
+        .detach();
+}
+
+fn persist_human_document_edit(
+    root_dir: &Path,
+    config: &polyglot_lib::PolyglotConfig,
+    locale: &str,
+    rel_path: &str,
+    doc_path: &Path,
+) {
+    if let Ok(content) = std::fs::read_to_string(doc_path)
+        && let Ok(mut store) = polyglot_lib::TranslationStore::open_default()
+    {
+        let _ = store.upsert_document_and_materialize(
+            root_dir,
+            config,
+            locale,
+            rel_path,
+            &content,
+            polyglot_lib::TranslationOrigin::Human,
+        );
     }
 }

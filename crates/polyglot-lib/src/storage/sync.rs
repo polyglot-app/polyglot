@@ -390,16 +390,14 @@ impl TranslationStore {
         }
 
         if source_locale_changed || !changed_locales.is_empty() {
-            let stale_count = refresh_translation_states(
-                &self.conn,
-                &project,
-                if source_locale_changed {
-                    None
-                } else {
-                    Some(&changed_locales)
-                },
-            )?;
+            let filter = if source_locale_changed {
+                None
+            } else {
+                Some(&changed_locales)
+            };
+            let stale_count = refresh_translation_states(&self.conn, &project, filter)?;
             report.entries_marked_stale = stale_count;
+            let _ = refresh_document_states(&self.conn, &project, config, filter)?;
         }
 
         let _ = self.sync_project_glossaries_from_disk(project_root, config)?;
@@ -567,6 +565,9 @@ impl TranslationStore {
                     kind: fmt.tag().to_string(),
                     is_flat_file: is_flat,
                     content,
+                    source_hash_at_translation: None,
+                    updated_at: None,
+                    origin: None,
                 },
             );
         }
@@ -583,7 +584,12 @@ impl TranslationStore {
 
         let mut changed_paths = Vec::new();
         for (rel, val) in &disk_docs {
-            if existing_docs.get(rel) != Some(val) {
+            let content_changed = existing_docs.get(rel).is_none_or(|old| {
+                old.kind != val.kind
+                    || old.is_flat_file != val.is_flat_file
+                    || old.content != val.content
+            });
+            if content_changed {
                 changed_paths.push(rel.clone());
             }
         }
@@ -771,8 +777,10 @@ impl TranslationStore {
     }
 
     /// Upserts a single localized plain-text document into the locale's Automerge CRDT
-    /// (`documents.<rel_path>.content` via `ObjType::Text` `update_text`), updates the FTS5
-    /// search index and atomically materializes the file to `<source_dir>/<locale>/<rel_path>`.
+    /// (`documents.<rel_path>.content` via `ObjType::Text` `update_text`), updates `document_state`
+    /// with translation provenance (`source_hash_at_translation`, `updated_at`, `origin`), updates
+    /// the FTS5 search index and atomically materializes the file to
+    /// `<source_dir>/<locale>/<rel_path>`.
     pub fn upsert_document_and_materialize(
         &mut self,
         project_root: &Path,
@@ -780,6 +788,7 @@ impl TranslationStore {
         locale: &str,
         rel_path: &str,
         content: &str,
+        origin: crate::storage::TranslationOrigin,
     ) -> Result<PathBuf, PolyglotError> {
         let normalized_rel = rel_path.trim().replace('\\', "/");
         if normalized_rel.is_empty()
@@ -798,13 +807,34 @@ impl TranslationStore {
             ))
         })?;
         let project = self.sync_project_config(project_root, config)?;
+        let now = now_epoch_ms();
+        let lf_content = content.replace("\r\n", "\n");
+        let tgt_trimmed = lf_content.trim();
+        let tgt_hash = fnv1a_hash_lf_normalized_i64(tgt_trimmed.as_bytes());
+        let is_source = locale == project.source_locale;
+
+        let source_hash_at_translation = if is_source {
+            Some(tgt_hash)
+        } else {
+            load_source_document_hash(
+                &self.conn,
+                project.id,
+                &project.source_locale,
+                &normalized_rel,
+                project_root,
+                config,
+            )
+        };
+
         let (doc_row_id, mut locale_doc, change_count) =
             load_or_create_locale_doc(&self.conn, project.id, locale, project.source_format)?;
-        let lf_content = content.replace("\r\n", "\n");
         let doc_val = DocumentDocValue {
             kind: fmt.tag().to_string(),
             is_flat_file: false,
             content: lf_content.clone(),
+            source_hash_at_translation,
+            updated_at: Some(now),
+            origin: Some(origin.as_str().to_string()),
         };
         locale_doc.upsert_document(&normalized_rel, &doc_val)?;
         let source_ref = format!("doc:{locale}:{normalized_rel}");
@@ -827,10 +857,81 @@ impl TranslationStore {
             Some("document-upsert"),
             Some(&commit_msg),
         )?;
+
+        let state_str = if is_source {
+            "translated"
+        } else if tgt_trimmed.is_empty() || source_hash_at_translation == Some(tgt_hash) {
+            "untranslated"
+        } else {
+            "translated"
+        };
+        self.conn.execute(
+            "INSERT INTO document_state (
+                project_id, locale, rel_path, state, origin,
+                source_hash_at_translation, target_hash, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(project_id, locale, rel_path) DO UPDATE SET
+                state = excluded.state,
+                origin = excluded.origin,
+                source_hash_at_translation = excluded.source_hash_at_translation,
+                target_hash = excluded.target_hash,
+                updated_at = excluded.updated_at",
+            params![
+                project.id,
+                locale,
+                normalized_rel,
+                state_str,
+                origin.as_str(),
+                source_hash_at_translation,
+                tgt_hash,
+                now
+            ],
+        )?;
+
+        if is_source {
+            let _ = refresh_document_states(&self.conn, &project, config, None)?;
+        }
+
         let source_root = project_root.join(&config.project.source_dir);
         let out_path = resolve_disk_path(&source_root, locale, &normalized_rel, false);
         let _ = write_source_file_atomic(&out_path, lf_content.as_bytes())?;
         Ok(out_path)
+    }
+
+    /// Loads all persisted [`crate::status::StoredDocumentState`] rows for `project_id`, keyed by
+    /// `(locale, rel_path)`.
+    pub fn load_document_states(
+        &self,
+        project_id: i64,
+    ) -> Result<HashMap<(String, String), crate::status::StoredDocumentState>, PolyglotError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT locale, rel_path, state, origin, source_hash_at_translation, target_hash, updated_at
+             FROM document_state WHERE project_id = ?1",
+        )?;
+        let rows = stmt.query_map(params![project_id], |row| {
+            let locale: String = row.get(0)?;
+            let rel_path: String = row.get(1)?;
+            let state: String = row.get(2)?;
+            let origin_str: String = row.get(3)?;
+            let origin = crate::storage::TranslationOrigin::parse(&origin_str)
+                .unwrap_or(crate::storage::TranslationOrigin::Import);
+            Ok((
+                (locale, rel_path),
+                crate::status::StoredDocumentState {
+                    state,
+                    origin,
+                    source_hash_at_translation: row.get(4)?,
+                    target_hash: row.get(5)?,
+                    updated_at: row.get(6)?,
+                },
+            ))
+        })?;
+        let mut out = HashMap::new();
+        for r in rows {
+            let (k, v) = r?;
+            out.insert(k, v);
+        }
+        Ok(out)
     }
 
     /// Returns database status for a project (entry counts, Automerge change counts and
@@ -2229,4 +2330,202 @@ fn materialize_locale_documents(
         }
     }
     Ok(())
+}
+
+fn load_source_document_hash(
+    conn: &Connection,
+    project_id: i64,
+    source_locale: &str,
+    rel_path: &str,
+    project_root: &Path,
+    config: &PolyglotConfig,
+) -> Option<i64> {
+    if let Ok(Some((_, doc, _))) = load_existing_locale_doc(conn, project_id, source_locale)
+        && let Ok(docs) = doc.read_documents()
+        && let Some(src) = docs.get(rel_path)
+    {
+        return Some(fnv1a_hash_lf_normalized_i64(src.content.trim().as_bytes()));
+    }
+    let disk_path = project_root
+        .join(&config.project.source_dir)
+        .join(source_locale)
+        .join(rel_path);
+    let raw = std::fs::read_to_string(disk_path).ok()?;
+    let norm = raw.replace("\r\n", "\n");
+    Some(fnv1a_hash_lf_normalized_i64(norm.trim().as_bytes()))
+}
+
+type PrevDocStateRow = (String, String, Option<i64>, Option<i64>, i64);
+
+fn classify_document_state_row(
+    src_hash: i64,
+    tgt_content: &str,
+    prev: Option<&PrevDocStateRow>,
+    now: i64,
+) -> (&'static str, String, Option<i64>, i64, i64) {
+    let trimmed = tgt_content.trim();
+    let tgt_hash = fnv1a_hash_lf_normalized_i64(trimmed.as_bytes());
+    if trimmed.is_empty() || tgt_hash == src_hash {
+        let origin = prev.map_or_else(|| "import".to_string(), |p| p.1.clone());
+        let updated_at = prev.map_or(now, |p| if p.3 == Some(tgt_hash) { p.4 } else { now });
+        return ("untranslated", origin, Some(src_hash), tgt_hash, updated_at);
+    }
+    if let Some((_prev_state, prev_origin, prev_src_hash, prev_tgt_hash, prev_updated_at)) = prev {
+        let target_changed = *prev_tgt_hash != Some(tgt_hash);
+        if !target_changed && *prev_src_hash != Some(src_hash) {
+            return (
+                "stale",
+                prev_origin.clone(),
+                *prev_src_hash,
+                tgt_hash,
+                *prev_updated_at,
+            );
+        }
+        if !target_changed {
+            return (
+                "translated",
+                prev_origin.clone(),
+                Some(src_hash),
+                tgt_hash,
+                *prev_updated_at,
+            );
+        }
+    }
+    (
+        "translated",
+        "import".to_string(),
+        Some(src_hash),
+        tgt_hash,
+        now,
+    )
+}
+
+fn refresh_document_states(
+    conn: &Connection,
+    project: &ProjectRecord,
+    config: &PolyglotConfig,
+    target_locales_filter: Option<&HashSet<String>>,
+) -> Result<usize, PolyglotError> {
+    let source_docs = match load_existing_locale_doc(conn, project.id, &project.source_locale)? {
+        Some((_, doc, _)) => doc.read_documents()?,
+        None => IndexMap::new(),
+    };
+    let source_hashes: HashMap<String, i64> = source_docs
+        .iter()
+        .map(|(rel, d)| {
+            (
+                rel.clone(),
+                fnv1a_hash_lf_normalized_i64(d.content.trim().as_bytes()),
+            )
+        })
+        .collect();
+    let now = now_epoch_ms();
+    let mut marked_stale = 0usize;
+
+    for loc in config.parsed_locales()? {
+        let locale = loc.to_string();
+        if locale == project.source_locale {
+            continue;
+        }
+        if let Some(filter) = target_locales_filter
+            && !filter.contains(&locale)
+        {
+            continue;
+        }
+        let target_docs = match load_existing_locale_doc(conn, project.id, &locale)? {
+            Some((_, doc, _)) => doc.read_documents()?,
+            None => IndexMap::new(),
+        };
+        marked_stale += reconcile_locale_document_states(
+            conn,
+            project.id,
+            &locale,
+            &source_hashes,
+            &target_docs,
+            now,
+        )?;
+    }
+    Ok(marked_stale)
+}
+
+fn reconcile_locale_document_states(
+    conn: &Connection,
+    project_id: i64,
+    locale: &str,
+    source_hashes: &HashMap<String, i64>,
+    target_docs: &IndexMap<String, DocumentDocValue>,
+    now: i64,
+) -> Result<usize, PolyglotError> {
+    let mut marked_stale = 0usize;
+    for (rel, &src_hash) in source_hashes {
+        let Some(tgt_doc) = target_docs.get(rel) else {
+            conn.execute(
+                "DELETE FROM document_state
+                 WHERE project_id = ?1 AND locale = ?2 AND rel_path = ?3",
+                params![project_id, locale, rel],
+            )?;
+            continue;
+        };
+        let prev: Option<PrevDocStateRow> = conn
+            .query_row(
+                "SELECT state, origin, source_hash_at_translation, target_hash, updated_at
+                 FROM document_state
+                 WHERE project_id = ?1 AND locale = ?2 AND rel_path = ?3",
+                params![project_id, locale, rel],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let (new_state, origin, recorded_src_hash, tgt_hash, updated_at) =
+            classify_document_state_row(src_hash, &tgt_doc.content, prev.as_ref(), now);
+        if new_state == "stale" {
+            marked_stale += 1;
+        }
+        conn.execute(
+            "INSERT INTO document_state (
+                project_id, locale, rel_path, state, origin,
+                source_hash_at_translation, target_hash, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(project_id, locale, rel_path) DO UPDATE SET
+                state = excluded.state,
+                origin = excluded.origin,
+                source_hash_at_translation = excluded.source_hash_at_translation,
+                target_hash = excluded.target_hash,
+                updated_at = excluded.updated_at",
+            params![
+                project_id,
+                locale,
+                rel,
+                new_state,
+                origin,
+                recorded_src_hash,
+                tgt_hash,
+                updated_at
+            ],
+        )?;
+    }
+
+    // Remove state rows for documents no longer in target_docs or source_hashes.
+    let mut existing_stmt =
+        conn.prepare("SELECT rel_path FROM document_state WHERE project_id = ?1 AND locale = ?2")?;
+    let existing_paths: Vec<String> = existing_stmt
+        .query_map(params![project_id, locale], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for rel in existing_paths {
+        if !source_hashes.contains_key(&rel) || !target_docs.contains_key(&rel) {
+            conn.execute(
+                "DELETE FROM document_state
+                 WHERE project_id = ?1 AND locale = ?2 AND rel_path = ?3",
+                params![project_id, locale, rel],
+            )?;
+        }
+    }
+    Ok(marked_stale)
 }

@@ -716,6 +716,9 @@ fn plain_text_format_and_automerge_text_crdt_concurrent_merge() {
                 kind: "markdown".to_string(),
                 is_flat_file: false,
                 content: base_text.to_string(),
+                source_hash_at_translation: Some(12345),
+                updated_at: Some(1_700_000_000_000),
+                origin: Some("human".to_string()),
             },
         )
         .expect("upsert base");
@@ -736,6 +739,7 @@ fn plain_text_format_and_automerge_text_crdt_concurrent_merge() {
                 content:
                     "# System Prompt\n\nParagraph one edited by A.\n\nParagraph two original.\n"
                         .to_string(),
+                ..DocumentDocValue::default()
             },
         )
         .expect("edit A");
@@ -750,6 +754,7 @@ fn plain_text_format_and_automerge_text_crdt_concurrent_merge() {
                 content:
                     "# System Prompt\n\nParagraph one original.\n\nParagraph two edited by B.\n"
                         .to_string(),
+                ..DocumentDocValue::default()
             },
         )
         .expect("edit B");
@@ -768,9 +773,21 @@ fn plain_text_format_and_automerge_text_crdt_concurrent_merge() {
         "merged text missing B's edit: {merged_text}"
     );
 
-    // Time-travel read at v1 heads returns the original text.
+    // Time-travel read at v1 heads returns the original text and provenance metadata.
     let historical = doc_a.read_documents_at(&heads_v1).expect("read_at v1");
     assert_eq!(historical["prompts/system.md"].content, base_text);
+    assert_eq!(
+        historical["prompts/system.md"].source_hash_at_translation,
+        Some(12345)
+    );
+    assert_eq!(
+        historical["prompts/system.md"].updated_at,
+        Some(1_700_000_000_000)
+    );
+    assert_eq!(
+        historical["prompts/system.md"].origin.as_deref(),
+        Some("human")
+    );
 
     // Delete removes the document cleanly.
     doc_a.delete_document("prompts/system.md").expect("delete");
@@ -1111,19 +1128,41 @@ output = "build/docs"
     let sync = store.sync_project_from_disk(root, &config).expect("sync");
 
     // Reject path traversal, absolute paths, and non-document extensions.
+    use polyglot_lib::TranslationOrigin;
     assert!(
         store
-            .upsert_document_and_materialize(root, &config, "fr", "../escape.md", "nope")
+            .upsert_document_and_materialize(
+                root,
+                &config,
+                "fr",
+                "../escape.md",
+                "nope",
+                TranslationOrigin::Ai
+            )
             .is_err()
     );
     assert!(
         store
-            .upsert_document_and_materialize(root, &config, "fr", "/abs/path.md", "nope")
+            .upsert_document_and_materialize(
+                root,
+                &config,
+                "fr",
+                "/abs/path.md",
+                "nope",
+                TranslationOrigin::Ai
+            )
             .is_err()
     );
     assert!(
         store
-            .upsert_document_and_materialize(root, &config, "fr", "app.mf2", "hello = Bonjour")
+            .upsert_document_and_materialize(
+                root,
+                &config,
+                "fr",
+                "app.mf2",
+                "hello = Bonjour",
+                TranslationOrigin::Ai
+            )
             .is_err()
     );
 
@@ -1135,6 +1174,7 @@ output = "build/docs"
             "fr",
             "guides/welcome.md",
             "# Bienvenue\nGuide de démarrage rapide.\n",
+            TranslationOrigin::Ai,
         )
         .expect("upsert document");
     assert_eq!(written, root.join("locales/fr/guides/welcome.md"));
@@ -1160,4 +1200,151 @@ output = "build/docs"
         hits.iter()
             .any(|h| h.doc_type == SearchDocType::Document && h.entry_key == "guides/welcome.md")
     );
+}
+
+#[test]
+fn document_staleness_timestamps_and_origin_tracking() {
+    use polyglot_lib::{
+        CompileScope, DocumentItemState, PolyglotConfig, TranslationOrigin, TranslationStore,
+        compute_documents_status_with_states, load_catalog_for_scope,
+    };
+
+    assert_eq!(
+        TranslationOrigin::parse("human"),
+        Some(TranslationOrigin::Human)
+    );
+    assert_eq!(TranslationOrigin::parse("AI"), Some(TranslationOrigin::Ai));
+    assert_eq!(
+        TranslationOrigin::parse("import"),
+        Some(TranslationOrigin::Import)
+    );
+    assert_eq!(
+        TranslationOrigin::parse("seed"),
+        Some(TranslationOrigin::Seed)
+    );
+    assert_eq!(TranslationOrigin::parse("unknown"), None);
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("locales/en/prompts")).expect("mkdir en");
+    std::fs::create_dir_all(root.join("locales/fr/prompts")).expect("mkdir fr");
+    std::fs::write(
+        root.join("polyglot.toml"),
+        r#"[project]
+name = "doc-stale"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+
+[[targets]]
+id = "docs"
+format = "documents"
+output = "build/docs"
+"#,
+    )
+    .expect("write config");
+    std::fs::write(root.join("locales/en/app.mf2"), "hello = Hello\n").expect("en mf2");
+    std::fs::write(
+        root.join("locales/en/prompts/system.md"),
+        "# System\nVersion one.\n",
+    )
+    .expect("en md v1");
+
+    let config = PolyglotConfig::load(&root.join("polyglot.toml")).expect("load config");
+    let db_path = tmp.path().join("store.sqlite");
+    let mut store = TranslationStore::open_at(&db_path).expect("open store");
+    let sync = store.sync_project_from_disk(root, &config).expect("sync");
+
+    // 1. AI translates fr/prompts/system.md -> state = Translated, origin = Ai, updated_at set.
+    store
+        .upsert_document_and_materialize(
+            root,
+            &config,
+            "fr",
+            "prompts/system.md",
+            "# Système\nVersion un.\n",
+            TranslationOrigin::Ai,
+        )
+        .expect("ai write fr");
+
+    let states = store.load_document_states(sync.project_id).expect("states");
+    let fr_key = ("fr".to_string(), "prompts/system.md".to_string());
+    let fr_state = &states[&fr_key];
+    assert_eq!(fr_state.state, "translated");
+    assert_eq!(fr_state.origin, TranslationOrigin::Ai);
+    let ai_updated_at = fr_state.updated_at;
+    assert!(ai_updated_at > 0);
+
+    let cat = load_catalog_for_scope(root, &config, CompileScope::Documents).expect("cat");
+    let status = compute_documents_status_with_states(&cat, &states);
+    let fr_summary = status
+        .locales
+        .iter()
+        .find(|l| l.locale == "fr")
+        .expect("fr summary");
+    assert_eq!(fr_summary.translated_count, 1);
+    assert_eq!(fr_summary.stale_count, 0);
+    assert_eq!(fr_summary.items[0].state, DocumentItemState::Translated);
+    assert_eq!(fr_summary.items[0].origin, Some(TranslationOrigin::Ai));
+    assert_eq!(fr_summary.items[0].updated_at, Some(ai_updated_at));
+
+    // 2. Edit source document on disk and resync -> fr becomes Stale while preserving AI timestamp & origin!
+    std::fs::write(
+        root.join("locales/en/prompts/system.md"),
+        "# System\nVersion two with new instructions.\n",
+    )
+    .expect("en md v2");
+    let _ = store
+        .sync_project_from_disk(root, &config)
+        .expect("resync after source edit");
+
+    let states_after_src = store.load_document_states(sync.project_id).expect("states");
+    let fr_stale = &states_after_src[&fr_key];
+    assert_eq!(fr_stale.state, "stale");
+    assert_eq!(fr_stale.origin, TranslationOrigin::Ai);
+    assert_eq!(fr_stale.updated_at, ai_updated_at);
+
+    let cat2 = load_catalog_for_scope(root, &config, CompileScope::Documents).expect("cat2");
+    let status2 = compute_documents_status_with_states(&cat2, &states_after_src);
+    let fr_summary2 = status2
+        .locales
+        .iter()
+        .find(|l| l.locale == "fr")
+        .expect("fr summary2");
+    assert_eq!(fr_summary2.stale_count, 1);
+    assert_eq!(fr_summary2.translated_count, 0);
+    assert_eq!(fr_summary2.items[0].state, DocumentItemState::Stale);
+
+    // 3. Human updates fr/prompts/system.md -> clears Stale, switches origin to Human.
+    store
+        .upsert_document_and_materialize(
+            root,
+            &config,
+            "fr",
+            "prompts/system.md",
+            "# Système\nVersion deux avec nouvelles instructions.\n",
+            TranslationOrigin::Human,
+        )
+        .expect("human update fr");
+
+    let states_after_human = store.load_document_states(sync.project_id).expect("states");
+    let fr_fresh = &states_after_human[&fr_key];
+    assert_eq!(fr_fresh.state, "translated");
+    assert_eq!(fr_fresh.origin, TranslationOrigin::Human);
+    assert!(fr_fresh.updated_at >= ai_updated_at);
+
+    // 4. Editing source via upsert_document_and_materialize immediately marks fr Stale again.
+    store
+        .upsert_document_and_materialize(
+            root,
+            &config,
+            "en",
+            "prompts/system.md",
+            "# System\nVersion three.\n",
+            TranslationOrigin::Human,
+        )
+        .expect("human update en");
+    let states_v3 = store.load_document_states(sync.project_id).expect("states");
+    assert_eq!(states_v3[&fr_key].state, "stale");
 }

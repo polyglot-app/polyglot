@@ -98,6 +98,17 @@ impl TranslationOrigin {
             Self::Seed => "seed",
         }
     }
+
+    /// Parses a translation origin from its snake_case string representation.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "human" => Some(Self::Human),
+            "ai" => Some(Self::Ai),
+            "import" => Some(Self::Import),
+            "seed" => Some(Self::Seed),
+            _ => None,
+        }
+    }
 }
 
 /// Suggested translation from `tm_segments`.

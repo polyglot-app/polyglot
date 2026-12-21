@@ -154,6 +154,26 @@ CREATE TABLE translation_state (
 CREATE INDEX idx_translation_state_lookup
     ON translation_state (project_id, locale, state);
 
+-- Per-document translation tracking for localized plain-text files
+CREATE TABLE document_state (
+    project_id                  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    locale                      TEXT    NOT NULL,
+    rel_path                    TEXT    NOT NULL,
+    state                       TEXT    NOT NULL CHECK (
+        state IN ('untranslated', 'draft', 'translated', 'stale', 'needs_review', 'approved')
+    ),
+    origin                      TEXT    NOT NULL DEFAULT 'import' CHECK (
+        origin IN ('human', 'ai', 'import', 'seed')
+    ),
+    source_hash_at_translation  INTEGER,
+    target_hash                 INTEGER,
+    updated_at                  INTEGER NOT NULL,
+    PRIMARY KEY (project_id, locale, rel_path)
+);
+
+CREATE INDEX idx_document_state_lookup
+    ON document_state (project_id, locale, state);
+
 -- Reusable Translation Memory across projects (exact + FTS5 trigram fuzzy lookup)
 CREATE TABLE tm_segments (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
