@@ -118,15 +118,6 @@ const targetGroups = [
     ],
   },
   {
-    id: 'android',
-    titleKey: 'targets.group_android',
-    keys: [
-      'targets.android_xml',
-      'targets.compose_resources',
-      'targets.flutter_arb',
-    ],
-  },
-  {
     id: 'desktop',
     titleKey: 'targets.group_desktop',
     keys: [
@@ -135,6 +126,15 @@ const targetGroups = [
       'targets.gettext_pot',
       'targets.qt_ts_id',
       'targets.qt_ts_context',
+    ],
+  },
+  {
+    id: 'android',
+    titleKey: 'targets.group_android',
+    keys: [
+      'targets.android_xml',
+      'targets.compose_resources',
+      'targets.flutter_arb',
     ],
   },
   {
@@ -147,6 +147,17 @@ const targetGroups = [
       'targets.wix_wxl',
       'targets.wpf_xaml',
       'targets.dotnet_resx',
+    ],
+  },
+  {
+    id: 'documents',
+    titleKey: 'targets.group_documents',
+    keys: [
+      'targets.doc_markdown',
+      'targets.doc_mdx',
+      'targets.doc_plain_text',
+      'targets.doc_rst',
+      'targets.doc_asciidoc',
     ],
   },
 ] as const;
@@ -515,6 +526,15 @@ const pricingPlans = [
                       <circle cx="12" cy="12" r="10" />
                       <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
                       <path d="M2 12h20" />
+                    </svg>
+                  )}
+                  {group.id === 'documents' && (
+                    <svg class="target-group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+                      <polyline points="14 2 14 8 20 8" />
+                      <line x1="16" y1="13" x2="8" y2="13" />
+                      <line x1="16" y1="17" x2="8" y2="17" />
+                      <line x1="10" y1="9" x2="8" y2="9" />
                     </svg>
                   )}
                   <span set:html={trHtml(group.titleKey)} />

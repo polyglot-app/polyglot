@@ -22,6 +22,7 @@ const ACRONYMS_EN: Record<string, string> = {
   IR: 'Intermediate Representation',
   JSON: 'JavaScript Object Notation',
   MAUI: 'Multi-platform App UI',
+  MDX: 'Markdown with JSX',
   MF2: 'MessageFormat 2',
   NEON: 'Nette Object Notation',
   OASIS: 'Organization for the Advancement of Structured Information Standards',

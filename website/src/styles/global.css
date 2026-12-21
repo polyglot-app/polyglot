@@ -693,22 +693,16 @@ button:focus-visible {
 /* Targets Groups & Pills */
 .targets-groups {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
 .target-group-card {
-  grid-column: span 2;
   min-width: 0;
   padding: 20px 22px;
   border-radius: var(--radius-md);
   background: var(--surface);
   border: 1px solid var(--border);
-}
-
-.target-group-card:nth-child(1),
-.target-group-card:nth-child(2) {
-  grid-column: span 3;
 }
 
 .target-group-title {
@@ -1600,12 +1594,6 @@ button:focus-visible {
   .targets-groups {
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
-  }
-
-  .target-group-card,
-  .target-group-card:nth-child(1),
-  .target-group-card:nth-child(2) {
-    grid-column: auto;
   }
 
   .feature-row.reverse .feature-text,
