@@ -1437,6 +1437,7 @@ abbr[title] {
 }
 
 :is(h1, h2, h3, h4, h5, h6) abbr[title],
+.eyebrow abbr[title],
 .feature-label abbr[title],
 .target-pill abbr[title],
 .dl-btn abbr[title],
