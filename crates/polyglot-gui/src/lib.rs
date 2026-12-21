@@ -51,6 +51,10 @@ pub mod workspace_config_editor;
 #[doc(hidden)]
 pub mod workspace_model;
 
+/// Re-export of `gpui_kit` so downstream extension crates (such as Polyglot Pro) always share
+/// the exact same GPUI types without duplicating the dependency.
+pub use gpui_kit;
+
 pub use extension::{
     AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionSettingsTab,
     HostCommand, NoopExtension, NotificationKind, SidebarFooterSlot, SidebarRowContext,
