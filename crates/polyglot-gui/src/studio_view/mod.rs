@@ -51,8 +51,8 @@ use crate::app_menu::{
     abbreviate_home, set_app_menus_with_panels,
 };
 use crate::command_palette::{
-    COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, FOCUS_SEARCH_SHORTCUT,
-    kbd_for_shortcut,
+    BUILD_PROJECT_SHORTCUT, COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView,
+    FOCUS_SEARCH_SHORTCUT, OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT, kbd_for_shortcut,
 };
 use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id};
 use crate::diagnostics_groups::{
@@ -314,6 +314,7 @@ pub struct PolyglotStudio {
     source_save_task: Option<Task<()>>,
     window_id: u64,
     persist_empty_session: bool,
+    launch_tip_index: usize,
     extension_host: StudioHost,
     _extension_cmd_task: Option<Task<()>>,
     active_extension_modal: Option<String>,
@@ -1128,6 +1129,7 @@ impl PolyglotStudio {
             source_save_task: None,
             window_id,
             persist_empty_session: true,
+            launch_tip_index: sandbox::next_launch_tip_index(),
             extension_host,
             _extension_cmd_task: Some(extension_cmd_task),
             active_extension_modal: None,
@@ -1301,6 +1303,7 @@ impl PolyglotStudio {
     }
 
     fn hide_all_panels_for_launch(&mut self) {
+        self.launch_tip_index = sandbox::next_launch_tip_index();
         self.show_sidebar = false;
         self.show_editor = false;
         self.show_diagnostics = false;

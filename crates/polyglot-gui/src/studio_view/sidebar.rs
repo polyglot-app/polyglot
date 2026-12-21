@@ -1037,7 +1037,6 @@ impl PolyglotStudio {
             .when_some(self.render_sidebar_footer(window, cx), |col, el| {
                 col.child(el)
             })
-            .child(self.render_sidebar_status_bar(cx))
     }
 
     pub(super) fn render_sidebar_footer(
@@ -1089,31 +1088,6 @@ impl PolyglotStudio {
                 )
             }
         }
-    }
-
-    pub(super) fn render_sidebar_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .id("sidebar-command-palette-hint")
-            .test_support()
-            .accessibility_id("sidebar.status-bar.command-palette")
-            .aria_label(t(keys::TOOLTIP_SIDEBAR_COMMAND_PALETTE))
-            .px_3()
-            .py_1()
-            .min_h(px(26.))
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().tab_bar)
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .truncate()
-                    .child(t(keys::SIDEBAR_STATUS_COMMAND_PALETTE)),
-            )
-            .child(kbd_for_shortcut(COMMAND_PALETTE_SHORTCUT))
     }
 
     pub(super) fn handle_tree_item_click(

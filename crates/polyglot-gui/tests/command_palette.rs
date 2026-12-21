@@ -14,17 +14,20 @@ fn command_palette_opens_centered_filters_navigates_and_dismisses(cx: &mut TestA
     let win_size = size(px(1280.), px(800.));
     let (handle, studio) = common::open_studio_window(cx, win_size, Vec::new());
 
-    // 1. Sidebar status bar hint is visible on launch; command palette starts closed.
+    // 1. Sidebar footer & launch tip are visible on launch; command palette starts closed.
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
 
-        let hint = window.find("sidebar-command-palette-hint");
         assert!(
-            hint.visible(),
-            "sidebar command palette hint should be visible"
+            window.try_find("sidebar-command-palette-hint").is_none(),
+            "permanent sidebar command palette hint should be removed"
         );
-        assert!(hint.bounds().size.width > px(0.));
-        assert!(hint.bounds().size.height > px(0.));
+        let footer = window.find("sidebar-upgrade-pro");
+        assert!(footer.visible(), "sidebar upgrade footer should be visible");
+        assert!(footer.bounds().size.width > px(0.));
+        assert!(footer.bounds().size.height > px(0.));
+        let tip = window.find("launch-tip");
+        assert!(tip.visible(), "launch screen tip should be visible");
         assert!(!studio.read(cx).is_command_palette_open());
     })
     .expect("initial render frame should succeed");
@@ -1439,7 +1442,7 @@ fn deleting_sqlite_database_closes_projects_and_offers_reinitialize(cx: &mut Tes
             "launch screen chrome must not be rendered while database is missing"
         );
         assert!(
-            window.try_find("sidebar-command-palette-hint").is_none(),
+            window.try_find("sidebar-upgrade-pro").is_none(),
             "sidebar chrome must not be rendered while database is missing"
         );
         assert!(

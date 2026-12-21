@@ -289,7 +289,7 @@ pub struct ExtensionMenuItem {
     pub menu: ExtensionMenuTarget,
 }
 
-/// Controls what is rendered in the left sidebar footer directly above the command palette hint.
+/// Controls what is rendered in the left sidebar footer.
 pub enum SidebarFooterSlot {
     /// Render the default Community Edition "Upgrade to Pro" link.
     Default,
@@ -324,8 +324,7 @@ pub trait StudioExtension: Send + Sync + 'static {
         None
     }
 
-    /// Optional footer element rendered at the bottom of the left sidebar directly above the
-    /// command palette hint.
+    /// Optional footer element rendered at the bottom of the left sidebar.
     ///
     /// Defaults to [`SidebarFooterSlot::Default`] (the Community Edition "Upgrade to Pro" link).
     fn render_sidebar_footer(&self, _window: &mut Window, _cx: &mut App) -> SidebarFooterSlot {

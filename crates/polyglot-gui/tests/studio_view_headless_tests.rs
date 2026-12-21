@@ -316,7 +316,7 @@ fn workspace_and_multi_project_tabs_summary_and_config_editors(cx: &mut TestAppC
         });
         window.render_frame(cx);
         assert_eq!(studio.read(cx).open_project_count(), 2);
-        assert!(window.find("sidebar-command-palette-hint").visible());
+        assert!(window.find("sidebar-upgrade-pro").visible());
         assert!(window.find(("close-proj-tab", 0usize)).visible());
         assert!(window.find(("close-proj-tab", 1usize)).visible());
     });
@@ -883,8 +883,8 @@ fn sidebar_tree_clicks_context_menus_workspace_overview_and_output_files(cx: &mu
     });
 
     // Click workspace root row (first tree row at top of sidebar) to open Workspace Overview.
-    let hint_bounds = vcx.update(|window, _| window.find("sidebar-command-palette-hint").bounds());
-    let sidebar_x = hint_bounds.origin.x + px(80.);
+    let footer_bounds = vcx.update(|window, _| window.find("sidebar-upgrade-pro").bounds());
+    let sidebar_x = footer_bounds.origin.x + px(80.);
 
     // Click row 0 (Workspace root) -> opens Workspace Summary.
     vcx.simulate_click(point(sidebar_x, px(52.)), Modifiers::default());

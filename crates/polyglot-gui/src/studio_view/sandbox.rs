@@ -1,4 +1,19 @@
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT_LAUNCH_TIP_INDEX: AtomicUsize = AtomicUsize::new(0);
+
+const LAUNCH_TIPS: [(&str, &str); 5] = [
+    (keys::COMMAND_PALETTE_TITLE, COMMAND_PALETTE_SHORTCUT),
+    (keys::MENU_FIND_IN_PROJECTS, FOCUS_SEARCH_SHORTCUT),
+    (keys::MENU_OPEN_PROJECT, OPEN_PROJECT_SHORTCUT),
+    (keys::MENU_BUILD_ALL_TARGETS, BUILD_PROJECT_SHORTCUT),
+    (keys::MENU_SETTINGS, OPEN_SETTINGS_SHORTCUT),
+];
+
+pub(super) fn next_launch_tip_index() -> usize {
+    NEXT_LAUNCH_TIP_INDEX.fetch_add(1, Ordering::Relaxed) % LAUNCH_TIPS.len()
+}
 
 pub(super) enum SandboxChannelMsg {
     Progress(SandboxProgress),
@@ -571,6 +586,52 @@ impl PolyglotStudio {
                 )
             })
             .child(self.render_empty_sandbox_cta(cx))
+            .child(self.render_launch_tip(cx))
             .into_any_element()
+    }
+
+    pub(super) fn render_launch_tip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (label_key, shortcut) = LAUNCH_TIPS[self.launch_tip_index % LAUNCH_TIPS.len()];
+        let label = t(label_key);
+        let prefix = t(keys::LAUNCH_TIP_PREFIX);
+
+        h_flex()
+            .id("launch-tip")
+            .test_support()
+            .accessibility_id("launch.tip")
+            .aria_label(format!("{prefix} {label}"))
+            .w(px(380.))
+            .max_w_full()
+            .mt_3()
+            .px_3()
+            .py_1p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border.opacity(0.6))
+            .bg(cx.theme().secondary.opacity(0.2))
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(prefix),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(label),
+                    ),
+            )
+            .child(kbd_for_shortcut(shortcut))
     }
 }
