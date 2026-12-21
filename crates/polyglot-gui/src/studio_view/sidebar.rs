@@ -720,7 +720,11 @@ impl PolyglotStudio {
         cx.notify();
     }
 
-    pub(super) fn render_left_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_left_sidebar(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let view = cx.entity().clone();
         let view_ctx = cx.entity().clone();
         let watcher_paused = self.ai_session.is_watch_muted();
@@ -1030,7 +1034,61 @@ impl PolyglotStudio {
                     )
                     .into_any_element()
             })
+            .when_some(self.render_sidebar_footer(window, cx), |col, el| {
+                col.child(el)
+            })
             .child(self.render_sidebar_status_bar(cx))
+    }
+
+    pub(super) fn render_sidebar_footer(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match crate::extension::active_extension(cx).render_sidebar_footer(window, cx) {
+            crate::extension::SidebarFooterSlot::Hidden => None,
+            crate::extension::SidebarFooterSlot::Custom(el) => Some(el),
+            crate::extension::SidebarFooterSlot::Default => {
+                let label = t(keys::SIDEBAR_STATUS_UPGRADE_PRO);
+                let tip = t(keys::TOOLTIP_SIDEBAR_UPGRADE_PRO);
+                Some(
+                    h_flex()
+                        .id("sidebar-upgrade-pro")
+                        .test_support()
+                        .accessibility_id("sidebar.status-bar.upgrade-pro")
+                        .aria_label(tip.clone())
+                        .tooltip(text_tooltip(tip))
+                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                        .px_3()
+                        .py_1()
+                        .min_h(px(26.))
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().tab_bar)
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(cx.theme().list_hover))
+                        .on_click(|_, _, cx| {
+                            cx.open_url("https://polyglotstudio.app/#pricing");
+                        })
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .truncate()
+                                .child(label),
+                        )
+                        .child(
+                            Icon::new(IconName::ExternalLink)
+                                .size_3()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                        .into_any_element(),
+                )
+            }
+        }
     }
 
     pub(super) fn render_sidebar_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {

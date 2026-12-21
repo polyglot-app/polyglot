@@ -481,7 +481,7 @@ impl Render for PolyglotStudio {
                                 .visible(self.show_sidebar)
                                 .size(px(self.left_sidebar_width))
                                 .size_range(px(170.)..px(420.))
-                                .child(self.render_left_sidebar(cx)),
+                                .child(self.render_left_sidebar(window, cx)),
                         )
                         .child(
                             resizable_panel()

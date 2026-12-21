@@ -53,8 +53,8 @@ pub mod workspace_model;
 
 pub use extension::{
     AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionSettingsTab,
-    HostCommand, NoopExtension, NotificationKind, SidebarRowContext, SidebarRowKind, StudioEvent,
-    StudioExtension, StudioHost, install_extension,
+    HostCommand, NoopExtension, NotificationKind, SidebarFooterSlot, SidebarRowContext,
+    SidebarRowKind, StudioEvent, StudioExtension, StudioHost, install_extension,
 };
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::tooltip::{Tooltip, TooltipDefaults};

@@ -289,6 +289,16 @@ pub struct ExtensionMenuItem {
     pub menu: ExtensionMenuTarget,
 }
 
+/// Controls what is rendered in the left sidebar footer directly above the command palette hint.
+pub enum SidebarFooterSlot {
+    /// Render the default Community Edition "Upgrade to Pro" link.
+    Default,
+    /// Hide the slot completely (for example when a Pro license is active).
+    Hidden,
+    /// Render a custom element supplied by the extension.
+    Custom(AnyElement),
+}
+
 /// Extension point implemented by proprietary or custom shells (such as Polyglot Pro) to hook
 /// into `polyglot-gui` without forking the open-source UI.
 pub trait StudioExtension: Send + Sync + 'static {
@@ -312,6 +322,14 @@ pub trait StudioExtension: Send + Sync + 'static {
         _cx: &mut App,
     ) -> Option<AnyElement> {
         None
+    }
+
+    /// Optional footer element rendered at the bottom of the left sidebar directly above the
+    /// command palette hint.
+    ///
+    /// Defaults to [`SidebarFooterSlot::Default`] (the Community Edition "Upgrade to Pro" link).
+    fn render_sidebar_footer(&self, _window: &mut Window, _cx: &mut App) -> SidebarFooterSlot {
+        SidebarFooterSlot::Default
     }
 
     /// Extra settings tabs appended to the Settings dialog.

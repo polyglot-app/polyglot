@@ -15,8 +15,9 @@ use polyglot_gui::app_menu::{ExtensionMenuAction, OpenAbout};
 use polyglot_gui::command_palette::CommandGroup;
 use polyglot_gui::extension::{
     AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionSettingsTab,
-    HostCommand, NoopExtension, NotificationKind, SidebarRowContext, SidebarRowKind, StudioEvent,
-    StudioExtension, StudioHost, active_brand, active_extension, install_extension,
+    HostCommand, NoopExtension, NotificationKind, SidebarFooterSlot, SidebarRowContext,
+    SidebarRowKind, StudioEvent, StudioExtension, StudioHost, active_brand, active_extension,
+    install_extension,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -85,6 +86,7 @@ struct MockProState {
     hosts: Mutex<Vec<StudioHost>>,
     events: Mutex<Vec<StudioEvent>>,
     toolbar_rendered: AtomicBool,
+    sidebar_footer_rendered: AtomicBool,
     sidebar_rows_seen: Mutex<Vec<SidebarRowKind>>,
     settings_tab_rendered: AtomicBool,
     modal_rendered: Mutex<Vec<String>>,
@@ -130,6 +132,18 @@ impl StudioExtension for MockProExtension {
         } else {
             None
         }
+    }
+
+    fn render_sidebar_footer(&self, _window: &mut Window, _cx: &mut App) -> SidebarFooterSlot {
+        self.state
+            .sidebar_footer_rendered
+            .store(true, Ordering::SeqCst);
+        SidebarFooterSlot::Custom(
+            div()
+                .id("pro-activate-polyglot")
+                .child("Activate Polyglot")
+                .into_any_element(),
+        )
     }
 
     fn settings_tabs(&self) -> Vec<ExtensionSettingsTab> {
@@ -331,6 +345,7 @@ fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestA
         window.render_frame(cx);
     });
     assert!(state.toolbar_rendered.load(Ordering::SeqCst));
+    assert!(state.sidebar_footer_rendered.load(Ordering::SeqCst));
     assert!(
         state
             .sidebar_rows_seen
