@@ -1487,7 +1487,8 @@ impl PolyglotStudio {
         let edition_label = brand
             .edition_label
             .clone()
-            .or_else(|| crate::edition_label().map(str::to_owned));
+            .or_else(|| crate::edition_label().map(str::to_owned))
+            .unwrap_or_else(|| "CE".to_string());
         let tagline = brand
             .tagline
             .clone()
@@ -1499,16 +1500,17 @@ impl PolyglotStudio {
                 .outline()
                 .child(build_label.clone());
 
-            let mut title_row = h_flex().items_center().gap_2().child(
-                div()
-                    .text_lg()
-                    .font_bold()
-                    .text_color(cx.theme().foreground)
-                    .child(app_name.clone()),
-            );
-            if let Some(edition) = edition_label.clone() {
-                title_row = title_row.child(Tag::primary().xsmall().child(edition));
-            }
+            let title_row = h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_lg()
+                        .font_bold()
+                        .text_color(cx.theme().foreground)
+                        .child(app_name.clone()),
+                )
+                .child(Tag::primary().xsmall().child(edition_label.clone()));
 
             let body = v_flex()
                 .w_full()
