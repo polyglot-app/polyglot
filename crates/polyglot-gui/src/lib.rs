@@ -12,6 +12,8 @@ pub mod config_editor;
 pub mod deep_link;
 /// Pure diagnostic grouping and row-flattening helpers for the Diagnostics panel.
 pub mod diagnostics_groups;
+/// Extension traits, branding metadata and host-command bridge for commercial editions.
+pub mod extension;
 /// CAT glossary management view.
 pub mod glossary_view;
 /// Modal wizard for creating and editing glossaries.
@@ -49,6 +51,11 @@ pub mod workspace_config_editor;
 #[doc(hidden)]
 pub mod workspace_model;
 
+pub use extension::{
+    AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionSettingsTab,
+    HostCommand, NoopExtension, NotificationKind, SidebarRowContext, SidebarRowKind, StudioEvent,
+    StudioExtension, StudioHost, install_extension,
+};
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::tooltip::{Tooltip, TooltipDefaults};
 use gpui_kit::{
@@ -496,6 +503,12 @@ pub fn init_gui_kit(cx: &mut App) {
 
 /// Launches the Polyglot desktop GUI application and opens the initial studio window.
 pub fn run() {
+    run_with_extension(AppBrand::default(), Box::new(NoopExtension));
+}
+
+/// Launches the Polyglot desktop GUI application with custom product branding and a
+/// [`StudioExtension`] implementation.
+pub fn run_with_extension(brand: AppBrand, ext: Box<dyn StudioExtension>) {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .with_target(false)
@@ -532,6 +545,7 @@ pub fn run() {
     });
     app.run(move |cx| {
         init_gui_kit(cx);
+        install_extension(brand, ext, cx);
         cx.set_global(TooltipDefaults::new().with_show_delay(TOOLTIP_SHOW_DELAY));
         #[cfg(debug_assertions)]
         cx.set_global(WindowRegistry {

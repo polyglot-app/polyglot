@@ -1,0 +1,457 @@
+//! Unit and headless GPUI integration tests for the `polyglot-gui` extension API.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::Root;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, TestAppContext, VisualTestContext, Window, WindowHandle, div,
+};
+use polyglot_gui::PolyglotStudio;
+use polyglot_gui::app_menu::{ExtensionMenuAction, OpenAbout};
+use polyglot_gui::command_palette::CommandGroup;
+use polyglot_gui::extension::{
+    AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionSettingsTab,
+    HostCommand, NoopExtension, NotificationKind, SidebarRowContext, SidebarRowKind, StudioEvent,
+    StudioExtension, StudioHost, active_brand, active_extension, install_extension,
+};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempTestDir(PathBuf);
+
+impl TempTestDir {
+    fn new(name: &str) -> Self {
+        let seq = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "polyglot-ext-test-{name}-{}-{nanos}-{seq}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).expect("create temp test dir");
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempTestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write_minimal_project(dir: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir.join("locales/en")).unwrap();
+    std::fs::create_dir_all(dir.join("locales/fr")).unwrap();
+    let cfg = dir.join("polyglot.toml");
+    std::fs::write(
+        &cfg,
+        r#"[project]
+name = "ExtTestApp"
+source_locale = "en"
+source_dir = "locales"
+source_format = "mf2"
+
+[[targets]]
+id = "fluent"
+format = "fluent"
+output = "build/fluent"
+"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("locales/en/ui.mf2"), ".message greeting = Hello\n").unwrap();
+    std::fs::write(
+        dir.join("locales/fr/ui.mf2"),
+        ".message greeting = Bonjour\n",
+    )
+    .unwrap();
+    cfg
+}
+
+#[derive(Default)]
+struct MockProState {
+    hosts: Mutex<Vec<StudioHost>>,
+    events: Mutex<Vec<StudioEvent>>,
+    toolbar_rendered: AtomicBool,
+    sidebar_rows_seen: Mutex<Vec<SidebarRowKind>>,
+    settings_tab_rendered: AtomicBool,
+    modal_rendered: Mutex<Vec<String>>,
+}
+
+struct MockProExtension {
+    state: Arc<MockProState>,
+}
+
+impl StudioExtension for MockProExtension {
+    fn on_attach(&self, host: StudioHost) {
+        self.state.hosts.lock().unwrap().push(host);
+    }
+
+    fn on_event(&self, event: StudioEvent) {
+        self.state.events.lock().unwrap().push(event);
+    }
+
+    fn render_toolbar_status(&self, _window: &mut Window, _cx: &mut App) -> Option<AnyElement> {
+        self.state.toolbar_rendered.store(true, Ordering::SeqCst);
+        Some(
+            div()
+                .id("pro-toolbar-sync-status")
+                .child("Synced")
+                .into_any_element(),
+        )
+    }
+
+    fn render_sidebar_badge(
+        &self,
+        row: &SidebarRowContext,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.state.sidebar_rows_seen.lock().unwrap().push(row.kind);
+        if row.kind == SidebarRowKind::Project {
+            Some(
+                div()
+                    .id("pro-project-badge")
+                    .child("P2P")
+                    .into_any_element(),
+            )
+        } else {
+            None
+        }
+    }
+
+    fn settings_tabs(&self) -> Vec<ExtensionSettingsTab> {
+        vec![ExtensionSettingsTab {
+            id: "pro-sync".to_string(),
+            label: "Sync & License".to_string(),
+            tooltip: Some("Configure Polyglot Pro P2P sync and license".to_string()),
+        }]
+    }
+
+    fn render_settings_tab(
+        &self,
+        tab_id: &str,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        if tab_id == "pro-sync" {
+            self.state
+                .settings_tab_rendered
+                .store(true, Ordering::SeqCst);
+            Some(
+                div()
+                    .id("pro-settings-tab-body")
+                    .child("Polyglot Pro Sync Settings")
+                    .into_any_element(),
+            )
+        } else {
+            None
+        }
+    }
+
+    fn command_palette_items(&self) -> Vec<ExtensionCommand> {
+        vec![ExtensionCommand {
+            id: "pro.open-sync-modal".to_string(),
+            group: CommandGroup::Projects,
+            label: "Pro: Manage Team Sync".to_string(),
+            keywords: vec!["sync".to_string(), "p2p".to_string(), "team".to_string()],
+            shortcut: Some("Ctrl+Alt+S".to_string()),
+            icon: IconName::Globe,
+        }]
+    }
+
+    fn app_menu_items(&self) -> Vec<ExtensionMenuItem> {
+        vec![
+            ExtensionMenuItem {
+                action_id: "pro.manage-license".to_string(),
+                label: "Manage License…".to_string(),
+                menu: ExtensionMenuTarget::App,
+            },
+            ExtensionMenuItem {
+                action_id: "pro.sync-now".to_string(),
+                label: "Sync Project Now".to_string(),
+                menu: ExtensionMenuTarget::Project,
+            },
+        ]
+    }
+
+    fn render_modal(
+        &self,
+        modal_id: &str,
+        _host: &StudioHost,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.state
+            .modal_rendered
+            .lock()
+            .unwrap()
+            .push(modal_id.to_string());
+        Some(
+            div()
+                .id("pro-modal-host")
+                .child(format!("Pro Modal: {modal_id}"))
+                .into_any_element(),
+        )
+    }
+}
+
+#[test]
+fn app_brand_builders_and_defaults() {
+    let default_brand = AppBrand::new();
+    assert_eq!(default_brand.product_name, None);
+    assert_eq!(default_brand.icon_png, None);
+    assert_eq!(default_brand.tagline, None);
+
+    let custom = AppBrand::new()
+        .with_product_name("Polyglot Pro")
+        .with_edition_label("  Pro  ")
+        .with_icon_png(vec![1u8, 2, 3, 4])
+        .with_tagline("Commercial team localization studio");
+    assert_eq!(custom.product_name.as_deref(), Some("Polyglot Pro"));
+    assert_eq!(custom.edition_label.as_deref(), Some("Pro"));
+    assert_eq!(custom.icon_png.as_deref(), Some(&[1u8, 2, 3, 4][..]));
+    assert_eq!(
+        custom.tagline.as_deref(),
+        Some("Commercial team localization studio")
+    );
+
+    let blank = AppBrand::new()
+        .with_product_name("   ")
+        .with_edition_label("")
+        .with_tagline(" \t ");
+    assert_eq!(blank.product_name, None);
+    assert_eq!(blank.tagline, None);
+}
+
+#[test]
+fn studio_host_channel_delivers_all_commands() {
+    let (host, mut rx) = StudioHost::channel();
+    assert!(host.notify(
+        NotificationKind::Success,
+        Some("Sync".to_string()),
+        "Up to date"
+    ));
+    assert!(host.reload_project(PathBuf::from("/tmp/demo")));
+    assert!(host.open_modal("license-dialog"));
+    assert!(host.close_modal());
+    assert!(host.refresh_ui());
+
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        HostCommand::Notify {
+            kind: NotificationKind::Success,
+            title: Some("Sync".to_string()),
+            message: "Up to date".to_string(),
+        }
+    );
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        HostCommand::ReloadProject {
+            root_dir: PathBuf::from("/tmp/demo"),
+        }
+    );
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        HostCommand::OpenModal {
+            modal_id: "license-dialog".to_string(),
+        }
+    );
+    assert_eq!(rx.try_recv().unwrap(), HostCommand::CloseModal);
+    assert_eq!(rx.try_recv().unwrap(), HostCommand::RefreshUi);
+
+    drop(rx);
+    assert!(!host.refresh_ui());
+}
+
+#[test]
+fn noop_extension_defaults_are_empty() {
+    let noop = NoopExtension;
+    let (host, _rx) = StudioHost::channel();
+    noop.on_attach(host);
+    noop.on_event(StudioEvent::ActionTriggered {
+        action_id: "noop".to_string(),
+    });
+    assert!(noop.settings_tabs().is_empty());
+    assert!(noop.command_palette_items().is_empty());
+    assert!(noop.app_menu_items().is_empty());
+}
+
+#[gpui_kit::test]
+fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestAppContext) {
+    cx.update(polyglot_gui::init_gui_kit);
+
+    let state = Arc::new(MockProState::default());
+    let brand = AppBrand::new()
+        .with_product_name("Polyglot Pro")
+        .with_edition_label("Pro")
+        .with_tagline("Team localization with P2P sync");
+    cx.update(|cx| {
+        install_extension(
+            brand.clone(),
+            Box::new(MockProExtension {
+                state: Arc::clone(&state),
+            }),
+            cx,
+        );
+        assert_eq!(
+            active_brand(cx).product_name.as_deref(),
+            Some("Polyglot Pro")
+        );
+        assert_eq!(active_extension(cx).settings_tabs().len(), 1);
+    });
+
+    let tmp = TempTestDir::new("ext-flow");
+    let cfg_path = write_minimal_project(tmp.path());
+
+    let studio_slot: Arc<Mutex<Option<Entity<PolyglotStudio>>>> = Arc::new(Mutex::new(None));
+    let slot_clone = Arc::clone(&studio_slot);
+    let win: WindowHandle<Root> = cx.add_window(move |window, cx| {
+        let studio = cx.new(|cx| PolyglotStudio::new_isolated(vec![cfg_path], window, cx));
+        *slot_clone.lock().unwrap() = Some(studio.clone());
+        Root::new(studio, window, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    let studio = studio_slot.lock().unwrap().clone().expect("studio entity");
+
+    // Initial render exercises toolbar status slot and sidebar row badge slot.
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+    });
+    assert!(state.toolbar_rendered.load(Ordering::SeqCst));
+    assert!(
+        state
+            .sidebar_rows_seen
+            .lock()
+            .unwrap()
+            .contains(&SidebarRowKind::Project)
+    );
+
+    // on_attach captured StudioHost and open_project_path emitted ProjectOpened.
+    let host = state
+        .hosts
+        .lock()
+        .unwrap()
+        .first()
+        .cloned()
+        .expect("on_attach should provide StudioHost");
+    assert!(
+        state.events.lock().unwrap().iter().any(
+            |ev| matches!(ev, StudioEvent::ProjectOpened { name, .. } if name == "ExtTestApp")
+        )
+    );
+
+    // Push HostCommands through the async command bridge.
+    assert!(host.notify(
+        NotificationKind::Info,
+        Some("Pro".to_string()),
+        "Peer online"
+    ));
+    assert!(host.notify(NotificationKind::Success, None, "Synced"));
+    assert!(host.notify(NotificationKind::Warning, None, "Conflict resolved"));
+    assert!(host.notify(NotificationKind::Error, None, "Offline"));
+    assert!(host.reload_project(tmp.path()));
+    assert!(host.open_modal("team-sync"));
+    assert!(host.refresh_ui());
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+    });
+    assert_eq!(
+        studio.read_with(&vcx, |s, _| s.active_extension_modal().map(str::to_owned)),
+        Some("team-sync".to_string())
+    );
+    assert!(
+        state
+            .modal_rendered
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|id| id == "team-sync")
+    );
+
+    // Close modal via HostCommand.
+    assert!(host.close_modal());
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+    });
+    assert_eq!(
+        studio.read_with(&vcx, |s, _| s.active_extension_modal().map(str::to_owned)),
+        None
+    );
+
+    // Extra Settings tab renders when opened to tab index 3.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| s.open_settings(3, window, cx));
+        window.render_frame(cx);
+    });
+    assert!(state.settings_tab_rendered.load(Ordering::SeqCst));
+
+    // About dialog renders with custom AppBrand, then close dialogs to return focus to studio.
+    vcx.update(|window, cx| {
+        window.dispatch_action(Box::new(OpenAbout), cx);
+        window.render_frame(cx);
+        window.close_dialog(cx);
+        window.render_frame(cx);
+    });
+
+    // Native menu ExtensionMenuAction dispatches StudioEvent::ActionTriggered.
+    vcx.update(|window, cx| {
+        let handle = studio.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        window.dispatch_action(
+            Box::new(ExtensionMenuAction {
+                action_id: "pro.manage-license".to_string(),
+            }),
+            cx,
+        );
+        window.render_frame(cx);
+    });
+    assert!(state.events.lock().unwrap().iter().any(|ev| matches!(
+        ev,
+        StudioEvent::ActionTriggered { action_id } if action_id == "pro.manage-license"
+    )));
+
+    // Command palette filters and renders extension commands; clicking triggers ActionTriggered.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| s.toggle_command_palette(window, cx));
+        window.render_frame(cx);
+    });
+    vcx.simulate_input("team sync");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("command-palette-item-pro.open-sync-modal", cx);
+        window.render_frame(cx);
+    });
+    assert!(state.events.lock().unwrap().iter().any(|ev| matches!(
+        ev,
+        StudioEvent::ActionTriggered { action_id } if action_id == "pro.open-sync-modal"
+    )));
+
+    // Closing project emits ProjectClosed.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| s.close_all_project_tabs(window, cx));
+        window.render_frame(cx);
+    });
+    assert!(
+        state
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|ev| matches!(ev, StudioEvent::ProjectClosed { .. }))
+    );
+}

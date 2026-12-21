@@ -722,6 +722,10 @@ impl PolyglotStudio {
                 self.close_command_palette(window, cx);
                 self.execute_command_palette_item(command_id, window, cx);
             }
+            CommandPaletteEvent::ExtensionSelected { command_id } => {
+                self.close_command_palette(window, cx);
+                self.dispatch_extension_action(command_id, window, cx);
+            }
         }
     }
 

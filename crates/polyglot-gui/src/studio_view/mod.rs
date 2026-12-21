@@ -43,11 +43,12 @@ use crate::ai::providers::{
 use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
 use crate::app_menu::{
     AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, CloseWindow,
-    EnforceProtectedTerms, FocusSearch, ImportGlossary, ImportProject, MenuPanelVisibility,
-    MinimizeWindow, NewGlossary, NewProject, NewSourceFile, NextProjectTab, OpenAbout, OpenProject,
-    OpenRecentProject, OpenSandbox, OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject,
-    SyncMissingKeys, ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleEditor,
-    ToggleHistoryPanel, ToggleSidebar, ZoomWindow, abbreviate_home, set_app_menus_with_panels,
+    EnforceProtectedTerms, ExtensionMenuAction, FocusSearch, ImportGlossary, ImportProject,
+    MenuPanelVisibility, MinimizeWindow, NewGlossary, NewProject, NewSourceFile, NextProjectTab,
+    OpenAbout, OpenProject, OpenRecentProject, OpenSandbox, OpenSettings, PrevProjectTab,
+    RemoveStaleKeys, ShowProject, SyncMissingKeys, ToggleAiChatPanel, ToggleCommandPalette,
+    ToggleDiagnosticsPanel, ToggleEditor, ToggleHistoryPanel, ToggleSidebar, ZoomWindow,
+    abbreviate_home, set_app_menus_with_panels,
 };
 use crate::command_palette::{
     COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView, FOCUS_SEARCH_SHORTCUT,
@@ -57,6 +58,9 @@ use crate::config_editor::{ConfigEditorEvent, ConfigEditorView, unique_target_id
 use crate::diagnostics_groups::{
     DiagnosticGroupKey, DiagnosticListRow, build_diagnostic_rows, format_locales_preview,
     grouped_diagnostic_counts,
+};
+use crate::extension::{
+    HostCommand, NotificationKind, SidebarRowContext, SidebarRowKind, StudioEvent, StudioHost,
 };
 use crate::glossary_view::{GlossaryScopeLocales, GlossaryView, GlossaryViewEvent};
 use crate::glossary_wizard_modal::{GlossaryWizardEvent, GlossaryWizardModal};
@@ -310,6 +314,9 @@ pub struct PolyglotStudio {
     source_save_task: Option<Task<()>>,
     window_id: u64,
     persist_empty_session: bool,
+    extension_host: StudioHost,
+    _extension_cmd_task: Option<Task<()>>,
+    active_extension_modal: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -326,7 +333,7 @@ impl Focusable for PolyglotStudio {
 }
 
 impl Render for PolyglotStudio {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.database_missing {
             return self.render_database_missing_screen(cx);
         }
@@ -430,6 +437,11 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &PrevProjectTab, window, cx| {
                 this.select_adjacent_project_tab(-1, window, cx);
             }))
+            .on_action(
+                cx.listener(|this, action: &ExtensionMenuAction, window, cx| {
+                    this.dispatch_extension_action(&action.action_id, window, cx);
+                }),
+            )
             .on_action(|_: &MinimizeWindow, window, _| {
                 window.minimize_window();
             })
@@ -442,7 +454,7 @@ impl Render for PolyglotStudio {
             .child(if self.all_panels_hidden() {
                 TitleBar::new().w_full().into_any_element()
             } else {
-                self.render_toolbar(cx).into_any_element()
+                self.render_toolbar(window, cx).into_any_element()
             })
             .child(if self.all_panels_hidden() {
                 div()
@@ -525,6 +537,17 @@ impl Render for PolyglotStudio {
                     deferred(self.glossary_wizard.clone().into_any_element()).with_priority(10),
                 )
             })
+            .when_some(
+                self.active_extension_modal.as_deref().and_then(|modal_id| {
+                    crate::extension::active_extension(cx).render_modal(
+                        modal_id,
+                        &self.extension_host,
+                        window,
+                        cx,
+                    )
+                }),
+                |root, modal_el| root.child(deferred(modal_el).with_priority(10)),
+            )
             .into_any_element()
     }
 }
@@ -983,6 +1006,16 @@ impl PolyglotStudio {
         let prompts_editor_sub =
             cx.subscribe_in(&prompts_editor, window, Self::on_prompts_editor_event);
 
+        let (extension_host, mut ext_rx) = StudioHost::channel();
+        crate::extension::active_extension(cx).on_attach(extension_host.clone());
+        let extension_cmd_task = cx.spawn_in(window, async move |this, cx| {
+            while let Some(cmd) = ext_rx.recv().await {
+                let _ = this.update_in(cx, |studio, window, cx| {
+                    studio.handle_extension_command(cmd, window, cx);
+                });
+            }
+        });
+
         Self {
             focus_handle,
             model: WorkspaceModel::new(),
@@ -1095,6 +1128,9 @@ impl PolyglotStudio {
             source_save_task: None,
             window_id,
             persist_empty_session: true,
+            extension_host,
+            _extension_cmd_task: Some(extension_cmd_task),
+            active_extension_modal: None,
             _subscriptions: vec![
                 sub,
                 config_sub,
@@ -1129,6 +1165,94 @@ impl PolyglotStudio {
     #[cfg(not(debug_assertions))]
     fn is_persist_disabled(&self) -> bool {
         false
+    }
+
+    /// Returns a cloneable [`StudioHost`] handle for sending [`HostCommand`]s to this window.
+    pub fn extension_host(&self) -> StudioHost {
+        self.extension_host.clone()
+    }
+
+    /// Returns the identifier of the currently active extension modal, if any.
+    pub fn active_extension_modal(&self) -> Option<&str> {
+        self.active_extension_modal.as_deref()
+    }
+
+    pub(super) fn emit_extension_event(&self, event: StudioEvent, cx: &App) {
+        crate::extension::active_extension(cx).on_event(event);
+    }
+
+    pub(super) fn dispatch_extension_action(
+        &mut self,
+        action_id: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.emit_extension_event(
+            StudioEvent::ActionTriggered {
+                action_id: action_id.to_string(),
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn handle_extension_command(
+        &mut self,
+        cmd: HostCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match cmd {
+            HostCommand::Notify {
+                kind,
+                title,
+                message,
+            } => {
+                let mut notif = match kind {
+                    NotificationKind::Info => Notification::info(message),
+                    NotificationKind::Success => Notification::success(message),
+                    NotificationKind::Warning => Notification::warning(message),
+                    NotificationKind::Error => Notification::error(message),
+                };
+                if let Some(title) = title {
+                    notif = notif.title(title);
+                }
+                window.push_notification(notif, cx);
+            }
+            HostCommand::ReloadProject { root_dir } => {
+                let target = canonical_config_key(&root_dir);
+                let matching: Vec<usize> = self
+                    .model
+                    .projects
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| canonical_config_key(&p.root_dir) == target)
+                    .map(|(ix, _)| ix)
+                    .collect();
+                for proj_ix in matching {
+                    let _ = self.model.reload_project(proj_ix);
+                    if self.model.active_project_ix == Some(proj_ix) {
+                        self.sync_project_summary_view(false, window, cx);
+                    }
+                    self.schedule_compile(proj_ix, Duration::from_millis(20), window, cx);
+                }
+                self.refresh_tree(cx);
+                self.invalidate_history_cache();
+                self.schedule_history_refresh(HistoryRefreshReason::DataChanged, cx);
+                cx.notify();
+            }
+            HostCommand::OpenModal { modal_id } => {
+                self.active_extension_modal = Some(modal_id);
+                cx.notify();
+            }
+            HostCommand::CloseModal => {
+                if self.active_extension_modal.take().is_some() {
+                    cx.notify();
+                }
+            }
+            HostCommand::RefreshUi => {
+                cx.notify();
+            }
+        }
     }
 
     fn open_error_dialog(

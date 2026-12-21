@@ -373,6 +373,18 @@ impl PolyglotStudio {
         }
         self.persist_session(cx);
         self.schedule_db_sync(&compile_indices, window, cx);
+        for &proj_ix in &compile_indices {
+            if let Some(proj) = self.model.projects.get(proj_ix) {
+                self.emit_extension_event(
+                    StudioEvent::ProjectOpened {
+                        root_dir: proj.root_dir.clone(),
+                        config_path: proj.config_path.clone(),
+                        name: proj.config.project.name.clone(),
+                    },
+                    cx,
+                );
+            }
+        }
         for proj_ix in compile_indices {
             if self
                 .model
@@ -522,6 +534,11 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         self.flush_pending_source_save();
+        let closed_project = self
+            .model
+            .projects
+            .get(proj_ix)
+            .map(|proj| (proj.root_dir.clone(), proj.config_path.clone()));
         if let Some(proj) = self.model.projects.get(proj_ix) {
             let key = canonical_config_key(&proj.config_path);
             if self.ai_session.streaming && self.ai_session.active_target_keys.contains(&key) {
@@ -534,6 +551,15 @@ impl PolyglotStudio {
             self.clear_project_tree_expanded_state(&key);
         }
         let next_active = self.model.close_project(proj_ix);
+        if let Some((root_dir, config_path)) = closed_project {
+            self.emit_extension_event(
+                StudioEvent::ProjectClosed {
+                    root_dir,
+                    config_path,
+                },
+                cx,
+            );
+        }
         if let Some(active_ix) = next_active {
             self.activate_project_ui(active_ix, window, cx);
         } else {
@@ -592,10 +618,27 @@ impl PolyglotStudio {
         if stop_ai {
             self.finish_ai_session(true, window, cx);
         }
+        let closing_projects: Vec<(PathBuf, PathBuf)> = self
+            .model
+            .projects
+            .iter()
+            .enumerate()
+            .filter(|(ix, _)| *ix != keep_ix)
+            .map(|(_, proj)| (proj.root_dir.clone(), proj.config_path.clone()))
+            .collect();
         for ix in (0..len).rev() {
             if ix != keep_ix {
                 self.model.close_project(ix);
             }
+        }
+        for (root_dir, config_path) in closing_projects {
+            self.emit_extension_event(
+                StudioEvent::ProjectClosed {
+                    root_dir,
+                    config_path,
+                },
+                cx,
+            );
         }
         if !self.model.projects.is_empty() {
             self.activate_project_ui(0, window, cx);
@@ -632,8 +675,23 @@ impl PolyglotStudio {
         if stop_ai {
             self.finish_ai_session(true, window, cx);
         }
+        let closing_projects: Vec<(PathBuf, PathBuf)> = self
+            .model
+            .projects
+            .iter()
+            .map(|proj| (proj.root_dir.clone(), proj.config_path.clone()))
+            .collect();
         for ix in (0..len).rev() {
             self.model.close_project(ix);
+        }
+        for (root_dir, config_path) in closing_projects {
+            self.emit_extension_event(
+                StudioEvent::ProjectClosed {
+                    root_dir,
+                    config_path,
+                },
+                cx,
+            );
         }
         self.last_synced_source_text = None;
         self.refresh_tree(cx);
@@ -667,6 +725,11 @@ impl PolyglotStudio {
             self.tree_expanded_state.remove(&ws_key);
         }
         let member_indices = self.model.workspace_member_project_indices(workspace_ix);
+        let closing_projects: Vec<(PathBuf, PathBuf)> = member_indices
+            .iter()
+            .filter_map(|&ix| self.model.projects.get(ix))
+            .map(|proj| (proj.root_dir.clone(), proj.config_path.clone()))
+            .collect();
         let mut stop_ai = false;
         for proj_ix in member_indices {
             if let Some(proj) = self.model.projects.get(proj_ix) {
@@ -686,6 +749,15 @@ impl PolyglotStudio {
         }
         self.editing_workspace_config = false;
         let next_active = self.model.close_workspace(workspace_ix);
+        for (root_dir, config_path) in closing_projects {
+            self.emit_extension_event(
+                StudioEvent::ProjectClosed {
+                    root_dir,
+                    config_path,
+                },
+                cx,
+            );
+        }
         if let Some(active_ix) = next_active {
             self.activate_project_ui(active_ix, window, cx);
         } else {
@@ -732,7 +804,22 @@ impl PolyglotStudio {
         self.toolbar_search_open = false;
         self.toolbar_search_rows.clear();
         self.toolbar_search_selected_ix = None;
+        let closing_projects: Vec<(PathBuf, PathBuf)> = self
+            .model
+            .projects
+            .iter()
+            .map(|proj| (proj.root_dir.clone(), proj.config_path.clone()))
+            .collect();
         self.model.close_all();
+        for (root_dir, config_path) in closing_projects {
+            self.emit_extension_event(
+                StudioEvent::ProjectClosed {
+                    root_dir,
+                    config_path,
+                },
+                cx,
+            );
+        }
         self.last_synced_source_text = None;
         self.refresh_tree(cx);
         self.source_editor.update(cx, |editor, cx| {

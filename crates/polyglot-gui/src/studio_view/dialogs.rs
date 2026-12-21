@@ -1468,7 +1468,9 @@ impl PolyglotStudio {
     }
 
     pub(super) fn open_about_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let app_icon = Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON_PNG.to_vec()));
+        let brand = crate::extension::active_brand(cx);
+        let icon_bytes = brand.icon_png.as_deref().unwrap_or(APP_ICON_PNG).to_vec();
+        let app_icon = Arc::new(Image::from_bytes(ImageFormat::Png, icon_bytes));
         let version_label = tf(
             keys::DIALOG_ABOUT_VERSION,
             &[("version", env!("CARGO_PKG_VERSION").into())],
@@ -1478,7 +1480,18 @@ impl PolyglotStudio {
         } else {
             t(keys::DIALOG_ABOUT_BUILD_RELEASE)
         };
-        let edition_label = crate::edition_label();
+        let app_name = brand
+            .product_name
+            .clone()
+            .unwrap_or_else(|| t(keys::MENU_APP_NAME));
+        let edition_label = brand
+            .edition_label
+            .clone()
+            .or_else(|| crate::edition_label().map(str::to_owned));
+        let tagline = brand
+            .tagline
+            .clone()
+            .unwrap_or_else(|| t(keys::DIALOG_ABOUT_TAGLINE));
 
         window.open_dialog(cx, move |dialog, _window, cx| {
             let build_tag = Tag::secondary()
@@ -1491,9 +1504,9 @@ impl PolyglotStudio {
                     .text_lg()
                     .font_bold()
                     .text_color(cx.theme().foreground)
-                    .child(t(keys::MENU_APP_NAME)),
+                    .child(app_name.clone()),
             );
-            if let Some(edition) = edition_label {
+            if let Some(edition) = edition_label.clone() {
                 title_row = title_row.child(Tag::primary().xsmall().child(edition));
             }
 
@@ -1522,7 +1535,7 @@ impl PolyglotStudio {
                         .text_xs()
                         .text_center()
                         .text_color(cx.theme().muted_foreground)
-                        .child(t(keys::DIALOG_ABOUT_TAGLINE)),
+                        .child(tagline.clone()),
                 );
 
             dialog.w(px(360.)).child(body)

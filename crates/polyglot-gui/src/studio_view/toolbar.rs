@@ -20,8 +20,14 @@ impl PolyglotStudio {
         }
     }
 
-    pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_toolbar(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let (status_icon, status_tag) = self.build_status_badge(cx);
+        let ext_toolbar_status =
+            crate::extension::active_extension(cx).render_toolbar_status(window, cx);
         let compile_status = self.model.status();
         let has_diagnostics = matches!(
             compile_status,
@@ -143,6 +149,7 @@ impl PolyglotStudio {
                                     ),
                             )
                         })
+                        .when_some(ext_toolbar_status, |row, el| row.child(el))
                         .child(
                             h_flex()
                                 .id("toolbar-build-status")

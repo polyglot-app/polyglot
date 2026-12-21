@@ -552,11 +552,117 @@ pub fn kbd_for_shortcut(shortcut: &'static str) -> Kbd {
 pub enum CommandPaletteEvent {
     /// Emitted when the palette is dismissed without selecting a command.
     Closed,
-    /// Emitted when the user confirms a command.
+    /// Emitted when the user confirms a built-in command.
     Selected {
         /// Identifier of the selected [`CommandSpec`].
         command_id: &'static str,
     },
+    /// Emitted when the user confirms a command registered by a [`crate::StudioExtension`].
+    ExtensionSelected {
+        /// Identifier of the selected [`crate::ExtensionCommand`].
+        command_id: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+enum PaletteEntry {
+    BuiltIn(CommandSpec),
+    Extension(crate::extension::ExtensionCommand),
+}
+
+impl PaletteEntry {
+    fn id(&self) -> &str {
+        match self {
+            Self::BuiltIn(cmd) => cmd.id,
+            Self::Extension(cmd) => cmd.id.as_str(),
+        }
+    }
+
+    fn group(&self) -> CommandGroup {
+        match self {
+            Self::BuiltIn(cmd) => cmd.group,
+            Self::Extension(cmd) => cmd.group,
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::BuiltIn(cmd) => t(cmd.label_key),
+            Self::Extension(cmd) => cmd.label.clone(),
+        }
+    }
+
+    fn icon(&self) -> IconName {
+        match self {
+            Self::BuiltIn(cmd) => cmd.icon,
+            Self::Extension(cmd) => cmd.icon,
+        }
+    }
+
+    fn kbd(&self) -> Option<Kbd> {
+        match self {
+            Self::BuiltIn(cmd) if !cmd.shortcut.is_empty() => Some(kbd_for_shortcut(cmd.shortcut)),
+            Self::BuiltIn(_) => None,
+            Self::Extension(cmd) => cmd
+                .shortcut
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|s| Kbd::label(s.to_string())),
+        }
+    }
+
+    fn matches_tokens(&self, tokens: &[String]) -> bool {
+        let label = self.label().to_lowercase();
+        tokens.iter().all(|token| {
+            label.contains(token.as_str())
+                || match self {
+                    Self::BuiltIn(cmd) => cmd
+                        .keywords
+                        .iter()
+                        .any(|kw| kw.to_lowercase().contains(token.as_str())),
+                    Self::Extension(cmd) => cmd
+                        .keywords
+                        .iter()
+                        .any(|kw| kw.to_lowercase().contains(token.as_str())),
+                }
+        })
+    }
+}
+
+fn filter_entries(query: &str, entries: &[PaletteEntry]) -> Vec<usize> {
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return (0..entries.len()).collect();
+    }
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.matches_tokens(&tokens))
+        .map(|(ix, _)| ix)
+        .collect()
+}
+
+fn build_all_entries(
+    extension_commands: Vec<crate::extension::ExtensionCommand>,
+) -> Vec<PaletteEntry> {
+    let mut entries: Vec<PaletteEntry> = mock_commands()
+        .iter()
+        .copied()
+        .map(PaletteEntry::BuiltIn)
+        .collect();
+    for ext_cmd in extension_commands {
+        let insert_at = entries
+            .iter()
+            .rposition(|e| e.group() == ext_cmd.group)
+            .map(|ix| ix + 1)
+            .unwrap_or(entries.len());
+        entries.insert(insert_at, PaletteEntry::Extension(ext_cmd));
+    }
+    entries
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -572,17 +678,18 @@ enum PaletteRow {
     },
 }
 
-fn build_palette_rows(commands: &[CommandSpec], filtered_indices: &[usize]) -> Vec<PaletteRow> {
+fn build_palette_rows(entries: &[PaletteEntry], filtered_indices: &[usize]) -> Vec<PaletteRow> {
     let mut rows = Vec::with_capacity(filtered_indices.len() + 4);
     let mut last_group: Option<CommandGroup> = None;
     let mut has_any = false;
 
     for (filtered_ix, &cmd_ix) in filtered_indices.iter().enumerate() {
-        let Some(&cmd) = commands.get(cmd_ix) else {
+        let Some(entry) = entries.get(cmd_ix) else {
             continue;
         };
-        if Some(cmd.group) != last_group {
-            if let Some(heading_key) = cmd.group.heading_key() {
+        let group = entry.group();
+        if Some(group) != last_group {
+            if let Some(heading_key) = group.heading_key() {
                 rows.push(PaletteRow::Heading {
                     heading_key,
                     has_prev: has_any,
@@ -590,7 +697,7 @@ fn build_palette_rows(commands: &[CommandSpec], filtered_indices: &[usize]) -> V
             } else if has_any {
                 rows.push(PaletteRow::Divider);
             }
-            last_group = Some(cmd.group);
+            last_group = Some(group);
         }
         rows.push(PaletteRow::Command {
             filtered_ix,
@@ -621,7 +728,7 @@ pub struct CommandPaletteContext {
 pub struct CommandPaletteView {
     focus_handle: FocusHandle,
     filter_input: Entity<InputState>,
-    commands: Vec<CommandSpec>,
+    commands: Vec<PaletteEntry>,
     filtered_indices: Vec<usize>,
     visual_rows: Vec<PaletteRow>,
     selected_ix: usize,
@@ -646,7 +753,8 @@ impl CommandPaletteView {
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let input_sub = cx.subscribe_in(&filter_input, window, Self::on_filter_input_event);
 
-        let commands = mock_commands().to_vec();
+        let ext_cmds = crate::extension::active_extension(cx).command_palette_items();
+        let commands = build_all_entries(ext_cmds);
         let filtered_indices: Vec<usize> = (0..commands.len()).collect();
         let visual_rows = build_palette_rows(&commands, &filtered_indices);
         let list_state =
@@ -674,6 +782,8 @@ impl CommandPaletteView {
         cx: &mut Context<Self>,
     ) {
         self.ctx = ctx;
+        let ext_cmds = crate::extension::active_extension(cx).command_palette_items();
+        self.commands = build_all_entries(ext_cmds);
         self.filter_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -685,19 +795,24 @@ impl CommandPaletteView {
         cx.notify();
     }
 
-    fn is_command_disabled(&self, cmd: &CommandSpec) -> bool {
-        (cmd.group == CommandGroup::AiAssistant && !self.ctx.ai_available)
-            || (cmd.id == "enforce-protected-terms" && !self.ctx.can_enforce_protected)
-            || (cmd.id == "sync-missing-keys" && !self.ctx.can_sync_keys)
-            || (cmd.id == "remove-stale-keys" && !self.ctx.can_remove_stale_keys)
-            || (cmd.id == "format-files" && !self.ctx.can_format_files)
+    fn is_entry_disabled(&self, entry: &PaletteEntry) -> bool {
+        match entry {
+            PaletteEntry::BuiltIn(cmd) => {
+                (cmd.group == CommandGroup::AiAssistant && !self.ctx.ai_available)
+                    || (cmd.id == "enforce-protected-terms" && !self.ctx.can_enforce_protected)
+                    || (cmd.id == "sync-missing-keys" && !self.ctx.can_sync_keys)
+                    || (cmd.id == "remove-stale-keys" && !self.ctx.can_remove_stale_keys)
+                    || (cmd.id == "format-files" && !self.ctx.can_format_files)
+            }
+            PaletteEntry::Extension(_) => false,
+        }
     }
 
     fn is_filtered_ix_disabled(&self, filtered_ix: usize) -> bool {
         self.filtered_indices
             .get(filtered_ix)
             .and_then(|&cmd_ix| self.commands.get(cmd_ix))
-            .is_some_and(|cmd| self.is_command_disabled(cmd))
+            .is_some_and(|entry| self.is_entry_disabled(entry))
     }
 
     fn first_enabled_filtered_ix(&self) -> Option<usize> {
@@ -709,12 +824,23 @@ impl CommandPaletteView {
         self.last_selected_command_id
     }
 
-    /// Returns the ID of the currently highlighted command, if any.
+    /// Returns the ID of the currently highlighted built-in command, if any.
     pub fn highlighted_command_id(&self) -> Option<&'static str> {
         self.filtered_indices
             .get(self.selected_ix)
             .and_then(|&ix| self.commands.get(ix))
-            .map(|cmd| cmd.id)
+            .and_then(|entry| match entry {
+                PaletteEntry::BuiltIn(cmd) => Some(cmd.id),
+                PaletteEntry::Extension(_) => None,
+            })
+    }
+
+    /// Returns the ID of the currently highlighted command (built-in or extension), if any.
+    pub fn highlighted_entry_id(&self) -> Option<String> {
+        self.filtered_indices
+            .get(self.selected_ix)
+            .and_then(|&ix| self.commands.get(ix))
+            .map(|entry| entry.id().to_string())
     }
 
     /// Returns the number of commands currently matching the filter query.
@@ -733,7 +859,7 @@ impl CommandPaletteView {
             return;
         }
         let query = input.read(cx).value().to_string();
-        self.filtered_indices = filter_commands(&query, &self.commands);
+        self.filtered_indices = filter_entries(&query, &self.commands);
         self.visual_rows = build_palette_rows(&self.commands, &self.filtered_indices);
         self.selected_ix = self.first_enabled_filtered_ix().unwrap_or(0);
         self.list_state.reset(self.visual_rows.len());
@@ -774,16 +900,25 @@ impl CommandPaletteView {
         let Some(&cmd_ix) = self.filtered_indices.get(filtered_ix) else {
             return;
         };
-        let Some(cmd) = self.commands.get(cmd_ix) else {
+        let Some(entry) = self.commands.get(cmd_ix) else {
             return;
         };
-        if self.is_command_disabled(cmd) {
+        if self.is_entry_disabled(entry) {
             return;
         }
-        let command_id = cmd.id;
-        self.last_selected_command_id = Some(command_id);
-        debug!(command_id, "Mock command palette item selected");
-        cx.emit(CommandPaletteEvent::Selected { command_id });
+        match entry {
+            PaletteEntry::BuiltIn(cmd) => {
+                let command_id = cmd.id;
+                self.last_selected_command_id = Some(command_id);
+                debug!(command_id, "Mock command palette item selected");
+                cx.emit(CommandPaletteEvent::Selected { command_id });
+            }
+            PaletteEntry::Extension(cmd) => {
+                let command_id = cmd.id.clone();
+                debug!(command_id = %command_id, "Extension command palette item selected");
+                cx.emit(CommandPaletteEvent::ExtensionSelected { command_id });
+            }
+        }
         cx.notify();
     }
 
@@ -883,14 +1018,17 @@ impl CommandPaletteView {
     fn render_command_row(
         &self,
         filtered_ix: usize,
-        cmd: CommandSpec,
+        entry: &PaletteEntry,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_disabled = self.is_command_disabled(&cmd);
+        let is_disabled = self.is_entry_disabled(entry);
         let is_selected = !is_disabled && filtered_ix == self.selected_ix;
-        let label: SharedString = t(cmd.label_key).into();
-        let row_id = SharedString::from(format!("command-palette-item-{}", cmd.id));
-        let a11y_id = format!("command-palette.item.{}", cmd.id);
+        let label: SharedString = entry.label().into();
+        let id = entry.id();
+        let row_id = SharedString::from(format!("command-palette-item-{id}"));
+        let a11y_id = format!("command-palette.item.{id}");
+        let icon = entry.icon();
+        let kbd = entry.kbd();
 
         h_flex()
             .id(row_id)
@@ -935,16 +1073,14 @@ impl CommandPaletteView {
                     .min_w_0()
                     .items_center()
                     .gap_2p5()
-                    .child(Icon::new(cmd.icon).size_4().text_color(if is_selected {
+                    .child(Icon::new(icon).size_4().text_color(if is_selected {
                         cx.theme().primary
                     } else {
                         cx.theme().muted_foreground
                     }))
                     .child(div().text_sm().truncate().child(label)),
             )
-            .when(!cmd.shortcut.is_empty(), |row| {
-                row.child(kbd_for_shortcut(cmd.shortcut))
-            })
+            .when_some(kbd, |row, kbd| row.child(kbd))
     }
 
     fn render_virtual_palette_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -977,8 +1113,8 @@ impl CommandPaletteView {
                 filtered_ix,
                 cmd_ix,
             } => match self.commands.get(cmd_ix) {
-                Some(&cmd) => self
-                    .render_command_row(filtered_ix, cmd, cx)
+                Some(entry) => self
+                    .render_command_row(filtered_ix, entry, cx)
                     .into_any_element(),
                 None => div().into_any_element(),
             },

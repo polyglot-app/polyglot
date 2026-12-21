@@ -6,6 +6,75 @@ pub(super) fn descriptor_to_tree_item(desc: &TreeDescriptor) -> TreeItem {
         .children(desc.children.iter().map(descriptor_to_tree_item))
 }
 
+pub(super) fn build_sidebar_row_context_opt(
+    node_id: &str,
+    kind: Option<&TreeNodeKind>,
+    model: &WorkspaceModel,
+) -> Option<SidebarRowContext> {
+    kind.map(|k| build_sidebar_row_context(node_id, k, model))
+}
+
+pub(super) fn build_sidebar_row_context(
+    node_id: &str,
+    kind: &TreeNodeKind,
+    model: &WorkspaceModel,
+) -> SidebarRowContext {
+    let project_root =
+        |project_ix: usize| model.projects.get(project_ix).map(|p| p.root_dir.clone());
+    let (row_kind, root_dir, locale) = match kind {
+        TreeNodeKind::WorkspaceRoot { workspace_ix } => (
+            SidebarRowKind::Workspace,
+            model
+                .workspaces
+                .get(*workspace_ix)
+                .map(|w| w.root_dir.clone()),
+            None,
+        ),
+        TreeNodeKind::ProjectRoot { project_ix } => {
+            (SidebarRowKind::Project, project_root(*project_ix), None)
+        }
+        TreeNodeKind::LocaleFolder { project_ix, locale } => (
+            SidebarRowKind::Locale,
+            project_root(*project_ix),
+            Some(locale.clone()),
+        ),
+        TreeNodeKind::SourceFolder {
+            project_ix, locale, ..
+        }
+        | TreeNodeKind::SourceFile {
+            project_ix, locale, ..
+        } => (
+            SidebarRowKind::SourceFile,
+            project_root(*project_ix),
+            Some(locale.clone()),
+        ),
+        TreeNodeKind::GlossariesRoot { project_ix }
+        | TreeNodeKind::GlossaryItem { project_ix, .. } => {
+            (SidebarRowKind::Glossary, project_root(*project_ix), None)
+        }
+        TreeNodeKind::WorkspaceGlossariesRoot { workspace_ix }
+        | TreeNodeKind::WorkspaceGlossaryItem { workspace_ix, .. } => (
+            SidebarRowKind::Glossary,
+            model
+                .workspaces
+                .get(*workspace_ix)
+                .map(|w| w.root_dir.clone()),
+            None,
+        ),
+        TreeNodeKind::OutputRoot { project_ix }
+        | TreeNodeKind::OutputGroup { project_ix, .. }
+        | TreeNodeKind::OutputFile { project_ix, .. } => {
+            (SidebarRowKind::Output, project_root(*project_ix), None)
+        }
+    };
+    SidebarRowContext {
+        node_id: node_id.to_string(),
+        kind: row_kind,
+        root_dir,
+        locale,
+    }
+}
+
 pub(super) fn tree_node_icon(kind: Option<&TreeNodeKind>, expanded: bool) -> IconName {
     match kind {
         Some(TreeNodeKind::WorkspaceRoot { .. }) => IconName::Boxes,
@@ -712,7 +781,7 @@ impl PolyglotStudio {
                     .size_full()
                     .p_1()
                     .child(
-                        tree(&self.tree_state, move |ix, entry, selected, _, cx| {
+                        tree(&self.tree_state, move |ix, entry, selected, window, cx| {
                             let item_id = entry.item().id.to_string();
                             let item_label = entry.item().label.to_string();
                             let (
@@ -722,6 +791,7 @@ impl PolyglotStudio {
                                 is_missing_project,
                                 has_config_error,
                                 is_sandbox_node,
+                                ext_row_ctx,
                             ) = {
                                 let studio = view.read(cx);
                                 let node_kind = studio.node_meta.get(&item_id).cloned();
@@ -760,6 +830,11 @@ impl PolyglotStudio {
                                         .is_some_and(|w| is_in_sandbox(&w.root_dir)),
                                     _ => false,
                                 };
+                                let row_ctx = build_sidebar_row_context_opt(
+                                    &item_id,
+                                    node_kind.as_ref(),
+                                    &studio.model,
+                                );
                                 (
                                     node_kind,
                                     studio.model.active_project_ix,
@@ -767,8 +842,13 @@ impl PolyglotStudio {
                                     missing,
                                     config_error,
                                     is_sandbox,
+                                    row_ctx,
                                 )
                             };
+                            let ext_badge = ext_row_ctx.as_ref().and_then(|row_ctx| {
+                                crate::extension::active_extension(cx)
+                                    .render_sidebar_badge(row_ctx, window, cx)
+                            });
                             let kind = kind.as_ref();
                             let is_workspace_root =
                                 matches!(kind, Some(TreeNodeKind::WorkspaceRoot { .. }));
@@ -931,7 +1011,8 @@ impl PolyglotStudio {
                                                             .text_color(cx.theme().warning),
                                                     ),
                                             )
-                                        }),
+                                        })
+                                        .when_some(ext_badge, |row, el| row.child(el)),
                                 )
                         })
                         .context_menu(

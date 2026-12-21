@@ -39,7 +39,8 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings_active_tab = initial_tab.min(2);
+        let ext_tabs = crate::extension::active_extension(cx).settings_tabs();
+        self.settings_active_tab = initial_tab.min(2 + ext_tabs.len());
         self.settings_key_error = None;
 
         // Create (or clear) the AI providers search filter input so reopening starts unfiltered.
@@ -134,7 +135,7 @@ impl PolyglotStudio {
         }
 
         let studio = cx.entity().clone();
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        window.open_dialog(cx, move |dialog, window, cx| {
             let active_tab = studio.read(cx).settings_active_tab;
             let current_pref = studio.read(cx).settings.theme;
             let current_palette = studio.read(cx).settings.palette;
@@ -150,6 +151,12 @@ impl PolyglotStudio {
                 )
             } else if active_tab == 1 {
                 Self::render_settings_appearance_tab(&studio, current_pref, current_palette, cx)
+            } else if active_tab >= 3
+                && let Some(ext_tab) = ext_tabs.get(active_tab - 3)
+            {
+                crate::extension::active_extension(cx)
+                    .render_settings_tab(&ext_tab.id, window, cx)
+                    .unwrap_or_else(|| div().into_any_element())
             } else {
                 let backend_err = studio
                     .read(cx)
@@ -265,6 +272,46 @@ impl PolyglotStudio {
                     .into_any_element()
             };
 
+            let mut tab_bar = TabBar::new("settings-section-tabs")
+                .segmented()
+                .selected_index(active_tab)
+                .child(
+                    Tab::new()
+                        .accessibility_id("settings.tab.general")
+                        .aria_label(t(keys::SETTINGS_TAB_GENERAL))
+                        .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_TAB_GENERAL)))
+                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                        .label(t(keys::SETTINGS_TAB_GENERAL)),
+                )
+                .child(
+                    Tab::new()
+                        .accessibility_id("settings.tab.appearance")
+                        .aria_label(t(keys::SETTINGS_TAB_APPEARANCE))
+                        .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_TAB_APPEARANCE)))
+                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                        .label(t(keys::SETTINGS_TAB_APPEARANCE)),
+                )
+                .child(
+                    Tab::new()
+                        .accessibility_id("settings.tab.ai-providers")
+                        .aria_label(t(keys::SETTINGS_TAB_AI_PROVIDERS))
+                        .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_TAB_AI)))
+                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                        .label(t(keys::SETTINGS_TAB_AI_PROVIDERS)),
+                );
+            for ext_tab in &ext_tabs {
+                let mut tab = Tab::new()
+                    .accessibility_id(format!("settings.tab.{}", ext_tab.id))
+                    .aria_label(ext_tab.label.clone())
+                    .label(ext_tab.label.clone());
+                if let Some(tip) = &ext_tab.tooltip {
+                    tab = tab
+                        .tooltip(text_tooltip(tip.clone()))
+                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY);
+                }
+                tab_bar = tab_bar.child(tab);
+            }
+
             dialog
                 .title(t(keys::DIALOG_SETTINGS_TITLE))
                 .w(px(600.))
@@ -272,46 +319,13 @@ impl PolyglotStudio {
                     v_flex()
                         .gap_3()
                         .py_1()
-                        .child(
-                            TabBar::new("settings-section-tabs")
-                                .segmented()
-                                .selected_index(active_tab)
-                                .child(
-                                    Tab::new()
-                                        .accessibility_id("settings.tab.general")
-                                        .aria_label(t(keys::SETTINGS_TAB_GENERAL))
-                                        .tooltip(text_tooltip(t(
-                                            keys::TOOLTIP_SETTINGS_TAB_GENERAL,
-                                        )))
-                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                        .label(t(keys::SETTINGS_TAB_GENERAL)),
-                                )
-                                .child(
-                                    Tab::new()
-                                        .accessibility_id("settings.tab.appearance")
-                                        .aria_label(t(keys::SETTINGS_TAB_APPEARANCE))
-                                        .tooltip(text_tooltip(t(
-                                            keys::TOOLTIP_SETTINGS_TAB_APPEARANCE,
-                                        )))
-                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                        .label(t(keys::SETTINGS_TAB_APPEARANCE)),
-                                )
-                                .child(
-                                    Tab::new()
-                                        .accessibility_id("settings.tab.ai-providers")
-                                        .aria_label(t(keys::SETTINGS_TAB_AI_PROVIDERS))
-                                        .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_TAB_AI)))
-                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                        .label(t(keys::SETTINGS_TAB_AI_PROVIDERS)),
-                                )
-                                .on_click(move |ix, _, cx| {
-                                    let chosen = *ix;
-                                    studio_for_tabs.update(cx, |studio, cx| {
-                                        studio.settings_active_tab = chosen;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
+                        .child(tab_bar.on_click(move |ix, _, cx| {
+                            let chosen = *ix;
+                            studio_for_tabs.update(cx, |studio, cx| {
+                                studio.settings_active_tab = chosen;
+                                cx.notify();
+                            });
+                        }))
                         .child(tab_body),
                 )
         });

@@ -110,6 +110,14 @@ pub struct FocusWindow {
     pub window_id: u64,
 }
 
+/// Dispatches an action registered by a [`crate::StudioExtension`] in the native menu bar.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = polyglot, no_json)]
+pub struct ExtensionMenuAction {
+    /// Stable identifier of the extension action to trigger.
+    pub action_id: String,
+}
+
 /// Registers global keyboard shortcuts, app-level menu handlers, and the native macOS menu bar.
 pub fn init_app_menu(
     show_diagnostics: bool,
@@ -240,30 +248,62 @@ pub fn set_app_menus_with_panels(
         items
     };
 
+    let brand = crate::extension::active_brand(cx);
+    let app_name = brand
+        .product_name
+        .clone()
+        .unwrap_or_else(|| t(keys::MENU_APP_NAME));
+    let ext_items = crate::extension::active_extension(cx).app_menu_items();
+
+    let append_ext = |mut items: Vec<MenuItem>, target: crate::ExtensionMenuTarget| {
+        let matching: Vec<_> = ext_items
+            .iter()
+            .filter(|item| item.menu == target)
+            .collect();
+        if !matching.is_empty() {
+            items.push(MenuItem::separator());
+            for item in matching {
+                items.push(MenuItem::action(
+                    item.label.clone(),
+                    ExtensionMenuAction {
+                        action_id: item.action_id.clone(),
+                    },
+                ));
+            }
+        }
+        items
+    };
+
     cx.set_menus(vec![
-        Menu::new(t(keys::MENU_APP_NAME)).items([
-            MenuItem::action(t(keys::MENU_ABOUT), OpenAbout),
-            MenuItem::separator(),
-            MenuItem::action(t(keys::MENU_SETTINGS), OpenSettings),
-            MenuItem::separator(),
-            MenuItem::os_submenu(t(keys::MENU_SERVICES), SystemMenuType::Services),
-            MenuItem::separator(),
-            MenuItem::action(t(keys::MENU_HIDE_APP), HideApp),
-            MenuItem::action(t(keys::MENU_HIDE_OTHERS), HideOthers),
-            MenuItem::action(t(keys::MENU_SHOW_ALL), ShowAll),
-            MenuItem::separator(),
-            MenuItem::action(t(keys::MENU_QUIT), Quit),
-        ]),
-        Menu::new(t(keys::MENU_FILE)).items([
-            MenuItem::action(t(keys::MENU_NEW_PROJECT), NewProject),
-            MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
-            MenuItem::action(t(keys::MENU_IMPORT_PROJECT), ImportProject),
-            MenuItem::action(t(keys::MENU_OPEN_SANDBOX), OpenSandbox),
-            MenuItem::submenu(Menu::new(t(keys::MENU_OPEN_RECENT)).items(recent_items)),
-            MenuItem::separator(),
-            MenuItem::action(t(keys::MENU_CLOSE_PROJECT_TAB), CloseProjectTab),
-            MenuItem::action(t(keys::MENU_CLOSE_WINDOW), CloseWindow),
-        ]),
+        Menu::new(app_name).items(append_ext(
+            vec![
+                MenuItem::action(t(keys::MENU_ABOUT), OpenAbout),
+                MenuItem::separator(),
+                MenuItem::action(t(keys::MENU_SETTINGS), OpenSettings),
+                MenuItem::separator(),
+                MenuItem::os_submenu(t(keys::MENU_SERVICES), SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action(t(keys::MENU_HIDE_APP), HideApp),
+                MenuItem::action(t(keys::MENU_HIDE_OTHERS), HideOthers),
+                MenuItem::action(t(keys::MENU_SHOW_ALL), ShowAll),
+                MenuItem::separator(),
+                MenuItem::action(t(keys::MENU_QUIT), Quit),
+            ],
+            crate::ExtensionMenuTarget::App,
+        )),
+        Menu::new(t(keys::MENU_FILE)).items(append_ext(
+            vec![
+                MenuItem::action(t(keys::MENU_NEW_PROJECT), NewProject),
+                MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
+                MenuItem::action(t(keys::MENU_IMPORT_PROJECT), ImportProject),
+                MenuItem::action(t(keys::MENU_OPEN_SANDBOX), OpenSandbox),
+                MenuItem::submenu(Menu::new(t(keys::MENU_OPEN_RECENT)).items(recent_items)),
+                MenuItem::separator(),
+                MenuItem::action(t(keys::MENU_CLOSE_PROJECT_TAB), CloseProjectTab),
+                MenuItem::action(t(keys::MENU_CLOSE_WINDOW), CloseWindow),
+            ],
+            crate::ExtensionMenuTarget::File,
+        )),
         Menu::new(t(keys::MENU_EDIT)).items([
             MenuItem::os_action(t(keys::MENU_UNDO), Undo, OsAction::Undo),
             MenuItem::os_action(t(keys::MENU_REDO), Redo, OsAction::Redo),
@@ -275,35 +315,45 @@ pub fn set_app_menus_with_panels(
             MenuItem::separator(),
             MenuItem::action(t(keys::MENU_FIND_IN_PROJECTS), FocusSearch),
         ]),
-        Menu::new(t(keys::MENU_PROJECT)).items([
-            MenuItem::action(t(keys::MENU_BUILD_ALL_TARGETS), BuildProject),
-            MenuItem::separator(),
-            MenuItem::action(t(keys::MENU_NEXT_PROJECT_TAB), NextProjectTab),
-            MenuItem::action(t(keys::MENU_PREV_PROJECT_TAB), PrevProjectTab),
-        ]),
-        Menu::new(t(keys::MENU_TRANSLATE)).items([
-            MenuItem::action(t(keys::MENU_ADD_LANGUAGE), AddLanguage),
-            MenuItem::separator(),
-            MenuItem::action(t(keys::MENU_NEW_GLOSSARY), NewGlossary),
-            MenuItem::action(t(keys::MENU_IMPORT_GLOSSARY), ImportGlossary),
-            MenuItem::separator(),
-            MenuItem::action(t(keys::MENU_ENFORCE_PROTECTED_TERMS), EnforceProtectedTerms),
-            MenuItem::action(t(keys::MENU_SYNC_MISSING_KEYS), SyncMissingKeys),
-            MenuItem::action(t(keys::MENU_REMOVE_STALE_KEYS), RemoveStaleKeys),
-        ]),
-        Menu::new(t(keys::MENU_VIEW)).items([
-            MenuItem::action(t(keys::MENU_VIEW_COMMAND_PALETTE), ToggleCommandPalette),
-            MenuItem::separator(),
-            MenuItem::action(t(keys::MENU_VIEW_SIDEBAR), ToggleSidebar)
-                .checked(panels.show_sidebar),
-            MenuItem::action(t(keys::MENU_VIEW_EDITOR), ToggleEditor).checked(panels.show_editor),
-            MenuItem::action(t(keys::MENU_VIEW_DIAGNOSTICS), ToggleDiagnosticsPanel)
-                .checked(panels.show_diagnostics),
-            MenuItem::action(t(keys::MENU_VIEW_HISTORY), ToggleHistoryPanel)
-                .checked(panels.show_history),
-            MenuItem::action(t(keys::MENU_VIEW_AI_ASSISTANT), ToggleAiChatPanel)
-                .checked(panels.show_ai_chat),
-        ]),
+        Menu::new(t(keys::MENU_PROJECT)).items(append_ext(
+            vec![
+                MenuItem::action(t(keys::MENU_BUILD_ALL_TARGETS), BuildProject),
+                MenuItem::separator(),
+                MenuItem::action(t(keys::MENU_NEXT_PROJECT_TAB), NextProjectTab),
+                MenuItem::action(t(keys::MENU_PREV_PROJECT_TAB), PrevProjectTab),
+            ],
+            crate::ExtensionMenuTarget::Project,
+        )),
+        Menu::new(t(keys::MENU_TRANSLATE)).items(append_ext(
+            vec![
+                MenuItem::action(t(keys::MENU_ADD_LANGUAGE), AddLanguage),
+                MenuItem::separator(),
+                MenuItem::action(t(keys::MENU_NEW_GLOSSARY), NewGlossary),
+                MenuItem::action(t(keys::MENU_IMPORT_GLOSSARY), ImportGlossary),
+                MenuItem::separator(),
+                MenuItem::action(t(keys::MENU_ENFORCE_PROTECTED_TERMS), EnforceProtectedTerms),
+                MenuItem::action(t(keys::MENU_SYNC_MISSING_KEYS), SyncMissingKeys),
+                MenuItem::action(t(keys::MENU_REMOVE_STALE_KEYS), RemoveStaleKeys),
+            ],
+            crate::ExtensionMenuTarget::Translate,
+        )),
+        Menu::new(t(keys::MENU_VIEW)).items(append_ext(
+            vec![
+                MenuItem::action(t(keys::MENU_VIEW_COMMAND_PALETTE), ToggleCommandPalette),
+                MenuItem::separator(),
+                MenuItem::action(t(keys::MENU_VIEW_SIDEBAR), ToggleSidebar)
+                    .checked(panels.show_sidebar),
+                MenuItem::action(t(keys::MENU_VIEW_EDITOR), ToggleEditor)
+                    .checked(panels.show_editor),
+                MenuItem::action(t(keys::MENU_VIEW_DIAGNOSTICS), ToggleDiagnosticsPanel)
+                    .checked(panels.show_diagnostics),
+                MenuItem::action(t(keys::MENU_VIEW_HISTORY), ToggleHistoryPanel)
+                    .checked(panels.show_history),
+                MenuItem::action(t(keys::MENU_VIEW_AI_ASSISTANT), ToggleAiChatPanel)
+                    .checked(panels.show_ai_chat),
+            ],
+            crate::ExtensionMenuTarget::View,
+        )),
         Menu::new(t(keys::MENU_WINDOW)).items(build_window_menu_items(cx)),
     ]);
 }

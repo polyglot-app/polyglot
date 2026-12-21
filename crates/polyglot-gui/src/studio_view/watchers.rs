@@ -374,8 +374,10 @@ impl PolyglotStudio {
         let db_path = self.db_path.clone();
         self.db_sync_task = Some(cx.spawn_in(window, async move |this, cx| {
             let root_dir = job.root_dir;
+            let config_path = job.project_key;
             let config = job.config;
             let workspace_root = job.workspace_root;
+            let root_for_event = root_dir.clone();
             let res = cx
                 .background_spawn(async move {
                     let mut store = match db_path.as_deref() {
@@ -390,14 +392,27 @@ impl PolyglotStudio {
                     store.sync_project_from_disk(&root_dir, &config)
                 })
                 .await;
-            if let Err(err) = res {
-                warn!(error = %err, "background database sync failed");
-            }
+            let sync_ok = match res {
+                Ok(_) => true,
+                Err(err) => {
+                    warn!(error = %err, "background database sync failed");
+                    false
+                }
+            };
             let _ = this.update_in(cx, |studio, window, cx| {
                 if studio.database_missing {
                     studio.clear_db_sync_state();
                     cx.notify();
                     return;
+                }
+                if sync_ok {
+                    studio.emit_extension_event(
+                        StudioEvent::LocalCommitRecorded {
+                            root_dir: root_for_event,
+                            config_path,
+                        },
+                        cx,
+                    );
                 }
                 studio.db_sync_progress.completed += 1;
                 studio.pump_db_sync_queue(window, cx);
