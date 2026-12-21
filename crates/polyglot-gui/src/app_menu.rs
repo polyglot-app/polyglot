@@ -255,8 +255,6 @@ pub fn set_app_menus_with_panels(
             MenuItem::action(t(keys::MENU_QUIT), Quit),
         ]),
         Menu::new(t(keys::MENU_FILE)).items([
-            MenuItem::action(t(keys::MENU_NEW_WINDOW), NewWindow),
-            MenuItem::separator(),
             MenuItem::action(t(keys::MENU_NEW_PROJECT), NewProject),
             MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
             MenuItem::action(t(keys::MENU_IMPORT_PROJECT), ImportProject),
