@@ -5,8 +5,6 @@ import {
   DocsDescription,
   DocsPage,
   DocsTitle,
-  MarkdownCopyButton,
-  ViewOptionsPopover,
 } from 'fumadocs-ui/layouts/docs/page';
 import { AbbrText } from '@/components/i18n';
 import { Provider, type ProviderProps } from '@/components/provider';
@@ -17,8 +15,6 @@ export interface DocsProps extends ProviderProps {
   title: string;
   description?: string;
   toc: TOCItemType[];
-  markdownUrl: string;
-  githubUrl: string;
 }
 
 /**
@@ -29,8 +25,6 @@ export function Docs({
   title,
   description,
   toc,
-  markdownUrl,
-  githubUrl,
   children,
   ...props
 }: DocsProps) {
@@ -48,10 +42,6 @@ export function Docs({
               <AbbrText text={description} locale={props.locale} />
             </DocsDescription>
           ) : null}
-          <div className="flex flex-row gap-2 items-center border-b -mt-4 pb-6">
-            <MarkdownCopyButton markdownUrl={markdownUrl} />
-            <ViewOptionsPopover markdownUrl={markdownUrl} githubUrl={githubUrl} />
-          </div>
           {children}
         </DocsPage>
       </DocsLayout>
