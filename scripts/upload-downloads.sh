@@ -1,17 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# shellcheck source=./common.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
-cd "$WEBSITE_DIR"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
 
 bucket="${1:-polyglot-downloads}"
-tag="$(read_release_tag)"
+version="${RELEASE_VERSION:-$("$ROOT_DIR/scripts/workspace-version.sh")}"
+tag="v${version#v}"
+out_dir="$ROOT_DIR/dist/downloads"
+
+sha256_file() {
+    local filepath="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$filepath" | awk '{print $1}'
+    else
+        shasum -a 256 "$filepath" | awk '{print $1}'
+    fi
+}
 
 shopt -s nullglob
-files=(public/downloads/*)
+files=("$out_dir"/*)
 if [[ ${#files[@]} -eq 0 ]]; then
-    echo "error: no files found in public/downloads" >&2
+    echo "error: no files found in $out_dir" >&2
     exit 1
 fi
 
@@ -19,7 +29,7 @@ remote_sums="$(mktemp)"
 trap 'rm -f "$remote_sums"' EXIT
 
 has_remote_sums=0
-if run_wrangler r2 object get "${bucket}/${tag}/SHA256SUMS.txt" --file "$remote_sums" --remote >/dev/null 2>&1; then
+if wrangler r2 object get "${bucket}/${tag}/SHA256SUMS.txt" --file "$remote_sums" --remote >/dev/null 2>&1; then
     has_remote_sums=1
     echo "Found existing ${tag}/SHA256SUMS.txt in r2://${bucket}; checking SHA-256 hashes to skip unchanged files."
 else
@@ -63,7 +73,7 @@ for filepath in "${files[@]}"; do
     fi
 
     echo "Uploading ${filename} -> r2://${bucket}/${tag}/${filename}..."
-    run_wrangler r2 object put "${bucket}/${tag}/${filename}" \
+    wrangler r2 object put "${bucket}/${tag}/${filename}" \
         --file "$filepath" \
         --content-type "$content_type" \
         --cache-control "public, max-age=31536000, immutable" \
@@ -72,8 +82,8 @@ for filepath in "${files[@]}"; do
 done
 
 # Upload SHA256SUMS.txt last if missing, changed or if any artifact was updated.
-if [[ -f "public/downloads/SHA256SUMS.txt" ]]; then
-    local_sums_hash="$(sha256_file "public/downloads/SHA256SUMS.txt")"
+if [[ -f "$out_dir/SHA256SUMS.txt" ]]; then
+    local_sums_hash="$(sha256_file "$out_dir/SHA256SUMS.txt")"
     remote_sums_hash=""
     if [[ "$has_remote_sums" -eq 1 ]]; then
         remote_sums_hash="$(sha256_file "$remote_sums")"
@@ -84,8 +94,8 @@ if [[ -f "public/downloads/SHA256SUMS.txt" ]]; then
         skipped=$((skipped + 1))
     else
         echo "Uploading SHA256SUMS.txt -> r2://${bucket}/${tag}/SHA256SUMS.txt..."
-        run_wrangler r2 object put "${bucket}/${tag}/SHA256SUMS.txt" \
-            --file "public/downloads/SHA256SUMS.txt" \
+        wrangler r2 object put "${bucket}/${tag}/SHA256SUMS.txt" \
+            --file "$out_dir/SHA256SUMS.txt" \
             --content-type "text/plain; charset=utf-8" \
             --cache-control "public, max-age=31536000, immutable" \
             --remote
@@ -93,4 +103,4 @@ if [[ -f "public/downloads/SHA256SUMS.txt" ]]; then
     fi
 fi
 
-echo "R2 sync complete for https://downloads.polyglotstudio.app/${tag}/: uploaded ${uploaded} file(s), skipped ${skipped} unchanged file(s)."
+echo "R2 sync complete for https://downloads.polyglotstudio.app/${tag}/ (CE): uploaded ${uploaded} file(s), skipped ${skipped} unchanged file(s)."

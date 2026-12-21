@@ -1,9 +1,0 @@
----
-import Layout from '@/layouts/Layout.astro';
-import { NotFound } from '@/components/home';
-import { t } from '@/i18n';
----
-
-<Layout title={t('meta.not_found')}>
-  <NotFound client:load pathname={Astro.url.pathname} params={Astro.params} />
-</Layout>

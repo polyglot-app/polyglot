@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# shellcheck source=./common.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
-cd "$WEBSITE_DIR"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
 
 force=0
 for arg in "$@"; do
@@ -12,35 +11,36 @@ for arg in "$@"; do
     fi
 done
 
-tag="$(read_release_tag)"
+version="${RELEASE_VERSION:-$("$ROOT_DIR/scripts/workspace-version.sh")}"
+tag="v${version#v}"
 stamp_key="${tag}-ce"
-stamp_file=".astro/downloads-version"
+out_dir="$ROOT_DIR/dist/downloads"
+stamp_file="$out_dir/.downloads-version"
 
-if [[ "$force" -eq 0 && -f "$stamp_file" && "$(cat "$stamp_file")" == "$stamp_key" && -f "public/downloads/SHA256SUMS.txt" ]]; then
+if [[ "$force" -eq 0 && -f "$stamp_file" && "$(cat "$stamp_file")" == "$stamp_key" && -f "$out_dir/SHA256SUMS.txt" ]]; then
     all_present=1
     while read -r _hash filename; do
         [[ -z "${filename:-}" ]] && continue
         [[ "$filename" == *-ce || "$filename" == *-ce.* || "$filename" == *.cdx.json || "$filename" == polyglot-sandbox-*.zip || "$filename" == LICENSE || "$filename" == LICENSE-PRO ]] || continue
-        # Skip mise-only CLI archives (Linux/Windows); macOS CLI .tar.gz is linked from the website.
         [[ "$filename" == polyglot-cli-*-linux-*-ce.tar.gz || "$filename" == polyglot-cli-*-pc-windows-*-ce.zip ]] && continue
-        if [[ ! -f "public/downloads/${filename}" ]]; then
+        if [[ ! -f "$out_dir/${filename}" ]]; then
             all_present=0
             break
         fi
-    done < "public/downloads/SHA256SUMS.txt"
+    done < "$out_dir/SHA256SUMS.txt"
 
     if [[ "$all_present" -eq 1 ]]; then
-        echo "Downloads for ${tag} (CE) are already up to date in public/downloads."
+        echo "Downloads for ${tag} (CE) are already up to date in dist/downloads."
         exit 0
     fi
 fi
 
-rm -rf public/downloads
-mkdir -p public/downloads
-echo "Downloading Polyglot ${tag} (CE) release assets into public/downloads..."
+rm -rf "$out_dir"
+mkdir -p "$out_dir"
+echo "Downloading Polyglot ${tag} (CE) release assets into dist/downloads..."
 gh release download "${tag}" \
     --repo "${GH_REPO:-polyglot-app/polyglot}" \
-    --dir public/downloads \
+    --dir "$out_dir" \
     --pattern '*-ce' \
     --pattern '*-ce.*' \
     --pattern '*.cdx.json' \
@@ -49,9 +49,8 @@ gh release download "${tag}" \
     --pattern 'LICENSE-PRO' \
     --pattern 'SHA256SUMS.txt' \
     --clobber
-rm -f public/downloads/polyglot-website-*.zip \
-      public/downloads/polyglot-cli-*-linux-*-ce.tar.gz \
-      public/downloads/polyglot-cli-*-pc-windows-*-ce.zip
-mkdir -p "$(dirname "$stamp_file")"
+rm -f "$out_dir"/polyglot-website-*.zip \
+      "$out_dir"/polyglot-cli-*-linux-*-ce.tar.gz \
+      "$out_dir"/polyglot-cli-*-pc-windows-*-ce.zip
 printf '%s\n' "${stamp_key}" > "$stamp_file"
-ls -lh public/downloads
+ls -lh "$out_dir"

@@ -3,32 +3,11 @@
 /dist
 /certificates
 
-# Generated i18n outputs (rebuilt from locales/*.mf2 via `just build-i18n` / `just build-website-i18n`)
+# Generated i18n outputs (rebuilt from locales/*.mf2 via `just build-i18n`)
 /crates/polyglot-cli/src/i18n/fluent/
 /crates/polyglot-cli/src/i18n/keys.rs
 /crates/polyglot-gui/src/i18n/fluent/
 /crates/polyglot-gui/src/i18n/keys.rs
-/website/src/i18n/*.json
-/website/docs/src/i18n/*.json
-
-# Website (Astro) build outputs & dependencies
-/website/node_modules
-/website/dist
-/website/.astro
-
-# Website docs (Fumadocs / Astro) build outputs & dependencies
-/website/docs/node_modules
-/website/docs/dist
-/website/docs/.astro
-/website/public/docs/
-/website/public/fr/docs/
-/website/public/id/docs/
-
-# Generated website screenshots (rebuilt via `just capture-website-screenshots`)
-/website/public/screenshots/
-
-# Bundled release downloads (fetched via `just --justfile website/justfile fetch-download`)
-/website/public/downloads/
 
 # Fixture compiled target outputs
 /fixtures/**/build/

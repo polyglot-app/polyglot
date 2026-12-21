@@ -80,7 +80,7 @@ jobs:
           token: ${{ secrets.HOMEBREW_TAP_TOKEN || github.token }}
           path: homebrew-tap
 
-      - name: Update Cask and Formula versions & SHA256 checksums
+      - name: Update Formula/polyglot-cli.rb version & SHA256 checksums
         env:
           VERSION: ${{ steps.release.outputs.version }}
           CHECKSUMS_FILE: ${{ runner.temp }}/release-checksums/SHA256SUMS.txt
@@ -103,17 +103,7 @@ jobs:
             end
           end
 
-          # 1. Update Casks/polyglot.rb
-          cask_path = "homebrew-tap/Casks/polyglot.rb"
-          cask = File.read(cask_path)
-          cask_url = cask[/^\s*url\s+"([^"]+)"/, 1] or abort("error: could not find url in #{cask_path}")
-          cask_sha = lookup_sha(checksums, cask_url, version)
-
-          cask.sub!(/^(\s*version\s+)"[^"]+"/, %(\\1"#{version}")) or abort("error: could not update version in #{cask_path}")
-          cask.sub!(/^(\s*sha256\s+)"[^"]+"/, %(\\1"#{cask_sha}")) or abort("error: could not update sha256 in #{cask_path}")
-          File.write(cask_path, cask)
-
-          # 2. Update Formula/polyglot-cli.rb
+          # Update Formula/polyglot-cli.rb (Casks/polyglot.rb is managed by polyglot-pro).
           formula_path = "homebrew-tap/Formula/polyglot-cli.rb"
           formula = File.read(formula_path)
           formula.sub!(/^(\s*version\s+)"[^"]+"/, %(\\1"#{version}")) or abort("error: could not update version in #{formula_path}")
@@ -129,14 +119,12 @@ jobs:
           abort("error: expected at least 2 url/sha256 blocks in #{formula_path}, updated #{updated_blocks}") if updated_blocks < 2
           File.write(formula_path, formula)
 
-          puts "Updated #{cask_path} and #{formula_path} (#{updated_blocks} formula blocks) for v#{version}"
+          puts "Updated #{formula_path} (#{updated_blocks} formula blocks) for v#{version}"
           RUBY
 
       - name: Validate Ruby syntax
         working-directory: homebrew-tap
-        run: |
-          ruby -c Casks/polyglot.rb
-          ruby -c Formula/polyglot-cli.rb
+        run: ruby -c Formula/polyglot-cli.rb
 
       - name: Show diff
         working-directory: homebrew-tap
@@ -147,11 +135,11 @@ jobs:
         working-directory: homebrew-tap
         run: |
           if git diff --quiet; then
-            echo "Homebrew tap is already up to date for v${{ steps.release.outputs.version }}."
+            echo "Homebrew tap CLI formula is already up to date for v${{ steps.release.outputs.version }}."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Casks/polyglot.rb Formula/polyglot-cli.rb
-          git commit -m "Update polyglot and polyglot-cli to v${{ steps.release.outputs.version }}"
+          git add Formula/polyglot-cli.rb
+          git commit -m "Update polyglot-cli to v${{ steps.release.outputs.version }}"
           git push origin main

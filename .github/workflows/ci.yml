@@ -13,10 +13,6 @@ on:
       - "clippy.toml"
       - "THIRD_PARTY_LICENSES"
       - "polyglot.toml"
-      - "website/polyglot.toml"
-      - "website/locales/**"
-      - "website/docs/polyglot.toml"
-      - "website/docs/locales/**"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
@@ -28,10 +24,6 @@ on:
       - "clippy.toml"
       - "THIRD_PARTY_LICENSES"
       - "polyglot.toml"
-      - "website/polyglot.toml"
-      - "website/locales/**"
-      - "website/docs/polyglot.toml"
-      - "website/docs/locales/**"
       - ".github/workflows/ci.yml"
 
 permissions:

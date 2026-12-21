@@ -152,38 +152,6 @@ build-cli-i18n:
 # Compile both GUI and CLI .mf2 catalogs into generated Fluent (.ftl) and Rust keys
 build-i18n: build-gui-i18n build-cli-i18n
 
-# Compile website .mf2 catalog into generated JSON strings for Astro
-build-website-i18n:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [[ -n "${POLYGLOT_CLI:-}" ]]; then
-        "$POLYGLOT_CLI" build --config website/polyglot.toml
-    else
-        cargo run --locked -p polyglot-cli -- build --config website/polyglot.toml
-    fi
-
-# Compile website docs .mf2 catalog into generated JSON strings for Astro
-build-docs-i18n:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [[ -n "${POLYGLOT_CLI:-}" ]]; then
-        "$POLYGLOT_CLI" build --config website/docs/polyglot.toml
-    else
-        cargo run --locked -p polyglot-cli -- build --config website/docs/polyglot.toml
-    fi
-
-# Capture all headless screenshots (website and docs suites)
-capture-screenshots *args:
-    cargo test --locked -p polyglot-gui --test capture_screenshots -- --suite all {{args}}
-
-# Capture real app screenshots headlessly for the marketing website (no visible windows)
-capture-website-screenshots *args:
-    cargo test --locked -p polyglot-gui --test capture_screenshots -- --suite website {{args}}
-
-# Capture real app screenshots headlessly for documentation pages (no visible windows)
-capture-docs-screenshots *args:
-    cargo test --locked -p polyglot-gui --test capture_screenshots -- --suite docs {{args}}
-
 # Capture real app screenshots headlessly for the repository README (no visible windows)
 capture-readme-screenshots *args:
     cargo test --locked -p polyglot-gui --test capture_screenshots -- --scene overview --out-dir docs/screenshots {{args}}
@@ -218,6 +186,14 @@ package-linux:
 # Package Polyglot's 4-project localization workspace into dist/polyglot-sandbox-<version>.zip
 package-sandbox *args:
     ./scripts/package-sandbox.sh {{args}}
+
+# Download GitHub Release CE assets for the workspace version into dist/downloads (pass --force to re-download)
+fetch-downloads *args:
+    ./scripts/fetch-downloads.sh {{args}}
+
+# Upload CE release assets from dist/downloads into Cloudflare R2 under v<version>/ (pass --force to re-download first)
+upload-downloads bucket="polyglot-downloads" *args: (fetch-downloads args)
+    ./scripts/upload-downloads.sh "{{bucket}}"
 
 # Remove Cargo build artifacts
 clean:
