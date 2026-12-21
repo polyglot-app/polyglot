@@ -937,6 +937,198 @@ button:focus-visible {
   user-select: none;
 }
 
+/* Plans & Licensing */
+.pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  align-items: stretch;
+}
+
+.pricing-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 26px 24px 24px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.pricing-card-featured {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), var(--shadow-sm);
+}
+
+.pricing-card-top {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pricing-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.pricing-header-row h3 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--heading);
+}
+
+.pricing-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.pricing-badge-accent {
+  background: var(--badge-bg);
+  border-color: var(--badge-border);
+  color: var(--badge-ink);
+}
+
+.pricing-price-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+}
+
+.pricing-price {
+  font-size: 2.15rem;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  color: var(--heading);
+}
+
+.pricing-cadence {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.pricing-summary {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.pricing-features {
+  list-style: none;
+  margin: 20px 0 24px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  flex: 1;
+}
+
+.pricing-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.pricing-check {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.pricing-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 11px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.pricing-cta-secondary {
+  background: var(--bg);
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+.pricing-cta-secondary:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.pricing-cta-disabled {
+  background: var(--surface-subtle);
+  color: var(--ink-muted);
+  border-color: var(--border);
+  cursor: default;
+}
+
+.pricing-license-note {
+  margin-top: 24px;
+  padding: 20px 24px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pricing-license-title {
+  margin: 0 0 6px;
+  font-size: 0.96rem;
+  font-weight: 650;
+  color: var(--heading);
+}
+
+.pricing-license-body,
+.pricing-enterprise-note {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.pricing-enterprise-note {
+  margin-top: 8px;
+  color: var(--ink-muted);
+}
+
+.pricing-license-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+
 /* Downloads Section */
 .downloads-grid {
   display: grid;
@@ -948,7 +1140,7 @@ button:focus-visible {
 .platform-card {
   min-width: 0;
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--bg);
   border: 1px solid var(--border);
   padding: 22px;
   transition: border-color 140ms ease, box-shadow 140ms ease;
@@ -1121,7 +1313,7 @@ button:focus-visible {
 
 .faq-item {
   border-radius: var(--radius-md);
-  background: var(--bg);
+  background: var(--surface);
   border: 1px solid var(--border);
   overflow: hidden;
   transition: border-color 140ms ease;
@@ -1373,6 +1565,7 @@ button:focus-visible {
 @media (max-width: 860px) {
   .feature-row,
   .cli-grid,
+  .pricing-grid,
   .downloads-grid,
   .targets-groups {
     grid-template-columns: minmax(0, 1fr);
@@ -1442,6 +1635,8 @@ abbr[title] {
 .target-pill abbr[title],
 .dl-btn abbr[title],
 .download-row abbr[title],
+.pricing-badge abbr[title],
+.pricing-cta abbr[title],
 .faq-question abbr[title] {
   text-decoration: none;
 }
