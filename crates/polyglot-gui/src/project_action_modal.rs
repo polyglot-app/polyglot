@@ -158,7 +158,7 @@ pub fn new_source_file_type_options(default_ext: &str) -> Vec<SourceFileTypeOpti
         let ext = fmt.extension();
         opts.push(SourceFileTypeOption {
             ext,
-            label: SharedString::from(format!("{} (.{ext})", fmt.display_name())),
+            label: SharedString::new_static(fmt.display_name()),
             value: SharedString::new_static(ext),
         });
     }
