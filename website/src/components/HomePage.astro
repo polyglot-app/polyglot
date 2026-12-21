@@ -756,44 +756,7 @@ const pricingPlans = [
       </div>
     </section>
 
-    <section id="faq" class="section section-tinted">
-      <div class="container">
-        <div class="section-header">
-          <span class="eyebrow" set:html={trHtml('faq.eyebrow')} />
-          <h2 set:html={trHtml('faq.heading')} />
-          <p set:html={trHtml('faq.subtitle')} />
-        </div>
-
-        <div class="faq-list">
-          {
-            faqItems.map((key) => (
-              <details class="faq-item">
-                <summary class="faq-question">
-                  <span set:html={trHtml(`faq.${key}.question`)} />
-                  <svg
-                    class="faq-chevron"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </summary>
-                <div class="faq-answer">
-                  <p set:html={trHtml(`faq.${key}.answer`)} />
-                </div>
-              </details>
-            ))
-          }
-        </div>
-      </div>
-    </section>
-
-    <section id="cli" class="section">
+    <section id="cli" class="section section-tinted">
       <div class="container cli-grid">
         <div>
           <span class="eyebrow" set:html={trHtml('cli.eyebrow')} />
@@ -834,6 +797,43 @@ const pricingPlans = [
 
 <span class="comment">{tr('cli.cmd_watch_comment')}</span>
 <span class="prompt">$ </span>polyglot watch</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow" set:html={trHtml('faq.eyebrow')} />
+          <h2 set:html={trHtml('faq.heading')} />
+          <p set:html={trHtml('faq.subtitle')} />
+        </div>
+
+        <div class="faq-list">
+          {
+            faqItems.map((key) => (
+              <details class="faq-item">
+                <summary class="faq-question">
+                  <span set:html={trHtml(`faq.${key}.question`)} />
+                  <svg
+                    class="faq-chevron"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </summary>
+                <div class="faq-answer">
+                  <p set:html={trHtml(`faq.${key}.answer`)} />
+                </div>
+              </details>
+            ))
+          }
         </div>
       </div>
     </section>

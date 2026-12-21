@@ -59,7 +59,7 @@
   --switcher-active-bg: #ffffff;
   --switcher-active-ink: #0e7a5f;
 
-  --terminal-bg: #ffffff;
+  --terminal-bg: #f7faf8;
   --terminal-bar-bg: #eef5f1;
   --terminal-border: #c2d7cd;
   --terminal-bar-border: #dce8e2;
@@ -1337,7 +1337,7 @@ button:focus-visible {
 
 .faq-item {
   border-radius: var(--radius-md);
-  background: var(--bg);
+  background: var(--surface);
   border: 1px solid var(--border);
   overflow: hidden;
   transition: border-color 140ms ease;
