@@ -14,6 +14,6 @@ Tambahkan terjemahan bahasa Spanyol (es-MX) dan verifikasi build
 
 Buatkan saya glosarium kata kunci yang diabaikan saat penerjemahan
 
-## Perbaiki semua kunci yang hilang dan terjemahkan semua pesan yang perlu diterjemahkan, dengan mematuhi terminologi dan istilah yang dilindungi. Kemudian verifikasi bahwa kompilasi build berhasil.
+## Perbaiki semua kunci yang hilang dan terjemahkan semua pesan yang perlu diterjemahkan, dengan mematuhi terminologi dan istilah yang dilindungi. Kemudian verifikasi bahwa build berhasil dikompilasi.
 
-Perbaiki semua kunci yang hilang dan terjemahkan semua pesan yang perlu diterjemahkan, dengan mematuhi terminologi dan istilah yang dilindungi. Kemudian verifikasi bahwa kompilasi build berhasil.
+Perbaiki semua kunci yang hilang dan terjemahkan semua pesan yang perlu diterjemahkan, dengan mematuhi terminologi dan istilah yang dilindungi. Kemudian verifikasi bahwa build berhasil dikompilasi.

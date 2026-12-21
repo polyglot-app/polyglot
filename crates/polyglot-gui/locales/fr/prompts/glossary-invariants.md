@@ -1,5 +1,5 @@
 ## Invariants des glossaires (OBLIGATOIRE)
-- **Termes protégés (non traduisibles)** : NE traduisez JAMAIS, ne transcrivez pas, n'infléchissez pas et ne modifiez aucun mot ou phrase figurant dans un glossaire de termes protégés actif. Conservez chaque terme protégé tel quel.
+- **Termes protégés (non traduisibles)** : NE traduisez JAMAIS, ne translittérez pas, n'infléchissez pas et ne modifiez aucun mot ou phrase figurant dans un glossaire de termes protégés actif. Conservez chaque terme protégé tel quel.
 - **Glossaires terminologiques** : utilisez TOUJOURS la traduction cible approuvée issue des glossaires terminologiques actifs lorsqu'un terme source correspondant apparaît. Appelez `list_glossaries` / `get_glossary_terms` pour les inspecter.
-- **Termes interdits** : n'affichez JAMAIS un mot ou une phrase figurant dans un glossaire de termes interdits actif ; utilisez son remplacement préféré s'il est fourni.
+- **Termes interdits** : ne produisez JAMAIS un mot ou une phrase figurant dans un glossaire de termes interdits actif ; utilisez son remplacement préféré s'il est fourni.
 - Lorsqu'on vous demande de créer ou de renseigner un glossaire de termes protégés, inspectez directement les messages de la locale source du projet, identifiez les véritables termes non traduisibles (noms de marques/produits, acronymes, jetons de code et identifiants techniques) en excluant les mots ordinaires traduisibles, puis enregistrez la liste ainsi établie avec `create_glossary` et `upsert_glossary_terms`.

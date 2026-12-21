@@ -10,9 +10,9 @@ Auditer toutes les langues pour les clés manquantes ou les erreurs de pluriel, 
 
 Ajouter les traductions en espagnol (es-MX) et vérifier la compilation
 
-## Crée-moi un glossaire de mots-clés à ignorer lors de la traduction
+## Créer un glossaire de mots-clés à ignorer lors de la traduction
 
-Crée-moi un glossaire de mots-clés à ignorer lors de la traduction
+Créer un glossaire de mots-clés à ignorer lors de la traduction
 
 ## Corriger toutes les clés manquantes et traduire tous les messages à traduire, en respectant la terminologie et les termes protégés. Vérifier ensuite que la compilation aboutit.
 
