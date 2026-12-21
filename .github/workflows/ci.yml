@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: polyglot-app/polyglot-action@main
+      - uses: polyglot-app/polyglot-action@v1
         with:
           command: check
           strict: true
