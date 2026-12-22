@@ -106,6 +106,116 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    pub(super) fn add_messages_to_protected_glossary(
+        &mut self,
+        items: Vec<(Option<usize>, String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let Ok(mut store) = TranslationStore::open_default() else {
+            return;
+        };
+
+        let mut by_project: std::collections::BTreeMap<usize, Vec<(String, String)>> =
+            std::collections::BTreeMap::new();
+        for (proj_ix, key, preview) in items {
+            let Some(target_ix) = proj_ix.or(self.model.active_project_ix) else {
+                continue;
+            };
+            let term = if !preview.trim().is_empty() {
+                preview.trim().to_string()
+            } else {
+                key.trim().to_string()
+            };
+            if !term.is_empty() {
+                by_project.entry(target_ix).or_default().push((key, term));
+            }
+        }
+
+        let mut total_added = 0usize;
+        let mut last_glossary_name = t(keys::GLOSSARY_KIND_PROTECTED);
+        for (target_ix, entries) in by_project {
+            let Some(proj) = self.model.projects.get(target_ix) else {
+                continue;
+            };
+            let Ok(project_record) = store.sync_project_config(&proj.root_dir, &proj.config) else {
+                continue;
+            };
+            let glossaries = store
+                .list_glossaries_for_project(project_record.id)
+                .unwrap_or_default();
+            let existing = glossaries
+                .iter()
+                .find(|g| g.kind == GlossaryKind::Protected && !g.is_global)
+                .or_else(|| {
+                    glossaries
+                        .iter()
+                        .find(|g| g.kind == GlossaryKind::Protected)
+                })
+                .cloned();
+            let glossary = match existing {
+                Some(g) => g,
+                None => match store.create_glossary(
+                    &t(keys::GLOSSARY_KIND_PROTECTED),
+                    GlossaryKind::Protected,
+                    &proj.config.project.source_locale,
+                    None,
+                    false,
+                    Some(project_record.id),
+                ) {
+                    Ok(g) => g,
+                    Err(err) => {
+                        warn!(error = %err, "failed to create Protected Terms glossary");
+                        continue;
+                    }
+                },
+            };
+
+            let mut seen = HashSet::new();
+            let mut upserts = Vec::new();
+            for (key, term) in entries {
+                if seen.insert(term.clone()) {
+                    upserts.push(GlossaryTermUpsert {
+                        term,
+                        case_sensitive: true,
+                        exact_match: true,
+                        notes: Some(format!("Source message: {key}")),
+                        ..GlossaryTermUpsert::default()
+                    });
+                }
+            }
+            if upserts.is_empty() {
+                continue;
+            }
+            if let Err(err) = store.upsert_glossary_terms(&glossary.id, &upserts, None) {
+                warn!(error = %err, "failed to add batch terms to Protected Terms glossary");
+                continue;
+            }
+            total_added += upserts.len();
+            last_glossary_name = glossary.name;
+        }
+
+        if total_added == 0 {
+            return;
+        }
+        self.refresh_tree(cx);
+        self.refresh_statuses_for_glossary_change(window, cx);
+        window.push_notification(
+            Notification::success(tf(
+                keys::NOTIFICATION_GLOSSARY_TERMS_ADDED,
+                &[
+                    ("count", (total_added as i64).into()),
+                    ("glossary", last_glossary_name.as_str().into()),
+                ],
+            )),
+            cx,
+        );
+        cx.notify();
+    }
+
     pub(super) fn workspace_root_for_project(&self, project_ix: usize) -> Option<PathBuf> {
         let proj = self.model.projects.get(project_ix)?;
         let canon_proj = canonical_config_key(&proj.root_dir);

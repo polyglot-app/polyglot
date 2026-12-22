@@ -7,8 +7,8 @@ use crate::workspace_model::CompileStatus;
 use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::input::{Input, InputEvent, InputState, SelectAll};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -16,10 +16,10 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
-    InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    list, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset,
+    ListState, Modifiers, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list, px,
 };
 use polyglot_lib::{
     DocumentItemState, DocumentItemStatus, DuplicateKeyOccurrence, ExtraKeyEntry,
@@ -27,7 +27,7 @@ use polyglot_lib::{
     PlainTextFormat, ProjectDocumentsStatusSummary, ProjectStatusSummary, SourceFormat, SpanInfo,
     TranslationOrigin, format_history_timestamp,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -69,6 +69,12 @@ pub enum ProjectSummaryEvent {
         project_ix: Option<usize>,
         key: String,
     },
+    /// Add multiple selected messages' source texts to their project Protected Terms glossaries.
+    DoNotTranslateMany {
+        items: Vec<(Option<usize>, String, String)>,
+    },
+    /// Delete multiple selected message keys across all language files (after confirmation).
+    DeleteMessages { items: Vec<(Option<usize>, String)> },
     /// Emitted when any summary filter (status, locale or search query) changes.
     FiltersChanged,
 }
@@ -256,6 +262,7 @@ enum SummaryScrollKey {
 }
 
 pub struct ProjectSummaryView {
+    focus_handle: FocusHandle,
     project_name: String,
     project_root: PathBuf,
     source_format: SourceFormat,
@@ -279,10 +286,18 @@ pub struct ProjectSummaryView {
     doc_filter: DocumentSummaryFilter,
     locale_filter: Option<String>,
     has_protected_glossary: bool,
+    selected_messages: HashSet<(Option<usize>, String)>,
+    selection_anchor: Option<(Option<usize>, String)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<ProjectSummaryEvent> for ProjectSummaryView {}
+
+impl Focusable for ProjectSummaryView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
 
 impl ProjectSummaryView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -291,6 +306,7 @@ impl ProjectSummaryView {
         let search_sub = cx.subscribe_in(&search_input, window, Self::on_search_event);
 
         Self {
+            focus_handle: cx.focus_handle(),
             project_name: String::new(),
             project_root: PathBuf::new(),
             source_format: SourceFormat::default(),
@@ -314,7 +330,202 @@ impl ProjectSummaryView {
             doc_filter: DocumentSummaryFilter::All,
             locale_filter: None,
             has_protected_glossary: false,
+            selected_messages: HashSet::new(),
+            selection_anchor: None,
             _subscriptions: vec![search_sub],
+        }
+    }
+
+    /// Returns the currently selected `(project_ix, key)` message identifiers.
+    pub fn selected_messages(&self) -> &HashSet<(Option<usize>, String)> {
+        &self.selected_messages
+    }
+
+    /// Returns the number of currently selected messages.
+    pub fn selected_message_count(&self) -> usize {
+        self.selected_messages.len()
+    }
+
+    /// Returns `true` when `(project_ix, key)` is part of the active selection.
+    pub fn is_message_selected(&self, project_ix: Option<usize>, key: &str) -> bool {
+        self.selected_messages
+            .contains(&(project_ix, key.to_string()))
+    }
+
+    /// Sets the single selected message (or clears selection when `key` is `None`).
+    pub fn set_selected_message(
+        &mut self,
+        project_ix: Option<usize>,
+        key: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_messages.clear();
+        if let Some(k) = key {
+            let id = (project_ix, k);
+            self.selected_messages.insert(id.clone());
+            self.selection_anchor = Some(id);
+        } else {
+            self.selection_anchor = None;
+        }
+        cx.notify();
+    }
+
+    /// Selects all currently visible message items in the summary list.
+    pub fn select_all_visible_messages(&mut self, cx: &mut Context<Self>) {
+        if self.active_tab != SummaryTab::Messages {
+            return;
+        }
+        let visible = self.filtered_message_targets();
+        self.selected_messages.clear();
+        for target in &visible {
+            self.selected_messages.insert(target.clone());
+        }
+        if self.selection_anchor.is_none() {
+            self.selection_anchor = visible.first().cloned();
+        }
+        cx.notify();
+    }
+
+    /// Clears all selected message items.
+    pub fn clear_message_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.selected_messages.is_empty() || self.selection_anchor.is_some() {
+            self.selected_messages.clear();
+            self.selection_anchor = None;
+            cx.notify();
+        }
+    }
+
+    /// Handles a message row click with optional Shift (range) or Ctrl/Cmd (toggle) modifiers.
+    pub fn handle_message_row_click(
+        &mut self,
+        project_ix: Option<usize>,
+        key: String,
+        mods: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_handle.focus(window, cx);
+        let id = (project_ix, key.clone());
+        let toggle_mod = mods.control || mods.platform;
+
+        if mods.shift {
+            let visible = self.filtered_message_targets();
+            let clicked_pos = visible.iter().position(|t| t == &id);
+            let anchor_pos = self
+                .selection_anchor
+                .as_ref()
+                .and_then(|anchor| visible.iter().position(|t| t == anchor));
+            if let (Some(a), Some(b)) = (anchor_pos, clicked_pos) {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                if !toggle_mod {
+                    self.selected_messages.clear();
+                }
+                for target in &visible[lo..=hi] {
+                    self.selected_messages.insert(target.clone());
+                }
+            } else {
+                if !toggle_mod {
+                    self.selected_messages.clear();
+                }
+                self.selected_messages.insert(id.clone());
+                self.selection_anchor = Some(id);
+            }
+            cx.notify();
+            return;
+        }
+
+        if toggle_mod {
+            if !self.selected_messages.remove(&id) {
+                self.selected_messages.insert(id.clone());
+            }
+            self.selection_anchor = Some(id);
+            cx.notify();
+            return;
+        }
+
+        self.selected_messages.clear();
+        self.selected_messages.insert(id.clone());
+        self.selection_anchor = Some(id);
+        cx.emit(ProjectSummaryEvent::EditMessage { project_ix, key });
+        cx.notify();
+    }
+
+    fn selected_message_items_with_previews(&self) -> Vec<(Option<usize>, String, String)> {
+        let Some(summary) = self.summary.as_ref() else {
+            return Vec::new();
+        };
+        self.cached_rows
+            .iter()
+            .filter_map(|row| match row {
+                SummaryRow::MessageItem { item_ix, .. } => {
+                    let item = summary.items.get(*item_ix)?;
+                    let (proj_ix, _) = self.item_project_context(*item_ix);
+                    if self
+                        .selected_messages
+                        .contains(&(proj_ix, item.key.clone()))
+                    {
+                        Some((proj_ix, item.key.clone(), item.source_preview.clone()))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn prune_selection_to_visible(&mut self) {
+        if self.selected_messages.is_empty() && self.selection_anchor.is_none() {
+            return;
+        }
+        let visible: HashSet<(Option<usize>, String)> =
+            self.filtered_message_targets().into_iter().collect();
+        self.selected_messages.retain(|id| visible.contains(id));
+        if self
+            .selection_anchor
+            .as_ref()
+            .is_some_and(|a| !visible.contains(a))
+        {
+            self.selection_anchor = None;
+        }
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .search_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+        {
+            return;
+        }
+        let mods = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        if self.active_tab == SummaryTab::Messages
+            && key.eq_ignore_ascii_case("a")
+            && (mods.platform || mods.control)
+            && !mods.alt
+            && !mods.shift
+            && !mods.function
+        {
+            self.select_all_visible_messages(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape"
+            && !mods.control
+            && !mods.alt
+            && !mods.platform
+            && !mods.function
+            && self.selected_messages.len() > 1
+        {
+            self.clear_message_selection(cx);
+            cx.stop_propagation();
         }
     }
 
@@ -628,6 +839,7 @@ impl ProjectSummaryView {
             self.list_state
                 .splice(PREFIX_ROW_COUNT..old_len, new_len - PREFIX_ROW_COUNT);
         }
+        self.prune_selection_to_visible();
     }
 
     fn on_search_event(
@@ -983,6 +1195,8 @@ impl ProjectSummaryView {
             display_preview_for_locale(item, self.locale_filter.as_deref());
         let display_preview = display_preview.to_string();
 
+        let is_selected = self.is_message_selected(project_ix, &item.key);
+
         h_flex()
             .id(("summary-item-row", ix))
             .accessibility_id(format!("summary.item.{ix}"))
@@ -1004,13 +1218,22 @@ impl ProjectSummaryView {
                 row.border_t_1().border_color(card_border).rounded_t(radius)
             })
             .when(is_last, |row| row.rounded_b(radius))
+            .when(is_selected, |row| {
+                row.bg(cx.theme().primary.opacity(0.12))
+                    .hover(|s| s.bg(cx.theme().primary.opacity(0.18)))
+            })
+            .when(!is_selected, |row| {
+                row.hover(|s| s.bg(cx.theme().secondary.opacity(0.28)))
+            })
             .cursor_pointer()
-            .hover(|s| s.bg(cx.theme().secondary.opacity(0.28)))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(ProjectSummaryEvent::EditMessage {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.handle_message_row_click(
                     project_ix,
-                    key: row_preview_key.clone(),
-                });
+                    row_preview_key.clone(),
+                    event.modifiers(),
+                    window,
+                    cx,
+                );
             }))
             .child(
                 v_flex()
@@ -1206,7 +1429,16 @@ impl ProjectSummaryView {
                         ))
                     }),
             )
-            .context_menu(move |menu, _window, _cx| {
+            .context_menu(move |menu, _window, cx| {
+                let is_multi_selected = {
+                    let view = summary_view.read(cx);
+                    view.selected_message_count() > 1
+                        && view.is_message_selected(project_ix, &menu_key)
+                };
+                if is_multi_selected {
+                    return build_multi_select_context_menu(menu, summary_view.clone());
+                }
+
                 let view_preview = summary_view.clone();
                 let key_preview = menu_key.clone();
                 let view_goto = summary_view.clone();
@@ -3758,6 +3990,44 @@ fn status_chip(label: String, color: gpui_kit::Hsla, cx: &App) -> impl IntoEleme
         .child(SharedString::from(label))
 }
 
+fn build_multi_select_context_menu(
+    menu: PopupMenu,
+    summary_view: Entity<ProjectSummaryView>,
+) -> PopupMenu {
+    let view_dnt_many = summary_view.clone();
+    let view_del_many = summary_view;
+    menu.item(
+        PopupMenuItem::new(t(keys::SUMMARY_CTX_DO_NOT_TRANSLATE))
+            .icon(IconName::Lock)
+            .on_click(move |_, _window, cx| {
+                view_dnt_many.update(cx, |this, cx| {
+                    let items = this.selected_message_items_with_previews();
+                    if !items.is_empty() {
+                        cx.emit(ProjectSummaryEvent::DoNotTranslateMany { items });
+                    }
+                });
+            }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new(t(keys::SUMMARY_CTX_DELETE_MESSAGES))
+            .icon(IconName::Trash)
+            .danger()
+            .on_click(move |_, _window, cx| {
+                view_del_many.update(cx, |this, cx| {
+                    let items: Vec<(Option<usize>, String)> = this
+                        .selected_message_items_with_previews()
+                        .into_iter()
+                        .map(|(p, k, _)| (p, k))
+                        .collect();
+                    if !items.is_empty() {
+                        cx.emit(ProjectSummaryEvent::DeleteMessages { items });
+                    }
+                });
+            }),
+    )
+}
+
 impl Render for ProjectSummaryView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.summary.is_none() {
@@ -3782,6 +4052,19 @@ impl Render for ProjectSummaryView {
         div()
             .id("project-summary-scroll")
             .accessibility_id("summary.scroll")
+            .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(Self::handle_key_down))
+            .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
+                if !this
+                    .search_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+                    && this.active_tab == SummaryTab::Messages
+                {
+                    this.select_all_visible_messages(cx);
+                }
+            }))
             .relative()
             .size_full()
             .bg(cx.theme().background)

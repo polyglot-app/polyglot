@@ -2412,6 +2412,175 @@ source_dir = "locales"
 }
 
 #[gpui_kit::test]
+fn summary_multi_select_shift_ctrl_cmd_a_and_batch_actions(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable as _;
+
+    let base = std::env::temp_dir().join(format!(
+        "polyglot-summary-multiselect-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let proj_dir = base.join("demo");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("locales/fr")).unwrap();
+    std::fs::write(
+        proj_dir.join("polyglot.toml"),
+        r#"version = 1
+
+[project]
+name = "Multi Select Demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        proj_dir.join("locales/en/ui.mf2"),
+        "alpha = Alpha\nbeta = Beta\ngamma = Gamma\ndelta = Delta\n",
+    )
+    .unwrap();
+    std::fs::write(
+        proj_dir.join("locales/fr/ui.mf2"),
+        "alpha = Alpha\nbeta = Beta\ngamma = Gamma\ndelta = Delta\n",
+    )
+    .unwrap();
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1280.), px(800.)), vec![proj_dir.clone()]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    for _ in 0..20 {
+        vcx.background_executor
+            .advance_clock(std::time::Duration::from_millis(50));
+        vcx.run_until_parked();
+        let ready = vcx.update(|_, cx| {
+            !studio
+                .read(cx)
+                .project_summary()
+                .read(cx)
+                .filtered_message_targets()
+                .is_empty()
+        });
+        if ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let summary = studio.read(cx).project_summary();
+
+        // 1. Plain click selects one item and opens Message editor.
+        summary.update(cx, |s, cx| {
+            s.handle_message_row_click(None, "alpha".to_string(), Modifiers::none(), window, cx);
+        });
+        assert_eq!(summary.read(cx).selected_message_count(), 1);
+        assert!(summary.read(cx).is_message_selected(None, "alpha"));
+
+        // 2. Shift-click selects contiguous range alpha..=gamma (3 items).
+        summary.update(cx, |s, cx| {
+            s.handle_message_row_click(None, "gamma".to_string(), Modifiers::shift(), window, cx);
+        });
+        assert_eq!(summary.read(cx).selected_message_count(), 3);
+        assert!(summary.read(cx).is_message_selected(None, "alpha"));
+        assert!(summary.read(cx).is_message_selected(None, "beta"));
+        assert!(summary.read(cx).is_message_selected(None, "gamma"));
+        assert!(!summary.read(cx).is_message_selected(None, "delta"));
+
+        // 3. Ctrl-click deselects beta and selects delta.
+        summary.update(cx, |s, cx| {
+            s.handle_message_row_click(None, "beta".to_string(), Modifiers::control(), window, cx);
+            s.handle_message_row_click(None, "delta".to_string(), Modifiers::control(), window, cx);
+        });
+        assert_eq!(summary.read(cx).selected_message_count(), 3);
+        assert!(!summary.read(cx).is_message_selected(None, "beta"));
+        assert!(summary.read(cx).is_message_selected(None, "delta"));
+    });
+
+    // Let EditMessage finish opening the panel, then focus the summary view and trigger Cmd/Ctrl+A.
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let summary = studio.read(cx).project_summary();
+        let focus = summary.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        window.render_frame(cx);
+    });
+
+    vcx.simulate_keystrokes("secondary-a");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let summary = studio.read(cx).project_summary();
+        assert_eq!(
+            summary.read(cx).selected_message_count(),
+            4,
+            "Cmd/Ctrl+A should select all visible messages in summary view"
+        );
+    });
+
+    // 5. Escape clears multi-selection.
+    vcx.simulate_keystrokes("escape");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let summary = studio.read(cx).project_summary();
+        assert_eq!(summary.read(cx).selected_message_count(), 0);
+
+        // 6. Batch DoNotTranslateMany adds multiple terms to Protected Terms glossary.
+        summary.update(cx, |_, cx| {
+            cx.emit(
+                polyglot_gui::project_summary::ProjectSummaryEvent::DoNotTranslateMany {
+                    items: vec![
+                        (None, "alpha".to_string(), "Alpha".to_string()),
+                        (None, "beta".to_string(), "Beta".to_string()),
+                    ],
+                },
+            );
+        });
+
+        // 7. Opening the multi-delete confirmation dialog must NOT delete files until accepted.
+        studio.update(cx, |s, cx| {
+            s.open_delete_messages_dialog(
+                vec![(None, "gamma".to_string()), (None, "delta".to_string())],
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+    });
+
+    let en_before_confirm = std::fs::read_to_string(proj_dir.join("locales/en/ui.mf2")).unwrap();
+    assert!(en_before_confirm.contains("gamma = Gamma"));
+    assert!(en_before_confirm.contains("delta = Delta"));
+
+    // Confirm deletion via delete_summary_messages and verify both keys are removed across all locales.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.delete_summary_messages(
+                vec![(0, "gamma".to_string()), (0, "delta".to_string())],
+                window,
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+
+    let en_after = std::fs::read_to_string(proj_dir.join("locales/en/ui.mf2")).unwrap();
+    let fr_after = std::fs::read_to_string(proj_dir.join("locales/fr/ui.mf2")).unwrap();
+    assert!(!en_after.contains("gamma"));
+    assert!(!en_after.contains("delta"));
+    assert!(!fr_after.contains("gamma"));
+    assert!(!fr_after.contains("delta"));
+    assert!(en_after.contains("alpha = Alpha"));
+    assert!(en_after.contains("beta = Beta"));
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui_kit::test]
 fn message_editor_auto_translate_advances_to_next_untranslated_or_shows_empty_filter(
     cx: &mut TestAppContext,
 ) {

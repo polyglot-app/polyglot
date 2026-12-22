@@ -1187,6 +1187,12 @@ impl PolyglotStudio {
             ProjectSummaryEvent::DeleteMessage { project_ix, key } => {
                 self.open_delete_message_dialog(*project_ix, key.clone(), window, cx);
             }
+            ProjectSummaryEvent::DoNotTranslateMany { items } => {
+                self.add_messages_to_protected_glossary(items.clone(), window, cx);
+            }
+            ProjectSummaryEvent::DeleteMessages { items } => {
+                self.open_delete_messages_dialog(items.clone(), window, cx);
+            }
             ProjectSummaryEvent::FiltersChanged => {
                 self.pending_auto_translate_advance = None;
                 self.sync_message_editor_with_filters(window, cx);

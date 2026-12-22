@@ -432,6 +432,11 @@ impl PolyglotStudio {
                 modal.set_navigation_state(false, false, true, cx);
             }
         });
+        self.project_summary.update(cx, |summary, cx| {
+            if summary.selected_message_count() <= 1 {
+                summary.set_selected_message(project_ix, Some(key.to_string()), cx);
+            }
+        });
         cx.notify();
     }
 
@@ -1001,6 +1006,260 @@ impl PolyglotStudio {
         }
     }
 
+    /// Opens a confirmation dialog before deleting multiple selected messages across all language
+    /// files in their respective project(s).
+    pub fn open_delete_messages_dialog(
+        &mut self,
+        items: Vec<(Option<usize>, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let eligible: Vec<(usize, String)> = items
+            .into_iter()
+            .filter_map(|(proj_ix, key)| {
+                let target_ix = proj_ix.or(self.model.active_project_ix)?;
+                let proj = self.model.projects.get(target_ix)?;
+                if self.is_project_ai_running(&proj.config_path) {
+                    return None;
+                }
+                Some((target_ix, key))
+            })
+            .collect();
+        if eligible.is_empty() {
+            return;
+        }
+        let count = eligible.len();
+        let preview_keys: Vec<String> = eligible.iter().take(6).map(|(_, k)| k.clone()).collect();
+        let remaining = count.saturating_sub(preview_keys.len());
+        let studio_entity = cx.entity().clone();
+        let body = tf(
+            keys::DIALOG_DELETE_MESSAGES_BODY,
+            &[("count", (count as i64).into())],
+        );
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_delete = studio_entity.clone();
+            let to_delete = eligible.clone();
+            let preview_list = preview_keys.clone();
+            dialog
+                .title(t(keys::DIALOG_DELETE_MESSAGES_TITLE))
+                .w(px(460.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().foreground)
+                                .child(body.clone()),
+                        )
+                        .child(
+                            v_flex()
+                                .px_2p5()
+                                .py_2()
+                                .gap_1()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().secondary.opacity(0.25))
+                                .children(preview_list.into_iter().map(|k| {
+                                    div()
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_xs()
+                                        .text_color(cx.theme().foreground)
+                                        .truncate()
+                                        .child(SharedString::from(k))
+                                }))
+                                .when(remaining > 0, |col| {
+                                    col.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(SharedString::from(format!(
+                                                "+{remaining} more"
+                                            ))),
+                                    )
+                                }),
+                        ),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "delete-messages-cancel-tip",
+                            t(keys::TOOLTIP_DIALOG_CANCEL),
+                            Button::new("delete-messages-cancel-btn")
+                                .accessibility_id("dialog.delete-messages.cancel")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "delete-messages-confirm-tip",
+                            t(keys::TOOLTIP_DIALOG_DELETE_MESSAGES),
+                            Button::new("delete-messages-confirm-btn")
+                                .accessibility_id("dialog.delete-messages.confirm")
+                                .accessibility_label(t(keys::DIALOG_DELETE_MESSAGES_BTN))
+                                .small()
+                                .danger()
+                                .label(t(keys::DIALOG_DELETE_MESSAGES_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    studio_delete.update(cx, |s, cx| {
+                                        s.delete_summary_messages(to_delete.clone(), window, cx);
+                                    });
+                                }),
+                        )),
+                )
+        });
+    }
+
+    /// Deletes multiple `(project_ix, key)` messages across all language files in their projects,
+    /// refreshes summary views and schedules recompilation for each affected project.
+    pub fn delete_summary_messages(
+        &mut self,
+        items: Vec<(usize, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let mut by_project: std::collections::BTreeMap<usize, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for (proj_ix, key) in items {
+            let list = by_project.entry(proj_ix).or_default();
+            if !list.contains(&key) {
+                list.push(key);
+            }
+        }
+
+        let mut deleted_count = 0usize;
+        let mut affected_projects = Vec::new();
+        let mut should_close_editor = false;
+        let open_editor_key = self
+            .message_editor_panel_open
+            .then(|| {
+                let panel = self.message_editor_panel.read(cx);
+                (
+                    panel.project_ix().or(self.model.active_project_ix),
+                    panel.current_key().map(str::to_string),
+                )
+            })
+            .and_then(|(p, k)| Some((p?, k?)));
+
+        for (target_proj_ix, keys_to_delete) in by_project {
+            let (all_files, source_format, active_file_in_proj, root_dir, config, config_path) = {
+                let Some(proj) = self.model.projects.get(target_proj_ix) else {
+                    continue;
+                };
+                if self.is_project_ai_running(&proj.config_path) {
+                    continue;
+                }
+                let files: Vec<PathBuf> = proj
+                    .files_by_locale
+                    .iter()
+                    .flat_map(|(_, list)| list.iter().cloned())
+                    .collect();
+                (
+                    files,
+                    proj.config.project.source_format,
+                    proj.active_file.clone(),
+                    proj.root_dir.clone(),
+                    proj.config.clone(),
+                    proj.config_path.clone(),
+                )
+            };
+
+            let mut proj_removed = 0usize;
+            for key in &keys_to_delete {
+                match polyglot_lib::delete_message_from_project_files(
+                    &all_files,
+                    key,
+                    source_format,
+                ) {
+                    Ok(removed) if removed > 0 => {
+                        proj_removed += 1;
+                        should_close_editor |=
+                            open_editor_key.as_ref() == Some(&(target_proj_ix, key.clone()));
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        warn!(error = %err, key = %key, "failed to delete message from source files");
+                    }
+                }
+            }
+
+            if proj_removed == 0 {
+                continue;
+            }
+            deleted_count += proj_removed;
+            affected_projects.push(target_proj_ix);
+
+            if let Some(open_path) = active_file_in_proj
+                && all_files.contains(&open_path)
+                && self.model.active_project_ix == Some(target_proj_ix)
+                && self.model.active_workspace_summary_ix.is_none()
+                && matches!(
+                    self.model
+                        .projects
+                        .get(target_proj_ix)
+                        .and_then(|p| p.active_doc.as_ref()),
+                    Some(ActiveDocument::Source { .. })
+                )
+            {
+                self.load_file_into_editor(&open_path, window, cx);
+            }
+
+            if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
+                let protected = TranslationStore::open_default()
+                    .ok()
+                    .and_then(|s| s.protected_term_matcher_for_project(&root_dir).ok())
+                    .unwrap_or_default();
+                let fresh_status =
+                    polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
+                self.model
+                    .status_cache
+                    .insert(canonical_config_key(&config_path), fresh_status.clone());
+                if let Some(proj) = self.model.projects.get_mut(target_proj_ix) {
+                    proj.status_summary = Some(fresh_status);
+                }
+            }
+        }
+
+        if deleted_count == 0 {
+            return;
+        }
+        if should_close_editor {
+            self.close_message_editor_panel_unchecked(window, cx);
+        }
+        self.project_summary.update(cx, |summary, cx| {
+            summary.clear_message_selection(cx);
+        });
+        if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+            self.sync_workspace_summary_view(ws_ix, false, window, cx);
+        } else {
+            self.sync_project_summary_view(false, window, cx);
+        }
+        for proj_ix in affected_projects {
+            self.schedule_compile(proj_ix, Duration::ZERO, window, cx);
+        }
+        window.push_notification(
+            Notification::success(tf(
+                keys::NOTIFICATION_MESSAGES_DELETED,
+                &[("count", (deleted_count as i64).into())],
+            )),
+            cx,
+        );
+        cx.notify();
+    }
+
     pub(super) fn close_message_editor_panel(
         &mut self,
         window: &mut Window,
@@ -1026,6 +1285,11 @@ impl PolyglotStudio {
             m.discard_unsaved_changes(cx);
         });
         self.message_editor_panel_open = false;
+        self.project_summary.update(cx, |summary, cx| {
+            if summary.selected_message_count() <= 1 {
+                summary.clear_message_selection(cx);
+            }
+        });
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
