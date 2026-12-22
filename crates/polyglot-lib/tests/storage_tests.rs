@@ -1348,3 +1348,152 @@ output = "build/docs"
     let states_v3 = store.load_document_states(sync.project_id).expect("states");
     assert_eq!(states_v3[&fr_key].state, "stale");
 }
+
+#[test]
+fn semantic_diff_handles_fluent_attrs_canonical_locales_flat_files_and_limit_zero()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempDir::new()?;
+    let root = dir.path();
+    let db_path = root.join("polyglot.db");
+
+    // 1. Fluent project with attribute-only message, mixed value+attr message and pt-BR locale.
+    let ftl_root = root.join("ftl_proj");
+    std::fs::create_dir_all(ftl_root.join("locales/en"))?;
+    std::fs::create_dir_all(ftl_root.join("locales/pt-BR"))?;
+    let ftl_toml = r#"version = 1
+
+[project]
+name = "Ftl Diff Demo"
+source_format = "fluent"
+source_locale = "en"
+locales = ["en", "pt-br"]
+source_dir = "locales"
+"#;
+    std::fs::write(ftl_root.join("polyglot.toml"), ftl_toml)?;
+    std::fs::write(
+        ftl_root.join("locales/en/ui.ftl"),
+        "login =\n    .placeholder = Email\n    .aria-label = Sign in\nbtn = Submit\n    .title = Send form\n",
+    )?;
+    // `login.placeholder` is translated, `login.aria-label` is missing;
+    // `btn` is translated, `btn.title` is untranslated (same as English).
+    std::fs::write(
+        ftl_root.join("locales/pt-BR/ui.ftl"),
+        "login =\n    .placeholder = E-mail\nbtn = Enviar\n    .title = Send form\n",
+    )?;
+
+    let ftl_cfg = PolyglotConfig::load(&ftl_root.join("polyglot.toml"))?;
+    let mut store = TranslationStore::open_at(&db_path)?;
+    let sync = store.sync_project_from_disk_fresh(&ftl_root, &ftl_cfg)?;
+
+    // Passing lowercase "pt-br" canonicalizes to "pt-BR" and finds flattened attributes.
+    let diff = store.compute_semantic_diff(sync.project_id, "pt-br", None, 20, 0)?;
+    assert_eq!(diff.target_locale, "pt-BR");
+    assert_eq!(diff.total_source_keys, 4); // login.placeholder, login.aria-label, btn, btn.title
+    assert_eq!(diff.missing_count, 1);
+    assert_eq!(diff.untranslated_count, 1);
+    assert_eq!(diff.stale_count, 0);
+    let keys: Vec<(&str, TranslationStateKind)> = diff
+        .items
+        .iter()
+        .map(|i| (i.key.as_str(), i.state))
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            ("login.aria-label", TranslationStateKind::Missing),
+            ("btn.title", TranslationStateKind::Untranslated),
+        ]
+    );
+
+    // limit: 0 returns accurate counts with zero items.
+    let counts_only = store.compute_semantic_diff(sync.project_id, "pt-br", None, 0, 0)?;
+    assert_eq!(counts_only.total_matching_items, 2);
+    assert!(counts_only.items.is_empty());
+
+    // Upserting flattened `btn.title` preserves `btn`'s value and updates only `.title`.
+    store.upsert_entries(
+        &ftl_root,
+        &ftl_cfg,
+        "pt-br",
+        &[EntryUpsert {
+            key: "btn.title".to_string(),
+            body: "Enviar formulário".to_string(),
+            attributes: IndexMap::new(),
+            comment: None,
+            file: None,
+        }],
+        TranslationOrigin::Ai,
+        Some("test"),
+        Some("Translate btn.title"),
+    )?;
+    let pt_disk = std::fs::read_to_string(ftl_root.join("locales/pt-BR/ui.ftl"))?;
+    assert!(pt_disk.contains("btn = Enviar"), "got: {pt_disk}");
+    assert!(
+        pt_disk.contains(".title = Enviar formulário"),
+        "got: {pt_disk}"
+    );
+    let diff_after = store.compute_semantic_diff(sync.project_id, "pt-BR", None, 20, 0)?;
+    assert_eq!(diff_after.untranslated_count, 0);
+    assert_eq!(diff_after.missing_count, 1);
+
+    // 2. Flat-file project resolves target_file to `fr.mf2` (never `en.mf2`), and preserves `draft`/`needs_review`.
+    let flat_root = root.join("flat_proj");
+    std::fs::create_dir_all(flat_root.join("locales"))?;
+    std::fs::write(
+        flat_root.join("polyglot.toml"),
+        r#"version = 1
+
+[project]
+name = "Flat Demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+"#,
+    )?;
+    std::fs::write(
+        flat_root.join("locales/en.mf2"),
+        "hello = Hello\nbye = Goodbye\n",
+    )?;
+    std::fs::write(flat_root.join("locales/fr.mf2"), "hello = Bonjour\n")?;
+    let flat_cfg = PolyglotConfig::load(&flat_root.join("polyglot.toml"))?;
+    let flat_sync = store.sync_project_from_disk_fresh(&flat_root, &flat_cfg)?;
+    let flat_diff = store.compute_semantic_diff(flat_sync.project_id, "fr", None, 20, 0)?;
+    assert_eq!(flat_diff.items.len(), 1);
+    assert_eq!(flat_diff.items[0].key, "bye");
+    assert_eq!(
+        flat_diff.items[0].target_file.as_deref(),
+        Some("fr.mf2"),
+        "flat-file target_file must be fr.mf2, not en.mf2"
+    );
+
+    // Mark `hello` as `needs_review` in SQLite and verify a resync preserves it.
+    let conn = rusqlite::Connection::open(&db_path)?;
+    conn.execute(
+        "UPDATE translation_state SET state = 'needs_review'
+         WHERE project_id = ?1 AND locale = 'fr' AND entry_key = 'hello'",
+        rusqlite::params![flat_sync.project_id],
+    )?;
+    drop(conn);
+    // Touch fr.mf2 with an extra key so refresh_translation_states runs on `fr`.
+    std::fs::write(
+        flat_root.join("locales/fr.mf2"),
+        "hello = Bonjour\nbye = Au revoir\n",
+    )?;
+    store.sync_project_from_disk_fresh(&flat_root, &flat_cfg)?;
+    let review_diff = store.compute_semantic_diff(
+        flat_sync.project_id,
+        "fr",
+        Some(&[TranslationStateKind::NeedsReview]),
+        20,
+        0,
+    )?;
+    assert_eq!(review_diff.items.len(), 1);
+    assert_eq!(review_diff.items[0].key, "hello");
+    assert_eq!(
+        review_diff.items[0].state,
+        TranslationStateKind::NeedsReview
+    );
+
+    Ok(())
+}

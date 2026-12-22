@@ -355,6 +355,25 @@ impl TranslationStore {
         project_root: &Path,
         config: &PolyglotConfig,
     ) -> Result<SyncReport, PolyglotError> {
+        self.sync_project_from_disk_impl(project_root, config, false)
+    }
+
+    /// Synchronizes on-disk source files and documents into SQLite, bypassing the 1-second
+    /// `(mtime, size)` fast-skip so every file's content hash is verified directly from disk.
+    pub fn sync_project_from_disk_fresh(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+    ) -> Result<SyncReport, PolyglotError> {
+        self.sync_project_from_disk_impl(project_root, config, true)
+    }
+
+    fn sync_project_from_disk_impl(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        force_rehash: bool,
+    ) -> Result<SyncReport, PolyglotError> {
         let project = self.sync_project_config(project_root, config)?;
         let files_by_locale = discover_source_files(project_root, config)?;
         let plain_by_locale = discover_plain_text_files(project_root, config)?;
@@ -370,8 +389,14 @@ impl TranslationStore {
 
         for (loc, paths) in &files_by_locale {
             let locale_str = loc.to_string();
-            let files_changed =
-                self.sync_locale_files(&project, &locale_str, &source_root, paths, &mut report)?;
+            let files_changed = self.sync_locale_files(
+                &project,
+                &locale_str,
+                &source_root,
+                paths,
+                force_rehash,
+                &mut report,
+            )?;
             let plain_paths = plain_by_locale.get(loc).map(Vec::as_slice).unwrap_or(&[]);
             let docs_changed = self.sync_locale_documents(
                 &project,
@@ -420,6 +445,7 @@ impl TranslationStore {
         locale: &str,
         source_root: &Path,
         paths: &[PathBuf],
+        force_rehash: bool,
         report: &mut SyncReport,
     ) -> Result<bool, PolyglotError> {
         let existing_files = load_source_file_fingerprints(&self.conn, project.id, locale)?;
@@ -435,7 +461,8 @@ impl TranslationStore {
 
             // Fast O(1) stat() pre-check with 1s racy-git guard: skip reading unchanged files
             // when both mtime and byte size match SQLite and the file is at least 1s old.
-            if let Some(prev) = existing_files.get(&rel_path)
+            if !force_rehash
+                && let Some(prev) = existing_files.get(&rel_path)
                 && prev.disk_hash.is_some()
                 && prev.disk_mtime_ms == Some(mtime_ms)
                 && prev.disk_size == Some(size_bytes)
@@ -1770,7 +1797,12 @@ pub(crate) fn refresh_translation_states(
     project: &ProjectRecord,
     target_locales_filter: Option<&HashSet<String>>,
 ) -> Result<usize, PolyglotError> {
-    let source_entries = load_locale_entry_hashes(conn, project.id, &project.source_locale)?;
+    let source_entries = load_locale_entry_hashes(
+        conn,
+        project.id,
+        &project.source_locale,
+        project.source_format,
+    )?;
     let target_locales = list_project_target_locales(conn, project.id, &project.source_locale)?;
     let now = now_epoch_ms();
     let format_tag = source_format_tag(project.source_format);
@@ -1782,7 +1814,8 @@ pub(crate) fn refresh_translation_states(
         {
             continue;
         }
-        let target_entries = load_locale_entry_hashes(conn, project.id, &locale)?;
+        let target_entries =
+            load_locale_entry_hashes(conn, project.id, &locale, project.source_format)?;
         for (key, src) in &source_entries {
             let Some(tgt) = target_entries.get(key) else {
                 conn.execute(
@@ -1873,26 +1906,71 @@ fn load_locale_entry_hashes(
     conn: &Connection,
     project_id: i64,
     locale: &str,
+    source_format: SourceFormat,
 ) -> Result<HashMap<String, EntryHashRow>, PolyglotError> {
     let mut stmt = conn.prepare(
-        "SELECT entry_key, raw_body, semantic_hash, is_empty, last_change_hash
+        "SELECT entry_key, raw_body, attributes_json, semantic_hash, is_empty, ir_postcard, last_change_hash
          FROM entries WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message'",
     )?;
     let rows = stmt.query_map(params![project_id, locale], |row| {
         Ok((
             row.get::<_, String>(0)?,
-            EntryHashRow {
-                raw_body: row.get(1)?,
-                semantic_hash: row.get(2)?,
-                is_empty: row.get::<_, i64>(3)? != 0,
-                last_change_hash: row.get(4)?,
-            },
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, i64>(4)? != 0,
+            row.get::<_, Option<Vec<u8>>>(5)?,
+            row.get::<_, Option<Vec<u8>>>(6)?,
         ))
     })?;
     let mut out = HashMap::new();
     for r in rows {
-        let (k, v) = r?;
-        out.insert(k, v);
+        let (key, raw_body, attrs_json, semantic_hash, is_empty, ir_bytes, last_change_hash) = r?;
+        if source_format == SourceFormat::Fluent {
+            let msg: Option<MessageEntry> = ir_bytes
+                .as_deref()
+                .and_then(|b| postcard::from_bytes(b).ok());
+            let raw_attrs: IndexMap<String, String> =
+                serde_json::from_str(&attrs_json).unwrap_or_default();
+            let has_value = msg
+                .as_ref()
+                .map(|m| m.value.is_some())
+                .unwrap_or(!raw_body.trim().is_empty());
+            if has_value || raw_attrs.is_empty() {
+                out.insert(
+                    key.clone(),
+                    EntryHashRow {
+                        raw_body,
+                        semantic_hash,
+                        is_empty,
+                        last_change_hash: last_change_hash.clone(),
+                    },
+                );
+            }
+            for (attr_name, attr_raw) in raw_attrs {
+                let attr_pat = msg.as_ref().and_then(|m| m.attributes.get(&attr_name));
+                let (attr_hash, _, attr_empty) = compute_entry_metrics(attr_pat, &attr_raw);
+                out.insert(
+                    format!("{key}.{attr_name}"),
+                    EntryHashRow {
+                        raw_body: attr_raw,
+                        semantic_hash: attr_hash,
+                        is_empty: attr_empty,
+                        last_change_hash: last_change_hash.clone(),
+                    },
+                );
+            }
+        } else {
+            out.insert(
+                key,
+                EntryHashRow {
+                    raw_body,
+                    semantic_hash,
+                    is_empty,
+                    last_change_hash,
+                },
+            );
+        }
     }
     Ok(out)
 }
@@ -1934,10 +2012,18 @@ fn classify_translation_state(
             Some(src.raw_body.clone()),
         );
     }
-    if let Some((_prev_state, prev_src_hash, prev_src_body, prev_tgt_hash)) = prev {
+    if let Some((prev_state, prev_src_hash, prev_src_body, prev_tgt_hash)) = prev {
         let target_changed = *prev_tgt_hash != Some(tgt.semantic_hash);
         if !target_changed && *prev_src_hash != Some(src.semantic_hash) {
             return ("stale", *prev_src_hash, prev_src_body.clone());
+        }
+        if !target_changed && *prev_src_hash == Some(src.semantic_hash) {
+            if prev_state == "draft" {
+                return ("draft", *prev_src_hash, prev_src_body.clone());
+            }
+            if prev_state == "needs_review" {
+                return ("needs_review", *prev_src_hash, prev_src_body.clone());
+            }
         }
     }
     (

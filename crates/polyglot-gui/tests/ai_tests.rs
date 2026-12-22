@@ -1535,3 +1535,92 @@ async fn quick_translate_prompt_parser_validation_and_mock_client() {
     assert!(result.skipped.is_empty());
     assert!(result.missing.is_empty());
 }
+
+#[tokio::test]
+async fn get_translation_diff_validates_locale_and_states_and_canonicalizes_tags() {
+    let tmp = TempDir::new("diff-tool-validation");
+    let root = tmp.0.as_path();
+    std::fs::create_dir_all(root.join("locales/en")).unwrap();
+    std::fs::create_dir_all(root.join("locales/pt-BR")).unwrap();
+    let cfg_path = root.join("polyglot.toml");
+    std::fs::write(
+        &cfg_path,
+        r#"version = 1
+
+[project]
+name = "Tool Validation Demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "pt-br"]
+source_dir = "locales"
+"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("locales/en/ui.mf2"), "hello = Hello\n").unwrap();
+    std::fs::write(root.join("locales/pt-BR/ui.mf2"), "hello = Hello\n").unwrap();
+
+    let handle = ProjectHandle {
+        root_dir: root.to_path_buf(),
+        config_path: cfg_path,
+        source_format: SourceFormat::IcuV2,
+    };
+
+    // Unconfigured locale returns explicit error.
+    let bad_loc = execute_tool(
+        &handle,
+        &ToolCall {
+            call_id: "1".to_string(),
+            fn_name: "get_translation_diff".to_string(),
+            fn_arguments: json!({ "locale": "de" }),
+            thought_signatures: None,
+        },
+    )
+    .await;
+    assert!(!bad_loc.ok);
+    assert!(bad_loc.content.contains("not configured"));
+
+    // Source locale returns explicit error.
+    let src_loc = execute_tool(
+        &handle,
+        &ToolCall {
+            call_id: "2".to_string(),
+            fn_name: "get_translation_diff".to_string(),
+            fn_arguments: json!({ "locale": "en" }),
+            thought_signatures: None,
+        },
+    )
+    .await;
+    assert!(!src_loc.ok);
+    assert!(src_loc.content.contains("source locale"));
+
+    // Invalid `states` value returns explicit error instead of silent fallback.
+    let bad_states = execute_tool(
+        &handle,
+        &ToolCall {
+            call_id: "3".to_string(),
+            fn_name: "get_translation_diff".to_string(),
+            fn_arguments: json!({ "locale": "pt-br", "states": ["bogus_state"] }),
+            thought_signatures: None,
+        },
+    )
+    .await;
+    assert!(!bad_states.ok);
+    assert!(bad_states.content.contains("bogus_state"));
+
+    // Lowercase "pt-br" canonicalizes to "pt-BR" and supports limit: 0 counts-only.
+    let ok_diff = execute_tool(
+        &handle,
+        &ToolCall {
+            call_id: "4".to_string(),
+            fn_name: "get_translation_diff".to_string(),
+            fn_arguments: json!({ "locale": "pt-br", "limit": 0 }),
+            thought_signatures: None,
+        },
+    )
+    .await;
+    assert!(ok_diff.ok, "got: {}", ok_diff.content);
+    let parsed: serde_json::Value = serde_json::from_str(&ok_diff.content).unwrap();
+    assert_eq!(parsed["target_locale"], "pt-BR");
+    assert_eq!(parsed["untranslated_count"], 1);
+    assert_eq!(parsed["items"].as_array().unwrap().len(), 0);
+}

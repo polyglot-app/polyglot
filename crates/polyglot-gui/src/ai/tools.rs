@@ -1491,18 +1491,49 @@ fn tool_write_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         return error_outcome(summary, format!("Failed to write '{raw_path}': {err}"));
     }
 
-    if let Ok(config) = PolyglotConfig::load(&handle.config_path)
-        && let Ok(mut store) = TranslationStore::open_default()
-    {
-        let _ = store.sync_project_from_disk(&handle.root_dir, &config);
+    let mut sync_warning: Option<String> = None;
+    match PolyglotConfig::load(&handle.config_path) {
+        Ok(config) => match TranslationStore::open_default() {
+            Ok(mut store) => {
+                if let Err(err) = store.sync_project_from_disk_fresh(&handle.root_dir, &config) {
+                    tracing::warn!(
+                        path = %raw_path,
+                        error = %err,
+                        "failed to sync project database after write_source_file"
+                    );
+                    sync_warning = Some(err.to_string());
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    path = %raw_path,
+                    error = %err,
+                    "failed to open translation database after write_source_file"
+                );
+                sync_warning = Some(err.to_string());
+            }
+        },
+        Err(err) => {
+            tracing::warn!(
+                path = %raw_path,
+                error = %err,
+                "failed to reload polyglot.toml after write_source_file"
+            );
+            sync_warning = Some(err.to_string());
+        }
     }
 
-    let payload = json!({
+    let mut payload = json!({
         "ok": true,
         "path": raw_path,
         "bytes": content.len(),
         "lines": content.lines().count(),
     });
+    if let Some(warning) = sync_warning
+        && let Some(obj) = payload.as_object_mut()
+    {
+        obj.insert("sync_warning".to_string(), json!(warning));
+    }
 
     ToolOutcome {
         content: payload.to_string(),
@@ -1627,26 +1658,85 @@ fn open_synced_store(
     let mut store = TranslationStore::open_default()
         .map_err(|e| format!("Failed to open translation database: {e}"))?;
     let sync = store
-        .sync_project_from_disk(&handle.root_dir, &config)
+        .sync_project_from_disk_fresh(&handle.root_dir, &config)
         .map_err(|e| format!("Failed to sync project to database: {e}"))?;
     Ok((config, store, sync.project_id))
 }
 
+fn resolve_configured_locale(config: &PolyglotConfig, raw_locale: &str) -> Result<String, String> {
+    let trimmed = raw_locale.trim();
+    if trimmed.is_empty() {
+        return Err("Parameter `locale` must not be empty".to_string());
+    }
+    let matched = config
+        .project
+        .locales
+        .iter()
+        .find(|loc| loc.eq_ignore_ascii_case(trimmed));
+    let Some(configured) = matched else {
+        return Err(format!(
+            "Locale '{trimmed}' is not configured in polyglot.toml (configured locales: {})",
+            config.project.locales.join(", ")
+        ));
+    };
+    let canonical = polyglot_lib::find_supported_locale(configured)
+        .map(|info| info.tag.to_string())
+        .unwrap_or_else(|| configured.clone());
+    Ok(canonical)
+}
+
+fn parse_diff_states_arg(args: &Value) -> Result<Option<Vec<TranslationStateKind>>, String> {
+    let Some(raw) = args.get("states") else {
+        return Ok(None);
+    };
+    let Some(arr) = raw.as_array() else {
+        return Err("Parameter `states` must be an array of state strings".to_string());
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    let mut invalid = Vec::new();
+    for item in arr {
+        let Some(s) = item.as_str() else {
+            invalid.push(item.to_string());
+            continue;
+        };
+        match TranslationStateKind::parse(s) {
+            Some(kind) => out.push(kind),
+            None => invalid.push(s.to_string()),
+        }
+    }
+    if !invalid.is_empty() {
+        return Err(format!(
+            "Invalid `states` value(s): {} (allowed: missing, untranslated, stale, draft, needs_review)",
+            invalid.join(", ")
+        ));
+    }
+    Ok(Some(out))
+}
+
 fn tool_get_translation_diff(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
-    let Some(locale) = args.get("locale").and_then(Value::as_str).map(str::trim) else {
+    let Some(raw_locale) = args.get("locale").and_then(Value::as_str).map(str::trim) else {
         return error_outcome("Translation diff", "Missing required parameter `locale`");
     };
-    let summary = format!("Computed translation diff ({locale})");
-    let (_, store, project_id) = match open_synced_store(handle) {
+    let summary = format!("Computed translation diff ({raw_locale})");
+    let states = match parse_diff_states_arg(args) {
+        Ok(s) => s,
+        Err(err) => return error_outcome(summary, err),
+    };
+    let (config, store, project_id) = match open_synced_store(handle) {
         Ok(v) => v,
         Err(err) => return error_outcome(summary, err),
     };
-    let states: Option<Vec<TranslationStateKind>> =
-        args.get("states").and_then(Value::as_array).map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().and_then(TranslationStateKind::parse))
-                .collect()
-        });
+    let locale = match resolve_configured_locale(&config, raw_locale) {
+        Ok(loc) => loc,
+        Err(err) => return error_outcome(summary, err),
+    };
+    if locale.eq_ignore_ascii_case(&config.project.source_locale) {
+        return error_outcome(
+            summary,
+            format!("Locale '{locale}' is the project source locale; pass a target locale instead"),
+        );
+    }
+    let summary = format!("Computed translation diff ({locale})");
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
@@ -1658,7 +1748,7 @@ fn tool_get_translation_diff(handle: &ProjectHandle, args: &Value) -> ToolOutcom
         .map(|n| n as usize)
         .unwrap_or(0);
 
-    match store.compute_semantic_diff(project_id, locale, states.as_deref(), limit, offset) {
+    match store.compute_semantic_diff(project_id, &locale, states.as_deref(), limit, offset) {
         Ok(report) => ToolOutcome {
             content: serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string()),
             ok: true,
@@ -1674,10 +1764,10 @@ fn tool_get_translation_diff(handle: &ProjectHandle, args: &Value) -> ToolOutcom
 }
 
 fn tool_upsert_translations(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
-    let Some(locale) = args.get("locale").and_then(Value::as_str).map(str::trim) else {
+    let Some(raw_locale) = args.get("locale").and_then(Value::as_str).map(str::trim) else {
         return error_outcome("Upsert translations", "Missing required parameter `locale`");
     };
-    let summary = format!("Updated translations ({locale})");
+    let summary = format!("Updated translations ({raw_locale})");
     let Some(entries_val) = args.get("entries") else {
         return error_outcome(summary, "Missing required parameter `entries`");
     };
@@ -1689,11 +1779,16 @@ fn tool_upsert_translations(handle: &ProjectHandle, args: &Value) -> ToolOutcome
         Ok(v) => v,
         Err(err) => return error_outcome(summary, err),
     };
+    let locale = match resolve_configured_locale(&config, raw_locale) {
+        Ok(loc) => loc,
+        Err(err) => return error_outcome(summary, err),
+    };
+    let summary = format!("Updated translations ({locale})");
 
     match store.upsert_entries(
         &handle.root_dir,
         &config,
-        locale,
+        &locale,
         &updates,
         TranslationOrigin::Ai,
         Some("ai-assistant"),
