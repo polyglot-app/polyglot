@@ -10,6 +10,40 @@ pub(super) struct MessageEditorNeighbors {
     pub(super) empty_filter: bool,
 }
 
+pub(super) struct PendingAutoTranslateAdvance {
+    translated_target: (Option<usize>, String),
+    next_candidates: Vec<(Option<usize>, String)>,
+}
+
+impl PendingAutoTranslateAdvance {
+    fn matches(&self, project_ix: Option<usize>, key: &str) -> bool {
+        message_target_matches(
+            self.translated_target.0,
+            &self.translated_target.1,
+            project_ix,
+            key,
+        )
+    }
+
+    fn next_in(self, filtered: &[(Option<usize>, String)]) -> Option<(Option<usize>, String)> {
+        self.next_candidates.into_iter().find(|(cand_p, cand_k)| {
+            filtered
+                .iter()
+                .any(|(fp, fk)| message_target_matches(*fp, fk, *cand_p, cand_k))
+        })
+    }
+}
+
+fn message_target_matches(
+    lhs_proj_ix: Option<usize>,
+    lhs_key: &str,
+    rhs_proj_ix: Option<usize>,
+    rhs_key: &str,
+) -> bool {
+    lhs_key == rhs_key
+        && (lhs_proj_ix == rhs_proj_ix || lhs_proj_ix.is_none() || rhs_proj_ix.is_none())
+}
+
 impl PolyglotStudio {
     /// Opens or closes the command palette modal.
     pub fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -371,6 +405,7 @@ impl PolyglotStudio {
             .read(cx)
             .active_locale_filter()
             .map(str::to_string);
+        self.pending_auto_translate_advance = None;
         self.command_palette_open = false;
         self.project_action_modal_open = false;
         self.import_wizard_open = false;
@@ -459,6 +494,22 @@ impl PolyglotStudio {
         }
     }
 
+    fn advance_after_untranslated_auto_translate(
+        &mut self,
+        pending: PendingAutoTranslateAdvance,
+        filtered: &[(Option<usize>, String)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((next_proj_ix, next_key)) = pending.next_in(filtered) {
+            self.open_message_editor_unchecked(next_proj_ix, &next_key, window, cx);
+        } else {
+            self.message_editor_panel.update(cx, |m, cx| {
+                m.set_navigation_state(false, false, true, cx);
+            });
+        }
+    }
+
     fn auto_save_open_message_editor_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let has_unsaved = self.message_editor_panel.read(cx).has_unsaved_changes();
         let has_error = self.message_editor_panel.read(cx).has_edit_error();
@@ -487,10 +538,11 @@ impl PolyglotStudio {
         if self.message_editor_panel.read(cx).is_translating_current() {
             return;
         }
-        let (has_active_filter, filtered, locale_filter) = {
+        let (has_active_filter, active_filter, filtered, locale_filter) = {
             let summary = self.project_summary.read(cx);
             (
                 summary.has_active_message_filter(),
+                summary.active_message_filter(),
                 summary.filtered_message_targets(),
                 summary.active_locale_filter().map(str::to_string),
             )
@@ -508,6 +560,7 @@ impl PolyglotStudio {
         };
 
         if has_active_filter && filtered.is_empty() {
+            self.pending_auto_translate_advance = None;
             self.auto_save_open_message_editor_edits(window, cx);
             self.message_editor_panel.update(cx, |m, cx| {
                 m.set_navigation_state(false, false, true, cx);
@@ -516,6 +569,7 @@ impl PolyglotStudio {
         }
 
         if was_empty_notice && let Some((first_proj_ix, first_key)) = filtered.first().cloned() {
+            self.pending_auto_translate_advance = None;
             self.open_message_editor_unchecked(first_proj_ix, &first_key, window, cx);
             return;
         }
@@ -525,11 +579,19 @@ impl PolyglotStudio {
         };
 
         let contains_current = !has_active_filter
-            || filtered.iter().any(|(p, k)| {
-                k == key && (*p == cur_proj_ix || p.is_none() || cur_proj_ix.is_none())
-            });
+            || filtered
+                .iter()
+                .any(|(p, k)| message_target_matches(*p, k, cur_proj_ix, key));
         if !contains_current {
             self.auto_save_open_message_editor_edits(window, cx);
+            let pending = self.pending_auto_translate_advance.take().filter(|p| {
+                active_filter == crate::project_summary::SummaryFilter::Untranslated
+                    && p.matches(cur_proj_ix, key)
+            });
+            if let Some(pending) = pending {
+                self.advance_after_untranslated_auto_translate(pending, &filtered, window, cx);
+                return;
+            }
             if let Some((first_proj_ix, first_key)) = filtered.first().cloned() {
                 self.open_message_editor_unchecked(first_proj_ix, &first_key, window, cx);
             }
@@ -1065,6 +1127,7 @@ impl PolyglotStudio {
     pub(super) fn cancel_background_message_translation(&mut self, cx: &mut Context<Self>) {
         self.message_editor_translate_task = None;
         self.message_editor_translate_target = None;
+        self.pending_auto_translate_advance = None;
         self.message_editor_panel.update(cx, |panel, cx| {
             panel.set_translation_state(None, cx);
         });
@@ -1386,6 +1449,23 @@ impl PolyglotStudio {
             crate::ai::quick_translate::split_provider_and_model(&model_spec);
         let target_id = (project_ix, key.clone());
         self.message_editor_translate_target = Some(target_id.clone());
+        self.pending_auto_translate_advance = {
+            let summary = self.project_summary.read(cx);
+            if summary.active_message_filter()
+                == crate::project_summary::SummaryFilter::Untranslated
+            {
+                let filtered = summary.filtered_message_targets();
+                filtered
+                    .iter()
+                    .position(|(p, k)| message_target_matches(*p, k, project_ix, &key))
+                    .map(|pos| PendingAutoTranslateAdvance {
+                        translated_target: target_id.clone(),
+                        next_candidates: filtered[pos + 1..].to_vec(),
+                    })
+            } else {
+                None
+            }
+        };
         self.message_editor_panel.update(cx, |panel, cx| {
             panel.set_translation_error(None, cx);
             panel.set_translation_notice(None, cx);
@@ -1547,6 +1627,7 @@ impl PolyglotStudio {
         if self.message_editor_translate_target.as_ref() == Some(target_id) {
             self.message_editor_translate_target = None;
             self.message_editor_translate_task = None;
+            self.pending_auto_translate_advance = None;
             self.message_editor_panel.update(cx, |panel, cx| {
                 panel.set_translation_state(None, cx);
                 panel.set_translation_error(Some(err), cx);
@@ -1582,6 +1663,7 @@ impl PolyglotStudio {
         if self.message_editor_translate_target.as_ref() == Some(target_id) {
             self.message_editor_translate_target = None;
             self.message_editor_translate_task = None;
+            self.pending_auto_translate_advance = None;
             self.message_editor_panel.update(cx, |panel, cx| {
                 panel.set_translation_state(None, cx);
                 panel.set_translation_error(None, cx);
@@ -1651,6 +1733,7 @@ impl PolyglotStudio {
                 cx.notify();
             }
             Err(err) => {
+                self.pending_auto_translate_advance = None;
                 error!(error = %err, "failed to save background AI translations");
                 self.message_editor_panel.update(cx, |panel, cx| {
                     panel.set_translation_error(Some(err.to_string()), cx);

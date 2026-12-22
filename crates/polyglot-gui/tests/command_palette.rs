@@ -2059,42 +2059,40 @@ fn manage_database_closes_tabs_purges_db_and_reopening_reinitializes_db(cx: &mut
     );
 }
 
+struct StaticToolChat(serde_json::Value);
+
+impl polyglot_gui::ai::quick_translate::SingleShotChat for StaticToolChat {
+    fn exec_tool_call<'a>(
+        &'a self,
+        _model_spec: &'a str,
+        _chat_req: genai::chat::ChatRequest,
+        _options: &'a genai::chat::ChatOptions,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = anyhow::Result<polyglot_gui::ai::quick_translate::SingleShotResponse>,
+                > + Send
+                + 'a,
+        >,
+    > {
+        let args = self.0.clone();
+        Box::pin(async move {
+            Ok(polyglot_gui::ai::quick_translate::SingleShotResponse {
+                tool_calls: vec![genai::chat::ToolCall {
+                    call_id: "call_test".to_string(),
+                    fn_name: polyglot_gui::ai::quick_translate::SUBMIT_TRANSLATIONS_TOOL_NAME
+                        .to_string(),
+                    fn_arguments: args,
+                    thought_signatures: None,
+                }],
+                text: None,
+            })
+        })
+    }
+}
+
 #[gpui_kit::test]
 fn background_message_translation_updates_editor_and_summary_views(cx: &mut TestAppContext) {
-    struct StaticToolChat(serde_json::Value);
-
-    impl polyglot_gui::ai::quick_translate::SingleShotChat for StaticToolChat {
-        fn exec_tool_call<'a>(
-            &'a self,
-            _model_spec: &'a str,
-            _chat_req: genai::chat::ChatRequest,
-            _options: &'a genai::chat::ChatOptions,
-        ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<
-                        Output = anyhow::Result<
-                            polyglot_gui::ai::quick_translate::SingleShotResponse,
-                        >,
-                    > + Send
-                    + 'a,
-            >,
-        > {
-            let args = self.0.clone();
-            Box::pin(async move {
-                Ok(polyglot_gui::ai::quick_translate::SingleShotResponse {
-                    tool_calls: vec![genai::chat::ToolCall {
-                        call_id: "call_test".to_string(),
-                        fn_name: polyglot_gui::ai::quick_translate::SUBMIT_TRANSLATIONS_TOOL_NAME
-                            .to_string(),
-                        fn_arguments: args,
-                        thought_signatures: None,
-                    }],
-                    text: None,
-                })
-            })
-        }
-    }
-
     let base = std::env::temp_dir().join(format!(
         "polyglot-bg-translate-test-{}-{}",
         std::process::id(),
@@ -2410,5 +2408,214 @@ source_dir = "locales"
             .expect("cognate flagged in identical_locales should show an info notice");
         assert!(notice.contains("fr"), "got: {notice}");
     });
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui_kit::test]
+fn message_editor_auto_translate_advances_to_next_untranslated_or_shows_empty_filter(
+    cx: &mut TestAppContext,
+) {
+    let base = std::env::temp_dir().join(format!(
+        "polyglot_untranslated_advance_test_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let proj_dir = base.join("project");
+    let db_path = base.join("translations.sqlite");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("locales/fr")).unwrap();
+    std::fs::write(
+        proj_dir.join("polyglot.toml"),
+        r#"version = 1
+
+[project]
+name = "Untranslated Advance Demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+
+[[targets]]
+id = "icu_v1"
+format = "icu_v1"
+output = "build/icu_v1"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        proj_dir.join("locales/en/ui.mf2"),
+        "alpha = Alpha\nbeta = Beta\ngamma = Gamma\n",
+    )
+    .unwrap();
+    // All three keys match English -> Untranslated in `fr`.
+    std::fs::write(
+        proj_dir.join("locales/fr/ui.mf2"),
+        "alpha = Alpha\nbeta = Beta\ngamma = Gamma\n",
+    )
+    .unwrap();
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1280.), px(800.)), vec![proj_dir.clone()]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+        });
+    });
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+
+    // Open the summary view, advance the compile debounce timer, activate the Untranslated
+    // filter and open the middle message (`beta`).
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_active_project_summary(window, cx);
+        });
+    });
+    vcx.background_executor
+        .advance_clock(std::time::Duration::from_millis(50));
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let summary = studio.read(cx).project_summary();
+        summary.update(cx, |view, cx| {
+            view.set_message_filter(
+                polyglot_gui::project_summary::SummaryFilter::Untranslated,
+                cx,
+            );
+        });
+        studio.update(cx, |s, cx| {
+            s.open_message_editor(None, "beta", window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let targets: Vec<String> = studio
+            .read(cx)
+            .project_summary()
+            .read(cx)
+            .filtered_message_targets()
+            .into_iter()
+            .map(|(_, k)| k)
+            .collect();
+        assert_eq!(targets, vec!["alpha", "beta", "gamma"]);
+        assert_eq!(
+            studio
+                .read(cx)
+                .message_editor_panel()
+                .read(cx)
+                .current_key(),
+            Some("beta")
+        );
+    });
+
+    // Auto-translate `beta`: it disappears from Untranslated and should advance to `gamma`
+    // (the next message), NOT jump back to `alpha` (the first message).
+    vcx.update(|window, cx| {
+        let chat = std::sync::Arc::new(StaticToolChat(serde_json::json!({
+            "translations": { "fr": "Bêta" }
+        })));
+        studio.update(cx, |s, cx| {
+            s.trigger_background_message_translation_with_chat(
+                None,
+                "beta".to_string(),
+                vec!["fr".to_string()],
+                "openai::gpt-4o-mini".to_string(),
+                chat,
+                window,
+                cx,
+            );
+        });
+    });
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        vcx.run_until_parked();
+    }
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).message_editor_panel();
+        assert!(!panel.read(cx).is_empty_filter_notice());
+        assert_eq!(
+            panel.read(cx).current_key(),
+            Some("gamma"),
+            "after auto-translating `beta`, editor should advance to next untranslated key `gamma`"
+        );
+    });
+
+    // Auto-translate `gamma` (the last item in the Untranslated filter): no next message is
+    // available after `gamma`, so the editor should show the adjust-filters CTA instead of
+    // jumping back to `alpha`.
+    vcx.update(|window, cx| {
+        let chat = std::sync::Arc::new(StaticToolChat(serde_json::json!({
+            "translations": { "fr": "Gamma traduit" }
+        })));
+        studio.update(cx, |s, cx| {
+            s.trigger_background_message_translation_with_chat(
+                None,
+                "gamma".to_string(),
+                vec!["fr".to_string()],
+                "openai::gpt-4o-mini".to_string(),
+                chat,
+                window,
+                cx,
+            );
+        });
+    });
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        vcx.run_until_parked();
+    }
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).message_editor_panel();
+        assert!(
+            panel.read(cx).is_empty_filter_notice(),
+            "when no next untranslated message is available, editor should show adjust-filters CTA"
+        );
+    });
+
+    // Open the sole remaining untranslated message (`alpha`) and auto-translate it: the filter
+    // becomes completely empty and the adjust-filters CTA is shown.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_message_editor(None, "alpha", window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let chat = std::sync::Arc::new(StaticToolChat(serde_json::json!({
+            "translations": { "fr": "Alpha traduit" }
+        })));
+        studio.update(cx, |s, cx| {
+            s.trigger_background_message_translation_with_chat(
+                None,
+                "alpha".to_string(),
+                vec!["fr".to_string()],
+                "openai::gpt-4o-mini".to_string(),
+                chat,
+                window,
+                cx,
+            );
+        });
+    });
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        vcx.run_until_parked();
+    }
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).message_editor_panel();
+        assert!(
+            panel.read(cx).is_empty_filter_notice(),
+            "when all untranslated messages are translated, editor should show adjust-filters CTA"
+        );
+    });
+
     let _ = std::fs::remove_dir_all(&base);
 }

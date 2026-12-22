@@ -335,6 +335,11 @@ impl ProjectSummaryView {
             || !self.search_query.trim().is_empty()
     }
 
+    /// Returns the currently active message status filter.
+    pub fn active_message_filter(&self) -> SummaryFilter {
+        self.filter
+    }
+
     /// Returns the currently active language filter (BCP 47 locale tag), if any.
     pub fn active_locale_filter(&self) -> Option<&str> {
         self.locale_filter.as_deref()
