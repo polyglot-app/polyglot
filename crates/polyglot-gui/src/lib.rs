@@ -26,6 +26,8 @@ pub mod history_panel;
 pub mod i18n;
 /// Multi-step modal wizard for importing external localization files.
 pub mod import_wizard_modal;
+/// Cross-platform daily rolling file logging and retention cleanup.
+pub mod logging;
 /// Live message preview modal with interactive variable inputs.
 pub mod message_editor_panel;
 /// Multi-step modal for project-scoped actions such as creating files, adding languages or adding targets.
@@ -75,9 +77,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 pub use studio_view::PolyglotStudio;
-use tracing_subscriber::EnvFilter;
-use tracing_subscriber::layer::SubscriberExt as _;
-use tracing_subscriber::util::SubscriberInitExt as _;
 
 /// Base root `rem` size for the GUI window (GPUI default is `16px`).
 /// Scales all `rems(...)`-based text and spacing utilities proportionally.
@@ -517,14 +516,7 @@ pub fn run() {
 /// Launches the Polyglot desktop GUI application with custom product branding and a
 /// [`StudioExtension`] implementation.
 pub fn run_with_extension(brand: AppBrand, ext: Box<dyn StudioExtension>) {
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("polyglot_gui=info,polyglot_lib=info,warn"));
-    let registry = tracing_subscriber::registry()
-        .with(env_filter)
-        .with(tracing_subscriber::fmt::layer().with_target(false));
-    #[cfg(target_os = "macos")]
-    let registry = registry.with(tracing_oslog::OsLogger::new("app.polyglot", "studio"));
-    registry.init();
+    let _log_guard = logging::init_logging();
 
     #[cfg(debug_assertions)]
     let (explicit_cli_paths, cli_deep_links, isolated) = {

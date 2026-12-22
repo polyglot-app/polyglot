@@ -5,17 +5,17 @@ respective licenses. This file is generated from `Cargo.lock` via
 `just third-party-licenses` and must be kept in sync whenever dependencies are
 added, updated or removed.
 
-Total third-party crate versions: 963
+Total third-party crate versions: 965
 
 ## License Summary
 
 | License Expression | Crates |
 | --- | ---: |
-| `MIT OR Apache-2.0` | 432 |
-| `MIT` | 214 |
+| `MIT OR Apache-2.0` | 433 |
+| `MIT` | 215 |
 | `Apache-2.0 OR MIT` | 74 |
 | `Apache-2.0` | 53 |
-| `MIT/Apache-2.0` | 40 |
+| `MIT/Apache-2.0` | 41 |
 | `Unicode-3.0` | 22 |
 | `Zlib OR Apache-2.0 OR MIT` | 21 |
 | `Unlicense OR MIT` | 19 |
@@ -27,8 +27,8 @@ Total third-party crate versions: 963
 | `BSD-2-Clause` | 4 |
 | `MPL-2.0` | 4 |
 | `Unlicense/MIT` | 4 |
-| `Zlib` | 4 |
 | `Apache-2.0 OR ISC OR MIT` | 3 |
+| `Zlib` | 3 |
 | `(MIT OR Apache-2.0) AND Unicode-3.0` | 2 |
 | `0BSD` | 2 |
 | `Apache-2.0 OR BSL-1.0 OR MIT` | 2 |
@@ -204,6 +204,7 @@ Total third-party crate versions: 963
 - **criterion 0.8.2** — `Apache-2.0 OR MIT` — https://github.com/criterion-rs/criterion.rs
 - **criterion-plot 0.8.2** — `Apache-2.0 OR MIT` — https://github.com/criterion-rs/criterion.rs
 - **critical-section 1.2.0** — `MIT OR Apache-2.0` — https://github.com/rust-embedded/critical-section
+- **crossbeam-channel 0.5.17** — `MIT OR Apache-2.0` — https://github.com/crossbeam-rs/crossbeam
 - **crossbeam-deque 0.8.8** — `MIT OR Apache-2.0` — https://github.com/crossbeam-rs/crossbeam
 - **crossbeam-epoch 0.9.21** — `MIT OR Apache-2.0` — https://github.com/crossbeam-rs/crossbeam
 - **crossbeam-queue 0.3.14** — `MIT OR Apache-2.0` — https://github.com/crossbeam-rs/crossbeam
@@ -762,6 +763,7 @@ Total third-party crate versions: 963
 - **svg_fmt 0.4.5** — `MIT/Apache-2.0` — https://github.com/nical/rust_debug
 - **svgtypes 0.16.2** — `Apache-2.0 OR MIT` — https://github.com/linebender/svgtypes
 - **swash 0.2.10** — `Apache-2.0 OR MIT` — https://github.com/dfrg/swash
+- **symlink 0.1.0** — `MIT/Apache-2.0` — https://gitlab.com/chris-morgan/symlink
 - **syn 2.0.119** — `MIT OR Apache-2.0` — https://github.com/dtolnay/syn
 - **syn 3.0.10** — `MIT OR Apache-2.0` — https://github.com/dtolnay/syn
 - **sync_wrapper 1.0.3** — `Apache-2.0` — https://github.com/Actyx/sync_wrapper
@@ -812,10 +814,10 @@ Total third-party crate versions: 963
 - **tower-layer 0.3.3** — `MIT` — https://github.com/tower-rs/tower
 - **tower-service 0.3.3** — `MIT` — https://github.com/tower-rs/tower
 - **tracing 0.1.44** — `MIT` — https://github.com/tokio-rs/tracing
+- **tracing-appender 0.2.6** — `MIT` — https://github.com/tokio-rs/tracing
 - **tracing-attributes 0.1.32** — `MIT` — https://github.com/tokio-rs/tracing
 - **tracing-core 0.1.37** — `MIT` — https://github.com/tokio-rs/tracing
 - **tracing-log 0.2.0** — `MIT` — https://github.com/tokio-rs/tracing
-- **tracing-oslog 0.3.0** — `Zlib` — https://github.com/Absolucy/tracing-oslog
 - **tracing-subscriber 0.3.23** — `MIT` — https://github.com/tokio-rs/tracing
 - **triomphe 0.1.17** — `MIT OR Apache-2.0` — https://github.com/Manishearth/triomphe
 - **try-lock 0.2.5** — `MIT` — https://github.com/seanmonstar/try-lock
