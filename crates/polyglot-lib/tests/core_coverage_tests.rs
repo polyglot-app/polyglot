@@ -1740,4 +1740,50 @@ source_dir = "locales"
     snap.refresh_variables();
     let var_names: Vec<&str> = snap.variables.iter().map(|v| v.name.as_str()).collect();
     assert_eq!(var_names, vec!["name", "role"]);
+
+    // Single-message compiler check surfaces errors and target warnings without full compile.
+    let err_check = polyglot_lib::check_single_message_for_preview(
+        SourceFormat::IcuV2,
+        "en",
+        "en",
+        "greet",
+        "{{{ broken",
+        None,
+        None,
+        &[],
+    );
+    assert!(err_check.has_error());
+    assert!(err_check.resource.is_none());
+    assert_eq!(
+        err_check.diagnostic.as_ref().map(|d| d.severity),
+        Some(polyglot_lib::Severity::Error)
+    );
+
+    let android_target = polyglot_lib::TargetConfig {
+        id: "android".to_string(),
+        format: polyglot_lib::TargetFormat::AndroidXml,
+        output: std::path::PathBuf::from("build/android"),
+        plural_style: polyglot_lib::AndroidPluralStyle::PluralsXml,
+        include_comments: true,
+    };
+    let warn_check = polyglot_lib::check_single_message_for_preview(
+        SourceFormat::IcuV2,
+        "en",
+        "en",
+        "greet",
+        ".input {$gender :string}\n.match $gender\nfemale {{Her}}\n* {{Their}}",
+        None,
+        None,
+        &[android_target],
+    );
+    assert!(!warn_check.has_error());
+    assert!(warn_check.resource.is_some());
+    assert_eq!(
+        warn_check.diagnostic.as_ref().map(|d| d.severity),
+        Some(polyglot_lib::Severity::Warning)
+    );
+
+    // Ordered message keys and next_message_key follow source-file definition order.
+    assert_eq!(polyglot_lib::ordered_message_keys(&cat), vec!["greet"]);
+    assert_eq!(polyglot_lib::next_message_key(&cat, "greet"), None);
 }

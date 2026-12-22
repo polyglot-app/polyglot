@@ -1076,8 +1076,17 @@ tooltip-settings-ai-local-port = Port TCP untuk {$provider}
 tooltip-settings-ai-local-probe = Periksa {$provider} di {$address} untuk model yang tersedia
 tooltip-settings-ai-local-save = Simpan pengaturan host dan port {$provider}
 
-# Editor Sebaris Pratinjau Pesan
-preview-edit-done-btn = Selesai
+# Editor Pesan Berdampingan
+preview-edit-save-btn = Simpan
 preview-edit-placeholder = Masukkan nilai pesan untuk {$locale}…
+preview-next-message-btn = Pesan berikutnya
+preview-unsaved-badge = Belum disimpan
 tooltip-preview-click-to-edit = Klik untuk mengedit {$locale}
-tooltip-preview-edit-done = Selesai mengedit dan kembali ke pratinjau
+tooltip-preview-edit-save = Simpan perubahan pesan dan kompilasi ulang
+tooltip-preview-next-message = Simpan perubahan dan lanjut ke pesan berikutnya
+dialog-unsaved-message-title = Perubahan pesan belum disimpan
+dialog-unsaved-message-body = Anda memiliki perubahan yang belum disimpan untuk "{$key}". Apakah Anda ingin menyimpannya sebelum menutup?
+dialog-unsaved-message-save-btn = Simpan
+dialog-unsaved-message-discard-btn = Buang
+tooltip-dialog-unsaved-message-save = Simpan perubahan pesan yang belum disimpan dan lanjutkan
+tooltip-dialog-unsaved-message-discard = Buang perubahan pesan yang belum disimpan dan lanjutkan

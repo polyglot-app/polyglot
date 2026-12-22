@@ -533,6 +533,29 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let editor_targets_proj = self.message_preview_modal_open
+            && self
+                .message_preview_modal
+                .read(cx)
+                .project_ix()
+                .or(self.model.active_project_ix)
+                == Some(proj_ix);
+        if editor_targets_proj {
+            self.guard_unsaved_message_editor(window, cx, move |studio, window, cx| {
+                studio.close_message_preview_modal_unchecked(window, cx);
+                studio.close_project_tab_unchecked(proj_ix, window, cx);
+            });
+            return;
+        }
+        self.close_project_tab_unchecked(proj_ix, window, cx);
+    }
+
+    fn close_project_tab_unchecked(
+        &mut self,
+        proj_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.flush_pending_source_save();
         let closed_project = self
             .model
@@ -586,6 +609,29 @@ impl PolyglotStudio {
 
     /// Closes every open project tab except `keep_ix`, keeping that project active.
     pub fn close_other_project_tabs(
+        &mut self,
+        keep_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let editor_is_closing = self.message_preview_modal_open
+            && self
+                .message_preview_modal
+                .read(cx)
+                .project_ix()
+                .or(self.model.active_project_ix)
+                != Some(keep_ix);
+        if editor_is_closing {
+            self.guard_unsaved_message_editor(window, cx, move |studio, window, cx| {
+                studio.close_message_preview_modal_unchecked(window, cx);
+                studio.close_other_project_tabs_unchecked(keep_ix, window, cx);
+            });
+            return;
+        }
+        self.close_other_project_tabs_unchecked(keep_ix, window, cx);
+    }
+
+    fn close_other_project_tabs_unchecked(
         &mut self,
         keep_ix: usize,
         window: &mut Window,
@@ -650,6 +696,17 @@ impl PolyglotStudio {
 
     /// Closes all open project tabs in this window.
     pub fn close_all_project_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.message_preview_modal_open {
+            self.guard_unsaved_message_editor(window, cx, |studio, window, cx| {
+                studio.close_message_preview_modal_unchecked(window, cx);
+                studio.close_all_project_tabs_unchecked(window, cx);
+            });
+            return;
+        }
+        self.close_all_project_tabs_unchecked(window, cx);
+    }
+
+    fn close_all_project_tabs_unchecked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let len = self.model.projects.len();
         if len == 0 {
             return;
@@ -714,6 +771,30 @@ impl PolyglotStudio {
     }
 
     pub(super) fn close_workspace(
+        &mut self,
+        workspace_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let member_indices = self.model.workspace_member_project_indices(workspace_ix);
+        let editor_in_workspace = self.message_preview_modal_open
+            && self
+                .message_preview_modal
+                .read(cx)
+                .project_ix()
+                .or(self.model.active_project_ix)
+                .is_some_and(|ix| member_indices.contains(&ix));
+        if editor_in_workspace {
+            self.guard_unsaved_message_editor(window, cx, move |studio, window, cx| {
+                studio.close_message_preview_modal_unchecked(window, cx);
+                studio.close_workspace_unchecked(workspace_ix, window, cx);
+            });
+            return;
+        }
+        self.close_workspace_unchecked(workspace_ix, window, cx);
+    }
+
+    fn close_workspace_unchecked(
         &mut self,
         workspace_ix: usize,
         window: &mut Window,

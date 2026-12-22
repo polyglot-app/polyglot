@@ -626,15 +626,17 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
             !modal.read(cx).variable_values().contains_key("role"),
             "removing a variable from an edited message should remove it from variables"
         );
+        assert!(modal.read(cx).has_unsaved_changes());
         modal.update(cx, |m, cx| {
-            m.finish_editing(window, cx);
+            m.save_editing(window, cx);
         });
         window.render_frame(cx);
         assert_eq!(modal.read(cx).editing_locale(), None);
+        assert!(!modal.read(cx).has_unsaved_changes());
         let updated_previews = modal.read(cx).rendered_previews();
         assert_eq!(updated_previews[2].2.as_deref(), Some("Hallo Alex"));
     })
-    .expect("inline variable remove and finish frame should succeed");
+    .expect("inline variable remove and save frame should succeed");
 
     // 3. Pressing Escape dismisses the modal.
     cx.simulate_keystrokes(handle.into(), "escape");
@@ -647,8 +649,9 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     })
     .expect("escape close frame should succeed");
 
-    // 4. Re-open resets schema to collapsed; clicking outside the split pane keeps it open,
-    //    and calling close() dismisses the split panel.
+    // 4. Re-open on first message (`greeting`) -> Next message advances to `items-count`
+    //    (auto-saving unsaved edits) where Next message becomes disabled; unsaved edits on close
+    //    trigger the confirmation dialog instead of closing silently.
     cx.update_window(handle.into(), |_, window, cx| {
         studio.update(cx, |s, cx| {
             s.open_message_preview(None, "greeting", window, cx);
@@ -661,26 +664,57 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
             !modal.read(cx).is_schema_expanded(),
             "re-opening should reset schema form to collapsed"
         );
+        assert!(
+            modal.read(cx).has_next_message(),
+            "greeting should have a following message (items-count)"
+        );
+        modal.update(cx, |m, cx| {
+            m.start_editing_locale("de", window, cx);
+            m.set_editing_value("Hallo, {$name}!".to_string(), window, cx);
+            m.request_next_message(window, cx);
+        });
     })
-    .expect("re-open split preview should succeed");
+    .expect("next message frame should succeed");
 
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let modal = studio.read(cx).message_preview_modal();
+        assert_eq!(modal.read(cx).current_key(), Some("items-count"));
+        assert!(
+            !modal.read(cx).has_next_message(),
+            "last message in project should disable Next message"
+        );
+        // Introduce unsaved changes and attempt to close -> dialog keeps panel open.
+        modal.update(cx, |m, cx| {
+            m.start_editing_locale("de", window, cx);
+            m.set_editing_value("Unsaved draft".to_string(), window, cx);
+            m.close(cx);
+        });
+    })
+    .expect("unsaved close guard frame should succeed");
+
+    cx.run_until_parked();
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
-    vcx.simulate_click(point(px(20.), px(20.)), Modifiers::default());
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
             studio.read(cx).is_message_preview_modal_open(),
-            "clicking outside the docked split panel should keep it open"
+            "closing with unsaved edits should open confirmation dialog and keep panel open"
         );
+        // Discard unsaved edits and close cleanly.
         let modal = studio.read(cx).message_preview_modal();
-        modal.update(cx, |m, cx| m.close(cx));
+        modal.update(cx, |m, cx| {
+            m.discard_unsaved_changes(cx);
+            m.close(cx);
+        });
     });
     vcx.run_until_parked();
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
             !studio.read(cx).is_message_preview_modal_open(),
-            "closing the split panel should dismiss it"
+            "closing after discarding unsaved edits should dismiss the panel"
         );
     });
 }

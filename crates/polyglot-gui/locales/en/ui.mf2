@@ -1086,8 +1086,17 @@ tooltip-settings-ai-local-port = TCP port for {$provider}
 tooltip-settings-ai-local-probe = Probe {$provider} at {$address} for available models
 tooltip-settings-ai-local-save = Save {$provider} host and port settings
 
-# Side-by-Side Message Preview Inline Editor
-preview-edit-done-btn = Done
+# Side-by-Side Message Editor
+preview-edit-save-btn = Save
 preview-edit-placeholder = Enter message value for {$locale}…
+preview-next-message-btn = Next message
+preview-unsaved-badge = Unsaved
 tooltip-preview-click-to-edit = Click to edit {$locale}
-tooltip-preview-edit-done = Finish editing and return to preview
+tooltip-preview-edit-save = Save message changes and recompile
+tooltip-preview-next-message = Save changes and move to the next message
+dialog-unsaved-message-title = Unsaved message changes
+dialog-unsaved-message-body = You have unsaved edits for "{$key}". Do you want to save them before closing?
+dialog-unsaved-message-save-btn = Save
+dialog-unsaved-message-discard-btn = Discard
+tooltip-dialog-unsaved-message-save = Save unsaved message edits and continue
+tooltip-dialog-unsaved-message-discard = Discard unsaved message edits and continue

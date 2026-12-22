@@ -1,7 +1,8 @@
 //! Message variable inspection, sensible default inference, and live preview formatting
 //! across all locales in a [`ProjectCatalog`].
 
-use crate::config::SourceFormat;
+use crate::config::{SourceFormat, TargetConfig, TargetFormat};
+use crate::diagnostics::{CompilerDiagnostic, Severity};
 use crate::ir::{
     InlineExpr, LocaleResource, MarkupKind, Pattern, PatternElement, ProjectCatalog, VariantKey,
     canonical_function_name,
@@ -220,6 +221,35 @@ fn extract_raw_value_for_key(
     find_pattern_by_key(res, key).map(|pat| crate::status::preview_pattern(pat, 4096))
 }
 
+/// First most relevant compiler diagnostic (error or warning) for an inline-edited message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewMessageDiagnostic {
+    /// Diagnostic severity (`Error` or `Warning`).
+    pub severity: Severity,
+    /// Machine-readable diagnostic code (e.g. `W001`, `E002`).
+    pub code: String,
+    /// Human-readable diagnostic message.
+    pub message: String,
+}
+
+/// Result of running a fast in-memory compiler check on a single edited message value.
+#[derive(Debug, Clone)]
+pub struct SingleMessageCheckResult {
+    /// Parsed single-message [`LocaleResource`], present when parsing produced no errors.
+    pub resource: Option<LocaleResource>,
+    /// First most relevant diagnostic (errors take precedence over warnings).
+    pub diagnostic: Option<PreviewMessageDiagnostic>,
+}
+
+impl SingleMessageCheckResult {
+    /// Returns `true` if the check produced a blocking compiler error.
+    pub fn has_error(&self) -> bool {
+        self.diagnostic
+            .as_ref()
+            .is_some_and(|d| d.severity == Severity::Error)
+    }
+}
+
 /// Parses a single value-only message body (`raw_value`, without the `key =` prefix) into a
 /// [`LocaleResource`] for instant live preview rendering while editing inline.
 pub fn parse_single_message_for_preview(
@@ -228,24 +258,178 @@ pub fn parse_single_message_for_preview(
     key: &str,
     raw_value: &str,
 ) -> Result<LocaleResource, String> {
+    let checked =
+        check_single_message_for_preview(format, locale, locale, key, raw_value, None, None, &[]);
+    if checked.has_error() {
+        return Err(checked
+            .diagnostic
+            .map(|d| d.message)
+            .unwrap_or_else(|| "Syntax error".to_string()));
+    }
+    checked
+        .resource
+        .ok_or_else(|| "Failed to parse message".to_string())
+}
+
+/// Runs a fast, in-memory compiler check (parsing, locale validation and target emission) on a
+/// single value-only message body without writing to disk or compiling the full project.
+///
+/// Returns the parsed resource (when error-free) and the first most relevant diagnostic
+/// (errors take precedence over warnings).
+#[allow(clippy::too_many_arguments)]
+pub fn check_single_message_for_preview(
+    format: SourceFormat,
+    source_locale: &str,
+    locale: &str,
+    key: &str,
+    raw_value: &str,
+    existing_locale_resource: Option<&LocaleResource>,
+    source_locale_resource: Option<&LocaleResource>,
+    targets: &[TargetConfig],
+) -> SingleMessageCheckResult {
     let trimmed = raw_value.replace("\r\n", "\n");
     let synthetic = build_synthetic_single_entry(format, key, &trimmed);
     let parser = crate::parser::parser_for(format);
-    let parsed = parser.parse_file(&synthetic, std::path::Path::new("<inline-preview>"), locale);
-    if let Some(err) = parsed
-        .diagnostics
-        .iter()
-        .find(|d| d.severity == crate::diagnostics::Severity::Error)
-    {
-        return Err(err.message.clone());
+    let parsed = parser.parse_file(&synthetic, std::path::Path::new("<inline-editor>"), locale);
+    let mut all_diags = parsed.diagnostics;
+
+    if all_diags.iter().any(|d| d.severity == Severity::Error) {
+        return SingleMessageCheckResult {
+            resource: None,
+            diagnostic: pick_most_relevant_diagnostic(&all_diags),
+        };
     }
+
     let lang_id: LanguageIdentifier = locale
         .parse()
         .unwrap_or_else(|_| "en".parse().unwrap_or_default());
-    let mut resource = LocaleResource::new(lang_id, format);
-    resource.messages = parsed.messages;
-    resource.terms = parsed.terms;
-    Ok(resource)
+    let mut edited_res = LocaleResource::new(lang_id.clone(), format);
+    if let Some(existing) = existing_locale_resource {
+        edited_res.terms = existing.terms.clone();
+    }
+    edited_res.messages = parsed.messages;
+    for (id, term) in parsed.terms {
+        edited_res.terms.insert(id, term);
+    }
+
+    all_diags.extend(parser.validate_locale(&lang_id, &edited_res));
+
+    let message_targets: Vec<&TargetConfig> = targets
+        .iter()
+        .filter(|t| t.format != TargetFormat::Documents)
+        .collect();
+    if !message_targets.is_empty() && !all_diags.iter().any(|d| d.severity == Severity::Error) {
+        collect_single_message_target_diagnostics(
+            format,
+            source_locale,
+            locale,
+            key,
+            &lang_id,
+            &edited_res,
+            source_locale_resource,
+            &message_targets,
+            &mut all_diags,
+        );
+    }
+
+    let diagnostic = pick_most_relevant_diagnostic(&all_diags);
+    let resource = if diagnostic
+        .as_ref()
+        .is_some_and(|d| d.severity == Severity::Error)
+    {
+        None
+    } else {
+        Some(edited_res)
+    };
+    SingleMessageCheckResult {
+        resource,
+        diagnostic,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_single_message_target_diagnostics(
+    format: SourceFormat,
+    source_locale: &str,
+    locale: &str,
+    key: &str,
+    lang_id: &LanguageIdentifier,
+    edited_res: &LocaleResource,
+    source_locale_resource: Option<&LocaleResource>,
+    message_targets: &[&TargetConfig],
+    all_diags: &mut Vec<CompilerDiagnostic>,
+) {
+    let source_lang: LanguageIdentifier = source_locale.parse().unwrap_or_else(|_| lang_id.clone());
+    let mut mini_locales = IndexMap::new();
+    if source_lang != *lang_id {
+        let mut src_mini = LocaleResource::new(source_lang.clone(), format);
+        if let Some(src_res) = source_locale_resource {
+            let root_id = key.split('.').next().unwrap_or(key);
+            if let Some(msg) = src_res.messages.get(root_id) {
+                src_mini.messages.insert(root_id.to_string(), msg.clone());
+            }
+            src_mini.terms = src_res.terms.clone();
+        }
+        mini_locales.insert(source_lang.clone(), src_mini);
+    }
+    mini_locales.insert(lang_id.clone(), edited_res.clone());
+    let mini_catalog = ProjectCatalog {
+        source_format: format,
+        source_locale: source_lang,
+        locales: mini_locales,
+        diagnostics: Vec::new(),
+    };
+    for target in message_targets {
+        let Ok(result) = crate::emitters::compile_target(&mini_catalog, target) else {
+            continue;
+        };
+        all_diags.extend(
+            result
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.locale.as_deref().is_none_or(|loc| loc == locale)),
+        );
+    }
+}
+
+fn pick_most_relevant_diagnostic(
+    diagnostics: &[CompilerDiagnostic],
+) -> Option<PreviewMessageDiagnostic> {
+    let chosen = diagnostics
+        .iter()
+        .find(|d| d.severity == Severity::Error)
+        .or_else(|| diagnostics.iter().find(|d| d.severity == Severity::Warning))?;
+    Some(PreviewMessageDiagnostic {
+        severity: chosen.severity,
+        code: chosen.code.as_str().to_string(),
+        message: chosen.message.clone(),
+    })
+}
+
+/// Returns all flattened message keys (`msg` and `msg.attr`) in `catalog`'s source locale in
+/// source-file definition order.
+pub fn ordered_message_keys(catalog: &ProjectCatalog) -> Vec<String> {
+    let Some(source_res) = catalog.locales.get(&catalog.source_locale) else {
+        return Vec::new();
+    };
+    let mut keys = Vec::new();
+    for (id, msg) in &source_res.messages {
+        if msg.value.is_some() {
+            keys.push(id.clone());
+        }
+        for attr in msg.attributes.keys() {
+            keys.push(format!("{id}.{attr}"));
+        }
+    }
+    keys
+}
+
+/// Returns the next flattened message key after `current_key` in `catalog`'s source locale, or
+/// `None` if `current_key` is the last message (or not found).
+pub fn next_message_key(catalog: &ProjectCatalog, current_key: &str) -> Option<String> {
+    let keys = ordered_message_keys(catalog);
+    let pos = keys.iter().position(|k| k == current_key)?;
+    keys.get(pos + 1).cloned()
 }
 
 fn build_synthetic_single_entry(format: SourceFormat, key: &str, value: &str) -> String {

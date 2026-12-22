@@ -1,5 +1,9 @@
 use super::*;
 
+type StudioProceedFn =
+    Box<dyn FnOnce(&mut PolyglotStudio, &mut Window, &mut Context<PolyglotStudio>)>;
+type DeferredStudioAction = std::rc::Rc<std::cell::RefCell<Option<StudioProceedFn>>>;
+
 impl PolyglotStudio {
     /// Opens or closes the command palette modal.
     pub fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7,7 +11,6 @@ impl PolyglotStudio {
             self.close_command_palette(window, cx);
         } else {
             self.project_action_modal_open = false;
-            self.message_preview_modal_open = false;
             self.import_wizard_open = false;
             self.command_palette_open = true;
             let palette_ctx = crate::command_palette::CommandPaletteContext {
@@ -188,7 +191,6 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         self.command_palette_open = false;
-        self.message_preview_modal_open = false;
         let supports_workspace = matches!(
             kind,
             ProjectActionKind::AddLanguage
@@ -234,7 +236,6 @@ impl PolyglotStudio {
             return;
         }
         self.command_palette_open = false;
-        self.message_preview_modal_open = false;
         self.project_action_modal_open = true;
         self.project_action_modal.update(cx, |modal, cx| {
             modal.open_for_project(kind, option, window, cx);
@@ -255,7 +256,6 @@ impl PolyglotStudio {
             return;
         }
         self.command_palette_open = false;
-        self.message_preview_modal_open = false;
         self.project_action_modal_open = true;
         self.project_action_modal.update(cx, |modal, cx| {
             modal.open_for_project(ProjectActionKind::AddLanguage, option, window, cx);
@@ -276,8 +276,30 @@ impl PolyglotStudio {
         cx.notify();
     }
 
-    /// Opens the interactive message preview modal for `key` in `project_ix` or the active project.
+    /// Opens the interactive message editor for `key` in `project_ix` or the active project.
+    ///
+    /// If the message editor is already open with unsaved edits for a different key, prompts the
+    /// user to save or discard before switching.
     pub fn open_message_preview(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let same_key = self.message_preview_modal_open
+            && self.message_preview_modal.read(cx).current_key() == Some(key)
+            && self.message_preview_modal.read(cx).project_ix() == project_ix;
+        if same_key {
+            return;
+        }
+        let key_owned = key.to_string();
+        self.guard_unsaved_message_editor(window, cx, move |studio, window, cx| {
+            studio.open_message_preview_unchecked(project_ix, &key_owned, window, cx);
+        });
+    }
+
+    pub(super) fn open_message_preview_unchecked(
         &mut self,
         project_ix: Option<usize>,
         key: &str,
@@ -296,15 +318,180 @@ impl PolyglotStudio {
         let Some(snapshot) = polyglot_lib::build_message_preview(&catalog, key) else {
             return;
         };
+        let targets = proj.config.targets.clone();
+        let has_next = self.find_next_message_target(project_ix, key).is_some();
         self.command_palette_open = false;
         self.project_action_modal_open = false;
         self.import_wizard_open = false;
         self.ensure_editor_visible(cx);
         self.message_preview_modal_open = true;
         self.message_preview_modal.update(cx, |modal, cx| {
-            modal.open_for_project(project_ix, snapshot, window, cx);
+            modal
+                .open_for_project_with_context(project_ix, snapshot, targets, has_next, window, cx);
         });
         cx.notify();
+    }
+
+    pub(super) fn find_next_message_target(
+        &self,
+        project_ix: Option<usize>,
+        current_key: &str,
+    ) -> Option<(Option<usize>, String)> {
+        let cur_ix = project_ix.or(self.model.active_project_ix)?;
+        let proj = self.model.projects.get(cur_ix)?;
+        if let Ok(catalog) = polyglot_lib::load_catalog(&proj.root_dir, &proj.config)
+            && let Some(next_key) = polyglot_lib::next_message_key(&catalog, current_key)
+        {
+            return Some((project_ix, next_key));
+        }
+        if self.model.projects.len() > 1 {
+            for next_ix in (cur_ix + 1)..self.model.projects.len() {
+                if let Some(next_proj) = self.model.projects.get(next_ix)
+                    && let Ok(next_cat) =
+                        polyglot_lib::load_catalog(&next_proj.root_dir, &next_proj.config)
+                    && let Some(first_key) = polyglot_lib::ordered_message_keys(&next_cat)
+                        .into_iter()
+                        .next()
+                {
+                    return Some((Some(next_ix), first_key));
+                }
+            }
+        }
+        None
+    }
+
+    /// Runs `on_proceed` immediately when the message editor has no unsaved changes; otherwise
+    /// opens a confirmation dialog offering Save, Discard and Cancel.
+    pub(super) fn guard_unsaved_message_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_proceed: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let has_unsaved = self.message_preview_modal_open
+            && self.message_preview_modal.read(cx).has_unsaved_changes();
+        if !has_unsaved {
+            on_proceed(self, window, cx);
+            return;
+        }
+        let key = self
+            .message_preview_modal
+            .read(cx)
+            .current_key()
+            .unwrap_or_default()
+            .to_string();
+        let has_error = self.message_preview_modal.read(cx).has_edit_error();
+        let studio_entity = cx.entity().clone();
+        let body = tf(
+            keys::DIALOG_UNSAVED_MESSAGE_BODY,
+            &[("key", key.as_str().into())],
+        );
+        let action: DeferredStudioAction =
+            std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(on_proceed))));
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_discard = studio_entity.clone();
+            let action_discard = action.clone();
+            let studio_save = studio_entity.clone();
+            let action_save = action.clone();
+            dialog
+                .title(t(keys::DIALOG_UNSAVED_MESSAGE_TITLE))
+                .w(px(440.))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(body.clone()),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "unsaved-message-cancel-tip",
+                            t(keys::TOOLTIP_DIALOG_CANCEL),
+                            Button::new("unsaved-message-cancel-btn")
+                                .accessibility_id("dialog.unsaved-message.cancel")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "unsaved-message-discard-tip",
+                            t(keys::TOOLTIP_DIALOG_UNSAVED_MESSAGE_DISCARD),
+                            Button::new("unsaved-message-discard-btn")
+                                .accessibility_id("dialog.unsaved-message.discard")
+                                .accessibility_label(t(keys::DIALOG_UNSAVED_MESSAGE_DISCARD_BTN))
+                                .small()
+                                .danger()
+                                .label(t(keys::DIALOG_UNSAVED_MESSAGE_DISCARD_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    let proceed = action_discard.borrow_mut().take();
+                                    studio_discard.update(cx, |s, cx| {
+                                        s.confirm_unsaved_message_discard(proceed, window, cx);
+                                    });
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "unsaved-message-save-tip",
+                            t(keys::TOOLTIP_DIALOG_UNSAVED_MESSAGE_SAVE),
+                            Button::new("unsaved-message-save-btn")
+                                .accessibility_id("dialog.unsaved-message.save")
+                                .accessibility_label(t(keys::DIALOG_UNSAVED_MESSAGE_SAVE_BTN))
+                                .small()
+                                .primary()
+                                .disabled(has_error)
+                                .label(t(keys::DIALOG_UNSAVED_MESSAGE_SAVE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    let proceed = action_save.borrow_mut().take();
+                                    studio_save.update(cx, |s, cx| {
+                                        s.confirm_unsaved_message_save(proceed, window, cx);
+                                    });
+                                }),
+                        )),
+                )
+        });
+    }
+
+    fn confirm_unsaved_message_discard(
+        &mut self,
+        proceed: Option<StudioProceedFn>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.message_preview_modal.update(cx, |m, cx| {
+            m.discard_unsaved_changes(cx);
+        });
+        if let Some(f) = proceed {
+            f(self, window, cx);
+        }
+    }
+
+    fn confirm_unsaved_message_save(
+        &mut self,
+        proceed: Option<StudioProceedFn>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (proj_ix, cur_key, edits) = self.message_preview_modal.update(cx, |m, cx| {
+            let pix = m.project_ix();
+            let k = m.current_key().unwrap_or_default().to_string();
+            let ed = m.take_unsaved_edits(window, cx);
+            (pix, k, ed)
+        });
+        if !edits.is_empty() && !cur_key.is_empty() {
+            self.save_inline_preview_edits(proj_ix, cur_key, edits, window, cx);
+        }
+        if let Some(f) = proceed {
+            f(self, window, cx);
+        }
     }
 
     /// Opens a confirmation dialog before deleting `key` from all language files in the project.
@@ -472,6 +659,22 @@ impl PolyglotStudio {
         if !self.message_preview_modal_open {
             return;
         }
+        self.guard_unsaved_message_editor(window, cx, |studio, window, cx| {
+            studio.close_message_preview_modal_unchecked(window, cx);
+        });
+    }
+
+    pub(super) fn close_message_preview_modal_unchecked(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.message_preview_modal_open {
+            return;
+        }
+        self.message_preview_modal.update(cx, |m, cx| {
+            m.discard_unsaved_changes(cx);
+        });
         self.message_preview_modal_open = false;
         self.focus_handle.focus(window, cx);
         cx.notify();
@@ -488,33 +691,47 @@ impl PolyglotStudio {
             MessagePreviewModalEvent::Closed => {
                 self.close_message_preview_modal(window, cx);
             }
-            MessagePreviewModalEvent::SaveLocaleEdit {
+            MessagePreviewModalEvent::SaveLocaleEdits {
                 project_ix,
                 key,
-                locale,
-                raw_value,
+                edits,
             } => {
-                self.save_inline_preview_edit(
-                    *project_ix,
-                    key.clone(),
-                    locale.clone(),
-                    raw_value.clone(),
-                    window,
-                    cx,
-                );
+                self.save_inline_preview_edits(*project_ix, key.clone(), edits.clone(), window, cx);
+            }
+            MessagePreviewModalEvent::NextMessage {
+                project_ix,
+                key,
+                edits,
+            } => {
+                if !edits.is_empty() {
+                    self.save_inline_preview_edits(
+                        *project_ix,
+                        key.clone(),
+                        edits.clone(),
+                        window,
+                        cx,
+                    );
+                }
+                if let Some((next_proj_ix, next_key)) =
+                    self.find_next_message_target(*project_ix, key)
+                {
+                    self.open_message_preview_unchecked(next_proj_ix, &next_key, window, cx);
+                }
             }
         }
     }
 
-    fn save_inline_preview_edit(
+    pub(super) fn save_inline_preview_edits(
         &mut self,
         project_ix: Option<usize>,
         key: String,
-        locale: String,
-        raw_value: String,
+        edits: Vec<(String, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if edits.is_empty() {
+            return;
+        }
         let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
             return;
         };
@@ -529,13 +746,12 @@ impl PolyglotStudio {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    persist_inline_preview_edit(
+                    persist_inline_preview_edits(
                         db_path.as_deref(),
                         &root_dir,
                         &config,
                         &key,
-                        &locale,
-                        &raw_value,
+                        &edits,
                     )
                 })
                 .await;
@@ -556,7 +772,7 @@ impl PolyglotStudio {
                     );
                 }
                 Err(err) => {
-                    error!(error = %err, "failed to save inline message preview edit");
+                    error!(error = %err, "failed to save message editor edits");
                 }
             });
         })
@@ -567,7 +783,6 @@ impl PolyglotStudio {
     pub fn open_import_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.command_palette_open = false;
         self.project_action_modal_open = false;
-        self.message_preview_modal_open = false;
         self.import_wizard_open = true;
         self.import_wizard.update(cx, |wizard, cx| {
             wizard.open(window, cx);
@@ -887,7 +1102,7 @@ impl PolyglotStudio {
                 self.set_sidebar_visible(!self.show_sidebar, cx);
             }
             "toggle-editor" => {
-                self.set_editor_visible(!self.show_editor, cx);
+                self.toggle_editor_panel(window, cx);
             }
             "toggle-diagnostics" => {
                 self.set_diagnostics_visible(!self.show_diagnostics, cx);
@@ -915,64 +1130,69 @@ impl PolyglotStudio {
     }
 }
 
-fn persist_inline_preview_edit(
+fn persist_inline_preview_edits(
     db_path: Option<&Path>,
     project_root: &Path,
     config: &polyglot_lib::PolyglotConfig,
     key: &str,
-    locale: &str,
-    raw_value: &str,
+    edits: &[(String, String)],
 ) -> Result<Vec<PathBuf>, polyglot_lib::PolyglotError> {
     let mut store = match db_path {
         Some(p) => TranslationStore::open_at(p)?,
         None => TranslationStore::open_default()?,
     };
     let _ = store.sync_project_from_disk(project_root, config)?;
+    let mut all_written = Vec::new();
 
-    let upsert = if config.project.source_format == polyglot_lib::SourceFormat::Fluent
-        && let Some((msg_id, attr_name)) = key.rsplit_once('.')
-    {
-        let mut body = String::new();
-        let mut attrs = std::collections::BTreeMap::new();
-        if let Ok(cat) = polyglot_lib::load_catalog(project_root, config)
-            && let Some((_, res)) = cat
-                .locales
-                .iter()
-                .find(|(loc, _)| loc.to_string().eq_ignore_ascii_case(locale))
-            && let Some(msg) = res.messages.get(msg_id)
+    for (locale, raw_value) in edits {
+        let upsert = if config.project.source_format == polyglot_lib::SourceFormat::Fluent
+            && let Some((msg_id, attr_name)) = key.rsplit_once('.')
         {
-            if let Some(val) = &msg.value {
-                body = polyglot_lib::preview_pattern(val, 4096);
+            let mut body = String::new();
+            let mut attrs = std::collections::BTreeMap::new();
+            if let Ok(cat) = polyglot_lib::load_catalog(project_root, config)
+                && let Some((_, res)) = cat
+                    .locales
+                    .iter()
+                    .find(|(loc, _)| loc.to_string().eq_ignore_ascii_case(locale))
+                && let Some(msg) = res.messages.get(msg_id)
+            {
+                if let Some(val) = &msg.value {
+                    body = polyglot_lib::preview_pattern(val, 4096);
+                }
+                for (k, v) in &msg.attributes {
+                    attrs.insert(k.clone(), polyglot_lib::preview_pattern(v, 4096));
+                }
             }
-            for (k, v) in &msg.attributes {
-                attrs.insert(k.clone(), polyglot_lib::preview_pattern(v, 4096));
+            attrs.insert(attr_name.to_string(), raw_value.to_string());
+            polyglot_lib::EntryUpsert {
+                key: msg_id.to_string(),
+                body,
+                attributes: attrs.into_iter().collect(),
+                comment: None,
+                file: None,
             }
-        }
-        attrs.insert(attr_name.to_string(), raw_value.to_string());
-        polyglot_lib::EntryUpsert {
-            key: msg_id.to_string(),
-            body,
-            attributes: attrs.into_iter().collect(),
-            comment: None,
-            file: None,
-        }
-    } else {
-        polyglot_lib::EntryUpsert {
-            key: key.to_string(),
-            body: raw_value.to_string(),
-            attributes: Default::default(),
-            comment: None,
-            file: None,
-        }
-    };
+        } else {
+            polyglot_lib::EntryUpsert {
+                key: key.to_string(),
+                body: raw_value.to_string(),
+                attributes: Default::default(),
+                comment: None,
+                file: None,
+            }
+        };
 
-    store.upsert_entries(
-        project_root,
-        config,
-        locale,
-        &[upsert],
-        polyglot_lib::TranslationOrigin::Human,
-        None,
-        Some("Inline preview edit"),
-    )
+        let written = store.upsert_entries(
+            project_root,
+            config,
+            locale,
+            &[upsert],
+            polyglot_lib::TranslationOrigin::Human,
+            None,
+            Some("Message editor save"),
+        )?;
+        all_written.extend(written);
+    }
+
+    Ok(all_written)
 }

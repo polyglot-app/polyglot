@@ -452,27 +452,48 @@ fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut T
         assert_eq!(events.borrow().len(), count_before);
     });
 
-    // Click-to-edit a locale row -> edit value -> Done emits SaveLocaleEdit; Escape exits edit then closes.
+    // Click-to-edit a locale row -> invalid syntax blocks Save -> valid edit -> Save emits SaveLocaleEdits.
     vcx.update(|window, cx| {
         modal.update(cx, |m, cx| {
             m.start_editing_locale("fr", window, cx);
         });
         window.render_frame(cx);
         assert_eq!(modal.read(cx).editing_locale(), Some("fr"));
+
+        // Invalid syntax sets edit_diagnostic to Error and blocks save_editing.
+        modal.update(cx, |m, cx| {
+            m.set_editing_value("{{{ broken".to_string(), window, cx);
+        });
+        window.render_frame(cx);
+        assert!(modal.read(cx).has_edit_error());
+        assert!(modal.read(cx).has_unsaved_changes());
+        modal.update(cx, |m, cx| {
+            m.save_editing(window, cx);
+        });
+        assert_eq!(
+            modal.read(cx).editing_locale(),
+            Some("fr"),
+            "Save should be blocked when a compiler error is present"
+        );
+
+        // Fixing syntax clears error and allows Save to emit SaveLocaleEdits.
         modal.update(cx, |m, cx| {
             m.set_editing_value("Bonjour {$name}".to_string(), window, cx);
         });
         window.render_frame(cx);
+        assert!(!modal.read(cx).has_edit_error());
+        assert!(modal.read(cx).has_unsaved_changes());
         modal.update(cx, |m, cx| {
-            m.finish_editing(window, cx);
+            m.save_editing(window, cx);
         });
         window.render_frame(cx);
         assert_eq!(modal.read(cx).editing_locale(), None);
+        assert!(!modal.read(cx).has_unsaved_changes());
     });
     assert!(events.borrow().iter().any(|ev| matches!(
         ev,
-        MessagePreviewModalEvent::SaveLocaleEdit { locale, raw_value, .. }
-            if locale == "fr" && raw_value == "Bonjour {$name}"
+        MessagePreviewModalEvent::SaveLocaleEdits { edits, .. }
+            if edits.as_slice() == [("fr".to_string(), "Bonjour {$name}".to_string())]
     )));
 
     // Escape exits edit mode first, and a second Escape emits Closed.

@@ -436,8 +436,8 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.set_sidebar_visible(!this.show_sidebar, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleEditor, _, cx| {
-                this.set_editor_visible(!this.show_editor, cx);
+            .on_action(cx.listener(|this, _: &ToggleEditor, window, cx| {
+                this.toggle_editor_panel(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleHistoryPanel, _, cx| {
                 this.set_history_visible(!this.show_history, cx);
@@ -1306,6 +1306,17 @@ impl PolyglotStudio {
         self.sync_app_menus(cx);
         self.persist_session(cx);
         cx.notify();
+    }
+
+    pub(super) fn toggle_editor_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show_editor && self.message_preview_modal_open {
+            self.guard_unsaved_message_editor(window, cx, |studio, window, cx| {
+                studio.close_message_preview_modal_unchecked(window, cx);
+                studio.set_editor_visible(false, cx);
+            });
+            return;
+        }
+        self.set_editor_visible(!self.show_editor, cx);
     }
 
     /// Shows or hides the center editor pane and updates menu checkmarks and persisted layout.
