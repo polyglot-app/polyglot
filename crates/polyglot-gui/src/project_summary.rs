@@ -69,6 +69,8 @@ pub enum ProjectSummaryEvent {
         project_ix: Option<usize>,
         key: String,
     },
+    /// Emitted when any summary filter (status, locale or search query) changes.
+    FiltersChanged,
 }
 
 /// Snapshot of a single project within a workspace, passed to [`ProjectSummaryView::sync_workspace`].
@@ -321,6 +323,73 @@ impl ProjectSummaryView {
         self.active_tab
     }
 
+    /// Returns `true` when any message filter (status pill, locale filter or search query) is active.
+    pub fn has_active_message_filter(&self) -> bool {
+        self.filter != SummaryFilter::All
+            || self.locale_filter.is_some()
+            || !self.search_query.trim().is_empty()
+    }
+
+    /// Sets the active message status filter, rebuilds summary rows and notifies listeners.
+    pub fn set_message_filter(&mut self, filter: SummaryFilter, cx: &mut Context<Self>) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.rebuild_rows(false, cx);
+            cx.emit(ProjectSummaryEvent::FiltersChanged);
+            cx.notify();
+        }
+    }
+
+    /// Sets the summary search query, rebuilds summary rows and notifies listeners.
+    pub fn set_search_query(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_query != query {
+            self.search_query = query.clone();
+            self.search_input.update(cx, |input, cx| {
+                input.set_value(query, window, cx);
+            });
+            self.rebuild_rows(false, cx);
+            cx.emit(ProjectSummaryEvent::FiltersChanged);
+            cx.notify();
+        }
+    }
+
+    /// Returns the ordered `(project_ix, key)` targets currently matching the summary view's
+    /// active message filters (status filter, locale filter and search query).
+    pub fn filtered_message_targets(&self) -> Vec<(Option<usize>, String)> {
+        let Some(summary) = self.summary.as_ref() else {
+            return Vec::new();
+        };
+        let rows_owned;
+        let rows: &[SummaryRow] = if self.active_tab == SummaryTab::Messages {
+            &self.cached_rows
+        } else {
+            let groups = self
+                .workspace_agg
+                .as_ref()
+                .map(|a| a.groups.as_slice())
+                .unwrap_or(&[]);
+            rows_owned = build_summary_rows_with_groups(
+                summary,
+                &self.source_locale,
+                groups,
+                self.filter,
+                self.locale_filter.as_deref(),
+                &self.search_query,
+            );
+            &rows_owned.rows
+        };
+        rows.iter()
+            .filter_map(|row| match row {
+                SummaryRow::MessageItem { item_ix, .. } => {
+                    let item = summary.items.get(*item_ix)?;
+                    let (proj_ix, _) = self.item_project_context(*item_ix);
+                    Some((proj_ix, item.key.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Switches between the `Messages` and `Documents` tabs (ignored if no documents exist).
     pub fn set_active_tab(&mut self, tab: SummaryTab, window: &mut Window, cx: &mut Context<Self>) {
         let next = if tab == SummaryTab::Documents && !self.cached_doc_stats.has_documents {
@@ -548,6 +617,7 @@ impl ProjectSummaryView {
             if self.search_query != next {
                 self.search_query = next;
                 self.rebuild_rows(false, cx);
+                cx.emit(ProjectSummaryEvent::FiltersChanged);
                 cx.notify();
             }
         }
@@ -559,6 +629,7 @@ impl ProjectSummaryView {
             input.set_value("", window, cx);
         });
         self.rebuild_rows(false, cx);
+        cx.emit(ProjectSummaryEvent::FiltersChanged);
         cx.notify();
     }
 
@@ -660,6 +731,7 @@ impl ProjectSummaryView {
                             target
                         };
                         this.rebuild_rows(false, cx);
+                        cx.emit(ProjectSummaryEvent::FiltersChanged);
                         cx.notify();
                     }))
             })
@@ -732,6 +804,7 @@ impl ProjectSummaryView {
                     this.locale_filter = Some(locale_owned.clone());
                 }
                 this.rebuild_rows(false, cx);
+                cx.emit(ProjectSummaryEvent::FiltersChanged);
                 cx.notify();
             }))
             .child(
@@ -1426,6 +1499,7 @@ impl ProjectSummaryView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.filter = target;
                     this.rebuild_rows(false, cx);
+                    cx.emit(ProjectSummaryEvent::FiltersChanged);
                     cx.notify();
                 })),
         )
@@ -1960,6 +2034,7 @@ impl ProjectSummaryView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.locale_filter = None;
                             this.rebuild_rows(false, cx);
+                            cx.emit(ProjectSummaryEvent::FiltersChanged);
                             cx.notify();
                         })),
                 ))
@@ -2179,6 +2254,7 @@ impl ProjectSummaryView {
                     this.locale_filter = Some(locale_owned.clone());
                 }
                 this.rebuild_rows(false, cx);
+                cx.emit(ProjectSummaryEvent::FiltersChanged);
                 cx.notify();
             }))
             .child(

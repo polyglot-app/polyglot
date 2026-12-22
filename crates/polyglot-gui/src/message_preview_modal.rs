@@ -81,6 +81,7 @@ pub struct MessagePreviewModal {
     targets: Vec<TargetConfig>,
     has_prev_message: bool,
     has_next_message: bool,
+    empty_filter_notice: bool,
     schema_expanded: bool,
     values: BTreeMap<String, String>,
     var_fields: Vec<VariableField>,
@@ -120,6 +121,7 @@ impl MessagePreviewModal {
             targets: Vec::new(),
             has_prev_message: false,
             has_next_message: false,
+            empty_filter_notice: false,
             schema_expanded: false,
             values: BTreeMap::new(),
             var_fields: Vec::new(),
@@ -204,6 +206,7 @@ impl MessagePreviewModal {
         self.targets = targets;
         self.has_prev_message = has_prev_message;
         self.has_next_message = has_next_message;
+        self.empty_filter_notice = false;
         self.schema_expanded = false;
         self.values = snapshot.default_values();
         self.var_fields.clear();
@@ -277,6 +280,31 @@ impl MessagePreviewModal {
     /// Returns whether another message follows the current one in the project or workspace.
     pub fn has_next_message(&self) -> bool {
         self.has_next_message
+    }
+
+    /// Returns whether the editor is currently displaying the empty-filter notice.
+    pub fn is_empty_filter_notice(&self) -> bool {
+        self.empty_filter_notice
+    }
+
+    /// Updates navigation button availability and empty-filter state when summary filters change.
+    pub fn set_navigation_state(
+        &mut self,
+        has_prev_message: bool,
+        has_next_message: bool,
+        empty_filter_notice: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.has_prev_message = has_prev_message;
+        self.has_next_message = has_next_message;
+        self.empty_filter_notice = empty_filter_notice;
+        if empty_filter_notice && !self.has_unsaved_changes() {
+            self.editing_locale = None;
+            self.edit_input = None;
+            self.edit_sub = None;
+            self.edit_diagnostic = None;
+        }
+        cx.notify();
     }
 
     /// Returns the current byte offset of the caret in the active inline editor, if any.
@@ -1474,6 +1502,7 @@ fn status_chip(label: String, color: Hsla, cx: &App) -> impl IntoElement {
 
 impl Render for MessagePreviewModal {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let show_empty_filter = self.empty_filter_notice && !self.has_unsaved_changes();
         v_flex()
             .id("message-preview-panel")
             .test_support()
@@ -1487,7 +1516,42 @@ impl Render for MessagePreviewModal {
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::handle_key_down))
             .child(self.render_header(cx))
-            .child(self.render_schema_section(cx))
-            .child(self.render_translations_list(cx))
+            .when(show_empty_filter, |this| {
+                this.child(
+                    v_flex()
+                        .id("message-preview-empty-filter")
+                        .test_support()
+                        .accessibility_id("message-preview-modal.empty-filter")
+                        .flex_1()
+                        .w_full()
+                        .items_center()
+                        .justify_center()
+                        .px_6()
+                        .gap_2()
+                        .child(
+                            Icon::new(IconName::Search)
+                                .size_6()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(t(keys::PREVIEW_EMPTY_FILTER_TITLE)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .text_center()
+                                .child(t(keys::PREVIEW_EMPTY_FILTER_BODY)),
+                        ),
+                )
+            })
+            .when(!show_empty_filter, |this| {
+                this.child(self.render_schema_section(cx))
+                    .child(self.render_translations_list(cx))
+            })
     }
 }

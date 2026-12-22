@@ -716,6 +716,11 @@ impl PolyglotStudio {
         self.message_preview_modal.clone()
     }
 
+    /// Returns a handle to the project summary view entity.
+    pub fn project_summary(&self) -> Entity<ProjectSummaryView> {
+        self.project_summary.clone()
+    }
+
     /// Returns whether the import wizard modal is currently open.
     pub fn is_import_wizard_open(&self) -> bool {
         self.import_wizard_open

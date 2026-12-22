@@ -749,6 +749,79 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
             "closing after discarding unsaved edits should dismiss the panel"
         );
     });
+
+    // 5. Summary filter integration: empty filter shows empty-filter notice, and switching to a
+    //    filter that excludes the currently open message auto-saves unsaved edits and closes.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_active_project_summary(window, cx);
+            s.open_message_preview(None, "greeting", window, cx);
+        });
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_message_preview_modal_open());
+
+        // Set a filter with zero matches (Untranslated) -> empty-filter notice shown.
+        let summary = studio.read(cx).project_summary();
+        summary.update(cx, |view, cx| {
+            view.set_message_filter(
+                polyglot_gui::project_summary::SummaryFilter::Untranslated,
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let modal = studio.read(cx).message_preview_modal();
+        assert!(
+            modal.read(cx).is_empty_filter_notice(),
+            "empty active filter should display the adjust-filters notice in the message editor"
+        );
+        assert!(!modal.read(cx).has_prev_message());
+        assert!(!modal.read(cx).has_next_message());
+
+        // Clear filter -> restores first matching message; then make an unsaved edit on
+        // `greeting` and filter to `Missing` (which excludes `greeting` after `de` was saved)
+        // or `Translated` -> if excluded, editor auto-saves and closes.
+        let summary = studio.read(cx).project_summary();
+        summary.update(cx, |view, cx| {
+            view.set_message_filter(polyglot_gui::project_summary::SummaryFilter::All, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let modal = studio.read(cx).message_preview_modal();
+        assert!(!modal.read(cx).is_empty_filter_notice());
+        assert!(studio.read(cx).is_message_preview_modal_open());
+
+        // Make an unsaved edit on `greeting`, then apply a filter ("items-count") that excludes
+        // `greeting` -> editor should auto-save the edit and close.
+        modal.update(cx, |m, cx| {
+            m.start_editing_locale("fr", window, cx);
+            m.set_editing_value("Salut, {$name}!".to_string(), window, cx);
+        });
+        assert!(modal.read(cx).has_unsaved_changes());
+        let summary = studio.read(cx).project_summary();
+        summary.update(cx, |view, cx| {
+            view.set_search_query("items-count".to_string(), window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio.read(cx).is_message_preview_modal_open(),
+            "filtering out the currently edited message should auto-save and close the editor"
+        );
+        assert!(
+            !studio
+                .read(cx)
+                .message_preview_modal()
+                .read(cx)
+                .has_unsaved_changes()
+        );
+    });
 }
 
 #[gpui_kit::test]

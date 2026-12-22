@@ -1001,6 +1001,7 @@ impl PolyglotStudio {
                 cx,
             );
         });
+        self.sync_message_editor_with_filters(window, cx);
     }
 
     pub(super) fn sync_workspace_summary_view(
@@ -1046,6 +1047,7 @@ impl PolyglotStudio {
             view.set_has_protected_glossary(has_protected);
             view.sync_workspace(ws_name, ws_root, slices, reset_filters, window, cx);
         });
+        self.sync_message_editor_with_filters(window, cx);
 
         for proj_ix in to_compile {
             self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
@@ -1184,6 +1186,9 @@ impl PolyglotStudio {
             }
             ProjectSummaryEvent::DeleteMessage { project_ix, key } => {
                 self.open_delete_message_dialog(*project_ix, key.clone(), window, cx);
+            }
+            ProjectSummaryEvent::FiltersChanged => {
+                self.sync_message_editor_with_filters(window, cx);
             }
         }
     }

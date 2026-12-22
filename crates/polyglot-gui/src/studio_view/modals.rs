@@ -4,6 +4,12 @@ type StudioProceedFn =
     Box<dyn FnOnce(&mut PolyglotStudio, &mut Window, &mut Context<PolyglotStudio>)>;
 type DeferredStudioAction = std::rc::Rc<std::cell::RefCell<Option<StudioProceedFn>>>;
 
+pub(super) struct MessageEditorNeighbors {
+    pub(super) prev: Option<(Option<usize>, String)>,
+    pub(super) next: Option<(Option<usize>, String)>,
+    pub(super) empty_filter: bool,
+}
+
 impl PolyglotStudio {
     /// Opens or closes the command palette modal.
     pub fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -356,8 +362,10 @@ impl PolyglotStudio {
                     let _ = saved.save();
                 }) as crate::spellcheck::LearnWordCallback
             });
-        let has_prev = self.find_prev_message_target(project_ix, key).is_some();
-        let has_next = self.find_next_message_target(project_ix, key).is_some();
+        let neighbors = self.resolve_message_editor_neighbors(project_ix, key, cx);
+        let has_prev = neighbors.prev.is_some();
+        let has_next = neighbors.next.is_some();
+        let empty_filter = neighbors.empty_filter;
         self.command_palette_open = false;
         self.project_action_modal_open = false;
         self.import_wizard_open = false;
@@ -375,8 +383,141 @@ impl PolyglotStudio {
             modal.open_for_project_with_context(
                 project_ix, snapshot, targets, has_prev, has_next, window, cx,
             );
+            if empty_filter {
+                modal.set_navigation_state(false, false, true, cx);
+            }
         });
         cx.notify();
+    }
+
+    pub(super) fn resolve_message_editor_neighbors(
+        &self,
+        project_ix: Option<usize>,
+        current_key: &str,
+        cx: &App,
+    ) -> MessageEditorNeighbors {
+        let summary = self.project_summary.read(cx);
+        let has_active_filter = summary.has_active_message_filter();
+        let filtered = summary.filtered_message_targets();
+        if has_active_filter {
+            if filtered.is_empty() {
+                return MessageEditorNeighbors {
+                    prev: None,
+                    next: None,
+                    empty_filter: true,
+                };
+            }
+            if let Some(pos) = filtered.iter().position(|(p, k)| {
+                k == current_key && (*p == project_ix || p.is_none() || project_ix.is_none())
+            }) {
+                return MessageEditorNeighbors {
+                    prev: pos.checked_sub(1).and_then(|i| filtered.get(i).cloned()),
+                    next: filtered.get(pos + 1).cloned(),
+                    empty_filter: false,
+                };
+            }
+            return MessageEditorNeighbors {
+                prev: None,
+                next: filtered.first().cloned(),
+                empty_filter: false,
+            };
+        }
+        if !filtered.is_empty()
+            && let Some(pos) = filtered.iter().position(|(p, k)| {
+                k == current_key && (*p == project_ix || p.is_none() || project_ix.is_none())
+            })
+        {
+            return MessageEditorNeighbors {
+                prev: pos.checked_sub(1).and_then(|i| filtered.get(i).cloned()),
+                next: filtered.get(pos + 1).cloned(),
+                empty_filter: false,
+            };
+        }
+        MessageEditorNeighbors {
+            prev: self.find_prev_message_target(project_ix, current_key),
+            next: self.find_next_message_target(project_ix, current_key),
+            empty_filter: false,
+        }
+    }
+
+    fn auto_save_open_message_editor_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let has_unsaved = self.message_preview_modal.read(cx).has_unsaved_changes();
+        let has_error = self.message_preview_modal.read(cx).has_edit_error();
+        if !has_unsaved || has_error {
+            return;
+        }
+        let (proj_ix, cur_key, edits) = self.message_preview_modal.update(cx, |m, cx| {
+            let pix = m.project_ix();
+            let k = m.current_key().unwrap_or_default().to_string();
+            let ed = m.take_unsaved_edits(window, cx);
+            (pix, k, ed)
+        });
+        if !edits.is_empty() && !cur_key.is_empty() {
+            self.save_inline_preview_edits(proj_ix, cur_key, edits, window, cx);
+        }
+    }
+
+    pub(super) fn sync_message_editor_with_filters(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.message_preview_modal_open {
+            return;
+        }
+        let (has_active_filter, filtered) = {
+            let summary = self.project_summary.read(cx);
+            (
+                summary.has_active_message_filter(),
+                summary.filtered_message_targets(),
+            )
+        };
+        let (cur_proj_ix, cur_key, was_empty_notice) = {
+            let modal = self.message_preview_modal.read(cx);
+            (
+                modal.project_ix(),
+                modal.current_key().map(str::to_string),
+                modal.is_empty_filter_notice(),
+            )
+        };
+
+        if has_active_filter && filtered.is_empty() {
+            self.auto_save_open_message_editor_edits(window, cx);
+            self.message_preview_modal.update(cx, |m, cx| {
+                m.set_navigation_state(false, false, true, cx);
+            });
+            return;
+        }
+
+        if was_empty_notice && let Some((first_proj_ix, first_key)) = filtered.first().cloned() {
+            self.open_message_preview_unchecked(first_proj_ix, &first_key, window, cx);
+            return;
+        }
+
+        let Some(ref key) = cur_key else {
+            return;
+        };
+
+        if has_active_filter {
+            let contains_current = filtered.iter().any(|(p, k)| {
+                k == key && (*p == cur_proj_ix || p.is_none() || cur_proj_ix.is_none())
+            });
+            if !contains_current {
+                self.auto_save_open_message_editor_edits(window, cx);
+                self.close_message_preview_modal_unchecked(window, cx);
+                return;
+            }
+        }
+
+        let neighbors = self.resolve_message_editor_neighbors(cur_proj_ix, key, cx);
+        self.message_preview_modal.update(cx, |m, cx| {
+            m.set_navigation_state(
+                neighbors.prev.is_some(),
+                neighbors.next.is_some(),
+                neighbors.empty_filter,
+                cx,
+            );
+        });
     }
 
     pub(super) fn find_prev_message_target(
@@ -787,8 +928,9 @@ impl PolyglotStudio {
                         cx,
                     );
                 }
-                if let Some((prev_proj_ix, prev_key)) =
-                    self.find_prev_message_target(*project_ix, key)
+                if let Some((prev_proj_ix, prev_key)) = self
+                    .resolve_message_editor_neighbors(*project_ix, key, cx)
+                    .prev
                 {
                     self.open_message_preview_unchecked(prev_proj_ix, &prev_key, window, cx);
                 }
@@ -807,8 +949,9 @@ impl PolyglotStudio {
                         cx,
                     );
                 }
-                if let Some((next_proj_ix, next_key)) =
-                    self.find_next_message_target(*project_ix, key)
+                if let Some((next_proj_ix, next_key)) = self
+                    .resolve_message_editor_neighbors(*project_ix, key, cx)
+                    .next
                 {
                     self.open_message_preview_unchecked(next_proj_ix, &next_key, window, cx);
                 }
