@@ -2098,19 +2098,26 @@ fn build_message_editor_context_menu(
         move |mut sub, _window, _cx| {
             for loc in &target_locales {
                 let loc_owned = loc.clone();
+                let label = format_locale_menu_label(loc);
                 let panel_loc = panel_entity.clone();
-                sub = sub.item(PopupMenuItem::new(loc_owned.clone()).on_click(
-                    move |_, window, cx| {
-                        let single = vec![loc_owned.clone()];
-                        panel_loc.update(cx, |panel, cx| {
-                            panel.request_translate_targets(single, window, cx);
-                        });
-                    },
-                ));
+                sub = sub.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    let single = vec![loc_owned.clone()];
+                    panel_loc.update(cx, |panel, cx| {
+                        panel.request_translate_targets(single, window, cx);
+                    });
+                }));
             }
             sub
         },
     )
+}
+
+fn format_locale_menu_label(tag: &str) -> String {
+    if let Some(info) = polyglot_lib::find_supported_locale(tag) {
+        format!("{} ({tag})", info.english_name)
+    } else {
+        tag.to_string()
+    }
 }
 
 impl Render for MessageEditorPanel {
