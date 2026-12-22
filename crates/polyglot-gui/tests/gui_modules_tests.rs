@@ -318,6 +318,7 @@ fn defaults_to_system_and_polyglot_and_round_trips() {
         ai_model: Some("anthropic::claude-sonnet-4-5".to_string()),
         auto_translate_new_language: false,
         ai_max_tool_rounds: 128,
+        local_ai_providers: Vec::new(),
         config_editor_mode: ConfigEditorMode::Toml,
         recent_projects: vec![PathBuf::from("/tmp/alpha"), PathBuf::from("/tmp/beta")],
         layout: SavedLayoutState {

@@ -1043,3 +1043,35 @@ summary-documents-search-placeholder = Saring dokumen berdasarkan jalur atau for
 tooltip-summary-doc-open-source = Buka dokumen sumber {$path}
 tooltip-summary-doc-open-locale = Buka dokumen {$locale} {$path}
 tooltip-summary-doc-last-translated = Terakhir diterjemahkan {$timestamp} ({$origin})
+
+# Model Lokal & Daftar Penyedia
+settings-ai-show-more =
+    .input {$count :number}
+    .match $count
+    *   {{Tampilkan {$count} penyedia lainnya}}
+settings-ai-show-less = Tampilkan lebih sedikit penyedia
+tooltip-settings-ai-show-more = Tampilkan semua penyedia AI tambahan
+tooltip-settings-ai-show-less = Tampilkan hanya penyedia AI utama
+settings-ai-local-heading = Model Lokal
+settings-ai-local-desc = Hubungkan ke server inferensi lokal atau jaringan sesuai permintaan. Atur host dan port, lalu klik Periksa untuk menemukan model.
+settings-ai-local-enable = Aktifkan
+settings-ai-local-host = Host
+settings-ai-local-port = Port
+settings-ai-local-host-placeholder = localhost atau 192.168.x.x
+settings-ai-local-probe = Periksa
+settings-ai-local-probing = Memeriksa…
+settings-ai-local-disabled = Nonaktif
+settings-ai-local-enabled = Aktif
+settings-ai-local-models-found =
+    .input {$count :number}
+    .match $count
+    *   {{{$count} model}}
+settings-ai-local-no-models = Tidak ada model
+settings-ai-local-unreachable = Tidak terjangkau
+settings-ai-local-invalid-port = Port harus berupa angka antara 1 dan 65535.
+tooltip-settings-ai-local-toggle = Atur host, port dan status aktif {$provider}
+tooltip-settings-ai-local-enable = Sertakan model {$provider} di pemilih model AI
+tooltip-settings-ai-local-host = Nama host, IP LAN atau URL dasar untuk {$provider}
+tooltip-settings-ai-local-port = Port TCP untuk {$provider}
+tooltip-settings-ai-local-probe = Periksa {$provider} di {$address} untuk model yang tersedia
+tooltip-settings-ai-local-save = Simpan pengaturan host dan port {$provider}

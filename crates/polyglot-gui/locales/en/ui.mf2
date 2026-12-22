@@ -1051,3 +1051,37 @@ summary-documents-search-placeholder = Filter documents by path or format…
 tooltip-summary-doc-open-source = Open source document {$path}
 tooltip-summary-doc-open-locale = Open {$locale} document {$path}
 tooltip-summary-doc-last-translated = Last translated {$timestamp} ({$origin})
+
+# Local Models & Provider Expansion
+settings-ai-show-more =
+    .input {$count :number}
+    .match $count
+    one {{Show {$count} more provider}}
+    *   {{Show {$count} more providers}}
+settings-ai-show-less = Show fewer providers
+tooltip-settings-ai-show-more = Reveal all additional AI providers
+tooltip-settings-ai-show-less = Show only featured AI providers
+settings-ai-local-heading = Local Models
+settings-ai-local-desc = Connect to local or network inference servers on demand. Configure host and port, then click Probe to discover models.
+settings-ai-local-enable = Enable
+settings-ai-local-host = Host
+settings-ai-local-port = Port
+settings-ai-local-host-placeholder = localhost or 192.168.x.x
+settings-ai-local-probe = Probe
+settings-ai-local-probing = Probing…
+settings-ai-local-disabled = Disabled
+settings-ai-local-enabled = Enabled
+settings-ai-local-models-found =
+    .input {$count :number}
+    .match $count
+    one {{{$count} model}}
+    *   {{{$count} models}}
+settings-ai-local-no-models = No models
+settings-ai-local-unreachable = Unreachable
+settings-ai-local-invalid-port = Port must be a number between 1 and 65535.
+tooltip-settings-ai-local-toggle = Configure {$provider} host, port and enablement
+tooltip-settings-ai-local-enable = Include {$provider} models in the AI model picker
+tooltip-settings-ai-local-host = Hostname, LAN IP or base URL for {$provider}
+tooltip-settings-ai-local-port = TCP port for {$provider}
+tooltip-settings-ai-local-probe = Probe {$provider} at {$address} for available models
+tooltip-settings-ai-local-save = Save {$provider} host and port settings

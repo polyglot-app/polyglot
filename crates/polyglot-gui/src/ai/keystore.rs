@@ -8,10 +8,11 @@
 //! AI provider API keys are stored under `urn:polyglot:ai:api-key:<ENV_NAME>` as
 //! [`SecretValue::Text`].
 
+use crate::settings::{LocalProviderConfig, LocalProviderKind};
 use anyhow::{Context, Result, anyhow};
 use genai::adapter::AdapterKind;
-use genai::resolver::{AuthData, AuthResolver};
-use genai::{Client, ModelIden};
+use genai::resolver::{AuthData, AuthResolver, Endpoint};
+use genai::{Client, ModelIden, ServiceTarget};
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -314,11 +315,53 @@ impl KeyStore {
     }
 }
 
+/// Process-wide live registry of local AI inference server configurations shared with `genai`.
+pub type LocalProviderRegistry = Arc<RwLock<Vec<LocalProviderConfig>>>;
+
+/// Extracts a `(LocalProviderKind, raw_model_name)` pair from a namespaced local model spec
+/// such as `"ollama::llama3.2"`, `"lm_studio::qwen2.5"`, `"llama_cpp::mistral"` or `"vllm::qwen"`.
+pub fn parse_local_model_spec(spec: &str) -> Option<(LocalProviderKind, &str)> {
+    let (ns, model) = spec.split_once("::")?;
+    let kind = LocalProviderKind::from_slug(ns)?;
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some((kind, trimmed))
+}
+
+fn lookup_local_config(
+    registry: &LocalProviderRegistry,
+    kind: LocalProviderKind,
+) -> LocalProviderConfig {
+    registry
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|cfg| cfg.kind == kind)
+        .cloned()
+        .unwrap_or_else(|| LocalProviderConfig::default_for(kind))
+}
+
 /// Builds a `genai::Client` whose [`AuthResolver`] checks the live [`KeyStore`] first
 /// and falls back to `genai`'s default environment-variable lookup when no keyring key is saved.
 pub fn build_genai_client(keystore: Arc<KeyStore>) -> genai::Result<Client> {
+    build_genai_client_with_local(keystore, Arc::new(RwLock::new(Vec::new())))
+}
+
+/// Builds a `genai::Client` wired with both the live [`KeyStore`] and a live
+/// [`LocalProviderRegistry`] so local provider host/port edits take effect immediately.
+pub fn build_genai_client_with_local(
+    keystore: Arc<KeyStore>,
+    local_providers: LocalProviderRegistry,
+) -> genai::Result<Client> {
     let auth_resolver = AuthResolver::from_resolver_fn(
         move |model_iden: ModelIden| -> Result<Option<AuthData>, genai::resolver::Error> {
+            if model_iden.adapter_kind == AdapterKind::Ollama
+                || parse_local_model_spec(model_iden.model_name.as_ref()).is_some()
+            {
+                return Ok(Some(AuthData::from_single("not-needed")));
+            }
             if let Some(key) = keystore.get_keyring_key_for_adapter(model_iden.adapter_kind) {
                 return Ok(Some(AuthData::from_single(key)));
             }
@@ -326,7 +369,25 @@ pub fn build_genai_client(keystore: Arc<KeyStore>) -> genai::Result<Client> {
             Ok(None)
         },
     );
-    Client::builder().with_auth_resolver(auth_resolver).build()
+    Client::builder()
+        .with_auth_resolver(auth_resolver)
+        .with_service_target_resolver_fn(
+            move |mut target: ServiceTarget| -> Result<ServiceTarget, genai::resolver::Error> {
+                let raw_name = target.model.model_name.to_string();
+                if let Some((kind, model_name)) = parse_local_model_spec(&raw_name) {
+                    let cfg = lookup_local_config(&local_providers, kind);
+                    target.endpoint = Endpoint::from_owned(cfg.endpoint_url());
+                    target.auth = AuthData::from_single("not-needed");
+                    target.model = ModelIden::new(kind.adapter_kind(), model_name.to_string());
+                } else if target.model.adapter_kind == AdapterKind::Ollama {
+                    let cfg = lookup_local_config(&local_providers, LocalProviderKind::Ollama);
+                    target.endpoint = Endpoint::from_owned(cfg.endpoint_url());
+                    target.auth = AuthData::from_single("not-needed");
+                }
+                Ok(target)
+            },
+        )
+        .build()
 }
 
 fn open_entry(store: &Arc<CredentialStore>, require_user_presence: bool) -> Result<Entry> {

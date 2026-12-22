@@ -1,5 +1,16 @@
 use super::*;
 
+/// Live probe state displayed next to each local AI inference server in Settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum LocalProbeStatus {
+    /// Currently probing the server endpoint.
+    Probing,
+    /// Last probe succeeded and discovered `count` models.
+    Found(usize),
+    /// Last probe failed with an error message.
+    Error(String),
+}
+
 pub(super) fn swatch_dot(hex: &str, cx: &App) -> impl IntoElement {
     let color = parse_hex_color(hex);
     div()
@@ -108,6 +119,40 @@ impl PolyglotStudio {
         ));
 
         self.settings_expanded_provider = None;
+        self.settings_show_all_providers = false;
+        self.settings_expanded_local_provider = None;
+        self.settings_local_error = None;
+        // Pre-create host & port InputState entities for every supported local provider.
+        for cfg in self.settings.all_local_provider_configs() {
+            let host_str = cfg.host.clone();
+            let port_str = cfg.port.to_string();
+            if let Some(existing) = self.settings_local_host_inputs.get(&cfg.kind).cloned() {
+                existing.update(cx, |inp, cx| {
+                    inp.set_value(host_str.clone(), window, cx);
+                    inp.set_placeholder(t(keys::SETTINGS_AI_LOCAL_HOST_PLACEHOLDER), window, cx);
+                });
+            } else {
+                let state = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .default_value(host_str)
+                        .placeholder(t(keys::SETTINGS_AI_LOCAL_HOST_PLACEHOLDER))
+                });
+                self.settings_local_host_inputs.insert(cfg.kind, state);
+            }
+            if let Some(existing) = self.settings_local_port_inputs.get(&cfg.kind).cloned() {
+                existing.update(cx, |inp, cx| {
+                    inp.set_value(port_str.clone(), window, cx);
+                    inp.set_placeholder(cfg.kind.default_port().to_string(), window, cx);
+                });
+            } else {
+                let state = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .default_value(port_str)
+                        .placeholder(cfg.kind.default_port().to_string())
+                });
+                self.settings_local_port_inputs.insert(cfg.kind, state);
+            }
+        }
         // Pre-create masked InputState entities for every configurable AI provider.
         let configurable = all_configurable_providers();
         for provider in &configurable {
@@ -158,118 +203,7 @@ impl PolyglotStudio {
                     .render_settings_tab(&ext_tab.id, window, cx)
                     .unwrap_or_else(|| div().into_any_element())
             } else {
-                let backend_err = studio
-                    .read(cx)
-                    .ai_keystore
-                    .backend_error()
-                    .map(str::to_owned);
-                let save_err = studio.read(cx).settings_key_error.clone();
-                let keystore_writable = studio.read(cx).ai_keystore.is_available();
-                let search_entity = search_input.clone();
-                let search_query = search_entity.read(cx).value().trim().to_lowercase();
-                let providers = all_configurable_providers();
-                let mut visible_count = 0usize;
-                let filtered_rows: Vec<_> = providers
-                    .into_iter()
-                    .enumerate()
-                    .filter_map(|(ix, provider)| {
-                        let row = Self::render_ai_provider_key_row(
-                            &studio,
-                            ix,
-                            visible_count > 0,
-                            &provider,
-                            &search_query,
-                            keystore_writable,
-                            cx,
-                        )?;
-                        visible_count += 1;
-                        Some(row)
-                    })
-                    .collect();
-
-                v_flex()
-                    .gap_2p5()
-                    .child(Self::render_settings_ai_prompts_row(&studio, cx))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(t(keys::SETTINGS_AI_KEYS_DESC)),
-                    )
-                    .when_some(backend_err, |col, err| {
-                        col.child(
-                            div()
-                                .px_2p5()
-                                .py_2()
-                                .rounded(cx.theme().radius)
-                                .border_1()
-                                .border_color(cx.theme().warning.opacity(0.45))
-                                .bg(cx.theme().warning.opacity(0.10))
-                                .text_xs()
-                                .text_color(cx.theme().foreground)
-                                .child(tf(
-                                    keys::SETTINGS_AI_KEYRING_UNAVAILABLE,
-                                    &[("error", err.into())],
-                                )),
-                        )
-                    })
-                    .when_some(save_err, |col, err| {
-                        col.child(
-                            div()
-                                .px_2p5()
-                                .py_1p5()
-                                .rounded(cx.theme().radius)
-                                .border_1()
-                                .border_color(cx.theme().danger.opacity(0.45))
-                                .bg(cx.theme().danger.opacity(0.10))
-                                .text_xs()
-                                .text_color(cx.theme().danger)
-                                .child(tf(keys::SETTINGS_AI_SAVE_ERROR, &[("error", err.into())])),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("settings-ai-search-wrap")
-                            .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_AI_SEARCH)))
-                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                            .child(
-                                Input::new(&search_entity)
-                                    .accessibility_id("settings.ai.search")
-                                    .aria_label(t(keys::TOOLTIP_SETTINGS_AI_SEARCH))
-                                    .small()
-                                    .prefix(
-                                        Icon::new(IconName::Search)
-                                            .size_3p5()
-                                            .text_color(cx.theme().muted_foreground),
-                                    )
-                                    .cleanable(true),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("ai-provider-keys-scroll")
-                            .h(px(304.))
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .rounded(cx.theme().radius)
-                            .overflow_y_scrollbar()
-                            .child(if filtered_rows.is_empty() {
-                                v_flex()
-                                    .py_8()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(t(keys::SETTINGS_AI_SEARCH_EMPTY)),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                v_flex().children(filtered_rows).into_any_element()
-                            }),
-                    )
-                    .into_any_element()
+                Self::render_settings_ai_providers_tab(&studio, &search_input, cx)
             };
 
             let mut tab_bar = TabBar::new("settings-section-tabs")
@@ -979,6 +913,687 @@ impl PolyglotStudio {
                         }),
                 ))
             })
+            .into_any_element()
+    }
+
+    pub(super) fn sync_local_ai_registry(&self) {
+        let mut guard = self
+            .local_ai_registry
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = self.settings.all_local_provider_configs();
+    }
+
+    fn persist_local_provider_config(&mut self, cfg: LocalProviderConfig) {
+        self.settings.set_local_provider_config(cfg);
+        self.sync_local_ai_registry();
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
+            warn!(error = %err, "failed to persist local AI provider settings");
+        }
+    }
+
+    fn read_local_provider_draft(
+        &self,
+        kind: LocalProviderKind,
+        cx: &App,
+    ) -> Result<LocalProviderConfig, String> {
+        let current = self.settings.local_provider_config(kind);
+        let host = self
+            .settings_local_host_inputs
+            .get(&kind)
+            .map(|inp| inp.read(cx).value().trim().to_string())
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| current.host.clone());
+        let port_raw = self
+            .settings_local_port_inputs
+            .get(&kind)
+            .map(|inp| inp.read(cx).value().trim().to_string())
+            .unwrap_or_else(|| current.port.to_string());
+        let port = port_raw
+            .parse::<u16>()
+            .ok()
+            .filter(|&p| p > 0)
+            .ok_or_else(|| t(keys::SETTINGS_AI_LOCAL_INVALID_PORT))?;
+        Ok(LocalProviderConfig {
+            kind,
+            enabled: current.enabled,
+            host,
+            port,
+        })
+    }
+
+    pub(super) fn toggle_local_provider_enabled(
+        &mut self,
+        kind: LocalProviderKind,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut cfg = self
+            .read_local_provider_draft(kind, cx)
+            .unwrap_or_else(|_| self.settings.local_provider_config(kind));
+        cfg.enabled = enabled;
+        self.settings_local_error = None;
+        self.persist_local_provider_config(cfg);
+        self.refresh_ai_models(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn save_local_provider_inputs(
+        &mut self,
+        kind: LocalProviderKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.read_local_provider_draft(kind, cx) {
+            Ok(cfg) => {
+                let was_enabled = cfg.enabled;
+                self.settings_local_error = None;
+                self.persist_local_provider_config(cfg);
+                if was_enabled {
+                    self.refresh_ai_models(window, cx);
+                }
+            }
+            Err(err) => {
+                self.settings_local_error = Some(err);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn probe_local_provider_now(
+        &mut self,
+        kind: LocalProviderKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cfg = match self.read_local_provider_draft(kind, cx) {
+            Ok(cfg) => {
+                self.settings_local_error = None;
+                self.persist_local_provider_config(cfg.clone());
+                cfg
+            }
+            Err(err) => {
+                self.settings_local_error = Some(err);
+                cx.notify();
+                return;
+            }
+        };
+
+        self.settings_local_probe_status
+            .insert(kind, LocalProbeStatus::Probing);
+        let client = self.ai_client.clone();
+        let rt = self.tokio_rt.clone();
+        cx.notify();
+
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let probe_res = cx
+                .background_spawn(async move { rt.block_on(probe_local_provider(&client, &cfg)) })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_local_provider_probe(kind, probe_res, window, cx);
+            });
+        });
+        self.settings_local_probe_tasks.insert(kind, task);
+    }
+
+    fn finish_local_provider_probe(
+        &mut self,
+        kind: LocalProviderKind,
+        probe_res: Result<Vec<crate::ai::providers::ModelChoice>, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_local_probe_tasks.remove(&kind);
+        match probe_res {
+            Ok(models) => {
+                let count = models.len();
+                self.settings_local_probe_status
+                    .insert(kind, LocalProbeStatus::Found(count));
+                let mut saved = self.settings.local_provider_config(kind);
+                if count > 0 && !saved.enabled {
+                    saved.enabled = true;
+                    self.persist_local_provider_config(saved.clone());
+                }
+                if saved.enabled {
+                    self.refresh_ai_models(window, cx);
+                }
+            }
+            Err(err) => {
+                self.settings_local_probe_status
+                    .insert(kind, LocalProbeStatus::Error(err));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_settings_ai_providers_tab(
+        studio: &Entity<Self>,
+        search_input: &Entity<InputState>,
+        cx: &App,
+    ) -> AnyElement {
+        let backend_err = studio
+            .read(cx)
+            .ai_keystore
+            .backend_error()
+            .map(str::to_owned);
+        let save_err = studio.read(cx).settings_key_error.clone();
+        let keystore_writable = studio.read(cx).ai_keystore.is_available();
+        let search_entity = search_input.clone();
+        let search_query = search_entity.read(cx).value().trim().to_lowercase();
+
+        div()
+            .id("settings-ai-tab-scroll")
+            .max_h(px(460.))
+            .overflow_y_scrollbar()
+            .pr_1()
+            .child(
+                v_flex()
+                    .gap_2p5()
+                    .child(Self::render_settings_ai_prompts_row(studio, cx))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::SETTINGS_AI_KEYS_DESC)),
+                    )
+                    .when_some(backend_err, |col, err| {
+                        col.child(
+                            div()
+                                .px_2p5()
+                                .py_2()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().warning.opacity(0.45))
+                                .bg(cx.theme().warning.opacity(0.10))
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(tf(
+                                    keys::SETTINGS_AI_KEYRING_UNAVAILABLE,
+                                    &[("error", err.into())],
+                                )),
+                        )
+                    })
+                    .when_some(save_err, |col, err| {
+                        col.child(
+                            div()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().danger.opacity(0.45))
+                                .bg(cx.theme().danger.opacity(0.10))
+                                .text_xs()
+                                .text_color(cx.theme().danger)
+                                .child(tf(keys::SETTINGS_AI_SAVE_ERROR, &[("error", err.into())])),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("settings-ai-search-wrap")
+                            .tooltip(text_tooltip(t(keys::TOOLTIP_SETTINGS_AI_SEARCH)))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                            .child(
+                                Input::new(&search_entity)
+                                    .accessibility_id("settings.ai.search")
+                                    .aria_label(t(keys::TOOLTIP_SETTINGS_AI_SEARCH))
+                                    .small()
+                                    .prefix(
+                                        Icon::new(IconName::Search)
+                                            .size_3p5()
+                                            .text_color(cx.theme().muted_foreground),
+                                    )
+                                    .cleanable(true),
+                            ),
+                    )
+                    .child(Self::render_cloud_providers_section(
+                        studio,
+                        &search_query,
+                        keystore_writable,
+                        cx,
+                    ))
+                    .child(Self::render_local_models_section(studio, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn render_cloud_providers_section(
+        studio: &Entity<Self>,
+        search_query: &str,
+        keystore_writable: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let show_all = studio.read(cx).settings_show_all_providers || !search_query.is_empty();
+        let providers = all_configurable_providers();
+        let hidden_count = providers
+            .iter()
+            .filter(|p| !is_featured_provider(p.kind))
+            .count();
+
+        let mut visible_count = 0usize;
+        let filtered_rows: Vec<_> = providers
+            .into_iter()
+            .enumerate()
+            .filter(|(_, p)| show_all || is_featured_provider(p.kind))
+            .filter_map(|(ix, provider)| {
+                let row = Self::render_ai_provider_key_row(
+                    studio,
+                    ix,
+                    visible_count > 0,
+                    &provider,
+                    search_query,
+                    keystore_writable,
+                    cx,
+                )?;
+                visible_count += 1;
+                Some(row)
+            })
+            .collect();
+
+        let toggle_row = if search_query.is_empty() && hidden_count > 0 {
+            let expanded = studio.read(cx).settings_show_all_providers;
+            let studio_toggle = studio.clone();
+            let (label, tip, acc_id) = if expanded {
+                (
+                    t(keys::SETTINGS_AI_SHOW_LESS),
+                    t(keys::TOOLTIP_SETTINGS_AI_SHOW_LESS),
+                    "settings.ai.providers.show-less",
+                )
+            } else {
+                (
+                    tf(
+                        keys::SETTINGS_AI_SHOW_MORE,
+                        &[("count", (hidden_count as i64).into())],
+                    ),
+                    t(keys::TOOLTIP_SETTINGS_AI_SHOW_MORE),
+                    "settings.ai.providers.show-more",
+                )
+            };
+            Some(
+                h_flex()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .px_3()
+                    .py_1p5()
+                    .justify_center()
+                    .child(with_tooltip(
+                        "settings-ai-show-more-tip",
+                        tip,
+                        Button::new("settings-ai-show-more-btn")
+                            .accessibility_id(acc_id)
+                            .accessibility_label(label.clone())
+                            .link()
+                            .xsmall()
+                            .label(label)
+                            .on_click(move |_, _, cx| {
+                                studio_toggle.update(cx, |s, cx| {
+                                    s.settings_show_all_providers = !s.settings_show_all_providers;
+                                    cx.notify();
+                                });
+                            }),
+                    )),
+            )
+        } else {
+            None
+        };
+
+        div()
+            .id("ai-provider-keys-scroll")
+            .border_1()
+            .border_color(cx.theme().border)
+            .rounded(cx.theme().radius)
+            .child(if filtered_rows.is_empty() {
+                v_flex()
+                    .py_6()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::SETTINGS_AI_SEARCH_EMPTY)),
+                    )
+                    .into_any_element()
+            } else {
+                v_flex()
+                    .children(filtered_rows)
+                    .when_some(toggle_row, |col, row| col.child(row))
+                    .into_any_element()
+            })
+            .into_any_element()
+    }
+
+    fn render_local_models_section(studio: &Entity<Self>, cx: &App) -> AnyElement {
+        let local_err = studio.read(cx).settings_local_error.clone();
+        let configs = studio.read(cx).settings.all_local_provider_configs();
+        let rows: Vec<AnyElement> = configs
+            .into_iter()
+            .enumerate()
+            .map(|(ix, cfg)| Self::render_local_provider_row(studio, ix, ix > 0, cfg, cx))
+            .collect();
+
+        v_flex()
+            .pt_1p5()
+            .gap_1p5()
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::SETTINGS_AI_LOCAL_HEADING)),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::SETTINGS_AI_LOCAL_DESC)),
+            )
+            .when_some(local_err, |col, err| {
+                col.child(
+                    div()
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().danger.opacity(0.45))
+                        .bg(cx.theme().danger.opacity(0.10))
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(err),
+                )
+            })
+            .child(
+                div()
+                    .id("ai-local-providers-card")
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .rounded(cx.theme().radius)
+                    .child(v_flex().children(rows)),
+            )
+            .into_any_element()
+    }
+
+    fn render_local_provider_row(
+        studio: &Entity<Self>,
+        ix: usize,
+        show_top_divider: bool,
+        cfg: LocalProviderConfig,
+        cx: &App,
+    ) -> AnyElement {
+        let kind = cfg.kind;
+        let slug = kind.slug();
+        let label = kind.display_label();
+        let address = cfg.display_address();
+        let is_expanded = studio.read(cx).settings_expanded_local_provider == Some(kind);
+        let probe_status = studio
+            .read(cx)
+            .settings_local_probe_status
+            .get(&kind)
+            .cloned();
+        let is_probing = matches!(probe_status, Some(LocalProbeStatus::Probing));
+
+        let status_badge = match &probe_status {
+            Some(LocalProbeStatus::Probing) => Tag::secondary()
+                .small()
+                .child(t(keys::SETTINGS_AI_LOCAL_PROBING)),
+            Some(LocalProbeStatus::Found(0)) => Tag::secondary()
+                .small()
+                .outline()
+                .child(t(keys::SETTINGS_AI_LOCAL_NO_MODELS)),
+            Some(LocalProbeStatus::Found(n)) => Tag::primary().small().child(tf(
+                keys::SETTINGS_AI_LOCAL_MODELS_FOUND,
+                &[("count", (*n as i64).into())],
+            )),
+            Some(LocalProbeStatus::Error(_)) => Tag::danger()
+                .small()
+                .child(t(keys::SETTINGS_AI_LOCAL_UNREACHABLE)),
+            None if cfg.enabled => Tag::primary()
+                .small()
+                .child(t(keys::SETTINGS_AI_LOCAL_ENABLED)),
+            None => Tag::secondary()
+                .small()
+                .child(t(keys::SETTINGS_AI_LOCAL_DISABLED)),
+        };
+
+        let probe_error_detail = match &probe_status {
+            Some(LocalProbeStatus::Error(err)) => Some(err.clone()),
+            _ => None,
+        };
+
+        let studio_toggle = studio.clone();
+        let studio_probe = studio.clone();
+        let toggle_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_LOCAL_TOGGLE,
+            &[("provider", label.into())],
+        );
+        let probe_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_LOCAL_PROBE,
+            &[
+                ("provider", label.into()),
+                ("address", address.as_str().into()),
+            ],
+        );
+
+        let editor_row = is_expanded.then(|| Self::render_local_provider_editor(studio, &cfg, cx));
+
+        v_flex()
+            .id(("ai-local-provider-row", ix))
+            .when(show_top_divider, |row| {
+                row.border_t_1().border_color(cx.theme().border)
+            })
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_2()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .hover(|s| s.bg(cx.theme().list_hover))
+                    .child(
+                        h_flex()
+                            .id(("ai-local-provider-header", ix))
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .accessibility_id(format!("settings.ai.local.{slug}.toggle"))
+                            .aria_label(label)
+                            .tooltip(text_tooltip(toggle_tip))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                            .on_click(move |_, _, cx| {
+                                studio_toggle.update(cx, |s, cx| {
+                                    s.settings_expanded_local_provider =
+                                        if s.settings_expanded_local_provider == Some(kind) {
+                                            None
+                                        } else {
+                                            Some(kind)
+                                        };
+                                    s.settings_local_error = None;
+                                    cx.notify();
+                                });
+                            })
+                            .child(div().text_xs().font_semibold().child(label))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(address),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .flex_shrink_0()
+                            .child(status_badge)
+                            .child(with_tooltip(
+                                ("ai-local-probe-tip", ix),
+                                probe_tip,
+                                Button::new(("ai-local-probe-btn", ix))
+                                    .accessibility_id(format!("settings.ai.local.{slug}.probe"))
+                                    .accessibility_label(format!(
+                                        "{} {}",
+                                        t(keys::SETTINGS_AI_LOCAL_PROBE),
+                                        label
+                                    ))
+                                    .outline()
+                                    .xsmall()
+                                    .disabled(is_probing)
+                                    .label(if is_probing {
+                                        t(keys::SETTINGS_AI_LOCAL_PROBING)
+                                    } else {
+                                        t(keys::SETTINGS_AI_LOCAL_PROBE)
+                                    })
+                                    .on_click(move |_, window, cx| {
+                                        studio_probe.update(cx, |s, cx| {
+                                            s.probe_local_provider_now(kind, window, cx);
+                                        });
+                                    }),
+                            )),
+                    ),
+            )
+            .when_some(probe_error_detail, |col, err| {
+                col.child(
+                    div()
+                        .px_3()
+                        .pb_1p5()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(err),
+                )
+            })
+            .when_some(editor_row, |col, editor| col.child(editor))
+            .into_any_element()
+    }
+
+    fn render_local_provider_editor(
+        studio: &Entity<Self>,
+        cfg: &LocalProviderConfig,
+        cx: &App,
+    ) -> AnyElement {
+        let kind = cfg.kind;
+        let slug = kind.slug();
+        let label = kind.display_label();
+        let Some(host_input) = studio
+            .read(cx)
+            .settings_local_host_inputs
+            .get(&kind)
+            .cloned()
+        else {
+            return div().into_any_element();
+        };
+        let Some(port_input) = studio
+            .read(cx)
+            .settings_local_port_inputs
+            .get(&kind)
+            .cloned()
+        else {
+            return div().into_any_element();
+        };
+
+        let studio_enable = studio.clone();
+        let studio_save = studio.clone();
+        let enable_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_LOCAL_ENABLE,
+            &[("provider", label.into())],
+        );
+        let host_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_LOCAL_HOST,
+            &[("provider", label.into())],
+        );
+        let port_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_LOCAL_PORT,
+            &[("provider", label.into())],
+        );
+        let save_tip = tf(
+            keys::TOOLTIP_SETTINGS_AI_LOCAL_SAVE,
+            &[("provider", label.into())],
+        );
+
+        h_flex()
+            .px_3()
+            .pb_2p5()
+            .pt_0p5()
+            .items_center()
+            .gap_2()
+            .child(
+                h_flex()
+                    .id(format!("ai-local-enable-wrap-{slug}"))
+                    .items_center()
+                    .gap_1p5()
+                    .flex_shrink_0()
+                    .accessibility_id(format!("settings.ai.local.{slug}.enabled"))
+                    .tooltip(text_tooltip(enable_tip))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .child(
+                        Switch::new(format!("ai-local-enable-switch-{slug}"))
+                            .accessibility_label(format!(
+                                "{} {}",
+                                t(keys::SETTINGS_AI_LOCAL_ENABLE),
+                                label
+                            ))
+                            .small()
+                            .checked(cfg.enabled)
+                            .on_click(move |checked, window, cx| {
+                                let enabled = *checked;
+                                studio_enable.update(cx, |s, cx| {
+                                    s.toggle_local_provider_enabled(kind, enabled, window, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::SETTINGS_AI_LOCAL_ENABLE)),
+                    ),
+            )
+            .child(
+                div()
+                    .id(format!("ai-local-host-wrap-{slug}"))
+                    .flex_1()
+                    .min_w_0()
+                    .tooltip(text_tooltip(host_tip.clone()))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .child(
+                        Input::new(&host_input)
+                            .accessibility_id(format!("settings.ai.local.{slug}.host"))
+                            .aria_label(host_tip)
+                            .small(),
+                    ),
+            )
+            .child(
+                div()
+                    .id(format!("ai-local-port-wrap-{slug}"))
+                    .w(px(76.))
+                    .flex_shrink_0()
+                    .tooltip(text_tooltip(port_tip.clone()))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .child(
+                        Input::new(&port_input)
+                            .accessibility_id(format!("settings.ai.local.{slug}.port"))
+                            .aria_label(port_tip)
+                            .small(),
+                    ),
+            )
+            .child(with_tooltip(
+                format!("ai-local-save-tip-{slug}"),
+                save_tip,
+                Button::new(format!("ai-local-save-btn-{slug}"))
+                    .accessibility_id(format!("settings.ai.local.{slug}.save"))
+                    .small()
+                    .primary()
+                    .label(t(keys::SETTINGS_AI_KEY_SAVE))
+                    .on_click(move |_, window, cx| {
+                        studio_save.update(cx, |s, cx| {
+                            s.save_local_provider_inputs(kind, window, cx);
+                        });
+                    }),
+            ))
             .into_any_element()
     }
 }

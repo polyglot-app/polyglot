@@ -1055,3 +1055,37 @@ summary-documents-search-placeholder = Filtrer les documents par chemin ou forma
 tooltip-summary-doc-open-source = Ouvrir le document source {$path}
 tooltip-summary-doc-open-locale = Ouvrir le document {$locale} {$path}
 tooltip-summary-doc-last-translated = Dernière traduction {$timestamp} ({$origin})
+
+# Modèles locaux et affichage des fournisseurs
+settings-ai-show-more =
+    .input {$count :number}
+    .match $count
+    one {{Afficher {$count} fournisseur supplémentaire}}
+    *   {{Afficher {$count} fournisseurs supplémentaires}}
+settings-ai-show-less = Afficher moins de fournisseurs
+tooltip-settings-ai-show-more = Afficher tous les fournisseurs IA supplémentaires
+tooltip-settings-ai-show-less = Afficher uniquement les fournisseurs IA mis en avant
+settings-ai-local-heading = Modèles locaux
+settings-ai-local-desc = Connectez-vous à la demande à des serveurs d'inférence locaux ou réseau. Configurez l'hôte et le port, puis cliquez sur Tester pour détecter les modèles.
+settings-ai-local-enable = Activer
+settings-ai-local-host = Hôte
+settings-ai-local-port = Port
+settings-ai-local-host-placeholder = localhost ou 192.168.x.x
+settings-ai-local-probe = Tester
+settings-ai-local-probing = Test…
+settings-ai-local-disabled = Désactivé
+settings-ai-local-enabled = Activé
+settings-ai-local-models-found =
+    .input {$count :number}
+    .match $count
+    one {{{$count} modèle}}
+    *   {{{$count} modèles}}
+settings-ai-local-no-models = Aucun modèle
+settings-ai-local-unreachable = Injoignable
+settings-ai-local-invalid-port = Le port doit être un nombre entre 1 et 65535.
+tooltip-settings-ai-local-toggle = Configurer l'hôte, le port et l'activation de {$provider}
+tooltip-settings-ai-local-enable = Inclure les modèles {$provider} dans le sélecteur de modèles IA
+tooltip-settings-ai-local-host = Nom d'hôte, IP locale ou URL de base pour {$provider}
+tooltip-settings-ai-local-port = Port TCP pour {$provider}
+tooltip-settings-ai-local-probe = Tester {$provider} sur {$address} pour détecter les modèles disponibles
+tooltip-settings-ai-local-save = Enregistrer l'hôte et le port de {$provider}

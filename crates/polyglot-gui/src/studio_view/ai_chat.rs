@@ -694,15 +694,20 @@ impl PolyglotStudio {
         self.ai_providers = detect_available_providers(&self.ai_keystore, process_env);
         self.ai_models_loading = true;
         let providers = self.ai_providers.clone();
+        let local_providers = self.settings.enabled_local_providers();
         let client = self.ai_client.clone();
         let rt = self.tokio_rt.clone();
         cx.notify();
 
         self.model_load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let catalog: Vec<ProviderModels> = cx
-                .background_spawn(
-                    async move { rt.block_on(load_model_catalog(&client, &providers)) },
-                )
+                .background_spawn(async move {
+                    rt.block_on(load_model_catalog_with_local(
+                        &client,
+                        &providers,
+                        &local_providers,
+                    ))
+                })
                 .await;
 
             let _ = this.update_in(cx, |studio, window, cx| {

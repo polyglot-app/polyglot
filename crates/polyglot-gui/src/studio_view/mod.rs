@@ -26,7 +26,9 @@ use crate::ai::agent::{
     AgentEvent, TokenUsage, format_compact_tokens, format_exact_tokens, format_turn_duration,
     run_turn_for_target,
 };
-use crate::ai::keystore::{KeySource, KeyStore, build_genai_client};
+use crate::ai::keystore::{
+    KeySource, KeyStore, LocalProviderRegistry, build_genai_client_with_local,
+};
 use crate::ai::prompt::{
     AiPromptContext, ProjectContext, WorkspacePromptContext, build_auto_translate_project_prompt,
     build_auto_translate_workspace_prompt, system_prompt_for_scope_with_custom,
@@ -38,7 +40,8 @@ use crate::ai::prompts_store::{
 };
 use crate::ai::providers::{
     ProviderInfo, ProviderModels, all_configurable_providers, detect_available_providers,
-    load_model_catalog, process_env, provider_label_from_spec,
+    is_featured_provider, load_model_catalog_with_local, probe_local_provider, process_env,
+    provider_label_from_spec,
 };
 use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
 use crate::app_menu::{
@@ -80,8 +83,8 @@ use crate::sandbox::{
     format_download_size, is_in_sandbox, probe_sandbox_size, sandbox_dir, sandbox_exists,
 };
 use crate::settings::{
-    ConfigEditorMode, GuiSettings, SavedActiveDocument, SavedProjectSession, SavedWindowBounds,
-    ThemePreference,
+    ConfigEditorMode, GuiSettings, LocalProviderConfig, LocalProviderKind, SavedActiveDocument,
+    SavedProjectSession, SavedWindowBounds, ThemePreference,
 };
 use crate::themes::ThemePalette;
 use crate::toolbar_search::{
@@ -265,6 +268,7 @@ pub struct PolyglotStudio {
     chat_input: Entity<TextareaState>,
     ai_chat_list_state: ListState,
     ai_keystore: Arc<KeyStore>,
+    local_ai_registry: LocalProviderRegistry,
     ai_client: genai::Client,
     ai_providers: Vec<ProviderInfo>,
     ai_models_loading: bool,
@@ -274,12 +278,19 @@ pub struct PolyglotStudio {
     ai_session: WindowAiSession,
     settings_active_tab: usize,
     settings_expanded_provider: Option<&'static str>,
+    settings_show_all_providers: bool,
     settings_key_inputs: HashMap<&'static str, Entity<InputState>>,
     settings_provider_search: Option<Entity<InputState>>,
     settings_provider_search_sub: Option<Subscription>,
     settings_max_tool_rounds_input: Option<Entity<InputState>>,
     settings_max_tool_rounds_sub: Option<Subscription>,
     settings_key_error: Option<String>,
+    settings_expanded_local_provider: Option<LocalProviderKind>,
+    settings_local_host_inputs: HashMap<LocalProviderKind, Entity<InputState>>,
+    settings_local_port_inputs: HashMap<LocalProviderKind, Entity<InputState>>,
+    settings_local_probe_status: HashMap<LocalProviderKind, settings_dialog::LocalProbeStatus>,
+    settings_local_probe_tasks: HashMap<LocalProviderKind, Task<()>>,
+    settings_local_error: Option<String>,
     file_dialog_error: Option<String>,
     file_dialog_ext: &'static str,
     file_dialog_sub: Option<Subscription>,
@@ -853,8 +864,12 @@ impl PolyglotStudio {
         };
         #[cfg(not(debug_assertions))]
         let ai_keystore = KeyStore::init_platform();
-        let ai_client = build_genai_client(ai_keystore.clone())
-            .unwrap_or_else(|err| panic!("failed to initialize genai client: {err}"));
+        let local_ai_registry: LocalProviderRegistry = Arc::new(std::sync::RwLock::new(
+            settings.all_local_provider_configs(),
+        ));
+        let ai_client =
+            build_genai_client_with_local(ai_keystore.clone(), local_ai_registry.clone())
+                .unwrap_or_else(|err| panic!("failed to initialize genai client: {err}"));
         #[cfg(debug_assertions)]
         let ai_providers = if persist_disabled {
             Vec::new()
@@ -1080,6 +1095,7 @@ impl PolyglotStudio {
             chat_input,
             ai_chat_list_state: ListState::new(0, ListAlignment::Top, px(400.)),
             ai_keystore,
+            local_ai_registry,
             ai_client,
             ai_providers,
             ai_models_loading: false,
@@ -1089,12 +1105,19 @@ impl PolyglotStudio {
             ai_session,
             settings_active_tab: 0,
             settings_expanded_provider: None,
+            settings_show_all_providers: false,
             settings_key_inputs: HashMap::new(),
             settings_provider_search: None,
             settings_provider_search_sub: None,
             settings_max_tool_rounds_input: None,
             settings_max_tool_rounds_sub: None,
             settings_key_error: None,
+            settings_expanded_local_provider: None,
+            settings_local_host_inputs: HashMap::new(),
+            settings_local_port_inputs: HashMap::new(),
+            settings_local_probe_status: HashMap::new(),
+            settings_local_probe_tasks: HashMap::new(),
+            settings_local_error: None,
             file_dialog_error: None,
             file_dialog_ext: "mf2",
             file_dialog_sub: None,

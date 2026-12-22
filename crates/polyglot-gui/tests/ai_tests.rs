@@ -623,9 +623,9 @@ fn detects_providers_from_keystore_and_env() {
     assert_eq!(
         kinds,
         vec![
-            AdapterKind::Anthropic,
+            AdapterKind::Gemini,
             AdapterKind::OpenAI,
-            AdapterKind::Gemini
+            AdapterKind::Anthropic
         ]
     );
 }

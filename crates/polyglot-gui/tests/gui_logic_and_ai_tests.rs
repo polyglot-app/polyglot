@@ -1817,6 +1817,7 @@ mod settings_themes_search_menu_tests {
             ai_model: Some("openai::gpt-4o".to_string()),
             auto_translate_new_language: false,
             ai_max_tool_rounds: 9999,
+            local_ai_providers: Vec::new(),
             config_editor_mode: ConfigEditorMode::Toml,
             recent_projects: Vec::new(),
             layout: SavedLayoutState {
