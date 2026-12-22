@@ -69,7 +69,7 @@ pub use parser::{
 pub use preview::{
     MessagePreviewSnapshot, MessageVariableSpec, PreviewLocaleEntry, PreviewLocaleStatus,
     VariableKind, build_message_preview, find_pattern_by_key, inspect_pattern_variables,
-    render_message_key,
+    parse_single_message_for_preview, render_message_key,
 };
 pub use runtime::{FluentLocalizer, MessageArg};
 pub use status::{

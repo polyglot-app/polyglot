@@ -6,33 +6,45 @@ use crate::{text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, list, px,
+    Subscription, Task, Window, div, list, px,
 };
 use polyglot_lib::{
     MessagePreviewSnapshot, MessageVariableSpec, PreviewLocaleEntry, PreviewLocaleStatus,
-    VariableKind, render_message_key,
+    VariableKind, find_pattern_by_key, hash_pattern, parse_single_message_for_preview,
+    render_message_key,
 };
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-const MODAL_WIDTH_PX: f32 = 640.0;
-const MODAL_MAX_HEIGHT_PX: f32 = 660.0;
 const SCHEMA_MAX_HEIGHT_PX: f32 = 220.0;
 const LIST_OVERDRAW_PX: f32 = 300.0;
+const INLINE_EDIT_DEBOUNCE_MS: u64 = 350;
 
 /// Events emitted by [`MessagePreviewModal`] to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessagePreviewModalEvent {
-    /// Emitted when the preview modal is dismissed.
+    /// Emitted when the preview panel is dismissed.
     Closed,
+    /// Emitted after debounce (or on flush) when a locale's message value is edited inline.
+    SaveLocaleEdit {
+        /// Optional target project index when opened from a workspace summary.
+        project_ix: Option<usize>,
+        /// Message key (or `msg.attr` for Fluent attributes) being edited.
+        key: String,
+        /// BCP 47 locale tag being edited (source or target).
+        locale: String,
+        /// Value-only message text (without `key =` prefix or comments).
+        raw_value: String,
+    },
 }
 
 struct VariableField {
@@ -40,15 +52,22 @@ struct VariableField {
     input: Entity<InputState>,
 }
 
-/// Centered modal dialog showing live-formatted previews of a message across all locales,
-/// plus a collapsible variable schema form (collapsed by default).
+/// Docked editor split panel showing live-formatted previews of a message across all locales
+/// with click-to-edit inline value editing and a collapsible variable schema form.
 pub struct MessagePreviewModal {
     focus_handle: FocusHandle,
+    project_ix: Option<usize>,
     snapshot: Option<MessagePreviewSnapshot>,
     schema_expanded: bool,
     values: BTreeMap<String, String>,
     var_fields: Vec<VariableField>,
     list_state: ListState,
+    editing_locale: Option<String>,
+    edit_input: Option<Entity<TextareaState>>,
+    edit_sub: Option<Subscription>,
+    edit_save_task: Option<Task<()>>,
+    pending_edit: Option<(String, String)>,
+    edit_parse_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -65,23 +84,47 @@ impl MessagePreviewModal {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
+            project_ix: None,
             snapshot: None,
             schema_expanded: false,
             values: BTreeMap::new(),
             var_fields: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
+            editing_locale: None,
+            edit_input: None,
+            edit_sub: None,
+            edit_save_task: None,
+            pending_edit: None,
+            edit_parse_error: None,
             _subscriptions: Vec::new(),
         }
     }
 
-    /// Loads `snapshot` into the modal, resets the schema form to collapsed with sensible defaults,
-    /// and focuses the modal so `Escape` dismisses it immediately.
+    /// Loads `snapshot` into the panel (defaulting `project_ix` to `None`), resets the schema form
+    /// to collapsed with sensible defaults and focuses the panel.
     pub fn open(
         &mut self,
         snapshot: MessagePreviewSnapshot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_for_project(None, snapshot, window, cx);
+    }
+
+    /// Loads `snapshot` for `project_ix` into the split panel, flushing any pending inline edit.
+    pub fn open_for_project(
+        &mut self,
+        project_ix: Option<usize>,
+        snapshot: MessagePreviewSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.flush_pending_edit(cx);
+        self.editing_locale = None;
+        self.edit_input = None;
+        self.edit_sub = None;
+        self.edit_parse_error = None;
+        self.project_ix = project_ix;
         self.schema_expanded = false;
         self.values = snapshot.default_values();
         self.var_fields.clear();
@@ -117,6 +160,196 @@ impl MessagePreviewModal {
         self.snapshot = Some(snapshot);
         self.list_state.reset(locale_count);
         self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Returns the locale tag currently in inline edit mode, if any.
+    pub fn editing_locale(&self) -> Option<&str> {
+        self.editing_locale.as_deref()
+    }
+
+    /// Switches `locale` into inline value-only edit mode.
+    pub fn start_editing_locale(
+        &mut self,
+        locale: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editing_locale.as_deref() == Some(locale) {
+            return;
+        }
+        self.flush_pending_edit(cx);
+        let prev_ix = self
+            .editing_locale
+            .as_deref()
+            .and_then(|l| self.locale_index(l));
+        let Some(entry_ix) = self.locale_index(locale) else {
+            return;
+        };
+        let initial_value = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.locales.get(entry_ix))
+            .and_then(|e| e.raw_value.clone())
+            .unwrap_or_default();
+        let placeholder = tf(keys::PREVIEW_EDIT_PLACEHOLDER, &[("locale", locale.into())]);
+        let input = cx.new(|cx| {
+            let mut state = TextareaState::new(window, cx).placeholder(placeholder);
+            state.set_value(initial_value, window, cx);
+            state
+        });
+        input.read(cx).focus_handle(cx).focus(window, cx);
+
+        let loc_owned = locale.to_string();
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            move |this, state, event: &InputEvent, window, cx| {
+                this.on_edit_input_change(&loc_owned, state, event, window, cx);
+            },
+        );
+        self.editing_locale = Some(locale.to_string());
+        self.edit_input = Some(input);
+        self.edit_sub = Some(sub);
+        self.edit_parse_error = None;
+        if let Some(p) = prev_ix {
+            self.list_state.remeasure_items(p..p + 1);
+        }
+        self.list_state.remeasure_items(entry_ix..entry_ix + 1);
+        cx.notify();
+    }
+
+    /// Commits any pending inline edit and returns the active row to preview mode.
+    pub fn finish_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let (Some(locale), Some(input)) = (self.editing_locale.clone(), self.edit_input.as_ref())
+        {
+            let current = input.read(cx).value().to_string();
+            let stored = self
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.locales.iter().find(|e| e.locale == locale))
+                .and_then(|e| e.raw_value.as_deref())
+                .unwrap_or("");
+            if current != stored {
+                self.apply_inline_edit_value(&locale, current);
+            }
+        }
+        self.flush_pending_edit(cx);
+        let prev_ix = self
+            .editing_locale
+            .as_deref()
+            .and_then(|l| self.locale_index(l));
+        self.editing_locale = None;
+        self.edit_input = None;
+        self.edit_sub = None;
+        self.edit_parse_error = None;
+        if let Some(p) = prev_ix {
+            self.list_state.remeasure_items(p..p + 1);
+        }
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Flushes any pending debounced inline edit immediately.
+    pub fn flush_pending_edit(&mut self, cx: &mut Context<Self>) {
+        self.edit_save_task = None;
+        let Some((locale, raw_value)) = self.pending_edit.take() else {
+            return;
+        };
+        let Some(key) = self.snapshot.as_ref().map(|s| s.key.clone()) else {
+            return;
+        };
+        cx.emit(MessagePreviewModalEvent::SaveLocaleEdit {
+            project_ix: self.project_ix,
+            key,
+            locale,
+            raw_value,
+        });
+    }
+
+    /// Updates the currently edited locale's value programmatically (used by tests).
+    pub fn set_editing_value(
+        &mut self,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ref input) = self.edit_input {
+            input.update(cx, |state, cx| {
+                state.set_value(value, window, cx);
+            });
+        }
+    }
+
+    fn locale_index(&self, locale: &str) -> Option<usize> {
+        self.snapshot
+            .as_ref()?
+            .locales
+            .iter()
+            .position(|e| e.locale == locale)
+    }
+
+    fn apply_inline_edit_value(&mut self, locale: &str, next: String) -> bool {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return false;
+        };
+        let key = snapshot.key.clone();
+        let source_format = snapshot.source_format;
+        let source_hash = snapshot
+            .locales
+            .iter()
+            .find(|e| e.is_source)
+            .and_then(|e| find_pattern_by_key(&e.resource, &key))
+            .map(hash_pattern);
+
+        let Some(entry) = snapshot.locales.iter_mut().find(|e| e.locale == locale) else {
+            return false;
+        };
+        entry.raw_value = Some(next.clone());
+
+        match parse_single_message_for_preview(source_format, locale, &key, &next) {
+            Ok(parsed_res) => {
+                self.edit_parse_error = None;
+                for (mid, msg) in parsed_res.messages {
+                    entry.resource.messages.insert(mid, msg);
+                }
+                if !entry.is_source {
+                    entry.status =
+                        classify_edited_preview_status(&entry.resource, &key, &next, source_hash);
+                }
+            }
+            Err(err) => {
+                self.edit_parse_error = Some(err);
+            }
+        }
+
+        self.pending_edit = Some((locale.to_string(), next));
+        true
+    }
+
+    fn on_edit_input_change(
+        &mut self,
+        locale: &str,
+        state: &Entity<TextareaState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        let next = state.read(cx).value().to_string();
+        if !self.apply_inline_edit_value(locale, next) {
+            return;
+        }
+        self.edit_save_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(INLINE_EDIT_DEBOUNCE_MS))
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.flush_pending_edit(cx);
+            });
+        }));
         cx.notify();
     }
 
@@ -192,7 +425,13 @@ impl MessagePreviewModal {
             .collect()
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    /// Flushes any pending inline edit and closes the split preview panel.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.flush_pending_edit(cx);
+        self.editing_locale = None;
+        self.edit_input = None;
+        self.edit_sub = None;
+        self.edit_parse_error = None;
         cx.emit(MessagePreviewModalEvent::Closed);
         cx.notify();
     }
@@ -217,7 +456,7 @@ impl MessagePreviewModal {
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mods = event.keystroke.modifiers;
@@ -225,7 +464,11 @@ impl MessagePreviewModal {
             return;
         }
         if event.keystroke.key.as_str() == "escape" {
-            self.close(cx);
+            if self.editing_locale.is_some() {
+                self.finish_editing(window, cx);
+            } else {
+                self.close(cx);
+            }
             cx.stop_propagation();
         }
     }
@@ -503,14 +746,14 @@ impl MessagePreviewModal {
                 .into_any_element();
         }
 
-        let list_h = (snapshot.locales.len() as f32 * 88.0 + 16.0).clamp(120.0, 360.0);
         let view = cx.entity().clone();
         div()
             .id("message-preview-locale-list")
             .test_support()
             .accessibility_id("message-preview-modal.locale-list")
             .relative()
-            .h(px(list_h))
+            .flex_1()
+            .min_h_0()
             .w_full()
             .child(
                 list(self.list_state.clone(), move |ix, _window, cx| {
@@ -522,7 +765,7 @@ impl MessagePreviewModal {
             .into_any_element()
     }
 
-    fn render_virtual_locale_row(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
+    fn render_virtual_locale_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return div().into_any_element();
         };
@@ -545,9 +788,10 @@ impl MessagePreviewModal {
         ix: usize,
         key: &str,
         entry: &PreviewLocaleEntry,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let (status_label, status_color) = status_badge_style(entry.status, cx);
+        let is_editing = self.editing_locale.as_deref() == Some(entry.locale.as_str());
         let rendered = if entry.status == PreviewLocaleStatus::Missing {
             None
         } else {
@@ -560,13 +804,114 @@ impl MessagePreviewModal {
             Some(text) => (text, false),
         };
 
+        if is_editing && let Some(ref edit_input) = self.edit_input {
+            let done_tip = t(keys::TOOLTIP_PREVIEW_EDIT_DONE);
+            let parse_err = self.edit_parse_error.clone();
+            return v_flex()
+                .id(("message-preview-locale-row", ix))
+                .test_support()
+                .accessibility_id(format!("message-preview-modal.locale.{}", entry.locale))
+                .w_full()
+                .px_3()
+                .py_2p5()
+                .gap_2()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().primary)
+                .bg(cx.theme().primary.opacity(0.05))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(SharedString::from(entry.locale.clone())),
+                                )
+                                .child(status_chip(status_label, status_color, cx)),
+                        )
+                        .child(with_tooltip(
+                            ("preview-edit-done-tip", ix),
+                            done_tip.clone(),
+                            Button::new(("preview-edit-done", ix))
+                                .accessibility_id("message-preview-modal.edit-done")
+                                .accessibility_label(done_tip)
+                                .xsmall()
+                                .primary()
+                                .label(t(keys::PREVIEW_EDIT_DONE_BTN))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.finish_editing(window, cx);
+                                })),
+                        )),
+                )
+                .child(
+                    Textarea::new(edit_input)
+                        .accessibility_id(format!("message-preview-modal.edit.{}", entry.locale))
+                        .aria_label(tf(
+                            keys::PREVIEW_EDIT_PLACEHOLDER,
+                            &[("locale", entry.locale.as_str().into())],
+                        ))
+                        .h(px(84.))
+                        .w_full(),
+                )
+                .child(if let Some(err) = parse_err {
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(SharedString::from(err))
+                        .into_any_element()
+                } else {
+                    h_flex()
+                        .w_full()
+                        .gap_1p5()
+                        .items_baseline()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("{}:", t(keys::PREVIEW_EDIT_LIVE_LABEL))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(if is_muted {
+                                    cx.theme().muted_foreground
+                                } else {
+                                    cx.theme().foreground
+                                })
+                                .child(SharedString::from(display_text)),
+                        )
+                        .into_any_element()
+                })
+                .into_any_element();
+        }
+
         let aria = format!("{}: {}", entry.locale, display_text);
+        let edit_tip = tf(
+            keys::TOOLTIP_PREVIEW_CLICK_TO_EDIT,
+            &[("locale", entry.locale.as_str().into())],
+        );
+        let loc_for_click = entry.locale.clone();
 
         v_flex()
             .id(("message-preview-locale-row", ix))
             .test_support()
             .accessibility_id(format!("message-preview-modal.locale.{}", entry.locale))
             .aria_label(aria)
+            .tooltip(text_tooltip(edit_tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .w_full()
             .px_3()
             .py_2p5()
@@ -583,6 +928,11 @@ impl MessagePreviewModal {
             } else {
                 cx.theme().background
             })
+            .cursor_pointer()
+            .hover(|s| s.border_color(cx.theme().primary.opacity(0.75)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.start_editing_locale(&loc_for_click, window, cx);
+            }))
             .child(
                 h_flex()
                     .w_full()
@@ -597,7 +947,17 @@ impl MessagePreviewModal {
                             .text_color(cx.theme().foreground)
                             .child(SharedString::from(entry.locale.clone())),
                     )
-                    .child(status_chip(status_label, status_color, cx)),
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(status_chip(status_label, status_color, cx))
+                            .child(
+                                Icon::new(IconName::Pencil)
+                                    .size_3()
+                                    .text_color(cx.theme().muted_foreground),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -611,6 +971,23 @@ impl MessagePreviewModal {
                     .child(SharedString::from(display_text)),
             )
             .into_any_element()
+    }
+}
+
+fn classify_edited_preview_status(
+    resource: &polyglot_lib::LocaleResource,
+    key: &str,
+    raw_value: &str,
+    source_hash: Option<u64>,
+) -> PreviewLocaleStatus {
+    let Some(pat) = find_pattern_by_key(resource, key) else {
+        return PreviewLocaleStatus::Missing;
+    };
+    let h = hash_pattern(pat);
+    if raw_value.trim().is_empty() || source_hash == Some(h) {
+        PreviewLocaleStatus::Untranslated
+    } else {
+        PreviewLocaleStatus::Translated
     }
 }
 
@@ -642,58 +1019,21 @@ fn status_chip(label: String, color: Hsla, cx: &App) -> impl IntoElement {
 }
 
 impl Render for MessagePreviewModal {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
-        let panel_w = MODAL_WIDTH_PX.min((f32::from(viewport.width) - 32.0).max(300.0));
-        let panel_max_h = MODAL_MAX_HEIGHT_PX.min((f32::from(viewport.height) - 48.0).max(280.0));
-
-        div()
-            .id("message-preview-overlay")
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .id("message-preview-panel")
             .test_support()
-            .accessibility_id("message-preview-modal.overlay")
-            .absolute()
-            .inset_0()
+            .accessibility_id("message-preview-modal.panel")
             .size_full()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(cx.theme().background.opacity(0.45))
+            .overflow_hidden()
+            .border_l_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::handle_key_down))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.close(cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_down(MouseButton::Right, |_, _, cx| {
-                cx.stop_propagation();
-            })
-            .on_scroll(|_, _, cx| {
-                cx.stop_propagation();
-            })
-            .child(
-                v_flex()
-                    .id("message-preview-panel")
-                    .test_support()
-                    .accessibility_id("message-preview-modal.panel")
-                    .w(px(panel_w))
-                    .max_h(px(panel_max_h))
-                    .overflow_hidden()
-                    .rounded(cx.theme().radius_lg)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().popover)
-                    .text_color(cx.theme().popover_foreground)
-                    .shadow_xl()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                        cx.stop_propagation();
-                    })
-                    .child(self.render_header(cx))
-                    .child(self.render_schema_section(cx))
-                    .child(self.render_translations_list(cx)),
-            )
+            .child(self.render_header(cx))
+            .child(self.render_schema_section(cx))
+            .child(self.render_translations_list(cx))
     }
 }

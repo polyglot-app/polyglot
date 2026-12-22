@@ -299,9 +299,10 @@ impl PolyglotStudio {
         self.command_palette_open = false;
         self.project_action_modal_open = false;
         self.import_wizard_open = false;
+        self.ensure_editor_visible(cx);
         self.message_preview_modal_open = true;
         self.message_preview_modal.update(cx, |modal, cx| {
-            modal.open(snapshot, window, cx);
+            modal.open_for_project(project_ix, snapshot, window, cx);
         });
         cx.notify();
     }
@@ -487,7 +488,79 @@ impl PolyglotStudio {
             MessagePreviewModalEvent::Closed => {
                 self.close_message_preview_modal(window, cx);
             }
+            MessagePreviewModalEvent::SaveLocaleEdit {
+                project_ix,
+                key,
+                locale,
+                raw_value,
+            } => {
+                self.save_inline_preview_edit(
+                    *project_ix,
+                    key.clone(),
+                    locale.clone(),
+                    raw_value.clone(),
+                    window,
+                    cx,
+                );
+            }
         }
+    }
+
+    fn save_inline_preview_edit(
+        &mut self,
+        project_ix: Option<usize>,
+        key: String,
+        locale: String,
+        raw_value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_proj_ix) else {
+            return;
+        };
+        let root_dir = proj.root_dir.clone();
+        let config = proj.config.clone();
+        let db_path = self.db_path.clone();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    persist_inline_preview_edit(
+                        db_path.as_deref(),
+                        &root_dir,
+                        &config,
+                        &key,
+                        &locale,
+                        &raw_value,
+                    )
+                })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| match result {
+                Ok(written_paths) => {
+                    if let Some(first) = written_paths.first() {
+                        studio.last_self_save = Some((first.clone(), Instant::now()));
+                    }
+                    let written_set: HashSet<PathBuf> = written_paths.into_iter().collect();
+                    studio.reload_active_editor_if_modified(&written_set, window, cx);
+                    studio.schedule_compile_with_scope(
+                        target_proj_ix,
+                        CompileScope::Messages,
+                        Duration::ZERO,
+                        window,
+                        cx,
+                    );
+                }
+                Err(err) => {
+                    error!(error = %err, "failed to save inline message preview edit");
+                }
+            });
+        })
+        .detach();
     }
 
     /// Opens the project import wizard modal and closes other conflicting overlays.
@@ -840,4 +913,66 @@ impl PolyglotStudio {
             _ => {}
         }
     }
+}
+
+fn persist_inline_preview_edit(
+    db_path: Option<&Path>,
+    project_root: &Path,
+    config: &polyglot_lib::PolyglotConfig,
+    key: &str,
+    locale: &str,
+    raw_value: &str,
+) -> Result<Vec<PathBuf>, polyglot_lib::PolyglotError> {
+    let mut store = match db_path {
+        Some(p) => TranslationStore::open_at(p)?,
+        None => TranslationStore::open_default()?,
+    };
+    let _ = store.sync_project_from_disk(project_root, config)?;
+
+    let upsert = if config.project.source_format == polyglot_lib::SourceFormat::Fluent
+        && let Some((msg_id, attr_name)) = key.rsplit_once('.')
+    {
+        let mut body = String::new();
+        let mut attrs = std::collections::BTreeMap::new();
+        if let Ok(cat) = polyglot_lib::load_catalog(project_root, config)
+            && let Some((_, res)) = cat
+                .locales
+                .iter()
+                .find(|(loc, _)| loc.to_string().eq_ignore_ascii_case(locale))
+            && let Some(msg) = res.messages.get(msg_id)
+        {
+            if let Some(val) = &msg.value {
+                body = polyglot_lib::preview_pattern(val, 4096);
+            }
+            for (k, v) in &msg.attributes {
+                attrs.insert(k.clone(), polyglot_lib::preview_pattern(v, 4096));
+            }
+        }
+        attrs.insert(attr_name.to_string(), raw_value.to_string());
+        polyglot_lib::EntryUpsert {
+            key: msg_id.to_string(),
+            body,
+            attributes: attrs.into_iter().collect(),
+            comment: None,
+            file: None,
+        }
+    } else {
+        polyglot_lib::EntryUpsert {
+            key: key.to_string(),
+            body: raw_value.to_string(),
+            attributes: Default::default(),
+            comment: None,
+            file: None,
+        }
+    };
+
+    store.upsert_entries(
+        project_root,
+        config,
+        locale,
+        &[upsert],
+        polyglot_lib::TranslationOrigin::Human,
+        None,
+        Some("Inline preview edit"),
+    )
 }

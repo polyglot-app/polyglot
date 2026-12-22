@@ -1645,3 +1645,84 @@ fn build_report_warning_and_failure_flags() {
     assert!(!report.is_failure(false));
     assert!(report.is_failure(true));
 }
+
+#[test]
+fn preview_raw_value_and_inline_parse() {
+    use polyglot_lib::{
+        SourceFormat, build_message_preview, load_catalog, parse_single_message_for_preview,
+        render_message_key,
+    };
+
+    // Valid MF2 single-line and multiline value-only parsing.
+    let res_mf2 =
+        parse_single_message_for_preview(SourceFormat::IcuV2, "fr", "greet", "Bonjour, {$name}!")
+            .expect("valid mf2 value");
+    let mut vals = std::collections::BTreeMap::new();
+    vals.insert("name".to_string(), "Alex".to_string());
+    assert_eq!(
+        render_message_key(&res_mf2, "greet", &vals).as_deref(),
+        Some("Bonjour, Alex!")
+    );
+
+    // Invalid MF2 syntax returns Err.
+    assert!(
+        parse_single_message_for_preview(SourceFormat::IcuV2, "fr", "greet", "{{{ broken").is_err()
+    );
+
+    // Valid Fluent message value & attribute value parsing.
+    let res_ftl = parse_single_message_for_preview(
+        SourceFormat::Fluent,
+        "en",
+        "dialog.title",
+        "Settings for { $name }",
+    )
+    .expect("valid ftl attr value");
+    assert_eq!(
+        render_message_key(&res_ftl, "dialog.title", &vals).as_deref(),
+        Some("Settings for Alex")
+    );
+    let res_ftl_multi =
+        parse_single_message_for_preview(SourceFormat::Fluent, "en", "multi", "Line one\nLine two")
+            .expect("valid ftl multiline");
+    assert!(render_message_key(&res_ftl_multi, "multi", &vals).is_some());
+
+    // build_message_preview extracts value-only raw_value from disk files (without `key =`).
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("locales/en")).expect("mkdir en");
+    std::fs::create_dir_all(root.join("locales/fr")).expect("mkdir fr");
+    std::fs::write(
+        root.join("polyglot.toml"),
+        r#"[project]
+name = "preview-raw"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+"#,
+    )
+    .expect("write toml");
+    std::fs::write(
+        root.join("locales/en/app.mf2"),
+        "# Greeting comment\ngreet = Hello, {$name}!\n",
+    )
+    .expect("write en");
+    std::fs::write(
+        root.join("locales/fr/app.mf2"),
+        "greet = Bonjour, {$name}!\n",
+    )
+    .expect("write fr");
+
+    let cfg = PolyglotConfig::load(&root.join("polyglot.toml")).expect("load cfg");
+    let cat = load_catalog(root, &cfg).expect("load cat");
+    let snap = build_message_preview(&cat, "greet").expect("preview snap");
+    assert_eq!(snap.source_format, SourceFormat::IcuV2);
+    assert_eq!(
+        snap.locales[0].raw_value.as_deref(),
+        Some("Hello, {$name}!")
+    );
+    assert_eq!(
+        snap.locales[1].raw_value.as_deref(),
+        Some("Bonjour, {$name}!")
+    );
+}

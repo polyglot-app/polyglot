@@ -351,6 +351,7 @@ fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut T
     // Open with empty locales list.
     let empty_locales = MessagePreviewSnapshot {
         key: "empty-key".to_string(),
+        source_format: SourceFormat::IcuV2,
         source_locale: "en".to_string(),
         variables: Vec::new(),
         locales: Vec::new(),
@@ -437,7 +438,7 @@ fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut T
         );
     });
 
-    // Modifier key, overlay right-click, scroll, panel left-click all do not close.
+    // Modifier key and right-click/scroll do not close the docked split panel.
     let count_before = events.borrow().len();
     vcx.update(|window, cx| {
         modal.read(cx).focus_handle(cx).focus(window, cx);
@@ -446,23 +447,60 @@ fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut T
     send_key(&mut vcx, "ctrl-a");
     send_right_click(&mut vcx, point(px(10.), px(10.)));
     send_scroll(&mut vcx, point(px(10.), px(10.)), -30.0);
-    vcx.simulate_click(panel_center, Modifiers::default());
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert_eq!(events.borrow().len(), count_before);
     });
 
-    // Escape and backdrop left-click both emit Closed.
+    // Click-to-edit a locale row -> edit value -> Done emits SaveLocaleEdit; Escape exits edit then closes.
     vcx.update(|window, cx| {
-        modal.read(cx).focus_handle(cx).focus(window, cx);
+        modal.update(cx, |m, cx| {
+            m.start_editing_locale("fr", window, cx);
+        });
         window.render_frame(cx);
+        assert_eq!(modal.read(cx).editing_locale(), Some("fr"));
+        modal.update(cx, |m, cx| {
+            m.set_editing_value("Bonjour {$name}".to_string(), window, cx);
+        });
+        window.render_frame(cx);
+        modal.update(cx, |m, cx| {
+            m.finish_editing(window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(modal.read(cx).editing_locale(), None);
+    });
+    assert!(events.borrow().iter().any(|ev| matches!(
+        ev,
+        MessagePreviewModalEvent::SaveLocaleEdit { locale, raw_value, .. }
+            if locale == "fr" && raw_value == "Bonjour {$name}"
+    )));
+
+    // Escape exits edit mode first, and a second Escape emits Closed.
+    vcx.update(|window, cx| {
+        modal.update(cx, |m, cx| {
+            m.start_editing_locale("en", window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(modal.read(cx).editing_locale(), Some("en"));
+        modal.read(cx).focus_handle(cx).focus(window, cx);
     });
     send_key(&mut vcx, "escape");
-    vcx.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(modal.read(cx).editing_locale(), None);
+        modal.read(cx).focus_handle(cx).focus(window, cx);
+    });
+    let before_close = events.borrow().len();
+    send_key(&mut vcx, "escape");
     vcx.update(|window, cx| {
         window.render_frame(cx);
     });
-    assert_eq!(events.borrow().len(), count_before + 2);
+    assert_eq!(events.borrow().len(), before_close + 1);
+    assert_eq!(
+        events.borrow().last(),
+        Some(&MessagePreviewModalEvent::Closed)
+    );
+    let _ = panel_center;
 }
 
 // ===========================================================================

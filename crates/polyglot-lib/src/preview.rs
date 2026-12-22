@@ -1,6 +1,7 @@
 //! Message variable inspection, sensible default inference, and live preview formatting
 //! across all locales in a [`ProjectCatalog`].
 
+use crate::config::SourceFormat;
 use crate::ir::{
     InlineExpr, LocaleResource, MarkupKind, Pattern, PatternElement, ProjectCatalog, VariantKey,
     canonical_function_name,
@@ -57,6 +58,8 @@ pub struct PreviewLocaleEntry {
     pub status: PreviewLocaleStatus,
     /// Parsed [`LocaleResource`] used to evaluate the message.
     pub resource: LocaleResource,
+    /// Value-only message body (without `key =`, `.attr =` or comments) for inline editing.
+    pub raw_value: Option<String>,
 }
 
 /// Complete preview context for a single message key across a project's locales.
@@ -64,6 +67,8 @@ pub struct PreviewLocaleEntry {
 pub struct MessagePreviewSnapshot {
     /// Flattened message key (`msg` or `msg.attr`) being previewed.
     pub key: String,
+    /// Source syntax format of the project (`.mf2` or `.ftl`).
+    pub source_format: SourceFormat,
     /// BCP 47 tag of the project's source locale.
     pub source_locale: String,
     /// Discovered message variables with inferred kinds and defaults.
@@ -130,6 +135,7 @@ pub fn build_message_preview(
         locale: catalog.source_locale.to_string(),
         is_source: true,
         status: PreviewLocaleStatus::Source,
+        raw_value: extract_raw_value_for_key(catalog.source_format, source_res, key),
         resource: source_res.clone(),
     });
 
@@ -151,20 +157,120 @@ pub fn build_message_preview(
                 }
             }
         };
+        let raw_value = if status == PreviewLocaleStatus::Missing {
+            None
+        } else {
+            extract_raw_value_for_key(catalog.source_format, res, key)
+        };
         locales.push(PreviewLocaleEntry {
             locale: loc.to_string(),
             is_source: false,
             status,
             resource: res.clone(),
+            raw_value,
         });
     }
 
     Some(MessagePreviewSnapshot {
         key: key.to_string(),
+        source_format: catalog.source_format,
         source_locale: catalog.source_locale.to_string(),
         variables,
         locales,
     })
+}
+
+fn extract_raw_value_for_key(
+    format: SourceFormat,
+    res: &LocaleResource,
+    key: &str,
+) -> Option<String> {
+    for path in &res.files {
+        let Ok(content) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let slices = crate::storage::sync::extract_raw_bodies(format, &content);
+        if let Some(entry) = slices.messages.get(key)
+            && !entry.body.is_empty()
+        {
+            return Some(entry.body.clone());
+        }
+        if let Some((msg_id, attr_name)) = key.rsplit_once('.')
+            && let Some(entry) = slices.messages.get(msg_id)
+            && let Some(attr_val) = entry.attributes.get(attr_name)
+        {
+            return Some(attr_val.clone());
+        }
+    }
+    find_pattern_by_key(res, key).map(|pat| crate::status::preview_pattern(pat, 4096))
+}
+
+/// Parses a single value-only message body (`raw_value`, without the `key =` prefix) into a
+/// [`LocaleResource`] for instant live preview rendering while editing inline.
+pub fn parse_single_message_for_preview(
+    format: SourceFormat,
+    locale: &str,
+    key: &str,
+    raw_value: &str,
+) -> Result<LocaleResource, String> {
+    let trimmed = raw_value.replace("\r\n", "\n");
+    let synthetic = build_synthetic_single_entry(format, key, &trimmed);
+    let parser = crate::parser::parser_for(format);
+    let parsed = parser.parse_file(&synthetic, std::path::Path::new("<inline-preview>"), locale);
+    if let Some(err) = parsed
+        .diagnostics
+        .iter()
+        .find(|d| d.severity == crate::diagnostics::Severity::Error)
+    {
+        return Err(err.message.clone());
+    }
+    let lang_id: LanguageIdentifier = locale
+        .parse()
+        .unwrap_or_else(|_| "en".parse().unwrap_or_default());
+    let mut resource = LocaleResource::new(lang_id, format);
+    resource.messages = parsed.messages;
+    resource.terms = parsed.terms;
+    Ok(resource)
+}
+
+fn build_synthetic_single_entry(format: SourceFormat, key: &str, value: &str) -> String {
+    let mut out = String::new();
+    match format {
+        SourceFormat::Fluent => {
+            if let Some((msg_id, attr_name)) = key.rsplit_once('.') {
+                out.push_str(msg_id);
+                out.push_str(" =\n    .");
+                out.push_str(attr_name);
+                out.push_str(" =");
+                append_indented_value(&mut out, value, "        ");
+            } else {
+                out.push_str(key);
+                out.push_str(" =");
+                append_indented_value(&mut out, value, "    ");
+            }
+        }
+        SourceFormat::IcuV2 => {
+            out.push_str(key);
+            out.push_str(" =");
+            append_indented_value(&mut out, value, "    ");
+        }
+    }
+    out.push('\n');
+    out
+}
+
+fn append_indented_value(out: &mut String, value: &str, indent: &str) {
+    if value.contains('\n') {
+        out.push('\n');
+        for line in value.lines() {
+            out.push_str(indent);
+            out.push_str(line);
+            out.push('\n');
+        }
+    } else if !value.is_empty() {
+        out.push(' ');
+        out.push_str(value);
+    }
 }
 
 #[derive(Default)]

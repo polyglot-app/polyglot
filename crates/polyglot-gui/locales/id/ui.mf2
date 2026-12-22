@@ -1075,3 +1075,10 @@ tooltip-settings-ai-local-host = Nama host, IP LAN atau URL dasar untuk {$provid
 tooltip-settings-ai-local-port = Port TCP untuk {$provider}
 tooltip-settings-ai-local-probe = Periksa {$provider} di {$address} untuk model yang tersedia
 tooltip-settings-ai-local-save = Simpan pengaturan host dan port {$provider}
+
+# Editor Sebaris Pratinjau Pesan
+preview-edit-done-btn = Selesai
+preview-edit-placeholder = Masukkan nilai pesan untuk {$locale}…
+preview-edit-live-label = Pratinjau
+tooltip-preview-click-to-edit = Klik untuk mengedit {$locale}
+tooltip-preview-edit-done = Selesai mengedit dan kembali ke pratinjau

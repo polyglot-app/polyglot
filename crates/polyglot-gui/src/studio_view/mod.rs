@@ -535,12 +535,6 @@ impl Render for PolyglotStudio {
                         .with_priority(10),
                 )
             })
-            .when(self.message_preview_modal_open, |root| {
-                root.child(
-                    deferred(self.message_preview_modal.clone().into_any_element())
-                        .with_priority(10),
-                )
-            })
             .when(self.import_wizard_open, |root| {
                 root.child(
                     deferred(self.import_wizard.clone().into_any_element()).with_priority(10),
@@ -1445,11 +1439,20 @@ impl PolyglotStudio {
                     }
                 });
             })
-            .child(
-                resizable_panel()
-                    .visible(self.show_editor)
-                    .child(self.render_center_editor(cx)),
-            )
+            .child(resizable_panel().visible(self.show_editor).child(
+                if self.message_preview_modal_open {
+                    h_resizable("polyglot-editor-preview-split")
+                        .child(resizable_panel().child(self.render_center_editor(cx)))
+                        .child(
+                            resizable_panel()
+                                .size_range(px(280.)..px(960.))
+                                .child(self.message_preview_modal.clone()),
+                        )
+                        .into_any_element()
+                } else {
+                    self.render_center_editor(cx).into_any_element()
+                },
+            ))
             .child(
                 resizable_panel()
                     .visible(self.show_diagnostics)

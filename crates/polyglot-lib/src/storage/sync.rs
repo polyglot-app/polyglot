@@ -1313,20 +1313,20 @@ fn fallback_attrs_text(attrs: &IndexMap<String, Pattern>) -> IndexMap<String, St
 }
 
 #[derive(Default)]
-struct RawEntrySlice {
-    body: String,
-    attributes: IndexMap<String, String>,
+pub(crate) struct RawEntrySlice {
+    pub(crate) body: String,
+    pub(crate) attributes: IndexMap<String, String>,
 }
 
 #[derive(Default)]
-struct RawFileSlices {
-    messages: IndexMap<String, RawEntrySlice>,
-    terms: IndexMap<String, RawEntrySlice>,
+pub(crate) struct RawFileSlices {
+    pub(crate) messages: IndexMap<String, RawEntrySlice>,
+    pub(crate) terms: IndexMap<String, RawEntrySlice>,
 }
 
 /// Extracts raw native entry bodies directly from `.mf2` or `.ftl` source text so Automerge
 /// preserves exact native syntax (including `.local` / `.input` and formatting).
-fn extract_raw_bodies(format: SourceFormat, source: &str) -> RawFileSlices {
+pub(crate) fn extract_raw_bodies(format: SourceFormat, source: &str) -> RawFileSlices {
     match format {
         SourceFormat::IcuV2 => extract_raw_mf2_bodies(source),
         SourceFormat::Fluent => extract_raw_ftl_bodies(source),

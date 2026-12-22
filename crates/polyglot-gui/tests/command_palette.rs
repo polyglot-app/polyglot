@@ -591,6 +591,24 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
         window.render_frame(cx);
         let reset_previews = modal.read(cx).rendered_previews();
         assert_eq!(reset_previews[0].2.as_deref(), Some("3 items for Alex"));
+
+        // 2b. Click-to-edit a target locale row (value-only) and flush inline save.
+        modal.update(cx, |m, cx| {
+            m.start_editing_locale("de", window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(modal.read(cx).editing_locale(), Some("de"));
+        modal.update(cx, |m, cx| {
+            m.set_editing_value("Hallo {$name}".to_string(), window, cx);
+        });
+        window.render_frame(cx);
+        modal.update(cx, |m, cx| {
+            m.finish_editing(window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(modal.read(cx).editing_locale(), None);
+        let updated_previews = modal.read(cx).rendered_previews();
+        assert_eq!(updated_previews[2].2.as_deref(), Some("Hallo Alex"));
     })
     .expect("schema toggle and variable edit frame should succeed");
 
@@ -605,7 +623,8 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     })
     .expect("escape close frame should succeed");
 
-    // 4. Re-open resets schema to collapsed; clicking the modal backdrop dismisses it.
+    // 4. Re-open resets schema to collapsed; clicking outside the split pane keeps it open,
+    //    and calling close() dismisses the split panel.
     cx.update_window(handle.into(), |_, window, cx| {
         studio.update(cx, |s, cx| {
             s.open_message_preview(None, "greeting", window, cx);
@@ -619,15 +638,25 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
             "re-opening should reset schema form to collapsed"
         );
     })
-    .expect("re-open before backdrop click should succeed");
+    .expect("re-open split preview should succeed");
 
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
     vcx.simulate_click(point(px(20.), px(20.)), Modifiers::default());
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
+            studio.read(cx).is_message_preview_modal_open(),
+            "clicking outside the docked split panel should keep it open"
+        );
+        let modal = studio.read(cx).message_preview_modal();
+        modal.update(cx, |m, cx| m.close(cx));
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
             !studio.read(cx).is_message_preview_modal_open(),
-            "clicking modal backdrop should close the message preview modal"
+            "closing the split panel should dismiss it"
         );
     });
 }
