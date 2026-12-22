@@ -1142,3 +1142,13 @@ settings-profile-languages-empty = No languages selected.
 tooltip-settings-profile-username = Edit your profile username
 tooltip-settings-profile-language-add = Add a language to your profile
 tooltip-settings-profile-language-remove = Remove {$language} from your profile
+
+# General Settings: AI Transcript Logging
+settings-general-ai-transcript-logging = Log AI transcripts
+settings-general-ai-transcript-logging-desc = Record AI model prompts, tool calls and responses to daily JSONL files in the app data folder.
+settings-general-ai-transcript-retention = Retention (days)
+settings-general-ai-transcript-retention-desc = Delete daily transcript logs older than this many days (0 keeps logs forever).
+settings-general-ai-transcript-open-folder = Open folder
+tooltip-settings-general-ai-transcript-logging = Toggle daily JSONL logging of AI prompts and responses
+tooltip-settings-general-ai-transcript-retention = Number of days to keep daily AI transcript files (0 = keep forever)
+tooltip-settings-general-ai-transcript-open-folder = Open the AI transcripts folder in your file manager

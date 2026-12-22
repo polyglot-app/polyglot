@@ -1787,4 +1787,17 @@ source_dir = "locales"
     assert_eq!(polyglot_lib::ordered_message_keys(&cat), vec!["greet"]);
     assert_eq!(polyglot_lib::previous_message_key(&cat, "greet"), None);
     assert_eq!(polyglot_lib::next_message_key(&cat, "greet"), None);
+
+    // UTC timestamp and UUID helpers produce valid formatted strings.
+    let ts = polyglot_lib::utc_now_rfc3339();
+    assert!(ts.ends_with('Z') && ts.contains('T'), "unexpected ts: {ts}");
+    let today = polyglot_lib::utc_today_date_string();
+    assert_eq!(today.len(), 10);
+    let cutoff = polyglot_lib::utc_date_days_ago(30);
+    assert_eq!(cutoff.len(), 10);
+    assert!(cutoff <= today);
+    let u1 = polyglot_lib::new_uuid_v4();
+    let u2 = polyglot_lib::new_uuid_v4();
+    assert_eq!(u1.len(), 36);
+    assert_ne!(u1, u2);
 }

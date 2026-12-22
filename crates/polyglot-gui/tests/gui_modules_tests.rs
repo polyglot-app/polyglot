@@ -322,6 +322,8 @@ fn defaults_to_system_and_polyglot_and_round_trips() {
         spellcheck_enabled: true,
         learned_spellcheck_words: Vec::new(),
         ai_max_tool_rounds: 128,
+        ai_transcript_logging: false,
+        ai_transcript_retention_days: 14,
         local_ai_providers: Vec::new(),
         config_editor_mode: ConfigEditorMode::Toml,
         recent_projects: vec![PathBuf::from("/tmp/alpha"), PathBuf::from("/tmp/beta")],

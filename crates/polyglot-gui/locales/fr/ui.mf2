@@ -1146,3 +1146,13 @@ settings-profile-languages-empty = Aucune langue sélectionnée.
 tooltip-settings-profile-username = Modifier votre nom d'utilisateur de profil
 tooltip-settings-profile-language-add = Ajouter une langue à votre profil
 tooltip-settings-profile-language-remove = Retirer {$language} de votre profil
+
+# Paramètres généraux : Journalisation des transcriptions IA
+settings-general-ai-transcript-logging = Journaliser les transcriptions IA
+settings-general-ai-transcript-logging-desc = Enregistrer les prompts, appels d'outils et réponses des modèles IA dans des fichiers JSONL quotidiens dans le dossier de données.
+settings-general-ai-transcript-retention = Rétention (jours)
+settings-general-ai-transcript-retention-desc = Supprimer les journaux quotidiens plus anciens que ce nombre de jours (0 conserve les journaux indéfiniment).
+settings-general-ai-transcript-open-folder = Ouvrir le dossier
+tooltip-settings-general-ai-transcript-logging = Activer ou désactiver la journalisation JSONL quotidienne des prompts et réponses IA
+tooltip-settings-general-ai-transcript-retention = Nombre de jours de conservation des fichiers de transcription IA (0 = illimité)
+tooltip-settings-general-ai-transcript-open-folder = Ouvrir le dossier des transcriptions IA dans votre gestionnaire de fichiers

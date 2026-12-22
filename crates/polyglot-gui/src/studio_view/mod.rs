@@ -24,7 +24,6 @@ pub use watchers::{db_watch_target_set, forward_db_watched_event};
 
 use crate::ai::agent::{
     AgentEvent, TokenUsage, format_compact_tokens, format_exact_tokens, format_turn_duration,
-    run_turn_for_target,
 };
 use crate::ai::keystore::{
     KeySource, KeyStore, LocalProviderRegistry, build_genai_client_with_local,
@@ -280,6 +279,8 @@ pub struct PolyglotStudio {
     local_ai_registry: LocalProviderRegistry,
     ai_client: genai::Client,
     ai_providers: Vec<ProviderInfo>,
+    ai_transcript_logger: crate::ai::transcript::AiTranscriptLogger,
+    quick_translate_session_id: String,
     ai_models_loading: bool,
     ai_has_models: bool,
     model_select: Entity<SelectState<ModelSelectDelegate>>,
@@ -293,6 +294,8 @@ pub struct PolyglotStudio {
     settings_provider_search_sub: Option<Subscription>,
     settings_max_tool_rounds_input: Option<Entity<InputState>>,
     settings_max_tool_rounds_sub: Option<Subscription>,
+    settings_transcript_retention_input: Option<Entity<InputState>>,
+    settings_transcript_retention_sub: Option<Subscription>,
     settings_profile_username_input: Option<Entity<InputState>>,
     settings_profile_username_sub: Option<Subscription>,
     settings_profile_lang_select:
@@ -1055,6 +1058,24 @@ impl PolyglotStudio {
             }
         });
 
+        let ai_transcript_logger = if persist_disabled {
+            crate::ai::transcript::AiTranscriptLogger::disabled()
+        } else {
+            let logger = crate::ai::transcript::AiTranscriptLogger::new(
+                crate::ai::transcript::transcripts_dir().ok(),
+                settings.ai_transcript_logging,
+                settings.ai_transcript_retention_days,
+            );
+            let logger_for_prune = logger.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = logger_for_prune.prune_expired();
+                })
+                .detach();
+            logger
+        };
+        let quick_translate_session_id = polyglot_lib::new_uuid_v4();
+
         Self {
             focus_handle,
             model: WorkspaceModel::new(),
@@ -1127,6 +1148,8 @@ impl PolyglotStudio {
             local_ai_registry,
             ai_client,
             ai_providers,
+            ai_transcript_logger,
+            quick_translate_session_id,
             ai_models_loading: false,
             ai_has_models: false,
             model_select,
@@ -1140,6 +1163,8 @@ impl PolyglotStudio {
             settings_provider_search_sub: None,
             settings_max_tool_rounds_input: None,
             settings_max_tool_rounds_sub: None,
+            settings_transcript_retention_input: None,
+            settings_transcript_retention_sub: None,
             settings_profile_username_input: None,
             settings_profile_username_sub: None,
             settings_profile_lang_select: None,

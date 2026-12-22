@@ -1132,3 +1132,13 @@ settings-profile-languages-empty = Belum ada bahasa yang dipilih.
 tooltip-settings-profile-username = Edit nama pengguna profil Anda
 tooltip-settings-profile-language-add = Tambahkan bahasa ke profil Anda
 tooltip-settings-profile-language-remove = Hapus {$language} dari profil Anda
+
+# Pengaturan Umum: Pencatatan Transkrip AI
+settings-general-ai-transcript-logging = Catat transkrip AI
+settings-general-ai-transcript-logging-desc = Rekam prompt, pemanggilan alat dan respons model AI ke berkas JSONL harian di folder data aplikasi.
+settings-general-ai-transcript-retention = Retensi (hari)
+settings-general-ai-transcript-retention-desc = Hapus log transkrip harian yang lebih lama dari jumlah hari ini (0 menyimpan log selamanya).
+settings-general-ai-transcript-open-folder = Buka folder
+tooltip-settings-general-ai-transcript-logging = Aktifkan atau nonaktifkan pencatatan JSONL harian untuk prompt dan respons AI
+tooltip-settings-general-ai-transcript-retention = Jumlah hari penyimpanan berkas transkrip AI harian (0 = simpan selamanya)
+tooltip-settings-general-ai-transcript-open-folder = Buka folder transkrip AI di pengelola berkas Anda

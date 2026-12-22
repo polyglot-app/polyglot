@@ -97,6 +97,7 @@ pub use storage::{
     SemanticDiffReport, SyncReport, SyncTargetKeysReport, TeamMemberRecord, TeamRecord, TeamRole,
     TmSuggestion, TranslationOrigin, TranslationStateKind, TranslationStore,
     canonicalize_project_root, default_db_path, detect_os_display_name, export_glossary_to_string,
-    format_history_timestamp, load_protected_terms_from_disk, parse_glossary_file,
-    parse_glossary_str, resolve_storage_dir, storage_app_identifier,
+    format_history_timestamp, load_protected_terms_from_disk, new_uuid_v4, parse_glossary_file,
+    parse_glossary_str, resolve_storage_dir, storage_app_identifier, utc_date_days_ago,
+    utc_now_rfc3339, utc_today_date_string,
 };

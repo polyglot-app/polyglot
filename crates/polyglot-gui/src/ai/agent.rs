@@ -4,6 +4,9 @@ use crate::ai::tools::{
     ProjectHandle, ToolTarget, ToolUiEffect, describe_tool_call, execute_tool_for_target,
     tool_definitions_for_target,
 };
+use crate::ai::transcript::{
+    TranscriptContext, TranscriptEvent, TranscriptToolCall, TranscriptTurnStatus, TranscriptUsage,
+};
 use crate::ai::{MAX_TOOL_ROUNDS, clamp_tool_rounds};
 use anyhow::Result;
 use futures::{Stream, StreamExt};
@@ -15,7 +18,7 @@ use genai::chat::{
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Normalized token usage counts reported by the LLM provider for a round, turn, or session.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -231,13 +234,39 @@ pub async fn run_turn_for_target(
     max_tool_rounds: usize,
     on_event: impl FnMut(AgentEvent),
 ) {
-    run_turn_with_streamer_for_target(
+    run_turn_with_streamer_for_target_with_transcript(
         client,
         model_spec,
         system,
         history,
         target,
         max_tool_rounds,
+        None,
+        on_event,
+    )
+    .await;
+}
+
+/// Runs a full streaming assistant turn with optional persistent transcript logging.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_turn_for_target_with_transcript(
+    client: &Client,
+    model_spec: &str,
+    system: String,
+    history: &mut Vec<ChatMessage>,
+    target: Option<ToolTarget>,
+    max_tool_rounds: usize,
+    transcript: Option<TranscriptContext>,
+    on_event: impl FnMut(AgentEvent),
+) {
+    run_turn_with_streamer_for_target_with_transcript(
+        client,
+        model_spec,
+        system,
+        history,
+        target,
+        max_tool_rounds,
+        transcript,
         on_event,
     )
     .await;
@@ -300,16 +329,56 @@ pub async fn run_turn_with_streamer_for_target(
     history: &mut Vec<ChatMessage>,
     target: Option<ToolTarget>,
     max_tool_rounds: usize,
+    on_event: impl FnMut(AgentEvent),
+) {
+    run_turn_with_streamer_for_target_with_transcript(
+        streamer,
+        model_spec,
+        system,
+        history,
+        target,
+        max_tool_rounds,
+        None,
+        on_event,
+    )
+    .await;
+}
+
+/// Core streaming + tool-calling loop with optional persistent transcript logging.
+#[allow(clippy::too_many_arguments, clippy::cognitive_complexity)]
+pub async fn run_turn_with_streamer_for_target_with_transcript(
+    streamer: &dyn ChatStreamer,
+    model_spec: &str,
+    system: String,
+    history: &mut Vec<ChatMessage>,
+    target: Option<ToolTarget>,
+    max_tool_rounds: usize,
+    transcript: Option<TranscriptContext>,
     mut on_event: impl FnMut(AgentEvent),
 ) {
     let tools = target.as_ref().map(tool_definitions_for_target);
     let max_rounds = clamp_tool_rounds(max_tool_rounds);
+    let turn_started = Instant::now();
+    let mut total_usage = TokenUsage::default();
+
+    if let Some(ref tx_ctx) = transcript {
+        let user_prompt = latest_user_prompt_text(history);
+        let system_prompt = tx_ctx.take_system_prompt_if_new(&system);
+        tx_ctx.record(TranscriptEvent::TurnStart {
+            system_prompt,
+            user_prompt,
+            history_len: history.len().saturating_sub(1),
+            tool_count: tools.as_ref().map_or(0, Vec::len),
+        });
+    }
 
     // Enable content, tool-call, and reasoning capture so `StreamEnd::into_assistant_message_for_tool_use`
     // preserves Gemini thought signatures and Anthropic signed thinking blocks across tool rounds.
     let chat_options = build_chat_options(model_spec);
 
-    for _round in 0..max_rounds {
+    for round_ix in 0..max_rounds {
+        let round_num = round_ix + 1;
+        let round_started = Instant::now();
         let mut req = ChatRequest::from_messages(history.clone()).with_system(system.clone());
         if let Some(ref defs) = tools {
             req = req.with_tools(defs.clone());
@@ -318,7 +387,15 @@ pub async fn run_turn_with_streamer_for_target(
         let mut stream = match streamer.stream_chat(model_spec, req, &chat_options).await {
             Ok(s) => s,
             Err(err) => {
-                on_event(AgentEvent::Failed(err.to_string()));
+                let msg = err.to_string();
+                record_turn_end(
+                    transcript.as_ref(),
+                    TranscriptTurnStatus::Failed,
+                    Some(msg.clone()),
+                    total_usage,
+                    turn_started,
+                );
+                on_event(AgentEvent::Failed(msg));
                 return;
             }
         };
@@ -364,23 +441,55 @@ pub async fn run_turn_with_streamer_for_target(
                     stream_end = Some(end);
                 }
                 Err(err) => {
-                    on_event(AgentEvent::Failed(err.to_string()));
+                    let msg = err.to_string();
+                    record_turn_end(
+                        transcript.as_ref(),
+                        TranscriptTurnStatus::Failed,
+                        Some(msg.clone()),
+                        total_usage,
+                        turn_started,
+                    );
+                    on_event(AgentEvent::Failed(msg));
                     return;
                 }
             }
         }
 
         let Some(end) = stream_end else {
+            if let Some(ref tx_ctx) = transcript {
+                tx_ctx.record(TranscriptEvent::ModelRound {
+                    round: round_num,
+                    assistant_text: streamed_text.clone(),
+                    reasoning_text: None,
+                    tool_calls: Vec::new(),
+                    usage: None,
+                    duration_ms: round_started.elapsed().as_millis() as u64,
+                });
+            }
             if !streamed_text.is_empty() {
                 history.push(ChatMessage::assistant(streamed_text));
             }
+            record_turn_end(
+                transcript.as_ref(),
+                TranscriptTurnStatus::Completed,
+                None,
+                total_usage,
+                turn_started,
+            );
             on_event(AgentEvent::TurnFinished);
             return;
         };
 
-        if let Some(usage) = end.captured_usage.as_ref().and_then(TokenUsage::from_genai) {
+        let round_usage = end.captured_usage.as_ref().and_then(TokenUsage::from_genai);
+        if let Some(usage) = round_usage {
+            total_usage.add_assign(usage);
             on_event(AgentEvent::UsageReported(usage));
         }
+        let reasoning_text = end
+            .captured_reasoning_content
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
 
         let tool_calls: Vec<ToolCall> = end
             .captured_tool_calls()
@@ -388,6 +497,16 @@ pub async fn run_turn_with_streamer_for_target(
             .unwrap_or_default();
 
         if !tool_calls.is_empty() {
+            if let Some(ref tx_ctx) = transcript {
+                tx_ctx.record(TranscriptEvent::ModelRound {
+                    round: round_num,
+                    assistant_text: streamed_text.clone(),
+                    reasoning_text,
+                    tool_calls: tool_calls.iter().map(TranscriptToolCall::from).collect(),
+                    usage: round_usage.map(TranscriptUsage::from),
+                    duration_ms: round_started.elapsed().as_millis() as u64,
+                });
+            }
             // Preserve thought signatures, reasoning, any preamble text, and tool calls together.
             let assistant_msg = end
                 .into_assistant_message_for_tool_use()
@@ -402,6 +521,7 @@ pub async fn run_turn_with_streamer_for_target(
                     summary: start_summary,
                 });
 
+                let tool_started = Instant::now();
                 let outcome = match &target {
                     Some(t) => execute_tool_for_target(t, &tc).await,
                     None => crate::ai::tools::ToolOutcome {
@@ -415,6 +535,18 @@ pub async fn run_turn_with_streamer_for_target(
                         ui_effect: None,
                     },
                 };
+
+                if let Some(ref tx_ctx) = transcript {
+                    tx_ctx.record(TranscriptEvent::ToolResult {
+                        round: round_num,
+                        call_id: tc.call_id.clone(),
+                        fn_name: tc.fn_name.clone(),
+                        ok: outcome.ok,
+                        summary: outcome.summary.clone(),
+                        content: outcome.content.clone(),
+                        duration_ms: tool_started.elapsed().as_millis() as u64,
+                    });
+                }
 
                 on_event(AgentEvent::ToolFinished {
                     call_id: tc.call_id.clone(),
@@ -446,12 +578,64 @@ pub async fn run_turn_with_streamer_for_target(
             captured
         };
 
+        if let Some(ref tx_ctx) = transcript {
+            tx_ctx.record(TranscriptEvent::ModelRound {
+                round: round_num,
+                assistant_text: final_text.clone(),
+                reasoning_text,
+                tool_calls: Vec::new(),
+                usage: round_usage.map(TranscriptUsage::from),
+                duration_ms: round_started.elapsed().as_millis() as u64,
+            });
+        }
+
         if !final_text.is_empty() {
             history.push(ChatMessage::assistant(final_text));
         }
+        record_turn_end(
+            transcript.as_ref(),
+            TranscriptTurnStatus::Completed,
+            None,
+            total_usage,
+            turn_started,
+        );
         on_event(AgentEvent::TurnFinished);
         return;
     }
 
+    record_turn_end(
+        transcript.as_ref(),
+        TranscriptTurnStatus::RoundLimitReached,
+        None,
+        total_usage,
+        turn_started,
+    );
     on_event(AgentEvent::RoundLimitReached);
+}
+
+fn latest_user_prompt_text(history: &[ChatMessage]) -> String {
+    history
+        .iter()
+        .rev()
+        .find(|m| matches!(m.role, genai::chat::ChatRole::User))
+        .and_then(|m| m.content.first_text())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn record_turn_end(
+    transcript: Option<&TranscriptContext>,
+    status: TranscriptTurnStatus,
+    error: Option<String>,
+    total_usage: TokenUsage,
+    turn_started: Instant,
+) {
+    if let Some(tx_ctx) = transcript {
+        tx_ctx.record(TranscriptEvent::TurnEnd {
+            status,
+            error,
+            total_usage: (!total_usage.is_empty()).then(|| TranscriptUsage::from(total_usage)),
+            duration_ms: turn_started.elapsed().as_millis() as u64,
+        });
+    }
 }

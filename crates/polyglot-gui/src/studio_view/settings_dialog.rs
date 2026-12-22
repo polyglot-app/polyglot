@@ -220,6 +220,46 @@ impl PolyglotStudio {
             },
         ));
 
+        let transcript_retention_str = self.settings.ai_transcript_retention_days.to_string();
+        let transcript_retention_input =
+            if let Some(existing) = self.settings_transcript_retention_input.clone() {
+                existing.update(cx, |inp, cx| {
+                    inp.set_value(transcript_retention_str.clone(), window, cx);
+                });
+                existing
+            } else {
+                let state = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .default_value(transcript_retention_str.clone())
+                        .placeholder(
+                            crate::ai::transcript::DEFAULT_TRANSCRIPT_RETENTION_DAYS.to_string(),
+                        )
+                });
+                self.settings_transcript_retention_input = Some(state.clone());
+                state
+            };
+        self.settings_transcript_retention_sub = Some(cx.subscribe_in(
+            &transcript_retention_input,
+            window,
+            |this, state, event, window, cx| match event {
+                InputEvent::Change => {
+                    let raw = state.read(cx).value().trim().to_string();
+                    if let Ok(parsed) = raw.parse::<u32>() {
+                        this.set_ai_transcript_retention_days(parsed, cx);
+                    }
+                }
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                    let normalized = this.settings.ai_transcript_retention_days.to_string();
+                    if state.read(cx).value().as_ref() != normalized {
+                        state.update(cx, |inp, cx| {
+                            inp.set_value(normalized, window, cx);
+                        });
+                    }
+                }
+                _ => {}
+            },
+        ));
+
         self.settings_expanded_provider = None;
         self.settings_show_all_providers = false;
         self.settings_expanded_local_provider = None;
@@ -294,6 +334,7 @@ impl PolyglotStudio {
                     &profile_username_input,
                     &profile_lang_select,
                     &max_tool_rounds_input,
+                    &transcript_retention_input,
                     cx,
                 )
             } else if active_tab == 1 {
@@ -602,19 +643,79 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Enables or disables daily JSONL transcript logging of AI prompts and responses.
+    pub fn set_ai_transcript_logging(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.ai_transcript_logging == enabled {
+            return;
+        }
+        self.settings.ai_transcript_logging = enabled;
+        self.ai_transcript_logger.set_enabled(enabled);
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
+            warn!(error = %err, "failed to persist AI transcript logging setting");
+        }
+        cx.notify();
+    }
+
+    /// Sets the number of days to retain daily AI transcript logs (`0` keeps them forever).
+    pub fn set_ai_transcript_retention_days(&mut self, days: u32, cx: &mut Context<Self>) {
+        if self.settings.ai_transcript_retention_days == days {
+            return;
+        }
+        self.settings.ai_transcript_retention_days = days;
+        self.ai_transcript_logger.set_retention_days(days);
+        if !self.is_persist_disabled() {
+            if let Err(err) = self.settings.save() {
+                warn!(error = %err, "failed to persist AI transcript retention setting");
+            }
+            if days > 0 {
+                let logger = self.ai_transcript_logger.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = logger.prune_expired();
+                    })
+                    .detach();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Opens the AI transcripts folder in the OS file manager, creating it first if absent.
+    pub fn open_ai_transcripts_folder(&self, cx: &App) {
+        let dir = self
+            .ai_transcript_logger
+            .dir()
+            .or_else(|| crate::ai::transcript::transcripts_dir().ok());
+        let Some(dir) = dir else {
+            return;
+        };
+        if !dir.exists() {
+            let _ = std::fs::create_dir_all(&dir);
+        }
+        cx.reveal_path(&dir);
+    }
+
     pub(super) fn render_settings_general_tab(
         studio: &Entity<Self>,
         profile_username_input: &Entity<InputState>,
         profile_lang_select: &Entity<SelectState<SearchableVec<ProfileLanguageOption>>>,
         max_tool_rounds_input: &Entity<InputState>,
+        transcript_retention_input: &Entity<InputState>,
         cx: &App,
     ) -> AnyElement {
-        let (auto_translate_new_language, auto_translate_message_editor, spellcheck_enabled) = {
+        let (
+            auto_translate_new_language,
+            auto_translate_message_editor,
+            spellcheck_enabled,
+            ai_transcript_logging,
+        ) = {
             let s = &studio.read(cx).settings;
             (
                 s.auto_translate_new_language,
                 s.auto_translate_message_editor,
                 s.spellcheck_enabled,
+                s.ai_transcript_logging,
             )
         };
         #[cfg(not(feature = "spellcheck"))]
@@ -759,6 +860,12 @@ impl PolyglotStudio {
                                     ),
                             ),
                     )
+                    .child(Self::render_settings_transcript_logging_section(
+                        studio,
+                        ai_transcript_logging,
+                        transcript_retention_input,
+                        cx,
+                    ))
                     .when(cfg!(feature = "spellcheck"), |col| {
                         col.child(Self::render_settings_spellcheck_row(
                             studio,
@@ -1009,6 +1116,147 @@ impl PolyglotStudio {
                                     studio.set_auto_translate_message_editor(enabled, cx);
                                 });
                             }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_transcript_logging_section(
+        studio: &Entity<Self>,
+        logging_enabled: bool,
+        retention_input: &Entity<InputState>,
+        cx: &App,
+    ) -> AnyElement {
+        let studio_for_switch = studio.clone();
+        let studio_for_open = studio.clone();
+        let logging_label = t(keys::SETTINGS_GENERAL_AI_TRANSCRIPT_LOGGING);
+        let logging_desc = t(keys::SETTINGS_GENERAL_AI_TRANSCRIPT_LOGGING_DESC);
+        let logging_tip = t(keys::TOOLTIP_SETTINGS_GENERAL_AI_TRANSCRIPT_LOGGING);
+        let retention_label = t(keys::SETTINGS_GENERAL_AI_TRANSCRIPT_RETENTION);
+        let retention_desc = t(keys::SETTINGS_GENERAL_AI_TRANSCRIPT_RETENTION_DESC);
+        let retention_tip = t(keys::TOOLTIP_SETTINGS_GENERAL_AI_TRANSCRIPT_RETENTION);
+        let open_label = t(keys::SETTINGS_GENERAL_AI_TRANSCRIPT_OPEN_FOLDER);
+        let open_tip = t(keys::TOOLTIP_SETTINGS_GENERAL_AI_TRANSCRIPT_OPEN_FOLDER);
+
+        v_flex()
+            .w_full()
+            .px_3()
+            .py_2p5()
+            .gap_2p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_4()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .child(logging_label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(logging_desc),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_2()
+                            .child(with_tooltip(
+                                "settings-general-ai-transcript-open-tip",
+                                open_tip,
+                                Button::new("settings-general-ai-transcript-open-btn")
+                                    .accessibility_id("settings.general.ai-transcript-open-folder")
+                                    .accessibility_label(open_label.clone())
+                                    .xsmall()
+                                    .outline()
+                                    .icon(IconName::FolderOpen)
+                                    .label(open_label)
+                                    .on_click(move |_, _, cx| {
+                                        studio_for_open.read(cx).open_ai_transcripts_folder(cx);
+                                    }),
+                            ))
+                            .child(
+                                div()
+                                    .id("settings-general-ai-transcript-logging-wrap")
+                                    .flex_shrink_0()
+                                    .accessibility_id("settings.general.ai-transcript-logging")
+                                    .tooltip(text_tooltip(logging_tip))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                    .child(
+                                        Switch::new(
+                                            "settings-general-ai-transcript-logging-switch",
+                                        )
+                                        .accessibility_label(logging_label)
+                                        .small()
+                                        .checked(logging_enabled)
+                                        .on_click(
+                                            move |checked, _, cx| {
+                                                let enabled = *checked;
+                                                studio_for_switch.update(cx, |studio, cx| {
+                                                    studio.set_ai_transcript_logging(enabled, cx);
+                                                });
+                                            },
+                                        ),
+                                    ),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_4()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .child(retention_label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(retention_desc),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("settings-general-ai-transcript-retention-wrap")
+                            .w(px(88.))
+                            .flex_shrink_0()
+                            .tooltip(text_tooltip(retention_tip))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                            .child(
+                                Input::new(retention_input)
+                                    .accessibility_id(
+                                        "settings.general.ai-transcript-retention-days",
+                                    )
+                                    .aria_label(retention_label)
+                                    .small(),
+                            ),
                     ),
             )
             .into_any_element()

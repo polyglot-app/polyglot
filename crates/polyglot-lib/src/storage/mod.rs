@@ -97,6 +97,36 @@ pub fn default_db_path() -> Result<PathBuf, PolyglotError> {
     Ok(resolve_storage_dir()?.join("polyglot.db"))
 }
 
+/// Returns the current UTC timestamp formatted as RFC 3339 with millisecond precision
+/// (for example `"2026-12-22T06:15:20.412Z"`).
+pub fn utc_now_rfc3339() -> String {
+    let now = jiff::Timestamp::now();
+    jiff::Timestamp::from_millisecond(now.as_millisecond())
+        .unwrap_or(now)
+        .to_string()
+}
+
+/// Returns the current UTC calendar date formatted as `YYYY-MM-DD`.
+pub fn utc_today_date_string() -> String {
+    let iso = jiff::Timestamp::now().to_string();
+    iso.get(..10).unwrap_or("1970-01-01").to_string()
+}
+
+/// Returns the UTC calendar date `days` before today formatted as `YYYY-MM-DD`.
+pub fn utc_date_days_ago(days: u32) -> String {
+    let now_secs = jiff::Timestamp::now().as_second();
+    let cutoff_secs = now_secs.saturating_sub(i64::from(days).saturating_mul(86_400));
+    let iso = jiff::Timestamp::from_second(cutoff_secs)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_string();
+    iso.get(..10).unwrap_or("1970-01-01").to_string()
+}
+
+/// Generates a random RFC 4122 version 4 UUID string.
+pub fn new_uuid_v4() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
 /// Current Unix timestamp in milliseconds.
 pub(crate) fn now_epoch_ms() -> i64 {
     SystemTime::now()

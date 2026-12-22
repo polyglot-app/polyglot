@@ -1624,3 +1624,305 @@ source_dir = "locales"
     assert_eq!(parsed["untranslated_count"], 1);
     assert_eq!(parsed["items"].as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn ai_transcript_logger_deduplicates_system_prompt_per_session_and_prunes_old_files() {
+    use polyglot_gui::ai::transcript::{
+        AiTranscriptLogger, TRANSCRIPT_SCHEMA_VERSION, TranscriptContext, TranscriptEvent,
+        TranscriptKind, TranscriptRecord, TranscriptScope, prune_transcript_files_older_than,
+    };
+
+    let base = std::env::temp_dir().join(format!(
+        "polyglot-transcript-logger-test-{}",
+        polyglot_lib::new_uuid_v4()
+    ));
+    let dir = base.join("transcripts");
+    let logger = AiTranscriptLogger::new(Some(dir.clone()), true, 30);
+
+    // System prompt is returned once per session_id unless its content changes.
+    assert_eq!(
+        logger.take_system_prompt_if_new("sess-1", "System prompt v1"),
+        Some("System prompt v1".to_string())
+    );
+    assert_eq!(
+        logger.take_system_prompt_if_new("sess-1", "System prompt v1"),
+        None
+    );
+    assert_eq!(
+        logger.take_system_prompt_if_new("sess-1", "System prompt v2"),
+        Some("System prompt v2".to_string())
+    );
+    assert_eq!(
+        logger.take_system_prompt_if_new("sess-2", "System prompt v1"),
+        Some("System prompt v1".to_string())
+    );
+
+    let ctx = TranscriptContext {
+        logger: logger.clone(),
+        session_id: "sess-1".to_string(),
+        turn_id: "turn-1".to_string(),
+        kind: TranscriptKind::Chat,
+        model: "openai::gpt-4o-mini".to_string(),
+        scope: Some(TranscriptScope::Project {
+            name: "Demo".to_string(),
+            root: "/tmp/demo".to_string(),
+        }),
+    };
+    ctx.record(TranscriptEvent::TurnStart {
+        system_prompt: Some("System prompt v1".to_string()),
+        user_prompt: "Translate\nmultiline".to_string(),
+        history_len: 0,
+        tool_count: 5,
+    });
+
+    // Disabling the logger suppresses further writes.
+    logger.set_enabled(false);
+    assert!(!logger.is_enabled());
+    assert_eq!(logger.take_system_prompt_if_new("sess-3", "Ignored"), None);
+    ctx.record(TranscriptEvent::TurnStart {
+        system_prompt: None,
+        user_prompt: "Should not be written".to_string(),
+        history_len: 1,
+        tool_count: 5,
+    });
+
+    let today_file = dir.join(format!("{}.jsonl", polyglot_lib::utc_today_date_string()));
+    let content = std::fs::read_to_string(&today_file).unwrap();
+    let lines: Vec<&str> = content.lines().collect();
+    assert_eq!(lines.len(), 1);
+    let rec: TranscriptRecord = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(rec.v, TRANSCRIPT_SCHEMA_VERSION);
+    assert_eq!(rec.session_id, "sess-1");
+    assert_eq!(rec.turn_id, "turn-1");
+    assert_eq!(rec.kind, TranscriptKind::Chat);
+    assert_eq!(rec.model, "openai::gpt-4o-mini");
+
+    // Pruning removes only YYYY-MM-DD.jsonl files strictly older than the cutoff.
+    std::fs::write(dir.join("2020-01-01.jsonl"), "{}\n").unwrap();
+    std::fs::write(dir.join("2025-06-15.jsonl"), "{}\n").unwrap();
+    std::fs::write(dir.join("notes.txt"), "keep me").unwrap();
+    let removed = prune_transcript_files_older_than(&dir, "2025-01-01");
+    assert_eq!(removed, 1);
+    assert!(!dir.join("2020-01-01.jsonl").exists());
+    assert!(dir.join("2025-06-15.jsonl").exists());
+    assert!(dir.join("notes.txt").exists());
+    assert!(today_file.exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn ai_transcript_records_streaming_agent_turn_and_quick_translate_events() {
+    use polyglot_gui::ai::agent::run_turn_with_streamer_for_target_with_transcript;
+    use polyglot_gui::ai::quick_translate::{
+        QuickTranslateRequest, SUBMIT_TRANSLATIONS_TOOL_NAME, SingleShotChat, SingleShotResponse,
+        quick_translate_message_with_transcript,
+    };
+    use polyglot_gui::ai::transcript::{
+        AiTranscriptLogger, TranscriptContext, TranscriptEvent, TranscriptKind, TranscriptRecord,
+        TranscriptScope, TranscriptTurnStatus,
+    };
+
+    let base = std::env::temp_dir().join(format!(
+        "polyglot-transcript-e2e-test-{}",
+        polyglot_lib::new_uuid_v4()
+    ));
+    let dir = base.join("transcripts");
+    let logger = AiTranscriptLogger::new(Some(dir.clone()), true, 30);
+
+    // 1. Streaming agent loop (two turns in the same session -> system_prompt logged only on turn 1).
+    let streamer = ScriptedStreamer::new(vec![
+        vec![
+            ChatStreamEvent::Start,
+            ChatStreamEvent::Chunk(StreamChunk {
+                content: "Bonjour!".to_string(),
+            }),
+            ChatStreamEvent::End(StreamEnd {
+                captured_usage: Some(Usage {
+                    prompt_tokens: Some(42),
+                    completion_tokens: Some(7),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        ],
+        vec![
+            ChatStreamEvent::Start,
+            ChatStreamEvent::Chunk(StreamChunk {
+                content: "Merci!".to_string(),
+            }),
+            ChatStreamEvent::End(StreamEnd::default()),
+        ],
+    ]);
+
+    let mut history = vec![ChatMessage::user("Say hello in French")];
+    let ctx1 = TranscriptContext {
+        logger: logger.clone(),
+        session_id: "chat-sess-1".to_string(),
+        turn_id: "turn-1".to_string(),
+        kind: TranscriptKind::Chat,
+        model: "openai::gpt-4o-mini".to_string(),
+        scope: Some(TranscriptScope::Project {
+            name: "Demo".to_string(),
+            root: "/tmp/demo".to_string(),
+        }),
+    };
+    run_turn_with_streamer_for_target_with_transcript(
+        &streamer,
+        "openai::gpt-4o-mini",
+        "You are a translator.".to_string(),
+        &mut history,
+        None,
+        8,
+        Some(ctx1),
+        |_| {},
+    )
+    .await;
+
+    history.push(ChatMessage::user("Now say thanks"));
+    let ctx2 = TranscriptContext {
+        logger: logger.clone(),
+        session_id: "chat-sess-1".to_string(),
+        turn_id: "turn-2".to_string(),
+        kind: TranscriptKind::Chat,
+        model: "openai::gpt-4o-mini".to_string(),
+        scope: None,
+    };
+    run_turn_with_streamer_for_target_with_transcript(
+        &streamer,
+        "openai::gpt-4o-mini",
+        "You are a translator.".to_string(),
+        &mut history,
+        None,
+        8,
+        Some(ctx2),
+        |_| {},
+    )
+    .await;
+
+    // 2. Quick-translate single-shot call (success + error).
+    struct MockQuickChat(Result<SingleShotResponse, String>);
+    impl SingleShotChat for MockQuickChat {
+        fn exec_tool_call<'a>(
+            &'a self,
+            _model_spec: &'a str,
+            _chat_req: ChatRequest,
+            _options: &'a ChatOptions,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<SingleShotResponse>> + Send + 'a>> {
+            let res = self.0.clone();
+            Box::pin(async move { res.map_err(|e| anyhow::anyhow!(e)) })
+        }
+    }
+
+    let ok_chat = MockQuickChat(Ok(SingleShotResponse {
+        tool_calls: vec![ToolCall {
+            call_id: "qt-1".to_string(),
+            fn_name: SUBMIT_TRANSLATIONS_TOOL_NAME.to_string(),
+            fn_arguments: json!({ "translations": { "fr": "Fichier" } }),
+            thought_signatures: None,
+        }],
+        text: None,
+    }));
+    let req = QuickTranslateRequest {
+        key: "menu-file".to_string(),
+        source_format: polyglot_lib::SourceFormat::IcuV2,
+        source_locale: "en".to_string(),
+        source_value: "File".to_string(),
+        target_locales: vec!["fr".to_string()],
+        protected_terms: Vec::new(),
+    };
+    let qt_ctx_ok = TranscriptContext {
+        logger: logger.clone(),
+        session_id: "qt-sess-1".to_string(),
+        turn_id: "qt-turn-1".to_string(),
+        kind: TranscriptKind::QuickTranslate,
+        model: "openai::gpt-4o-mini".to_string(),
+        scope: None,
+    };
+    let res = quick_translate_message_with_transcript(
+        &ok_chat,
+        "openai::gpt-4o-mini",
+        &req,
+        Some(qt_ctx_ok),
+    )
+    .await;
+    assert!(res.is_ok());
+
+    let err_chat = MockQuickChat(Err("rate limited".to_string()));
+    let qt_ctx_err = TranscriptContext {
+        logger: logger.clone(),
+        session_id: "qt-sess-1".to_string(),
+        turn_id: "qt-turn-2".to_string(),
+        kind: TranscriptKind::QuickTranslate,
+        model: "openai::gpt-4o-mini".to_string(),
+        scope: None,
+    };
+    let err_res = quick_translate_message_with_transcript(
+        &err_chat,
+        "openai::gpt-4o-mini",
+        &req,
+        Some(qt_ctx_err),
+    )
+    .await;
+    assert!(err_res.is_err());
+
+    let today_file = dir.join(format!("{}.jsonl", polyglot_lib::utc_today_date_string()));
+    let records: Vec<TranscriptRecord> = std::fs::read_to_string(&today_file)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+
+    // 3 records per chat turn (turn_start, model_round, turn_end) * 2 + 2 records per quick_translate * 2 = 10.
+    assert_eq!(records.len(), 10);
+
+    // Turn 1 includes system_prompt; Turn 2 omits it because session_id + prompt match.
+    match &records[0].event {
+        TranscriptEvent::TurnStart {
+            system_prompt,
+            user_prompt,
+            ..
+        } => {
+            assert_eq!(system_prompt.as_deref(), Some("You are a translator."));
+            assert_eq!(user_prompt, "Say hello in French");
+        }
+        other => panic!("expected TurnStart, got {other:?}"),
+    }
+    match &records[2].event {
+        TranscriptEvent::TurnEnd {
+            status,
+            total_usage,
+            ..
+        } => {
+            assert_eq!(*status, TranscriptTurnStatus::Completed);
+            assert_eq!(total_usage.map(|u| u.input_tokens), Some(42));
+        }
+        other => panic!("expected TurnEnd, got {other:?}"),
+    }
+    match &records[3].event {
+        TranscriptEvent::TurnStart { system_prompt, .. } => {
+            assert_eq!(system_prompt, &None);
+        }
+        other => panic!("expected second TurnStart, got {other:?}"),
+    }
+    // Quick-translate turn 1 includes system_prompt; turn 2 in same session omits it and logs error.
+    match &records[6].event {
+        TranscriptEvent::QuickTranslateRequest { system_prompt, .. } => {
+            assert!(system_prompt.is_some());
+        }
+        other => panic!("expected QuickTranslateRequest, got {other:?}"),
+    }
+    match &records[8].event {
+        TranscriptEvent::QuickTranslateRequest { system_prompt, .. } => {
+            assert!(system_prompt.is_none());
+        }
+        other => panic!("expected second QuickTranslateRequest, got {other:?}"),
+    }
+    match &records[9].event {
+        TranscriptEvent::QuickTranslateResponse { status, error, .. } => {
+            assert_eq!(status, "error");
+            assert_eq!(error.as_deref(), Some("rate limited"));
+        }
+        other => panic!("expected QuickTranslateResponse error, got {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

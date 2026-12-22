@@ -1821,6 +1821,8 @@ mod settings_themes_search_menu_tests {
             spellcheck_enabled: true,
             learned_spellcheck_words: Vec::new(),
             ai_max_tool_rounds: 9999,
+            ai_transcript_logging: true,
+            ai_transcript_retention_days: 30,
             local_ai_providers: Vec::new(),
             config_editor_mode: ConfigEditorMode::Toml,
             recent_projects: Vec::new(),

@@ -286,6 +286,10 @@ pub(super) enum ChatEntry {
 /// Window-scoped AI conversation & background turn state shared across all open projects
 /// and workspaces in this window.
 pub(super) struct WindowAiSession {
+    /// Unique identifier for the current chat conversation (rotated on Clear Chat).
+    pub(super) session_id: String,
+    /// Active transcript context for the currently running turn (used to log `Stopped` on cancel).
+    pub(super) active_transcript_ctx: Option<crate::ai::transcript::TranscriptContext>,
     pub(super) entries: Vec<ChatEntry>,
     pub(super) history: Vec<genai::chat::ChatMessage>,
     pub(super) draft_input: String,
@@ -312,6 +316,8 @@ pub(super) struct WindowAiSession {
 impl WindowAiSession {
     pub(super) fn new() -> Self {
         Self {
+            session_id: polyglot_lib::new_uuid_v4(),
+            active_transcript_ctx: None,
             entries: vec![ChatEntry::Welcome],
             history: Vec::new(),
             draft_input: String::new(),
@@ -1206,6 +1212,45 @@ impl PolyglotStudio {
             session.history.clone()
         };
 
+        let transcript_scope = prompt_ctx.as_ref().map(|ctx| match ctx {
+            AiPromptContext::Project(p) => {
+                let root = match tool_target.as_ref() {
+                    Some(ToolTarget::Project(h)) => h.root_dir.display().to_string(),
+                    _ => self
+                        .model
+                        .active_project()
+                        .map(|proj| proj.root_dir.display().to_string())
+                        .unwrap_or_default(),
+                };
+                crate::ai::transcript::TranscriptScope::Project {
+                    name: p.project_name.clone(),
+                    root,
+                }
+            }
+            AiPromptContext::Workspace(w) => {
+                let root = self
+                    .model
+                    .active_workspace_summary_ix
+                    .and_then(|ix| self.model.workspaces.get(ix))
+                    .map(|ws| ws.root_dir.display().to_string())
+                    .unwrap_or_default();
+                crate::ai::transcript::TranscriptScope::Workspace {
+                    name: w.workspace_name.clone(),
+                    root,
+                    project_count: w.projects.len(),
+                }
+            }
+        });
+        let transcript_ctx = crate::ai::transcript::TranscriptContext {
+            logger: self.ai_transcript_logger.clone(),
+            session_id: self.ai_session.session_id.clone(),
+            turn_id: polyglot_lib::new_uuid_v4(),
+            kind: crate::ai::transcript::TranscriptKind::Chat,
+            model: model_spec.clone(),
+            scope: transcript_scope,
+        };
+        self.ai_session.active_transcript_ctx = Some(transcript_ctx.clone());
+
         let (tx, mut rx) = mpsc::unbounded_channel::<TurnChannelMsg>();
         self.sync_ai_chat_list_and_scroll_to_end();
         let client = self.ai_client.clone();
@@ -1214,13 +1259,14 @@ impl PolyglotStudio {
         let tokio_handle = self.tokio_rt.spawn(async move {
             let mut history = history_snapshot;
             let tx_events = tx.clone();
-            run_turn_for_target(
+            crate::ai::agent::run_turn_for_target_with_transcript(
                 &client,
                 &model_for_task,
                 system,
                 &mut history,
                 tool_target,
                 max_tool_rounds,
+                Some(transcript_ctx),
                 move |event| {
                     let _ = tx_events.send(TurnChannelMsg::Event(event));
                 },
@@ -1509,8 +1555,17 @@ impl PolyglotStudio {
                 *duration = turn_elapsed;
             }
             session.current_turn_usage = TokenUsage::default();
+            let active_tx_ctx = session.active_transcript_ctx.take();
             if stopped_by_user {
                 mark_running_tools_aborted(session);
+                if let Some(tx_ctx) = active_tx_ctx {
+                    tx_ctx.record(crate::ai::transcript::TranscriptEvent::TurnEnd {
+                        status: crate::ai::transcript::TranscriptTurnStatus::Stopped,
+                        error: None,
+                        total_usage: turn_usage.map(crate::ai::transcript::TranscriptUsage::from),
+                        duration_ms: turn_elapsed.map_or(0, |d| d.as_millis() as u64),
+                    });
+                }
             }
             session.streaming = false;
             session.task = None;
@@ -1550,6 +1605,8 @@ impl PolyglotStudio {
         if self.ai_session.streaming {
             self.finish_ai_session(true, window, cx);
         }
+        self.ai_session.session_id = polyglot_lib::new_uuid_v4();
+        self.ai_session.active_transcript_ctx = None;
         self.ai_session.entries = vec![ChatEntry::Welcome];
         self.ai_session.history.clear();
         self.ai_session.session_usage = TokenUsage::default();

@@ -7,6 +7,7 @@ pub mod prompts_store;
 pub mod providers;
 pub mod quick_translate;
 pub mod tools;
+pub mod transcript;
 
 /// Minimum configurable tool-call rounds permitted within a single user turn.
 pub const MIN_TOOL_ROUNDS: usize = 1;

@@ -149,3 +149,50 @@ fn translation_store_persists_local_profile_and_syncs_remote_peer_updates()
     );
     Ok(())
 }
+
+#[test]
+fn person_doc_incremental_reload_and_store_helpers() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let db_a = dir.path().join("peer_helpers.db");
+    let store_a = TranslationStore::open_at(&db_a)?;
+
+    // Removing languages, clearing email, incremental chunk reload and heads_bytes.
+    let updated_3 = store_a.update_local_profile("Ada Byron", None, &["fr".to_string()])?;
+    assert_eq!(updated_3.languages, vec!["fr".to_string()]);
+    let noop = store_a.update_local_profile("Ada Byron", None, &["fr".to_string()])?;
+    assert_eq!(noop.languages, vec!["fr".to_string()]);
+
+    let mut doc_3 = store_a.load_person_doc(&updated_3.id)?;
+    assert!(!doc_3.heads_bytes().is_empty());
+    let base_bytes = doc_3.save();
+    assert!(doc_3.update_profile(
+        "Ada King",
+        Some("ada@king.example"),
+        &["fr".to_string(), "de".to_string()],
+        9_000,
+    )?);
+    let commit = doc_3.commit_incremental(Some("rename and add de"))?;
+    let inc = commit
+        .as_ref()
+        .map(|c| c.change_bytes.as_slice())
+        .unwrap_or(&[]);
+    let mut reloaded = PersonDoc::load_from_parts(&base_bytes, &[inc.to_vec()])?;
+    let mut inc_only = PersonDoc::load_from_parts(&base_bytes, &[])?;
+    inc_only.load_incremental(inc)?;
+    assert_eq!(reloaded.snapshot()?.display_name, "Ada King");
+    assert_eq!(
+        inc_only.snapshot()?.languages,
+        vec!["de".to_string(), "fr".to_string()]
+    );
+
+    // Store inspection helpers and unknown person error path.
+    assert!(store_a.load_person_doc("nonexistent-person-id").is_err());
+    assert_eq!(store_a.db_path(), Some(db_a.as_path()));
+    assert_eq!(store_a.journal_mode()?.to_ascii_lowercase(), "wal");
+    assert!(!store_a.list_people()?.is_empty());
+    assert!(!polyglot_lib::storage_app_identifier().is_empty());
+    assert!(polyglot_lib::default_db_path().is_ok());
+
+    let _ = reloaded.save();
+    Ok(())
+}

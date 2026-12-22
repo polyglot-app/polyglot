@@ -7,6 +7,7 @@
 
 use crate::ai::agent::build_chat_options;
 use crate::ai::providers::provider_label_from_spec;
+use crate::ai::transcript::{TranscriptContext, TranscriptEvent, TranscriptToolCall};
 use anyhow::{Context as _, Result};
 use genai::Client;
 use genai::chat::{ChatMessage, ChatOptions, ChatRequest, Tool, ToolCall};
@@ -15,6 +16,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Instant;
 use tracing::{info, warn};
 
 /// Dedicated tool name exposed to the model for returning structured translations.
@@ -141,8 +143,7 @@ pub fn submit_translations_tool(target_locales: &[String]) -> Tool {
         }))
 }
 
-/// Builds the compact system + user [`ChatRequest`] with only the `submit_translations` tool.
-pub fn build_quick_translate_request(req: &QuickTranslateRequest) -> ChatRequest {
+fn build_quick_translate_prompts(req: &QuickTranslateRequest) -> (String, String) {
     let (format_name, placeholder_hint) = match req.source_format {
         SourceFormat::IcuV2 => (
             "ICU MessageFormat 2 (.mf2)",
@@ -183,7 +184,12 @@ Provide value-only strings (do not include the message key or `=`)."
         user.push_str("\nProtected terms: ");
         user.push_str(&req.protected_terms.join(", "));
     }
+    (system, user)
+}
 
+/// Builds the compact system + user [`ChatRequest`] with only the `submit_translations` tool.
+pub fn build_quick_translate_request(req: &QuickTranslateRequest) -> ChatRequest {
+    let (system, user) = build_quick_translate_prompts(req);
     ChatRequest::new(vec![ChatMessage::user(user)])
         .with_system(system)
         .with_tools(vec![submit_translations_tool(&req.target_locales)])
@@ -327,6 +333,16 @@ pub async fn quick_translate_message_with(
     model_spec: &str,
     req: &QuickTranslateRequest,
 ) -> Result<QuickTranslateResult, String> {
+    quick_translate_message_with_transcript(chat, model_spec, req, None).await
+}
+
+/// Runs a single-call background translation with optional persistent transcript logging.
+pub async fn quick_translate_message_with_transcript(
+    chat: &dyn SingleShotChat,
+    model_spec: &str,
+    req: &QuickTranslateRequest,
+    transcript: Option<TranscriptContext>,
+) -> Result<QuickTranslateResult, String> {
     if req.target_locales.is_empty() {
         return Ok(QuickTranslateResult {
             translations: Vec::new(),
@@ -342,21 +358,49 @@ pub async fn quick_translate_message_with(
         targets = ?req.target_locales,
         "starting quick message translation via submit_translations tool"
     );
-    let chat_req = build_quick_translate_request(req);
+    let (system_prompt, user_prompt) = build_quick_translate_prompts(req);
+    if let Some(ref tx_ctx) = transcript {
+        let dedup_system = tx_ctx.take_system_prompt_if_new(&system_prompt);
+        tx_ctx.record(TranscriptEvent::QuickTranslateRequest {
+            key: req.key.clone(),
+            source_locale: req.source_locale.clone(),
+            target_locales: req.target_locales.clone(),
+            system_prompt: dedup_system,
+            user_prompt: user_prompt.clone(),
+        });
+    }
+    let chat_req = ChatRequest::new(vec![ChatMessage::user(user_prompt)])
+        .with_system(system_prompt)
+        .with_tools(vec![submit_translations_tool(&req.target_locales)]);
     let options = build_chat_options(model_spec).with_temperature(0.1);
-    let response = chat
-        .exec_tool_call(model_spec, chat_req, &options)
-        .await
-        .map_err(|err| {
+    let started = Instant::now();
+    let response = match chat.exec_tool_call(model_spec, chat_req, &options).await {
+        Ok(res) => res,
+        Err(err) => {
+            let err_str = err.to_string();
             warn!(
                 model = %model_spec,
                 key = %req.key,
-                error = %err,
+                error = %err_str,
                 "quick message translation request failed"
             );
-            err.to_string()
-        })?;
+            record_quick_translate_error(
+                transcript.as_ref(),
+                &req.key,
+                Vec::new(),
+                None,
+                &err_str,
+                started,
+            );
+            return Err(err_str);
+        }
+    };
     let parsed = parse_quick_translate_tool_response(req, &response);
+    let logged_calls: Vec<TranscriptToolCall> = response
+        .tool_calls
+        .iter()
+        .map(TranscriptToolCall::from)
+        .collect();
     match &parsed {
         Ok(res) => {
             info!(
@@ -367,6 +411,24 @@ pub async fn quick_translate_message_with(
                 missing = ?res.missing,
                 "quick message translation parsed submit_translations tool call"
             );
+            if let Some(ref tx_ctx) = transcript {
+                tx_ctx.record(TranscriptEvent::QuickTranslateResponse {
+                    key: req.key.clone(),
+                    status: "ok".to_string(),
+                    tool_calls: logged_calls,
+                    text: response.text.clone(),
+                    parsed_translations: res.translations.clone(),
+                    skipped: res
+                        .skipped
+                        .iter()
+                        .map(|(loc, reason)| format!("{loc}: {reason}"))
+                        .collect(),
+                    missing: res.missing.clone(),
+                    identical_locales: res.identical_locales.clone(),
+                    error: None,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                });
+            }
         }
         Err(err) => {
             warn!(
@@ -376,9 +438,41 @@ pub async fn quick_translate_message_with(
                 error = %err,
                 "quick message translation failed to extract valid translations"
             );
+            record_quick_translate_error(
+                transcript.as_ref(),
+                &req.key,
+                logged_calls,
+                response.text.clone(),
+                err,
+                started,
+            );
         }
     }
     parsed
+}
+
+fn record_quick_translate_error(
+    transcript: Option<&TranscriptContext>,
+    key: &str,
+    tool_calls: Vec<TranscriptToolCall>,
+    text: Option<String>,
+    err: &str,
+    started: Instant,
+) {
+    if let Some(tx_ctx) = transcript {
+        tx_ctx.record(TranscriptEvent::QuickTranslateResponse {
+            key: key.to_string(),
+            status: "error".to_string(),
+            tool_calls,
+            text,
+            parsed_translations: Vec::new(),
+            skipped: Vec::new(),
+            missing: Vec::new(),
+            identical_locales: Vec::new(),
+            error: Some(err.to_string()),
+            duration_ms: started.elapsed().as_millis() as u64,
+        });
+    }
 }
 
 fn format_locale_label(tag: &str) -> String {

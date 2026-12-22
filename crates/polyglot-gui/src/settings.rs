@@ -385,6 +385,10 @@ fn default_ai_max_tool_rounds() -> usize {
     crate::ai::MAX_TOOL_ROUNDS
 }
 
+fn default_ai_transcript_retention_days() -> u32 {
+    crate::ai::transcript::DEFAULT_TRANSCRIPT_RETENTION_DAYS
+}
+
 fn default_profile_username() -> String {
     polyglot_lib::detect_os_display_name()
 }
@@ -521,6 +525,12 @@ pub struct GuiSettings {
     /// Maximum number of AI tool-call rounds permitted per user turn.
     #[serde(default = "default_ai_max_tool_rounds")]
     pub ai_max_tool_rounds: usize,
+    /// Whether prompts and responses from AI models are recorded to daily JSONL transcript logs.
+    #[serde(default = "default_true")]
+    pub ai_transcript_logging: bool,
+    /// Number of days to retain daily AI transcript logs (`0` keeps them indefinitely).
+    #[serde(default = "default_ai_transcript_retention_days")]
+    pub ai_transcript_retention_days: u32,
     /// User-configured local AI inference servers (Ollama, LM Studio, llama.cpp, vLLM).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_ai_providers: Vec<LocalProviderConfig>,
@@ -550,6 +560,8 @@ impl Default for GuiSettings {
             spellcheck_enabled: true,
             learned_spellcheck_words: Vec::new(),
             ai_max_tool_rounds: crate::ai::MAX_TOOL_ROUNDS,
+            ai_transcript_logging: true,
+            ai_transcript_retention_days: crate::ai::transcript::DEFAULT_TRANSCRIPT_RETENTION_DAYS,
             local_ai_providers: Vec::new(),
             config_editor_mode: ConfigEditorMode::default(),
             recent_projects: Vec::new(),

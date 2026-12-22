@@ -1737,6 +1737,17 @@ impl PolyglotStudio {
             .iter()
             .find(|ws| ws.member_config_paths.contains(&config_path))
             .map(|ws| ws.root_dir.clone());
+        let transcript_ctx = crate::ai::transcript::TranscriptContext {
+            logger: self.ai_transcript_logger.clone(),
+            session_id: self.quick_translate_session_id.clone(),
+            turn_id: polyglot_lib::new_uuid_v4(),
+            kind: crate::ai::transcript::TranscriptKind::QuickTranslate,
+            model: model_spec.clone(),
+            scope: Some(crate::ai::transcript::TranscriptScope::Project {
+                name: config.project.name.clone(),
+                root: root_dir.display().to_string(),
+            }),
+        };
         let tokio_rt = self.tokio_rt.clone();
 
         let (provider_label, model_name) =
@@ -1813,10 +1824,11 @@ impl PolyglotStudio {
             };
 
             let handle = tokio_rt.spawn(async move {
-                crate::ai::quick_translate::quick_translate_message_with(
+                crate::ai::quick_translate::quick_translate_message_with_transcript(
                     chat.as_ref(),
                     &model_spec,
                     &req,
+                    Some(transcript_ctx),
                 )
                 .await
             });
