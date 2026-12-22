@@ -43,7 +43,47 @@ coverage-core-check *args:
 
 # Run tests for polyglot-cli only
 test-cli:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${POLYGLOT_DATA_DIR:-}" ]]; then
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        export POLYGLOT_DATA_DIR="$tmp_dir"
+    fi
     cargo test -p polyglot-cli --locked
+
+# Run polyglot-cli test suite and print line/region/function coverage summary
+coverage-cli *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${POLYGLOT_DATA_DIR:-}" ]]; then
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        export POLYGLOT_DATA_DIR="$tmp_dir"
+    fi
+    cargo llvm-cov --package polyglot-cli --locked --summary-only {{args}}
+
+# Generate and open an HTML coverage report for polyglot-cli
+coverage-cli-html *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${POLYGLOT_DATA_DIR:-}" ]]; then
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        export POLYGLOT_DATA_DIR="$tmp_dir"
+    fi
+    cargo llvm-cov --package polyglot-cli --locked --html --open {{args}}
+
+# Run polyglot-cli tests and fail if line coverage is below 95%
+coverage-cli-check *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${POLYGLOT_DATA_DIR:-}" ]]; then
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        export POLYGLOT_DATA_DIR="$tmp_dir"
+    fi
+    cargo llvm-cov --package polyglot-cli --locked --summary-only --fail-under-lines 95 {{args}}
 
 # Run tests for polyglot-gui only (unit + headless GUI tests)
 test-gui:

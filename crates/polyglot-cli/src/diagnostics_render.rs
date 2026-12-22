@@ -5,14 +5,20 @@ use annotate_snippets::renderer::DecorStyle;
 use annotate_snippets::{AnnotationKind, Group, Level, Renderer, Snippet};
 use polyglot_lib::{BuildReport, CompilerDiagnostic, PolyglotError, Severity, SpanInfo};
 use std::collections::HashMap;
+use std::io::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-/// Prints all diagnostics in a [`BuildReport`] to `stderr` with automatic TTY/`NO_COLOR` styling.
-pub fn print_build_report(report: &BuildReport, project_root: Option<&Path>) {
-    let rendered = render_build_report(report, project_root, true);
+/// Writes all diagnostics in a [`BuildReport`] to `writer`.
+pub fn write_build_report(
+    writer: &mut dyn Write,
+    report: &BuildReport,
+    project_root: Option<&Path>,
+    styled: bool,
+) {
+    let rendered = render_build_report(report, project_root, styled);
     if !rendered.is_empty() {
-        anstream::eprint!("{rendered}");
+        let _ = write!(writer, "{rendered}");
     }
 }
 
@@ -166,15 +172,15 @@ pub fn render_config_error(err: &PolyglotError, styled: bool) -> Option<String> 
     Some(make_renderer(styled).render(&[group]))
 }
 
-/// Prints a top-level CLI error, using `annotate-snippets` for `polyglot.toml` parse errors.
-pub fn print_top_level_error(err: &anyhow::Error) {
+/// Writes a top-level CLI error to `writer`, using `annotate-snippets` for `polyglot.toml` parse errors.
+pub fn write_top_level_error(writer: &mut dyn Write, err: &anyhow::Error, styled: bool) {
     if let Some(polyglot_err) = err.downcast_ref::<PolyglotError>()
-        && let Some(rendered) = render_config_error(polyglot_err, true)
+        && let Some(rendered) = render_config_error(polyglot_err, styled)
     {
-        anstream::eprintln!("{rendered}");
+        let _ = writeln!(writer, "{rendered}");
         return;
     }
-    anstream::eprintln!("error: {err:#}");
+    let _ = writeln!(writer, "error: {err:#}");
 }
 
 fn make_renderer(styled: bool) -> Renderer {
