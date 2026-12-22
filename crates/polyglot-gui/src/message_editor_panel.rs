@@ -8,6 +8,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
@@ -31,6 +32,31 @@ use std::sync::{Arc, RwLock};
 
 const SCHEMA_MAX_HEIGHT_PX: f32 = 220.0;
 const LIST_OVERDRAW_PX: f32 = 300.0;
+
+/// Background AI translation phase for a message in [`MessageEditorPanel`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageTranslationPhase {
+    /// Waiting on the single-call LLM response from `provider_label` / `model_name`.
+    Translating {
+        /// Human-friendly provider label (e.g. `"Anthropic"`, `"Ollama (Local)"`).
+        provider_label: String,
+        /// Selected model name (e.g. `"claude-3-5-haiku"`).
+        model_name: String,
+    },
+    /// Writing extracted target translations to Automerge, SQLite and disk and triggering compile.
+    Saving,
+}
+
+/// Snapshot of pre-AI-translation target values enabling one-click Undo in the header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoAiTranslation {
+    /// Optional target project index.
+    pub project_ix: Option<usize>,
+    /// Message key whose target locales were translated.
+    pub key: String,
+    /// Pre-translation `(locale, Option<raw_value>)` pairs (`None` means previously missing).
+    pub previous_targets: Vec<(String, Option<String>)>,
+}
 
 /// Events emitted by [`MessageEditorPanel`] to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +90,17 @@ pub enum MessageEditorPanelEvent {
         /// Unsaved `(locale, raw_value)` pairs to auto-save before advancing.
         edits: Vec<(String, String)>,
     },
+    /// Emitted when the user clicks Cancel during an in-flight background AI translation.
+    CancelTranslation,
+    /// Emitted when the user clicks Undo in the header to revert AI-generated target translations.
+    UndoTranslation {
+        /// Optional target project index.
+        project_ix: Option<usize>,
+        /// Message key to restore.
+        key: String,
+        /// Pre-translation `(locale, Option<raw_value>)` pairs to restore.
+        previous_targets: Vec<(String, Option<String>)>,
+    },
 }
 
 struct VariableField {
@@ -95,6 +132,10 @@ pub struct MessageEditorPanel {
     saved_entries: BTreeMap<String, PreviewLocaleEntry>,
     dirty_locales: BTreeMap<String, String>,
     edit_diagnostic: Option<PreviewMessageDiagnostic>,
+    auto_translate_enabled: bool,
+    translation_state: Option<(Option<usize>, String, MessageTranslationPhase)>,
+    undo_ai_translation: Option<UndoAiTranslation>,
+    translation_error: Option<String>,
     spellcheck_enabled: bool,
     protected_terms: Arc<Vec<String>>,
     learned_words: Arc<RwLock<HashSet<String>>>,
@@ -137,6 +178,10 @@ impl MessageEditorPanel {
             saved_entries: BTreeMap::new(),
             dirty_locales: BTreeMap::new(),
             edit_diagnostic: None,
+            auto_translate_enabled: false,
+            translation_state: None,
+            undo_ai_translation: None,
+            translation_error: None,
             spellcheck_enabled: true,
             protected_terms: Arc::new(Vec::new()),
             learned_words: Arc::new(RwLock::new(HashSet::new())),
@@ -195,6 +240,8 @@ impl MessageEditorPanel {
         self.edit_input = None;
         self.edit_sub = None;
         self.edit_diagnostic = None;
+        self.undo_ai_translation = None;
+        self.translation_error = None;
         self.dirty_locales.clear();
         self.saved_values = snapshot
             .locales
@@ -289,6 +336,124 @@ impl MessageEditorPanel {
     /// Returns whether the editor is currently displaying the empty-filter notice.
     pub fn is_empty_filter_notice(&self) -> bool {
         self.empty_filter_notice
+    }
+
+    /// Sets whether saving a modified source message will automatically trigger AI translation.
+    pub fn set_auto_translate_enabled(&mut self, enabled: bool) {
+        self.auto_translate_enabled = enabled;
+    }
+
+    /// Returns the active background translation phase for the currently displayed message, if any.
+    pub fn current_translation_phase(&self) -> Option<&MessageTranslationPhase> {
+        let (proj_ix, key, phase) = self.translation_state.as_ref()?;
+        if *proj_ix == self.project_ix && self.current_key() == Some(key.as_str()) {
+            Some(phase)
+        } else {
+            None
+        }
+    }
+
+    /// Returns `true` when the currently displayed message is being AI-translated or saved.
+    pub fn is_translating_current(&self) -> bool {
+        self.current_translation_phase().is_some()
+    }
+
+    /// Updates the background translation phase for `(project_ix, key)`.
+    pub fn set_translation_state(
+        &mut self,
+        state: Option<(Option<usize>, String, MessageTranslationPhase)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.translation_state = state;
+        if self.is_translating_current()
+            && let Some(editing) = self.editing_locale.clone()
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.source_locale != editing)
+        {
+            self.editing_locale = None;
+            self.edit_input = None;
+            self.edit_sub = None;
+            self.edit_diagnostic = None;
+        }
+        cx.notify();
+    }
+
+    /// Sets or clears the one-click Undo payload for the most recent AI translation.
+    pub fn set_undo_ai_translation(
+        &mut self,
+        undo: Option<UndoAiTranslation>,
+        cx: &mut Context<Self>,
+    ) {
+        self.undo_ai_translation = undo;
+        cx.notify();
+    }
+
+    /// Returns `true` when the header Undo button is available for the currently displayed message.
+    pub fn can_undo_ai_translation(&self) -> bool {
+        self.undo_ai_translation
+            .as_ref()
+            .is_some_and(|u| u.project_ix == self.project_ix && self.current_key() == Some(&u.key))
+    }
+
+    /// Sets or clears an inline background translation error message.
+    pub fn set_translation_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        self.translation_error = error;
+        cx.notify();
+    }
+
+    /// Returns the active background translation error message, if any.
+    pub fn translation_error(&self) -> Option<&str> {
+        self.translation_error.as_deref()
+    }
+
+    /// Requests cancelling the currently running background AI translation.
+    pub fn request_cancel_translation(&mut self, cx: &mut Context<Self>) {
+        cx.emit(MessageEditorPanelEvent::CancelTranslation);
+        cx.notify();
+    }
+
+    /// Requests reverting the most recent AI-generated target translations for this message.
+    pub fn request_undo_translation(&mut self, cx: &mut Context<Self>) {
+        let Some(undo) = self.undo_ai_translation.take() else {
+            return;
+        };
+        if undo.project_ix != self.project_ix || self.current_key() != Some(undo.key.as_str()) {
+            return;
+        }
+        cx.emit(MessageEditorPanelEvent::UndoTranslation {
+            project_ix: undo.project_ix,
+            key: undo.key,
+            previous_targets: undo.previous_targets,
+        });
+        cx.notify();
+    }
+
+    /// Refreshes the displayed snapshot in-place after a background AI translation or Undo,
+    /// preserving variable experimentation values, schema state and locale filter.
+    pub fn refresh_snapshot_preserving_state(
+        &mut self,
+        snapshot: MessagePreviewSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.saved_values = snapshot
+            .locales
+            .iter()
+            .map(|e| (e.locale.clone(), e.raw_value.clone()))
+            .collect();
+        self.saved_entries = snapshot
+            .locales
+            .iter()
+            .map(|e| (e.locale.clone(), e.clone()))
+            .collect();
+        self.dirty_locales.clear();
+        self.snapshot = Some(snapshot);
+        self.recompute_visible_locales();
+        self.sync_var_fields(window, cx);
+        self.list_state.reset(self.visible_locale_indices.len());
+        cx.notify();
     }
 
     /// Updates the active language filter from the summary view.
@@ -425,7 +590,12 @@ impl MessageEditorPanel {
         });
     }
 
-    /// Switches `locale` into inline value-only edit mode without saving or recompiling.
+    /// Switches `locale` into inline value-only edit mode.
+    ///
+    /// When switching away from another actively edited locale:
+    /// - If the previous edit has a compiler error, denies the focus change and keeps focus on the
+    ///   active input so the user must fix or discard (`Escape`) the error first.
+    /// - If the previous edit has no errors and has unsaved changes, auto-saves it first.
     pub fn start_editing_locale(
         &mut self,
         locale: &str,
@@ -435,7 +605,34 @@ impl MessageEditorPanel {
         if self.editing_locale.as_deref() == Some(locale) {
             return;
         }
-        self.sync_active_input_state(window, cx);
+        let target_is_source = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.source_locale == locale);
+        if !target_is_source && self.is_translating_current() {
+            return;
+        }
+        if let Some(prev_locale) = self.editing_locale.clone() {
+            self.sync_active_input_state(window, cx);
+            if self.has_edit_error() {
+                if let Some(ref input) = self.edit_input {
+                    input.read(cx).focus_handle(cx).focus(window, cx);
+                }
+                cx.notify();
+                return;
+            }
+            let prev_is_source = self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.source_locale == prev_locale);
+            let was_dirty = self.has_unsaved_changes();
+            if was_dirty {
+                self.save_editing(window, cx);
+                if prev_is_source && self.auto_translate_enabled && !target_is_source {
+                    return;
+                }
+            }
+        }
         let prev_ix = self
             .editing_locale
             .as_deref()
@@ -545,6 +742,8 @@ impl MessageEditorPanel {
             return;
         };
         let edits = self.take_unsaved_edits(window, cx);
+        self.undo_ai_translation = None;
+        self.translation_error = None;
         cx.emit(MessageEditorPanelEvent::PreviousMessage {
             project_ix: self.project_ix,
             key,
@@ -563,6 +762,8 @@ impl MessageEditorPanel {
             return;
         };
         let edits = self.take_unsaved_edits(window, cx);
+        self.undo_ai_translation = None;
+        self.translation_error = None;
         cx.emit(MessageEditorPanelEvent::NextMessage {
             project_ix: self.project_ix,
             key,
@@ -742,6 +943,8 @@ impl MessageEditorPanel {
             self.dirty_locales.remove(locale);
         } else {
             self.dirty_locales.insert(locale.to_string(), next);
+            self.undo_ai_translation = None;
+            self.translation_error = None;
         }
 
         if parsed_ok {
@@ -1009,6 +1212,27 @@ impl MessageEditorPanel {
                     .items_center()
                     .gap_1p5()
                     .flex_shrink_0()
+                    .when(
+                        self.can_undo_ai_translation() && !self.is_translating_current(),
+                        |this| {
+                            this.child(with_tooltip(
+                                "message-editor-undo-tip",
+                                t(keys::TOOLTIP_MESSAGE_EDITOR_UNDO_TRANSLATION),
+                                Button::new("message-editor-undo-btn")
+                                    .accessibility_id("message-editor-panel.undo-translation")
+                                    .accessibility_label(t(
+                                        keys::MESSAGE_EDITOR_UNDO_TRANSLATION_BTN,
+                                    ))
+                                    .outline()
+                                    .xsmall()
+                                    .icon(IconName::Undo2)
+                                    .label(t(keys::MESSAGE_EDITOR_UNDO_TRANSLATION_BTN))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.request_undo_translation(cx);
+                                    })),
+                            ))
+                        },
+                    )
                     .when(self.has_prev_message, |this| {
                         this.child(with_tooltip(
                             "message-preview-prev-tip",
@@ -1428,6 +1652,7 @@ impl MessageEditorPanel {
         }
 
         let aria = format!("{}: {}", entry.locale, display_text);
+        let target_disabled = !entry.is_source && self.is_translating_current();
         let edit_tip = tf(
             keys::TOOLTIP_PREVIEW_CLICK_TO_EDIT,
             &[("locale", entry.locale.as_str().into())],
@@ -1439,8 +1664,16 @@ impl MessageEditorPanel {
             .test_support()
             .accessibility_id(format!("message-editor-panel.locale.{}", entry.locale))
             .aria_label(aria)
-            .tooltip(text_tooltip(edit_tip))
-            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+            .when(!target_disabled, |row| {
+                row.tooltip(text_tooltip(edit_tip))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(cx.theme().primary.opacity(0.75)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start_editing_locale(&loc_for_click, window, cx);
+                    }))
+            })
+            .when(target_disabled, |row| row.opacity(0.5).cursor_default())
             .w_full()
             .px_3()
             .py_2p5()
@@ -1457,11 +1690,6 @@ impl MessageEditorPanel {
             } else {
                 cx.theme().background
             })
-            .cursor_pointer()
-            .hover(|s| s.border_color(cx.theme().primary.opacity(0.75)))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.start_editing_locale(&loc_for_click, window, cx);
-            }))
             .child(
                 h_flex()
                     .w_full()
@@ -1488,11 +1716,13 @@ impl MessageEditorPanel {
                                 ))
                             })
                             .child(status_chip(status_label, status_color, cx))
-                            .child(
-                                Icon::new(IconName::Pencil)
-                                    .size_3()
-                                    .text_color(cx.theme().muted_foreground),
-                            ),
+                            .when(!target_disabled, |this| {
+                                this.child(
+                                    Icon::new(IconName::Pencil)
+                                        .size_3()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                            }),
                     ),
             )
             .child(
@@ -1524,6 +1754,134 @@ fn classify_edited_preview_status(
         PreviewLocaleStatus::Untranslated
     } else {
         PreviewLocaleStatus::Translated
+    }
+}
+
+impl MessageEditorPanel {
+    fn render_translation_status_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let phase = self.current_translation_phase()?.clone();
+        let banner = match phase {
+            MessageTranslationPhase::Translating {
+                provider_label,
+                model_name,
+            } => h_flex()
+                .id("message-editor-translating-banner")
+                .test_support()
+                .accessibility_id("message-editor-panel.translating-status")
+                .w_full()
+                .px_3()
+                .py_1p5()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().primary.opacity(0.08))
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .flex_1()
+                        .child(Spinner::new().xsmall().color(cx.theme().primary))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().foreground)
+                                .flex_shrink_0()
+                                .child(t(keys::MESSAGE_EDITOR_TRANSLATING_STATUS)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .truncate()
+                                .child(SharedString::from(format!(
+                                    "{provider_label} · {model_name}"
+                                ))),
+                        ),
+                )
+                .child(with_tooltip(
+                    "message-editor-cancel-translation-tip",
+                    t(keys::TOOLTIP_MESSAGE_EDITOR_CANCEL_TRANSLATION),
+                    Button::new("message-editor-cancel-translation-btn")
+                        .accessibility_id("message-editor-panel.cancel-translation")
+                        .accessibility_label(t(keys::MESSAGE_EDITOR_CANCEL_TRANSLATION_BTN))
+                        .ghost()
+                        .xsmall()
+                        .label(t(keys::MESSAGE_EDITOR_CANCEL_TRANSLATION_BTN))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.request_cancel_translation(cx);
+                        })),
+                ))
+                .into_any_element(),
+            MessageTranslationPhase::Saving => h_flex()
+                .id("message-editor-saving-banner")
+                .test_support()
+                .accessibility_id("message-editor-panel.saving-status")
+                .w_full()
+                .px_3()
+                .py_1p5()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().primary.opacity(0.08))
+                .items_center()
+                .gap_2()
+                .child(Spinner::new().xsmall().color(cx.theme().primary))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(cx.theme().foreground)
+                        .child(t(keys::MESSAGE_EDITOR_SAVING_STATUS)),
+                )
+                .into_any_element(),
+        };
+        Some(banner)
+    }
+
+    fn render_translation_error_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let err = self.translation_error.as_ref()?;
+        let msg = tf(
+            keys::MESSAGE_EDITOR_TRANSLATE_ERROR,
+            &[("error", err.as_str().into())],
+        );
+        Some(
+            h_flex()
+                .id("message-editor-translate-error-banner")
+                .test_support()
+                .accessibility_id("message-editor-panel.translate-error")
+                .w_full()
+                .px_3()
+                .py_1p5()
+                .border_b_1()
+                .border_color(cx.theme().danger.opacity(0.35))
+                .bg(cx.theme().danger.opacity(0.08))
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(msg),
+                )
+                .child(
+                    Button::new("message-editor-dismiss-error-btn")
+                        .accessibility_id("message-editor-panel.dismiss-translate-error")
+                        .accessibility_label(t(keys::TOOLTIP_MODAL_CLOSE))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_translation_error(None, cx);
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 }
 
@@ -1570,6 +1928,12 @@ impl Render for MessageEditorPanel {
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::handle_key_down))
             .child(self.render_header(cx))
+            .when_some(self.render_translation_status_banner(cx), |this, banner| {
+                this.child(banner)
+            })
+            .when_some(self.render_translation_error_banner(cx), |this, banner| {
+                this.child(banner)
+            })
             .when(show_empty_filter, |this| {
                 this.child(
                     v_flex()

@@ -5,6 +5,7 @@ pub mod keystore;
 pub mod prompt;
 pub mod prompts_store;
 pub mod providers;
+pub mod quick_translate;
 pub mod tools;
 
 /// Minimum configurable tool-call rounds permitted within a single user turn.

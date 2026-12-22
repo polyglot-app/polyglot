@@ -71,7 +71,9 @@ use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::history_panel::{HistoryPanelEvent, HistoryPanelView};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
 use crate::import_wizard_modal::{ImportWizardEvent, ImportWizardModal};
-use crate::message_editor_panel::{MessageEditorPanel, MessageEditorPanelEvent};
+use crate::message_editor_panel::{
+    MessageEditorPanel, MessageEditorPanelEvent, MessageTranslationPhase, UndoAiTranslation,
+};
 use crate::project_action_modal::{
     ProjectActionKind, ProjectActionModal, ProjectActionModalEvent, ProjectOption,
     SourceFileTypeOption, new_source_file_type_options, render_file_type_dropdown,
@@ -233,6 +235,8 @@ pub struct PolyglotStudio {
     project_action_modal_open: bool,
     message_editor_panel: Entity<MessageEditorPanel>,
     message_editor_panel_open: bool,
+    message_editor_translate_task: Option<Task<()>>,
+    message_editor_translate_target: Option<(Option<usize>, String)>,
     import_wizard: Entity<ImportWizardModal>,
     import_wizard_open: bool,
     glossary_view: Entity<GlossaryView>,
@@ -1069,6 +1073,8 @@ impl PolyglotStudio {
             project_action_modal_open: false,
             message_editor_panel,
             message_editor_panel_open: false,
+            message_editor_translate_task: None,
+            message_editor_translate_target: None,
             import_wizard,
             import_wizard_open: false,
             glossary_view,

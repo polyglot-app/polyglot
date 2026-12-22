@@ -376,6 +376,8 @@ impl PolyglotStudio {
         self.import_wizard_open = false;
         self.ensure_editor_visible(cx);
         self.message_editor_panel_open = true;
+        let auto_translate_ready =
+            self.settings.auto_translate_message_editor && self.is_ai_assistant_available();
         self.message_editor_panel.update(cx, |modal, cx| {
             #[cfg(feature = "spellcheck")]
             modal.configure_spellcheck(
@@ -385,6 +387,7 @@ impl PolyglotStudio {
                 on_learn_word,
                 cx,
             );
+            modal.set_auto_translate_enabled(auto_translate_ready);
             modal.open_for_project_with_context(
                 project_ix, snapshot, targets, has_prev, has_next, window, cx,
             );
@@ -394,6 +397,13 @@ impl PolyglotStudio {
             }
         });
         cx.notify();
+    }
+
+    pub(super) fn sync_message_editor_auto_translate_flag(&mut self, cx: &mut Context<Self>) {
+        let ready = self.settings.auto_translate_message_editor && self.is_ai_assistant_available();
+        self.message_editor_panel.update(cx, |panel, _| {
+            panel.set_auto_translate_enabled(ready);
+        });
     }
 
     pub(super) fn resolve_message_editor_neighbors(
@@ -967,7 +977,32 @@ impl PolyglotStudio {
                     self.open_message_editor_unchecked(next_proj_ix, &next_key, window, cx);
                 }
             }
+            MessageEditorPanelEvent::CancelTranslation => {
+                self.cancel_background_message_translation(cx);
+            }
+            MessageEditorPanelEvent::UndoTranslation {
+                project_ix,
+                key,
+                previous_targets,
+            } => {
+                self.undo_message_editor_ai_translation(
+                    *project_ix,
+                    key.clone(),
+                    previous_targets.clone(),
+                    window,
+                    cx,
+                );
+            }
         }
+    }
+
+    pub(super) fn cancel_background_message_translation(&mut self, cx: &mut Context<Self>) {
+        self.message_editor_translate_task = None;
+        self.message_editor_translate_target = None;
+        self.message_editor_panel.update(cx, |panel, cx| {
+            panel.set_translation_state(None, cx);
+        });
+        cx.notify();
     }
 
     pub(super) fn save_message_editor_edits(
@@ -991,6 +1026,24 @@ impl PolyglotStudio {
         let config = proj.config.clone();
         let db_path = self.db_path.clone();
 
+        let source_locale = config.project.source_locale.clone();
+        let edited_source_value = edits
+            .iter()
+            .find(|(loc, _)| loc == &source_locale)
+            .map(|(_, val)| val.clone());
+        let target_locales: Vec<String> = config
+            .project
+            .locales
+            .iter()
+            .filter(|loc| *loc != &source_locale)
+            .cloned()
+            .collect();
+        let should_auto_translate = edited_source_value.is_some()
+            && !target_locales.is_empty()
+            && self.settings.auto_translate_message_editor
+            && self.is_ai_assistant_available();
+
+        let key_for_bg = key.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -999,8 +1052,10 @@ impl PolyglotStudio {
                         db_path.as_deref(),
                         &root_dir,
                         &config,
-                        &key,
+                        &key_for_bg,
                         &edits,
+                        polyglot_lib::TranslationOrigin::Human,
+                        "Message editor save",
                     )
                 })
                 .await;
@@ -1019,6 +1074,17 @@ impl PolyglotStudio {
                         window,
                         cx,
                     );
+                    if should_auto_translate && let Some(source_val) = edited_source_value {
+                        studio.start_background_message_translation(
+                            target_proj_ix,
+                            project_ix,
+                            key,
+                            source_val,
+                            target_locales,
+                            window,
+                            cx,
+                        );
+                    }
                 }
                 Err(err) => {
                     error!(error = %err, "failed to save message editor edits");
@@ -1026,6 +1092,341 @@ impl PolyglotStudio {
             });
         })
         .detach();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_background_message_translation(
+        &mut self,
+        target_proj_ix: usize,
+        project_ix: Option<usize>,
+        key: String,
+        source_value: String,
+        target_locales: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(model_spec) = self.selected_model.clone() else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_proj_ix) else {
+            return;
+        };
+        let root_dir = proj.root_dir.clone();
+        let config = proj.config.clone();
+        let config_path = proj.config_path.clone();
+        let db_path = self.db_path.clone();
+        let ws_root = self
+            .model
+            .workspaces
+            .iter()
+            .find(|ws| ws.member_config_paths.contains(&config_path))
+            .map(|ws| ws.root_dir.clone());
+        let client = self.ai_client.clone();
+        let tokio_rt = self.tokio_rt.clone();
+
+        let (provider_label, model_name) =
+            crate::ai::quick_translate::split_provider_and_model(&model_spec);
+        let target_id = (project_ix, key.clone());
+        self.message_editor_translate_target = Some(target_id.clone());
+        self.message_editor_panel.update(cx, |panel, cx| {
+            panel.set_translation_error(None, cx);
+            panel.set_undo_ai_translation(None, cx);
+            panel.set_translation_state(
+                Some((
+                    project_ix,
+                    key.clone(),
+                    MessageTranslationPhase::Translating {
+                        provider_label,
+                        model_name,
+                    },
+                )),
+                cx,
+            );
+        });
+
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let root_for_prep = root_dir.clone();
+            let config_for_prep = config.clone();
+            let key_for_prep = key.clone();
+            let targets_for_prep = target_locales.clone();
+            let (protected_terms, previous_targets) = cx
+                .background_executor()
+                .spawn(async move {
+                    load_translation_prep_context(
+                        &root_for_prep,
+                        &config_for_prep,
+                        ws_root.as_deref(),
+                        &key_for_prep,
+                        &targets_for_prep,
+                    )
+                })
+                .await;
+
+            let req = crate::ai::quick_translate::QuickTranslateRequest {
+                key: key.clone(),
+                source_format: config.project.source_format,
+                source_locale: config.project.source_locale.clone(),
+                source_value,
+                target_locales,
+                protected_terms,
+            };
+
+            let (tx, rx) = futures::channel::oneshot::channel();
+            let handle = tokio_rt.spawn(async move {
+                let res =
+                    crate::ai::quick_translate::quick_translate_message(&client, &model_spec, &req)
+                        .await;
+                let _ = tx.send(res);
+            });
+            let _abort_guard = AbortOnDrop(handle.abort_handle());
+
+            let translate_res = match rx.await {
+                Ok(res) => res,
+                Err(_) => Err("Background translation task cancelled".to_string()),
+            };
+
+            let translations = match translate_res {
+                Ok(res) => {
+                    for (loc, skip_err) in &res.skipped {
+                        warn!(
+                            locale = %loc,
+                            error = %skip_err,
+                            "skipped invalid AI translation for target locale"
+                        );
+                    }
+                    res.translations
+                }
+                Err(err) => {
+                    let _ = this.update(cx, |studio, cx| {
+                        studio.finish_translation_with_error(&target_id, err, cx);
+                    });
+                    return;
+                }
+            };
+
+            let _ = this.update(cx, |studio, cx| {
+                studio.message_editor_panel.update(cx, |panel, cx| {
+                    panel.set_translation_state(
+                        Some((project_ix, key.clone(), MessageTranslationPhase::Saving)),
+                        cx,
+                    );
+                });
+            });
+
+            let root_for_save = root_dir.clone();
+            let config_for_save = config.clone();
+            let key_for_save = key.clone();
+            let save_res = cx
+                .background_executor()
+                .spawn(async move {
+                    let written = persist_message_editor_edits(
+                        db_path.as_deref(),
+                        &root_for_save,
+                        &config_for_save,
+                        &key_for_save,
+                        &translations,
+                        polyglot_lib::TranslationOrigin::Ai,
+                        "Auto-translate in Message editor",
+                    )?;
+                    let fresh_snap = polyglot_lib::load_catalog(&root_for_save, &config_for_save)
+                        .ok()
+                        .and_then(|cat| polyglot_lib::build_message_preview(&cat, &key_for_save));
+                    Ok::<_, polyglot_lib::PolyglotError>((written, fresh_snap))
+                })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_translation_after_save(
+                    target_proj_ix,
+                    project_ix,
+                    key,
+                    previous_targets,
+                    save_res,
+                    window,
+                    cx,
+                );
+            });
+        });
+
+        self.message_editor_translate_task = Some(task);
+    }
+
+    fn finish_translation_with_error(
+        &mut self,
+        target_id: &(Option<usize>, String),
+        err: String,
+        cx: &mut Context<Self>,
+    ) {
+        warn!(error = %err, key = %target_id.1, "background message editor translation failed");
+        if self.message_editor_translate_target.as_ref() == Some(target_id) {
+            self.message_editor_translate_target = None;
+            self.message_editor_translate_task = None;
+            self.message_editor_panel.update(cx, |panel, cx| {
+                panel.set_translation_state(None, cx);
+                panel.set_translation_error(Some(err), cx);
+            });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_translation_after_save(
+        &mut self,
+        target_proj_ix: usize,
+        project_ix: Option<usize>,
+        key: String,
+        previous_targets: Vec<(String, Option<String>)>,
+        save_res: Result<
+            (Vec<PathBuf>, Option<polyglot_lib::MessagePreviewSnapshot>),
+            polyglot_lib::PolyglotError,
+        >,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target_id = (project_ix, key.clone());
+        if self.message_editor_translate_target.as_ref() == Some(&target_id) {
+            self.message_editor_translate_target = None;
+            self.message_editor_translate_task = None;
+            self.message_editor_panel.update(cx, |panel, cx| {
+                panel.set_translation_state(None, cx);
+            });
+        }
+        match save_res {
+            Ok((written_paths, fresh_snap)) => {
+                if let Some(first) = written_paths.first() {
+                    self.last_self_save = Some((first.clone(), Instant::now()));
+                }
+                let written_set: HashSet<PathBuf> = written_paths.into_iter().collect();
+                self.reload_active_editor_if_modified(&written_set, window, cx);
+                if self.message_editor_panel_open
+                    && self.message_editor_panel.read(cx).project_ix() == project_ix
+                    && self.message_editor_panel.read(cx).current_key() == Some(key.as_str())
+                    && let Some(snap) = fresh_snap
+                {
+                    self.message_editor_panel.update(cx, |panel, cx| {
+                        panel.refresh_snapshot_preserving_state(snap, window, cx);
+                        panel.set_undo_ai_translation(
+                            Some(UndoAiTranslation {
+                                project_ix,
+                                key: key.clone(),
+                                previous_targets,
+                            }),
+                            cx,
+                        );
+                    });
+                }
+                self.schedule_compile_with_scope(
+                    target_proj_ix,
+                    CompileScope::Messages,
+                    Duration::ZERO,
+                    window,
+                    cx,
+                );
+            }
+            Err(err) => {
+                error!(error = %err, "failed to save background AI translations");
+                self.message_editor_panel.update(cx, |panel, cx| {
+                    panel.set_translation_error(Some(err.to_string()), cx);
+                });
+            }
+        }
+    }
+
+    fn undo_message_editor_ai_translation(
+        &mut self,
+        project_ix: Option<usize>,
+        key: String,
+        previous_targets: Vec<(String, Option<String>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_proj_ix) else {
+            return;
+        };
+        let root_dir = proj.root_dir.clone();
+        let config = proj.config.clone();
+        let files_by_locale = proj.files_by_locale.clone();
+        let db_path = self.db_path.clone();
+
+        self.message_editor_panel.update(cx, |panel, cx| {
+            panel.set_translation_state(
+                Some((project_ix, key.clone(), MessageTranslationPhase::Saving)),
+                cx,
+            );
+        });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let key_for_bg = key.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let written = persist_undo_message_editor_targets(
+                        db_path.as_deref(),
+                        &root_dir,
+                        &config,
+                        &files_by_locale,
+                        &key_for_bg,
+                        &previous_targets,
+                    )?;
+                    let fresh_snap = polyglot_lib::load_catalog(&root_dir, &config)
+                        .ok()
+                        .and_then(|cat| polyglot_lib::build_message_preview(&cat, &key_for_bg));
+                    Ok::<_, polyglot_lib::PolyglotError>((written, fresh_snap))
+                })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.finish_undo_after_save(target_proj_ix, project_ix, key, res, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_undo_after_save(
+        &mut self,
+        target_proj_ix: usize,
+        project_ix: Option<usize>,
+        key: String,
+        res: Result<
+            (Vec<PathBuf>, Option<polyglot_lib::MessagePreviewSnapshot>),
+            polyglot_lib::PolyglotError,
+        >,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.message_editor_panel.update(cx, |panel, cx| {
+            panel.set_translation_state(None, cx);
+        });
+        match res {
+            Ok((written_paths, fresh_snap)) => {
+                if let Some(first) = written_paths.first() {
+                    self.last_self_save = Some((first.clone(), Instant::now()));
+                }
+                let written_set: HashSet<PathBuf> = written_paths.into_iter().collect();
+                self.reload_active_editor_if_modified(&written_set, window, cx);
+                if self.message_editor_panel_open
+                    && self.message_editor_panel.read(cx).project_ix() == project_ix
+                    && self.message_editor_panel.read(cx).current_key() == Some(key.as_str())
+                    && let Some(snap) = fresh_snap
+                {
+                    self.message_editor_panel.update(cx, |panel, cx| {
+                        panel.refresh_snapshot_preserving_state(snap, window, cx);
+                    });
+                }
+                self.schedule_compile_with_scope(
+                    target_proj_ix,
+                    CompileScope::Messages,
+                    Duration::ZERO,
+                    window,
+                    cx,
+                );
+            }
+            Err(err) => {
+                error!(error = %err, "failed to undo message editor AI translation");
+            }
+        }
     }
 
     /// Opens the project import wizard modal and closes other conflicting overlays.
@@ -1379,12 +1780,44 @@ impl PolyglotStudio {
     }
 }
 
+fn load_translation_prep_context(
+    project_root: &Path,
+    config: &polyglot_lib::PolyglotConfig,
+    ws_root: Option<&Path>,
+    key: &str,
+    target_locales: &[String],
+) -> (Vec<String>, Vec<(String, Option<String>)>) {
+    let terms = polyglot_lib::load_protected_terms_from_disk(project_root, config, ws_root)
+        .map(|m| m.all_terms())
+        .unwrap_or_default();
+    let prev_targets = polyglot_lib::load_catalog(project_root, config)
+        .ok()
+        .and_then(|cat| polyglot_lib::build_message_preview(&cat, key))
+        .map(|snap| {
+            target_locales
+                .iter()
+                .map(|loc| {
+                    let val = snap
+                        .locales
+                        .iter()
+                        .find(|e| e.locale == *loc)
+                        .and_then(|e| e.raw_value.clone());
+                    (loc.clone(), val)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    (terms, prev_targets)
+}
+
 fn persist_message_editor_edits(
     db_path: Option<&Path>,
     project_root: &Path,
     config: &polyglot_lib::PolyglotConfig,
     key: &str,
     edits: &[(String, String)],
+    origin: polyglot_lib::TranslationOrigin,
+    commit_message: &str,
 ) -> Result<Vec<PathBuf>, polyglot_lib::PolyglotError> {
     let mut store = match db_path {
         Some(p) => TranslationStore::open_at(p)?,
@@ -1436,12 +1869,61 @@ fn persist_message_editor_edits(
             config,
             locale,
             &[upsert],
-            polyglot_lib::TranslationOrigin::Human,
+            origin,
             None,
-            Some("Message editor save"),
+            Some(commit_message),
         )?;
         all_written.extend(written);
     }
 
     Ok(all_written)
+}
+
+fn persist_undo_message_editor_targets(
+    db_path: Option<&Path>,
+    project_root: &Path,
+    config: &polyglot_lib::PolyglotConfig,
+    files_by_locale: &[(String, Vec<PathBuf>)],
+    key: &str,
+    previous_targets: &[(String, Option<String>)],
+) -> Result<Vec<PathBuf>, polyglot_lib::PolyglotError> {
+    let mut restored_edits = Vec::new();
+    let mut deleted_files = Vec::new();
+    for (locale, prev_val) in previous_targets {
+        if let Some(val) = prev_val {
+            restored_edits.push((locale.clone(), val.clone()));
+        } else if let Some((_, files)) = files_by_locale.iter().find(|(loc, _)| loc == locale) {
+            let _ = polyglot_lib::delete_message_from_project_files(
+                files,
+                key,
+                config.project.source_format,
+            )?;
+            deleted_files.extend(files.iter().cloned());
+        }
+    }
+
+    let mut written = if !restored_edits.is_empty() {
+        persist_message_editor_edits(
+            db_path,
+            project_root,
+            config,
+            key,
+            &restored_edits,
+            polyglot_lib::TranslationOrigin::Human,
+            "Undo AI translation in Message editor",
+        )?
+    } else {
+        Vec::new()
+    };
+
+    if !deleted_files.is_empty() {
+        let mut store = match db_path {
+            Some(p) => TranslationStore::open_at(p)?,
+            None => TranslationStore::open_default()?,
+        };
+        let _ = store.sync_project_from_disk(project_root, config)?;
+        written.extend(deleted_files);
+    }
+
+    Ok(written)
 }

@@ -185,6 +185,8 @@ impl PolyglotStudio {
             let current_pref = studio.read(cx).settings.theme;
             let current_palette = studio.read(cx).settings.palette;
             let auto_translate_new_language = studio.read(cx).settings.auto_translate_new_language;
+            let auto_translate_message_editor =
+                studio.read(cx).settings.auto_translate_message_editor;
             let spellcheck_enabled = studio.read(cx).settings.spellcheck_enabled;
             let studio_for_tabs = studio.clone();
 
@@ -192,6 +194,7 @@ impl PolyglotStudio {
                 Self::render_settings_general_tab(
                     &studio,
                     auto_translate_new_language,
+                    auto_translate_message_editor,
                     spellcheck_enabled,
                     &max_tool_rounds_input,
                     cx,
@@ -360,6 +363,22 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Enables or disables automatic background AI translation when saving source edits in the
+    /// Message editor.
+    pub fn set_auto_translate_message_editor(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.auto_translate_message_editor == enabled {
+            return;
+        }
+        self.settings.auto_translate_message_editor = enabled;
+        self.sync_message_editor_auto_translate_flag(cx);
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
+            warn!(error = %err, "failed to persist message editor auto-translate setting");
+        }
+        cx.notify();
+    }
+
     /// Enables or disables native OS spell checking in the Message Editor.
     pub fn set_spellcheck_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.settings.spellcheck_enabled == enabled {
@@ -395,6 +414,7 @@ impl PolyglotStudio {
     pub(super) fn render_settings_general_tab(
         studio: &Entity<Self>,
         auto_translate_new_language: bool,
+        auto_translate_message_editor: bool,
         spellcheck_enabled: bool,
         max_tool_rounds_input: &Entity<InputState>,
         cx: &App,
@@ -476,6 +496,11 @@ impl PolyglotStudio {
                             ),
                     ),
             )
+            .child(Self::render_settings_auto_translate_editor_row(
+                studio,
+                auto_translate_message_editor,
+                cx,
+            ))
             .child(
                 h_flex()
                     .w_full()
@@ -529,6 +554,69 @@ impl PolyglotStudio {
                     cx,
                 ))
             })
+            .into_any_element()
+    }
+
+    fn render_settings_auto_translate_editor_row(
+        studio: &Entity<Self>,
+        auto_translate_message_editor: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let studio_for_editor_auto = studio.clone();
+        let label = t(keys::SETTINGS_GENERAL_AUTO_TRANSLATE_EDITOR);
+        let desc = t(keys::SETTINGS_GENERAL_AUTO_TRANSLATE_EDITOR_DESC);
+        let tip = t(keys::TOOLTIP_SETTINGS_GENERAL_AUTO_TRANSLATE_EDITOR);
+
+        h_flex()
+            .w_full()
+            .px_3()
+            .py_2p5()
+            .gap_4()
+            .items_center()
+            .justify_between()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .text_color(cx.theme().foreground)
+                            .child(label.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(desc),
+                    ),
+            )
+            .child(
+                div()
+                    .id("settings-general-auto-translate-editor-wrap")
+                    .flex_shrink_0()
+                    .accessibility_id("settings.general.auto-translate-message-editor")
+                    .tooltip(text_tooltip(tip))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .child(
+                        Switch::new("settings-general-auto-translate-editor-switch")
+                            .accessibility_label(label)
+                            .small()
+                            .checked(auto_translate_message_editor)
+                            .on_click(move |checked, _, cx| {
+                                let enabled = *checked;
+                                studio_for_editor_auto.update(cx, |studio, cx| {
+                                    studio.set_auto_translate_message_editor(enabled, cx);
+                                });
+                            }),
+                    ),
+            )
             .into_any_element()
     }
 

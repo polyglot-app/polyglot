@@ -1104,6 +1104,16 @@ dialog-unsaved-message-save-btn = Save
 dialog-unsaved-message-discard-btn = Discard
 tooltip-dialog-unsaved-message-save = Save unsaved message edits and continue
 tooltip-dialog-unsaved-message-discard = Discard unsaved message edits and continue
+settings-general-auto-translate-editor = Auto-translate in Message editor
+settings-general-auto-translate-editor-desc = Automatically translate all target languages in the background when saving edits to the source language.
+tooltip-settings-general-auto-translate-editor = Toggle background AI translation when saving source messages in the Message editor
+message-editor-translating-status = Translating target languages…
+message-editor-saving-status = Saving translations…
+message-editor-cancel-translation-btn = Cancel
+tooltip-message-editor-cancel-translation = Cancel background AI translation
+message-editor-undo-translation-btn = Undo
+tooltip-message-editor-undo-translation = Revert AI-generated target translations
+message-editor-translate-error = Auto-translation failed: {$error}
 
 # Message Editor Spell Check
 settings-general-spellcheck = Spell check in Message Editor

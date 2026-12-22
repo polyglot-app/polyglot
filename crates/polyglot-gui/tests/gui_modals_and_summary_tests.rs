@@ -543,6 +543,118 @@ fn message_editor_panel_covers_empty_states_hints_inputs_and_buttons(cx: &mut Te
         MessageEditorPanelEvent::SaveLocaleEdits { edits, .. }
             if edits.as_slice() == [("en".to_string(), "Updated {$name}".to_string())]
     )));
+
+    // Focus-shift guard: invalid syntax denies switching to another locale; valid dirty edit
+    // auto-saves when switching focus to another locale.
+    vcx.update(|window, cx| {
+        modal.update(cx, |m, cx| {
+            m.start_editing_locale("fr", window, cx);
+            m.set_editing_value("{{{ broken".to_string(), window, cx);
+            m.start_editing_locale("en", window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            modal.read(cx).editing_locale(),
+            Some("fr"),
+            "focus change should be denied when active edit has compiler errors"
+        );
+        modal.update(cx, |m, cx| {
+            m.set_editing_value("Salut {$name}".to_string(), window, cx);
+            m.start_editing_locale("en", window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            modal.read(cx).editing_locale(),
+            Some("en"),
+            "valid dirty edit should auto-save and allow focus change"
+        );
+        modal.update(cx, |m, cx| {
+            m.cancel_inline_edit(window, cx);
+        });
+    });
+    assert!(events.borrow().iter().any(|ev| matches!(
+        ev,
+        MessageEditorPanelEvent::SaveLocaleEdits { edits, .. }
+            if edits.as_slice() == [("fr".to_string(), "Salut {$name}".to_string())]
+    )));
+
+    // Two-phase background translation progress (Translating -> Cancel, Saving) and header Undo.
+    let active_key = vcx.update(|_, cx| {
+        modal
+            .read(cx)
+            .current_key()
+            .expect("active key")
+            .to_string()
+    });
+    vcx.update(|window, cx| {
+        modal.update(cx, |m, cx| {
+            m.set_translation_state(
+                Some((
+                    None,
+                    active_key.clone(),
+                    polyglot_gui::message_editor_panel::MessageTranslationPhase::Translating {
+                        provider_label: "Anthropic".to_string(),
+                        model_name: "claude-3-5-haiku".to_string(),
+                    },
+                )),
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(modal.read(cx).is_translating_current());
+        // Target locale rows cannot be edited while translating.
+        modal.update(cx, |m, cx| {
+            m.start_editing_locale("fr", window, cx);
+        });
+        assert_eq!(modal.read(cx).editing_locale(), None);
+        modal.update(cx, |m, cx| {
+            m.request_cancel_translation(cx);
+            m.set_translation_state(
+                Some((
+                    None,
+                    active_key.clone(),
+                    polyglot_gui::message_editor_panel::MessageTranslationPhase::Saving,
+                )),
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(modal.read(cx).is_translating_current());
+        modal.update(cx, |m, cx| {
+            m.set_translation_state(None, cx);
+            m.set_translation_error(Some("rate limited".to_string()), cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(modal.read(cx).translation_error(), Some("rate limited"));
+        modal.update(cx, |m, cx| {
+            m.set_translation_error(None, cx);
+            m.set_undo_ai_translation(
+                Some(polyglot_gui::message_editor_panel::UndoAiTranslation {
+                    project_ix: None,
+                    key: active_key.clone(),
+                    previous_targets: vec![("fr".to_string(), Some("Bonjour {$name}".to_string()))],
+                }),
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(modal.read(cx).can_undo_ai_translation());
+        modal.update(cx, |m, cx| {
+            m.request_undo_translation(cx);
+        });
+        window.render_frame(cx);
+        assert!(!modal.read(cx).can_undo_ai_translation());
+    });
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|ev| matches!(ev, MessageEditorPanelEvent::CancelTranslation))
+    );
+    assert!(events.borrow().iter().any(
+        |ev| matches!(ev, MessageEditorPanelEvent::UndoTranslation { key, .. } if key == &active_key)
+    ));
+
     let before_close = events.borrow().len();
     send_key(&mut vcx, "escape");
     vcx.update(|window, cx| {

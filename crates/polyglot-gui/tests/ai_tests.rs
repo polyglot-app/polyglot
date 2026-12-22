@@ -1402,3 +1402,102 @@ output = "build/docs"
     assert!(prompt_text.contains("list_documents"));
     assert!(prompt_text.contains("write_document"));
 }
+
+struct MockSingleShotChat {
+    reply: String,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl polyglot_gui::ai::quick_translate::SingleShotChat for MockSingleShotChat {
+    fn exec_text<'a>(
+        &'a self,
+        _model_spec: &'a str,
+        _chat_req: genai::chat::ChatRequest,
+        _options: &'a genai::chat::ChatOptions,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send + 'a>>
+    {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let reply = self.reply.clone();
+        Box::pin(async move { Ok(reply) })
+    }
+}
+
+#[tokio::test]
+async fn quick_translate_prompt_parser_validation_and_mock_client() {
+    use polyglot_gui::ai::quick_translate::{
+        QuickTranslateRequest, build_quick_translate_request, parse_quick_translate_response,
+        quick_translate_message_with, split_provider_and_model,
+    };
+    use polyglot_gui::settings::GuiSettings;
+
+    // Default setting is opt-in (false).
+    let settings = GuiSettings::default();
+    assert!(!settings.auto_translate_message_editor);
+
+    // Provider/model splitting for cloud and local specs.
+    assert_eq!(
+        split_provider_and_model("anthropic::claude-3-5-haiku"),
+        ("Anthropic".to_string(), "claude-3-5-haiku".to_string())
+    );
+    assert_eq!(
+        split_provider_and_model("ollama::qwen2.5:7b"),
+        ("Ollama (Local)".to_string(), "qwen2.5:7b".to_string())
+    );
+
+    let req = QuickTranslateRequest {
+        key: "welcome".to_string(),
+        source_format: SourceFormat::IcuV2,
+        source_locale: "en".to_string(),
+        source_value: "Welcome to Polyglot, {$name}!".to_string(),
+        target_locales: vec!["fr".to_string(), "de".to_string(), "id".to_string()],
+        protected_terms: vec!["Polyglot".to_string()],
+    };
+
+    // Prompt contains format, protected terms and target locales.
+    let chat_req = build_quick_translate_request(&req);
+    let sys = chat_req.system.as_deref().unwrap_or("");
+    assert!(sys.contains("ICU MessageFormat 2"));
+    assert!(sys.contains("protected_terms"));
+
+    // Markdown-fenced JSON + accidental `key = ` prefix + case-insensitive key + one invalid syntax.
+    let fenced_reply = r#"Sure, here is the JSON:
+```json
+{
+  "FR": "welcome = Bienvenue sur Polyglot, {$name} !",
+  "de": "{{{ broken syntax",
+  "id": "Selamat datang di Polyglot, {$name}!"
+}
+```"#;
+    let parsed = parse_quick_translate_response(&req, fenced_reply).expect("should parse valid");
+    assert_eq!(
+        parsed.translations,
+        vec![
+            (
+                "fr".to_string(),
+                "Bienvenue sur Polyglot, {$name} !".to_string()
+            ),
+            (
+                "id".to_string(),
+                "Selamat datang di Polyglot, {$name}!".to_string()
+            ),
+        ]
+    );
+    assert_eq!(parsed.skipped.len(), 1);
+    assert_eq!(parsed.skipped[0].0, "de");
+
+    // Non-JSON response returns Err.
+    assert!(parse_quick_translate_response(&req, "no json here").is_err());
+
+    // SingleShotChat mock completes all locales in a single API call.
+    let mock = MockSingleShotChat {
+        reply: r#"{"fr":"Bienvenue sur Polyglot, {$name} !","de":"Willkommen bei Polyglot, {$name}!","id":"Selamat datang di Polyglot, {$name}!"}"#
+            .to_string(),
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let result = quick_translate_message_with(&mock, "openai::gpt-4o-mini", &req)
+        .await
+        .expect("single-call translation should succeed");
+    assert_eq!(mock.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(result.translations.len(), 3);
+    assert!(result.skipped.is_empty());
+}

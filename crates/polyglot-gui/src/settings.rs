@@ -470,6 +470,10 @@ pub struct GuiSettings {
     /// Whether adding a new language automatically sends a translation prompt to the AI assistant.
     #[serde(default = "default_true")]
     pub auto_translate_new_language: bool,
+    /// Whether saving a modified source language in the Message editor automatically
+    /// AI-translates all target languages in the background.
+    #[serde(default)]
+    pub auto_translate_message_editor: bool,
     /// Whether native OS spell checking is enabled in the Message Editor.
     #[serde(default = "default_true")]
     pub spellcheck_enabled: bool,
@@ -503,6 +507,7 @@ impl Default for GuiSettings {
             palette: ThemePalette::default(),
             ai_model: None,
             auto_translate_new_language: true,
+            auto_translate_message_editor: false,
             spellcheck_enabled: true,
             learned_spellcheck_words: Vec::new(),
             ai_max_tool_rounds: crate::ai::MAX_TOOL_ROUNDS,

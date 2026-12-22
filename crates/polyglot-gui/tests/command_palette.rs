@@ -850,6 +850,44 @@ fn message_editor_panel_renders_defaults_toggles_schema_and_dismisses(cx: &mut T
         assert!(!panel.read(cx).has_unsaved_changes());
         assert!(!panel.read(cx).has_prev_message());
         assert!(!panel.read(cx).has_next_message());
+
+        // 6. Toggle auto_translate_message_editor setting, exercise UndoTranslation (both
+        //    restoring an existing value and removing a previously missing target) and
+        //    CancelTranslation end-to-end through StudioView.
+        studio.update(cx, |s, cx| {
+            s.set_auto_translate_message_editor(true, cx);
+            s.set_auto_translate_message_editor(false, cx);
+        });
+        panel.update(cx, |p, cx| {
+            p.set_undo_ai_translation(
+                Some(polyglot_gui::message_editor_panel::UndoAiTranslation {
+                    project_ix: None,
+                    key: "items-count".to_string(),
+                    previous_targets: vec![
+                        ("fr".to_string(), Some("1 élément pour {$name}".to_string())),
+                        ("de".to_string(), None),
+                    ],
+                }),
+                cx,
+            );
+            p.request_undo_translation(cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).message_editor_panel();
+        assert!(!panel.read(cx).is_translating_current());
+        assert!(!panel.read(cx).can_undo_ai_translation());
+        panel.update(cx, |p, cx| {
+            p.request_cancel_translation(cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).message_editor_panel();
+        assert!(!panel.read(cx).is_translating_current());
     });
 }
 

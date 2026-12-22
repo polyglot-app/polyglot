@@ -1094,6 +1094,16 @@ dialog-unsaved-message-save-btn = Simpan
 dialog-unsaved-message-discard-btn = Buang
 tooltip-dialog-unsaved-message-save = Simpan perubahan pesan yang belum disimpan dan lanjutkan
 tooltip-dialog-unsaved-message-discard = Buang perubahan pesan yang belum disimpan dan lanjutkan
+settings-general-auto-translate-editor = Terjemahkan otomatis di editor pesan
+settings-general-auto-translate-editor-desc = Terjemahkan semua bahasa target secara otomatis di latar belakang saat menyimpan perubahan pada bahasa sumber.
+tooltip-settings-general-auto-translate-editor = Aktifkan atau nonaktifkan terjemahan AI latar belakang saat menyimpan pesan sumber
+message-editor-translating-status = Menerjemahkan bahasa target…
+message-editor-saving-status = Menyimpan terjemahan…
+message-editor-cancel-translation-btn = Batal
+tooltip-message-editor-cancel-translation = Batalkan terjemahan AI latar belakang
+message-editor-undo-translation-btn = Urungkan
+tooltip-message-editor-undo-translation = Kembalikan terjemahan target sebelum terjemahan AI
+message-editor-translate-error = Terjemahan otomatis gagal: {$error}
 
 # Pemeriksa Ejaan Editor Pesan
 settings-general-spellcheck = Pemeriksa ejaan di Editor Pesan

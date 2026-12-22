@@ -1108,6 +1108,16 @@ dialog-unsaved-message-save-btn = Enregistrer
 dialog-unsaved-message-discard-btn = Ignorer
 tooltip-dialog-unsaved-message-save = Enregistrer les modifications non enregistrées et continuer
 tooltip-dialog-unsaved-message-discard = Ignorer les modifications non enregistrées et continuer
+settings-general-auto-translate-editor = Traduction automatique dans l'éditeur de messages
+settings-general-auto-translate-editor-desc = Traduire automatiquement toutes les langues cibles en arrière-plan lors de l'enregistrement des modifications de la langue source.
+tooltip-settings-general-auto-translate-editor = Activer ou désactiver la traduction IA en arrière-plan lors de l'enregistrement des messages sources
+message-editor-translating-status = Traduction des langues cibles…
+message-editor-saving-status = Enregistrement des traductions…
+message-editor-cancel-translation-btn = Annuler
+tooltip-message-editor-cancel-translation = Annuler la traduction IA en arrière-plan
+message-editor-undo-translation-btn = Annuler la traduction
+tooltip-message-editor-undo-translation = Rétablir les traductions cibles précédentes
+message-editor-translate-error = Échec de la traduction automatique : {$error}
 
 # Vérification orthographique de l'éditeur de messages
 settings-general-spellcheck = Vérification orthographique dans l'éditeur de messages
