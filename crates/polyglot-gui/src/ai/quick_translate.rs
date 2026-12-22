@@ -1,18 +1,24 @@
 //! Fast single-call background AI translation for the Message editor.
 //!
-//! Translates a single modified source message into all configured target locales in one
-//! non-streaming `genai::Client::exec_chat` call without touching the AI Assistant panel or chat
-//! history, while strictly preserving syntax placeholders and protected glossary terms.
+//! Translates a single source message into requested target locales in one non-streaming
+//! `genai::Client::exec_chat` call using a single dedicated `submit_translations` tool call
+//! (with zero other tools and minimal context), while strictly preserving syntax placeholders
+//! and protected glossary terms.
 
 use crate::ai::agent::build_chat_options;
 use crate::ai::providers::provider_label_from_spec;
 use anyhow::{Context as _, Result};
 use genai::Client;
-use genai::chat::{ChatMessage, ChatOptions, ChatRequest};
-use polyglot_lib::{SourceFormat, check_single_message_for_preview};
+use genai::chat::{ChatMessage, ChatOptions, ChatRequest, Tool, ToolCall};
+use polyglot_lib::{SourceFormat, check_single_message_for_preview, find_supported_locale};
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
+use tracing::{info, warn};
+
+/// Dedicated tool name exposed to the model for returning structured translations.
+pub const SUBMIT_TRANSLATIONS_TOOL_NAME: &str = "submit_translations";
 
 /// Input payload for a single-call background translation of one message across target locales.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +37,16 @@ pub struct QuickTranslateRequest {
     pub protected_terms: Vec<String>,
 }
 
+/// Structured response returned by [`SingleShotChat::exec_tool_call`].
+#[derive(Debug, Clone, Default)]
+pub struct SingleShotResponse {
+    /// Tool calls invoked by the model (expected to contain `submit_translations`).
+    pub tool_calls: Vec<ToolCall>,
+    /// Optional plain-text content returned by the model (used only for error diagnostics
+    /// when the model fails to invoke `submit_translations`).
+    pub text: Option<String>,
+}
+
 /// Validated outcome of a single-call background translation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickTranslateResult {
@@ -38,35 +54,36 @@ pub struct QuickTranslateResult {
     pub translations: Vec<(String, String)>,
     /// Target locales skipped due to syntax validation errors (`(locale, error_message)`).
     pub skipped: Vec<(String, String)>,
+    /// Requested target locales that the model omitted from `submit_translations`.
+    pub missing: Vec<String>,
 }
 
-/// Abstraction over `genai::Client::exec_chat` enabling deterministic unit tests.
+/// Abstraction over `genai::Client::exec_chat` enabling deterministic unit and headless tests.
 pub trait SingleShotChat: Send + Sync {
-    /// Executes a single non-streaming chat completion and returns the response text.
-    fn exec_text<'a>(
+    /// Executes a single non-streaming chat completion and returns tool calls and any text.
+    fn exec_tool_call<'a>(
         &'a self,
         model_spec: &'a str,
         chat_req: ChatRequest,
         options: &'a ChatOptions,
-    ) -> Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
+    ) -> Pin<Box<dyn Future<Output = Result<SingleShotResponse>> + Send + 'a>>;
 }
 
 impl SingleShotChat for Client {
-    fn exec_text<'a>(
+    fn exec_tool_call<'a>(
         &'a self,
         model_spec: &'a str,
         chat_req: ChatRequest,
         options: &'a ChatOptions,
-    ) -> Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<SingleShotResponse>> + Send + 'a>> {
         Box::pin(async move {
             let response = self
                 .exec_chat(model_spec, chat_req, Some(options))
                 .await
                 .context("AI translation request failed")?;
-            let text = response
-                .into_first_text()
-                .ok_or_else(|| anyhow::anyhow!("AI provider returned an empty response"))?;
-            Ok(text)
+            let tool_calls: Vec<ToolCall> = response.tool_calls().into_iter().cloned().collect();
+            let text = response.into_first_text();
+            Ok(SingleShotResponse { tool_calls, text })
         })
     }
 }
@@ -82,7 +99,41 @@ pub fn split_provider_and_model(model_spec: &str) -> (String, String) {
     (provider, model)
 }
 
-/// Builds the compact system + user [`ChatRequest`] for single-call multi-locale translation.
+/// Builds the single dedicated `submit_translations` tool definition for `target_locales`.
+pub fn submit_translations_tool(target_locales: &[String]) -> Tool {
+    let mut properties = serde_json::Map::new();
+    for loc in target_locales {
+        let label = format_locale_label(loc);
+        properties.insert(
+            loc.clone(),
+            json!({
+                "type": "string",
+                "description": format!("Translated value-only message for {label}.")
+            }),
+        );
+    }
+
+    Tool::new(SUBMIT_TRANSLATIONS_TOOL_NAME)
+        .with_description(
+            "Submit the translated value-only message strings for every requested target locale.",
+        )
+        .with_schema(json!({
+            "type": "object",
+            "properties": {
+                "translations": {
+                    "type": "object",
+                    "description": "Map of each requested BCP 47 target locale tag to its translated value-only string (do not include the message key or `=`).",
+                    "properties": properties,
+                    "required": target_locales,
+                    "additionalProperties": { "type": "string" }
+                }
+            },
+            "required": ["translations"],
+            "additionalProperties": false
+        }))
+}
+
+/// Builds the compact system + user [`ChatRequest`] with only the `submit_translations` tool.
 pub fn build_quick_translate_request(req: &QuickTranslateRequest) -> ChatRequest {
     let (format_name, placeholder_hint) = match req.source_format {
         SourceFormat::IcuV2 => (
@@ -98,54 +149,76 @@ pub fn build_quick_translate_request(req: &QuickTranslateRequest) -> ChatRequest
     let protected_rule = if req.protected_terms.is_empty() {
         ""
     } else {
-        " Protected terms listed in `protected_terms` MUST NEVER be translated, altered, pluralized or re-cased — copy them verbatim."
+        " Protected terms MUST NEVER be translated, altered, pluralized or re-cased — copy them verbatim."
     };
 
     let system = format!(
-        "You are a fast, precise software localization translator for {format_name}. \
-Translate the single source message value into every requested target locale. \
+        "Translate one {format_name} UI message into each requested target language and submit the result by calling the `{SUBMIT_TRANSLATIONS_TOOL_NAME}` tool. \
+Translate naturally into each target language (do not echo the source language unless a term is protected). \
 {placeholder_hint}{protected_rule} \
-Return ONLY a single raw JSON object mapping each target locale tag to its translated value-only string \
-(do NOT include the message key or `=`, do NOT wrap in markdown code fences, do NOT add explanations)."
+Provide value-only strings (do not include the message key or `=`)."
     );
 
-    let mut payload = serde_json::Map::new();
-    payload.insert("key".to_string(), serde_json::json!(req.key));
-    payload.insert(
-        "source_locale".to_string(),
-        serde_json::json!(req.source_locale),
-    );
-    payload.insert(
-        "source_value".to_string(),
-        serde_json::json!(req.source_value),
-    );
-    payload.insert(
-        "target_locales".to_string(),
-        serde_json::json!(req.target_locales),
+    let source_label = format_locale_label(&req.source_locale);
+    let targets_label = req
+        .target_locales
+        .iter()
+        .map(|loc| format_locale_label(loc))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let mut user = format!(
+        "Key: {}\nSource ({source_label}): {}\nTargets: {targets_label}",
+        req.key, req.source_value
     );
     if !req.protected_terms.is_empty() {
-        payload.insert(
-            "protected_terms".to_string(),
-            serde_json::json!(req.protected_terms),
-        );
+        user.push_str("\nProtected terms: ");
+        user.push_str(&req.protected_terms.join(", "));
     }
 
-    let user = serde_json::Value::Object(payload).to_string();
-    ChatRequest::new(vec![ChatMessage::user(user)]).with_system(system)
+    ChatRequest::new(vec![ChatMessage::user(user)])
+        .with_system(system)
+        .with_tools(vec![submit_translations_tool(&req.target_locales)])
 }
 
-/// Parses and validates a raw LLM JSON response into target `(locale, raw_value)` translations.
-pub fn parse_quick_translate_response(
+/// Parses and validates a [`SingleShotResponse`] expecting a `submit_translations` tool call.
+pub fn parse_quick_translate_tool_response(
     req: &QuickTranslateRequest,
-    raw: &str,
+    response: &SingleShotResponse,
 ) -> Result<QuickTranslateResult, String> {
-    let json_slice = extract_json_object(raw)
-        .ok_or_else(|| "Model response did not contain a valid JSON object".to_string())?;
-    let parsed: serde_json::Value = serde_json::from_str(json_slice)
-        .map_err(|err| format!("Failed to parse translation JSON: {err}"))?;
-    let obj = parsed
-        .as_object()
-        .ok_or_else(|| "Translation response must be a JSON object".to_string())?;
+    let Some(call) = response
+        .tool_calls
+        .iter()
+        .find(|tc| tc.fn_name == SUBMIT_TRANSLATIONS_TOOL_NAME)
+        .or_else(|| response.tool_calls.first())
+    else {
+        let preview = response
+            .text
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| truncate_diagnostic(s, 140));
+        return Err(match preview {
+            Some(snippet) => format!(
+                "Model did not call `{SUBMIT_TRANSLATIONS_TOOL_NAME}` (replied with text: \"{snippet}\")"
+            ),
+            None => format!(
+                "Model returned an empty response without calling `{SUBMIT_TRANSLATIONS_TOOL_NAME}`"
+            ),
+        });
+    };
+
+    let obj = call
+        .fn_arguments
+        .get("translations")
+        .and_then(serde_json::Value::as_object)
+        .or_else(|| call.fn_arguments.as_object())
+        .ok_or_else(|| {
+            format!(
+                "Tool call `{}` arguments did not contain a `translations` object",
+                call.fn_name
+            )
+        })?;
 
     let lower_map: BTreeMap<String, String> = obj
         .iter()
@@ -157,12 +230,21 @@ pub fn parse_quick_translate_response(
 
     let mut translations = Vec::new();
     let mut skipped = Vec::new();
+    let mut missing = Vec::new();
 
     for target_locale in &req.target_locales {
         let Some(raw_val) = lower_map.get(&target_locale.to_ascii_lowercase()) else {
+            missing.push(target_locale.clone());
             continue;
         };
         let cleaned = strip_accidental_key_prefix(&req.key, raw_val);
+        if cleaned.is_empty() {
+            skipped.push((
+                target_locale.clone(),
+                "Model returned an empty translation".to_string(),
+            ));
+            continue;
+        }
         let check = check_single_message_for_preview(
             req.source_format,
             &req.source_locale,
@@ -186,7 +268,13 @@ pub fn parse_quick_translate_response(
 
     if translations.is_empty() && !req.target_locales.is_empty() {
         if let Some((loc, err)) = skipped.first() {
-            return Err(format!("Invalid translation syntax for {loc}: {err}"));
+            return Err(format!("Invalid translation for {loc}: {err}"));
+        }
+        if !missing.is_empty() {
+            return Err(format!(
+                "Model omitted requested target locale(s): {}",
+                missing.join(", ")
+            ));
         }
         return Err("Model response did not contain any requested target locales".to_string());
     }
@@ -194,6 +282,7 @@ pub fn parse_quick_translate_response(
     Ok(QuickTranslateResult {
         translations,
         skipped,
+        missing,
     })
 }
 
@@ -216,32 +305,72 @@ pub async fn quick_translate_message_with(
         return Ok(QuickTranslateResult {
             translations: Vec::new(),
             skipped: Vec::new(),
+            missing: Vec::new(),
         });
     }
+    info!(
+        model = %model_spec,
+        key = %req.key,
+        source_locale = %req.source_locale,
+        targets = ?req.target_locales,
+        "starting quick message translation via submit_translations tool"
+    );
     let chat_req = build_quick_translate_request(req);
     let options = build_chat_options(model_spec).with_temperature(0.1);
-    let raw = chat
-        .exec_text(model_spec, chat_req, &options)
+    let response = chat
+        .exec_tool_call(model_spec, chat_req, &options)
         .await
-        .map_err(|err| err.to_string())?;
-    parse_quick_translate_response(req, &raw)
+        .map_err(|err| {
+            warn!(
+                model = %model_spec,
+                key = %req.key,
+                error = %err,
+                "quick message translation request failed"
+            );
+            err.to_string()
+        })?;
+    let parsed = parse_quick_translate_tool_response(req, &response);
+    match &parsed {
+        Ok(res) => {
+            info!(
+                model = %model_spec,
+                key = %req.key,
+                translated = res.translations.len(),
+                skipped = res.skipped.len(),
+                missing = ?res.missing,
+                "quick message translation parsed submit_translations tool call"
+            );
+        }
+        Err(err) => {
+            warn!(
+                model = %model_spec,
+                key = %req.key,
+                tool_calls = response.tool_calls.len(),
+                error = %err,
+                "quick message translation failed to extract valid translations"
+            );
+        }
+    }
+    parsed
 }
 
-fn extract_json_object(raw: &str) -> Option<&str> {
-    let trimmed = raw.trim();
-    let unfenced = if let Some(rest) = trimmed.strip_prefix("```") {
-        let after_lang = rest.find('\n').map(|ix| &rest[ix + 1..]).unwrap_or(rest);
-        after_lang
-            .trim_end()
-            .strip_suffix("```")
-            .unwrap_or(after_lang)
-            .trim()
+fn format_locale_label(tag: &str) -> String {
+    if let Some(info) = find_supported_locale(tag) {
+        format!("{tag} ({})", info.english_name)
     } else {
-        trimmed
-    };
-    let start = unfenced.find('{')?;
-    let end = unfenced.rfind('}')?;
-    (end >= start).then_some(&unfenced[start..=end])
+        tag.to_string()
+    }
+}
+
+fn truncate_diagnostic(text: &str, max_chars: usize) -> String {
+    let single_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = single_line.chars();
+    let clipped: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{clipped}…")
+    } else {
+        clipped
+    }
 }
 
 fn strip_accidental_key_prefix(key: &str, value: &str) -> String {

@@ -2061,18 +2061,37 @@ fn manage_database_closes_tabs_purges_db_and_reopening_reinitializes_db(cx: &mut
 
 #[gpui_kit::test]
 fn background_message_translation_updates_editor_and_summary_views(cx: &mut TestAppContext) {
-    struct StaticReplyChat(String);
+    struct StaticToolChat(serde_json::Value);
 
-    impl polyglot_gui::ai::quick_translate::SingleShotChat for StaticReplyChat {
-        fn exec_text<'a>(
+    impl polyglot_gui::ai::quick_translate::SingleShotChat for StaticToolChat {
+        fn exec_tool_call<'a>(
             &'a self,
             _model_spec: &'a str,
             _chat_req: genai::chat::ChatRequest,
             _options: &'a genai::chat::ChatOptions,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send + 'a>>
-        {
-            let reply = self.0.clone();
-            Box::pin(async move { Ok(reply) })
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = anyhow::Result<
+                            polyglot_gui::ai::quick_translate::SingleShotResponse,
+                        >,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            let args = self.0.clone();
+            Box::pin(async move {
+                Ok(polyglot_gui::ai::quick_translate::SingleShotResponse {
+                    tool_calls: vec![genai::chat::ToolCall {
+                        call_id: "call_test".to_string(),
+                        fn_name: polyglot_gui::ai::quick_translate::SUBMIT_TRANSLATIONS_TOOL_NAME
+                            .to_string(),
+                        fn_arguments: args,
+                        thought_signatures: None,
+                    }],
+                    text: None,
+                })
+            })
         }
     }
 
@@ -2104,7 +2123,7 @@ source_dir = "locales"
     .unwrap();
     std::fs::write(proj_dir.join("locales/en/ui.mf2"), "menu-file = File\n").unwrap();
     // `fr` has the exact English text -> Untranslated; `pt-BR` is missing the key -> Missing.
-    std::fs::write(proj_dir.join("locales/fr/ui.mf2"), "menu-file = File\n").unwrap();
+    std::fs::write(proj_dir.join("locales/fr/ui.mf2"), "menu-file = File\n\n").unwrap();
     std::fs::write(proj_dir.join("locales/pt-BR/ui.mf2"), "").unwrap();
 
     let (handle, studio) =
@@ -2168,9 +2187,9 @@ source_dir = "locales"
             p.cancel_inline_edit(window, cx);
         });
 
-        let chat = std::sync::Arc::new(StaticReplyChat(
-            r#"{"fr": "Fichier", "pt-BR": "Arquivo"}"#.to_string(),
-        ));
+        let chat = std::sync::Arc::new(StaticToolChat(serde_json::json!({
+            "translations": { "fr": "Fichier", "pt-BR": "Arquivo" }
+        })));
         studio.update(cx, |s, cx| {
             s.trigger_background_message_translation_with_chat(
                 None,
@@ -2282,6 +2301,78 @@ source_dir = "locales"
             pt_status.state
         );
         assert_eq!(pt_status.preview.as_deref(), Some("Arquivo"));
+    });
+
+    // No-op / echoed translation must not rewrite disk or show Undo, and must surface an error.
+    let fr_before_noop = std::fs::read_to_string(proj_dir.join("locales/fr/ui.mf2")).unwrap();
+    vcx.update(|window, cx| {
+        let echo_chat = std::sync::Arc::new(StaticToolChat(serde_json::json!({
+            "translations": { "fr": "Fichier" }
+        })));
+        studio.update(cx, |s, cx| {
+            s.trigger_background_message_translation_with_chat(
+                None,
+                "menu-file".to_string(),
+                vec!["fr".to_string()],
+                "openai::gpt-4o-mini".to_string(),
+                echo_chat,
+                window,
+                cx,
+            );
+        });
+    });
+    for _ in 0..15 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+    assert_eq!(
+        std::fs::read_to_string(proj_dir.join("locales/fr/ui.mf2")).unwrap(),
+        fr_before_noop,
+        "unchanged translation must not rewrite disk file"
+    );
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).message_editor_panel();
+        assert!(!panel.read(cx).can_undo_ai_translation());
+        let err = panel
+            .read(cx)
+            .translation_error()
+            .expect("unchanged translation must surface an error banner");
+        assert!(err.contains("Unchanged"), "got: {err}");
+    });
+
+    // Partial failure: one locale succeeds while another is omitted -> updates valid locale AND surfaces warning.
+    vcx.update(|window, cx| {
+        let partial_chat = std::sync::Arc::new(StaticToolChat(serde_json::json!({
+            "translations": { "fr": "Menu Fichier" }
+        })));
+        studio.update(cx, |s, cx| {
+            s.trigger_background_message_translation_with_chat(
+                None,
+                "menu-file".to_string(),
+                vec!["fr".to_string(), "pt-BR".to_string()],
+                "openai::gpt-4o-mini".to_string(),
+                partial_chat,
+                window,
+                cx,
+            );
+        });
+    });
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        vcx.run_until_parked();
+    }
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).message_editor_panel();
+        assert!(panel.read(cx).can_undo_ai_translation());
+        let warn_msg = panel
+            .read(cx)
+            .translation_error()
+            .expect("partial failure should surface omitted locale warning");
+        assert!(warn_msg.contains("pt-BR"), "got: {warn_msg}");
+        let previews = panel.read(cx).rendered_previews();
+        assert_eq!(previews[1].2.as_deref(), Some("Menu Fichier"));
     });
     let _ = std::fs::remove_dir_all(&base);
 }

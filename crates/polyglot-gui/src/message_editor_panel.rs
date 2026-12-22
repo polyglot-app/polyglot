@@ -1944,6 +1944,7 @@ impl MessageEditorPanel {
                     div()
                         .flex_1()
                         .min_w_0()
+                        .whitespace_normal()
                         .text_xs()
                         .text_color(cx.theme().danger)
                         .child(msg),

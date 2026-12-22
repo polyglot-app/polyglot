@@ -1404,28 +1404,35 @@ output = "build/docs"
 }
 
 struct MockSingleShotChat {
-    reply: String,
+    response: polyglot_gui::ai::quick_translate::SingleShotResponse,
     calls: std::sync::atomic::AtomicUsize,
 }
 
 impl polyglot_gui::ai::quick_translate::SingleShotChat for MockSingleShotChat {
-    fn exec_text<'a>(
+    fn exec_tool_call<'a>(
         &'a self,
         _model_spec: &'a str,
         _chat_req: genai::chat::ChatRequest,
         _options: &'a genai::chat::ChatOptions,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send + 'a>>
-    {
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = anyhow::Result<polyglot_gui::ai::quick_translate::SingleShotResponse>,
+                > + Send
+                + 'a,
+        >,
+    > {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let reply = self.reply.clone();
-        Box::pin(async move { Ok(reply) })
+        let resp = self.response.clone();
+        Box::pin(async move { Ok(resp) })
     }
 }
 
 #[tokio::test]
 async fn quick_translate_prompt_parser_validation_and_mock_client() {
     use polyglot_gui::ai::quick_translate::{
-        QuickTranslateRequest, build_quick_translate_request, parse_quick_translate_response,
+        QuickTranslateRequest, SUBMIT_TRANSLATIONS_TOOL_NAME, SingleShotResponse,
+        build_quick_translate_request, parse_quick_translate_tool_response,
         quick_translate_message_with, split_provider_and_model,
     };
     use polyglot_gui::settings::GuiSettings;
@@ -1453,45 +1460,69 @@ async fn quick_translate_prompt_parser_validation_and_mock_client() {
         protected_terms: vec!["Polyglot".to_string()],
     };
 
-    // Prompt contains format, protected terms and target locales.
+    // Prompt exposes ONLY the single dedicated submit_translations tool with human-readable locales.
     let chat_req = build_quick_translate_request(&req);
     let sys = chat_req.system.as_deref().unwrap_or("");
     assert!(sys.contains("ICU MessageFormat 2"));
-    assert!(sys.contains("protected_terms"));
+    assert!(sys.contains(SUBMIT_TRANSLATIONS_TOOL_NAME));
+    let tools = chat_req.tools.as_deref().unwrap_or(&[]);
+    assert_eq!(tools.len(), 1, "only submit_translations should be exposed");
+    assert_eq!(tools[0].name, SUBMIT_TRANSLATIONS_TOOL_NAME.into());
 
-    // Markdown-fenced JSON + accidental `key = ` prefix + case-insensitive key + one invalid syntax.
-    let fenced_reply = r#"Sure, here is the JSON:
-```json
-{
-  "FR": "welcome = Bienvenue sur Polyglot, {$name} !",
-  "de": "{{{ broken syntax",
-  "id": "Selamat datang di Polyglot, {$name}!"
-}
-```"#;
-    let parsed = parse_quick_translate_response(&req, fenced_reply).expect("should parse valid");
+    // Tool call with accidental `key = ` prefix, case-insensitive locale, one invalid syntax and one omitted locale.
+    let partial_resp = SingleShotResponse {
+        tool_calls: vec![genai::chat::ToolCall {
+            call_id: "call_1".to_string(),
+            fn_name: SUBMIT_TRANSLATIONS_TOOL_NAME.to_string(),
+            fn_arguments: serde_json::json!({
+                "translations": {
+                    "FR": "welcome = Bienvenue sur Polyglot, {$name} !",
+                    "de": "{{{ broken syntax"
+                }
+            }),
+            thought_signatures: None,
+        }],
+        text: None,
+    };
+    let parsed =
+        parse_quick_translate_tool_response(&req, &partial_resp).expect("should parse valid");
     assert_eq!(
         parsed.translations,
-        vec![
-            (
-                "fr".to_string(),
-                "Bienvenue sur Polyglot, {$name} !".to_string()
-            ),
-            (
-                "id".to_string(),
-                "Selamat datang di Polyglot, {$name}!".to_string()
-            ),
-        ]
+        vec![(
+            "fr".to_string(),
+            "Bienvenue sur Polyglot, {$name} !".to_string()
+        )]
     );
     assert_eq!(parsed.skipped.len(), 1);
     assert_eq!(parsed.skipped[0].0, "de");
+    assert_eq!(parsed.missing, vec!["id".to_string()]);
 
-    // Non-JSON response returns Err.
-    assert!(parse_quick_translate_response(&req, "no json here").is_err());
+    // Plain-text response without tool call returns explicit Err (no raw-JSON fallback).
+    let text_only = SingleShotResponse {
+        tool_calls: Vec::new(),
+        text: Some(r#"{"fr": "Bienvenue"}"#.to_string()),
+    };
+    let text_err = parse_quick_translate_tool_response(&req, &text_only)
+        .expect_err("plain text without tool call must return an error");
+    assert!(text_err.contains(SUBMIT_TRANSLATIONS_TOOL_NAME));
 
-    // SingleShotChat mock completes all locales in a single API call.
+    // SingleShotChat mock completes all locales in a single tool call.
     let mock = MockSingleShotChat {
-        reply: r#"{"fr":"Bienvenue sur Polyglot, {$name} !","de":"Willkommen bei Polyglot, {$name}!","id":"Selamat datang di Polyglot, {$name}!"}"#
-            .to_string(),
+        response: SingleShotResponse {
+            tool_calls: vec![genai::chat::ToolCall {
+                call_id: "call_2".to_string(),
+                fn_name: SUBMIT_TRANSLATIONS_TOOL_NAME.to_string(),
+                fn_arguments: serde_json::json!({
+                    "translations": {
+                        "fr": "Bienvenue sur Polyglot, {$name} !",
+                        "de": "Willkommen bei Polyglot, {$name}!",
+                        "id": "Selamat datang di Polyglot, {$name}!"
+                    }
+                }),
+                thought_signatures: None,
+            }],
+            text: None,
+        },
         calls: std::sync::atomic::AtomicUsize::new(0),
     };
     let result = quick_translate_message_with(&mock, "openai::gpt-4o-mini", &req)
@@ -1500,4 +1531,5 @@ async fn quick_translate_prompt_parser_validation_and_mock_client() {
     assert_eq!(mock.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(result.translations.len(), 3);
     assert!(result.skipped.is_empty());
+    assert!(result.missing.is_empty());
 }

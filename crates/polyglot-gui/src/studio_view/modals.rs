@@ -1420,6 +1420,10 @@ impl PolyglotStudio {
                 })
                 .await;
 
+            let source_is_protected = protected_terms
+                .iter()
+                .any(|term| term.trim() == source_value.trim());
+            let source_value_for_check = source_value.clone();
             let req = crate::ai::quick_translate::QuickTranslateRequest {
                 key: key.clone(),
                 source_format: config.project.source_format,
@@ -1449,17 +1453,8 @@ impl PolyglotStudio {
                 })
                 .await;
 
-            let translations = match translate_res {
-                Ok(res) => {
-                    for (loc, skip_err) in &res.skipped {
-                        warn!(
-                            locale = %loc,
-                            error = %skip_err,
-                            "skipped invalid AI translation for target locale"
-                        );
-                    }
-                    res.translations
-                }
+            let outcome = match translate_res {
+                Ok(res) => res,
                 Err(err) => {
                     let _ = this.update(cx, |studio, cx| {
                         studio.finish_translation_with_error(&target_id, err, cx);
@@ -1467,6 +1462,25 @@ impl PolyglotStudio {
                     return;
                 }
             };
+
+            let (changed_translations, changed_previous_targets, partial_warning) =
+                partition_quick_translate_outcome(
+                    outcome,
+                    &previous_targets,
+                    &source_value_for_check,
+                    source_is_protected,
+                );
+
+            if changed_translations.is_empty() {
+                let err = partial_warning.unwrap_or_else(|| {
+                    "Model returned no new translations for the requested target locale(s)"
+                        .to_string()
+                });
+                let _ = this.update(cx, |studio, cx| {
+                    studio.finish_translation_with_error(&target_id, err, cx);
+                });
+                return;
+            }
 
             let _ = this.update(cx, |studio, cx| {
                 studio.message_editor_panel.update(cx, |panel, cx| {
@@ -1488,7 +1502,7 @@ impl PolyglotStudio {
                         &root_for_save,
                         &config_for_save,
                         &key_for_save,
-                        &translations,
+                        &changed_translations,
                         polyglot_lib::TranslationOrigin::Ai,
                         "Auto-translate in Message editor",
                     )?;
@@ -1504,7 +1518,8 @@ impl PolyglotStudio {
                     target_proj_ix,
                     project_ix,
                     key,
-                    previous_targets,
+                    changed_previous_targets,
+                    partial_warning,
                     save_res,
                     window,
                     cx,
@@ -1539,6 +1554,7 @@ impl PolyglotStudio {
         project_ix: Option<usize>,
         key: String,
         previous_targets: Vec<(String, Option<String>)>,
+        partial_warning: Option<String>,
         save_res: Result<
             (Vec<PathBuf>, Option<polyglot_lib::MessagePreviewSnapshot>),
             polyglot_lib::PolyglotError,
@@ -1576,6 +1592,7 @@ impl PolyglotStudio {
                             }),
                             cx,
                         );
+                        panel.set_translation_error(partial_warning, cx);
                     });
                 }
                 self.schedule_compile_with_scope(
@@ -2044,6 +2061,68 @@ impl PolyglotStudio {
             _ => {}
         }
     }
+}
+
+type PartitionedQuickTranslations = (
+    Vec<(String, String)>,
+    Vec<(String, Option<String>)>,
+    Option<String>,
+);
+
+fn partition_quick_translate_outcome(
+    outcome: crate::ai::quick_translate::QuickTranslateResult,
+    previous_targets: &[(String, Option<String>)],
+    source_value: &str,
+    source_is_protected: bool,
+) -> PartitionedQuickTranslations {
+    let mut changed_translations = Vec::new();
+    let mut changed_previous_targets = Vec::new();
+    let mut unchanged_locales = Vec::new();
+
+    for (loc, new_val) in outcome.translations {
+        let prev_val = previous_targets
+            .iter()
+            .find(|(l, _)| l.eq_ignore_ascii_case(&loc))
+            .and_then(|(_, v)| v.as_deref());
+        let same_as_prev = prev_val.is_some_and(|prev| prev.trim() == new_val.trim());
+        let echoed_source = !source_is_protected && new_val.trim() == source_value.trim();
+        if same_as_prev || echoed_source {
+            unchanged_locales.push(loc);
+            continue;
+        }
+        changed_previous_targets.push((loc.clone(), prev_val.map(str::to_string)));
+        changed_translations.push((loc, new_val));
+    }
+
+    let mut issues = Vec::new();
+    for (loc, skip_err) in &outcome.skipped {
+        warn!(
+            locale = %loc,
+            error = %skip_err,
+            "skipped invalid AI translation for target locale"
+        );
+        issues.push(format!("{loc}: {skip_err}"));
+    }
+    if !outcome.missing.is_empty() {
+        warn!(
+            missing = ?outcome.missing,
+            "model omitted requested target locale(s)"
+        );
+        issues.push(format!("Omitted locale(s): {}", outcome.missing.join(", ")));
+    }
+    if !unchanged_locales.is_empty() {
+        warn!(
+            unchanged = ?unchanged_locales,
+            "model returned unchanged/source-echoed translation(s)"
+        );
+        issues.push(format!(
+            "Unchanged translation(s): {}",
+            unchanged_locales.join(", ")
+        ));
+    }
+
+    let warning = (!issues.is_empty()).then(|| issues.join("; "));
+    (changed_translations, changed_previous_targets, warning)
 }
 
 fn load_translation_prep_context(

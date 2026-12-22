@@ -76,6 +76,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 pub use studio_view::PolyglotStudio;
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::layer::SubscriberExt as _;
+use tracing_subscriber::util::SubscriberInitExt as _;
 
 /// Base root `rem` size for the GUI window (GPUI default is `16px`).
 /// Scales all `rems(...)`-based text and spacing utilities proportionally.
@@ -515,10 +517,14 @@ pub fn run() {
 /// Launches the Polyglot desktop GUI application with custom product branding and a
 /// [`StudioExtension`] implementation.
 pub fn run_with_extension(brand: AppBrand, ext: Box<dyn StudioExtension>) {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env())
-        .with_target(false)
-        .init();
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("polyglot_gui=info,polyglot_lib=info,warn"));
+    let registry = tracing_subscriber::registry()
+        .with(env_filter)
+        .with(tracing_subscriber::fmt::layer().with_target(false));
+    #[cfg(target_os = "macos")]
+    let registry = registry.with(tracing_oslog::OsLogger::new("app.polyglot", "studio"));
+    registry.init();
 
     #[cfg(debug_assertions)]
     let (explicit_cli_paths, cli_deep_links, isolated) = {

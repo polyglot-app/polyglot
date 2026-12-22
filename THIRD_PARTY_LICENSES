@@ -5,7 +5,7 @@ respective licenses. This file is generated from `Cargo.lock` via
 `just third-party-licenses` and must be kept in sync whenever dependencies are
 added, updated or removed.
 
-Total third-party crate versions: 962
+Total third-party crate versions: 963
 
 ## License Summary
 
@@ -27,8 +27,8 @@ Total third-party crate versions: 962
 | `BSD-2-Clause` | 4 |
 | `MPL-2.0` | 4 |
 | `Unlicense/MIT` | 4 |
+| `Zlib` | 4 |
 | `Apache-2.0 OR ISC OR MIT` | 3 |
-| `Zlib` | 3 |
 | `(MIT OR Apache-2.0) AND Unicode-3.0` | 2 |
 | `0BSD` | 2 |
 | `Apache-2.0 OR BSL-1.0 OR MIT` | 2 |
@@ -815,6 +815,7 @@ Total third-party crate versions: 962
 - **tracing-attributes 0.1.32** — `MIT` — https://github.com/tokio-rs/tracing
 - **tracing-core 0.1.37** — `MIT` — https://github.com/tokio-rs/tracing
 - **tracing-log 0.2.0** — `MIT` — https://github.com/tokio-rs/tracing
+- **tracing-oslog 0.3.0** — `Zlib` — https://github.com/Absolucy/tracing-oslog
 - **tracing-subscriber 0.3.23** — `MIT` — https://github.com/tokio-rs/tracing
 - **triomphe 0.1.17** — `MIT OR Apache-2.0` — https://github.com/Manishearth/triomphe
 - **try-lock 0.2.5** — `MIT` — https://github.com/seanmonstar/try-lock
