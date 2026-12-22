@@ -88,6 +88,7 @@ use crate::settings::{
     ConfigEditorMode, GuiSettings, LocalProviderConfig, LocalProviderKind, SavedActiveDocument,
     SavedProjectSession, SavedWindowBounds, ThemePreference,
 };
+use crate::term_editor_panel::{TermEditorPanel, TermEditorPanelEvent};
 use crate::themes::ThemePalette;
 use crate::toolbar_search::{
     FlatSearchRow, ScopedSearchHit, first_selectable_index, format_search_snippet,
@@ -243,6 +244,8 @@ pub struct PolyglotStudio {
     import_wizard: Entity<ImportWizardModal>,
     import_wizard_open: bool,
     glossary_view: Entity<GlossaryView>,
+    term_editor_panel: Entity<TermEditorPanel>,
+    term_editor_panel_open: bool,
     glossary_wizard: Entity<GlossaryWizardModal>,
     glossary_wizard_open: bool,
     history_panel: Entity<HistoryPanelView>,
@@ -732,6 +735,21 @@ impl PolyglotStudio {
         self.message_editor_panel.clone()
     }
 
+    /// Returns whether the docked Term editor split panel is currently open.
+    pub fn is_term_editor_panel_open(&self) -> bool {
+        self.term_editor_panel_open
+    }
+
+    /// Returns a handle to the docked Term editor panel entity.
+    pub fn term_editor_panel(&self) -> Entity<TermEditorPanel> {
+        self.term_editor_panel.clone()
+    }
+
+    /// Returns a handle to the glossary view entity.
+    pub fn glossary_view(&self) -> Entity<GlossaryView> {
+        self.glossary_view.clone()
+    }
+
     /// Returns a handle to the project summary view entity.
     pub fn project_summary(&self) -> Entity<ProjectSummaryView> {
         self.project_summary.clone()
@@ -1024,6 +1042,9 @@ impl PolyglotStudio {
         let glossary_view = cx.new(|cx| GlossaryView::new(window, cx));
         let glossary_view_sub =
             cx.subscribe_in(&glossary_view, window, Self::on_glossary_view_event);
+        let term_editor_panel = cx.new(|cx| TermEditorPanel::new(window, cx));
+        let term_editor_panel_sub =
+            cx.subscribe_in(&term_editor_panel, window, Self::on_term_editor_panel_event);
         let glossary_wizard = cx.new(|cx| GlossaryWizardModal::new(window, cx));
         let glossary_wizard_sub =
             cx.subscribe_in(&glossary_wizard, window, Self::on_glossary_wizard_event);
@@ -1112,6 +1133,8 @@ impl PolyglotStudio {
             import_wizard,
             import_wizard_open: false,
             glossary_view,
+            term_editor_panel,
+            term_editor_panel_open: false,
             glossary_wizard,
             glossary_wizard_open: false,
             history_panel,
@@ -1234,6 +1257,7 @@ impl PolyglotStudio {
                 message_editor_panel_sub,
                 import_wizard_sub,
                 glossary_view_sub,
+                term_editor_panel_sub,
                 glossary_wizard_sub,
                 history_panel_sub,
                 toolbar_search_sub,
@@ -1379,6 +1403,13 @@ impl PolyglotStudio {
             });
             return;
         }
+        if self.show_editor && self.term_editor_panel_open {
+            self.guard_unsaved_term_editor(window, cx, |studio, window, cx| {
+                studio.close_term_editor_panel_unchecked(window, cx);
+                studio.set_editor_visible(false, cx);
+            });
+            return;
+        }
         self.set_editor_visible(!self.show_editor, cx);
     }
 
@@ -1513,7 +1544,15 @@ impl PolyglotStudio {
                     }
                 });
             })
-            .child(resizable_panel().visible(self.show_editor).child(
+            .child(resizable_panel().visible(self.show_editor).child({
+                let active_is_glossary = !self.editing_workspace_config
+                    && !self.editing_ai_prompts
+                    && matches!(
+                        self.model
+                            .active_project()
+                            .and_then(|p| p.active_doc.as_ref()),
+                        Some(ActiveDocument::Glossary { .. })
+                    );
                 if self.message_editor_panel_open {
                     h_resizable("polyglot-editor-preview-split")
                         .child(resizable_panel().child(self.render_center_editor(cx)))
@@ -1523,10 +1562,19 @@ impl PolyglotStudio {
                                 .child(self.message_editor_panel.clone()),
                         )
                         .into_any_element()
+                } else if self.term_editor_panel_open && active_is_glossary {
+                    h_resizable("polyglot-editor-term-split")
+                        .child(resizable_panel().child(self.render_center_editor(cx)))
+                        .child(
+                            resizable_panel()
+                                .size_range(px(280.)..px(960.))
+                                .child(self.term_editor_panel.clone()),
+                        )
+                        .into_any_element()
                 } else {
                     self.render_center_editor(cx).into_any_element()
-                },
-            ))
+                }
+            }))
             .child(
                 resizable_panel()
                     .visible(self.show_diagnostics)

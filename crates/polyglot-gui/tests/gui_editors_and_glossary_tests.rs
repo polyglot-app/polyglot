@@ -13,6 +13,7 @@ use polyglot_gui::glossary_view::{
 };
 use polyglot_gui::glossary_wizard_modal::{GlossaryWizardEvent, GlossaryWizardModal};
 use polyglot_gui::settings::ConfigEditorMode;
+use polyglot_gui::term_editor_panel::{TermEditorPanel, TermEditorPanelEvent};
 use polyglot_gui::workspace_config_editor::{
     WorkspaceConfigEditorEvent, WorkspaceConfigEditorView, normalize_and_validate_member,
 };
@@ -786,7 +787,7 @@ fn glossary_view_empty_fixtures_inline_editing_and_all_kinds(cx: &mut TestAppCon
         "upsert terminology term without translations",
     );
 
-    // 3. Render Protected fixture, scroll_to_term, open inline edit, toggle switches, cancel via Escape.
+    // 3. Render Protected fixture, scroll_to_term, click row emits EditTerm, Escape clears selection.
     let first_row_pt = vcx.update(|window, cx| {
         view.update(cx, |v, cx| {
             let _ = v.focus_handle(cx);
@@ -807,84 +808,143 @@ fn glossary_view_empty_fixtures_inline_editing_and_all_kinds(cx: &mut TestAppCon
         point(px(100.), add_b.bottom() + px(30.))
     });
 
+    events.borrow_mut().clear();
     click_point(&mut vcx, first_row_pt);
-    vcx.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(window.find(("glossary-edit-save", 0usize)).visible());
-    });
-    click_id(&mut vcx, ("glossary-edit-case", 0usize));
-    click_id(&mut vcx, ("glossary-edit-exact", 0usize));
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[GlossaryViewEvent::EditTerm {
+            glossary_id: prot.id.clone(),
+            term_id: prot_terms[0].id.clone(),
+        }]
+    );
     vcx.simulate_keystrokes("escape");
     vcx.update(|window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find(("glossary-edit-save", 0usize)).is_none());
+        assert!(view.read(cx).selected_term_ids().is_empty());
     });
 
-    // 4. Render Forbidden fixture and open inline edit (shows replacement column & input), cancel via button.
+    // 4. Render Forbidden fixture and Terminology fixtures (with and without target locales).
     vcx.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.load_fixture(None, None, forbid.clone(), forbid_terms.clone(), cx);
         });
         window.render_frame(cx);
     });
+    events.borrow_mut().clear();
     click_point(&mut vcx, first_row_pt);
-    vcx.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(window.find(("glossary-edit-cancel", 0usize)).visible());
-    });
-    click_id(&mut vcx, ("glossary-edit-cancel", 0usize));
-    vcx.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find(("glossary-edit-cancel", 0usize)).is_none());
-    });
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[GlossaryViewEvent::EditTerm {
+            glossary_id: forbid.id.clone(),
+            term_id: forbid_terms[0].id.clone(),
+        }]
+    );
 
-    // 5. Render Terminology fixture with translations, open inline edit (renders locale inputs),
-    //    then Terminology without target locales (renders empty target locales hint).
     vcx.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.load_fixture(None, None, term_g.clone(), term_rows.clone(), cx);
         });
         window.render_frame(cx);
     });
-    click_point(&mut vcx, first_row_pt);
-    vcx.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(window.find(("glossary-edit-save", 0usize)).visible());
-    });
 
-    let no_trans_term = term_empty_locales_rows
+    let no_trans_term: Vec<GlossaryTermRecord> = term_empty_locales_rows
         .into_iter()
         .filter(|t| t.term == "Dashboard")
         .collect();
     vcx.update(|window, cx| {
         view.update(cx, |v, cx| {
-            v.load_fixture(None, None, term_g.clone(), no_trans_term, cx);
+            v.load_fixture(None, None, term_g.clone(), no_trans_term.clone(), cx);
         });
         window.render_frame(cx);
-    });
-    click_point(&mut vcx, first_row_pt);
-    vcx.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(window.find(("glossary-edit-save", 0usize)).visible());
     });
 
     // clear_if_matching with non-matching ID keeps glossary; matching ID clears it.
     vcx.update(|window, cx| {
         view.update(cx, |v, cx| v.clear_if_matching("non-matching-id", cx));
         window.render_frame(cx);
-        assert!(window.find(("glossary-edit-save", 0usize)).visible());
+        assert!(view.read(cx).glossary().is_some());
 
         view.update(cx, |v, cx| v.clear_if_matching(&term_g.id, cx));
         window.render_frame(cx);
         assert!(window.find("glossary-empty-new-btn").visible());
     });
 
-    // Edge case on collect_scope_target_locales: trims, skips blanks and source locale.
+    // 5. Verify TermEditorPanel across Protected, Forbidden and Terminology kinds + scope sync.
+    let (panel_handle, panel) =
+        open_view_window(cx, size(px(520.), px(700.)), TermEditorPanel::new);
+    let panel_events: Rc<RefCell<Vec<TermEditorPanelEvent>>> = Rc::new(RefCell::new(Vec::new()));
+    let panel_events_sub = panel_events.clone();
+    let _panel_sub = cx.update(|cx| {
+        cx.subscribe(&panel, move |_, ev: &TermEditorPanelEvent, _| {
+            panel_events_sub.borrow_mut().push(ev.clone());
+        })
+    });
+    let mut pvcx = VisualTestContext::from_window(panel_handle.into(), cx);
     let scopes = GlossaryScopeLocales {
         project: vec![" ".to_string(), "en".to_string(), "fr".to_string()],
         workspace: vec!["fr".to_string(), "de".to_string()],
         global: vec!["es".to_string()],
     };
+    pvcx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.load_term(
+                forbid.clone(),
+                forbid_terms[0].clone(),
+                &scopes,
+                false,
+                true,
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(window.find("term-editor-panel").visible());
+        assert!(!panel.read(cx).has_unsaved_changes(cx));
+    });
+    click_id(&mut pvcx, "term-editor-case-switch");
+    click_id(&mut pvcx, "term-editor-exact-switch");
+    pvcx.update(|window, cx| {
+        assert!(panel.read(cx).has_unsaved_changes(cx));
+        panel.update(cx, |p, cx| p.trigger_save(cx));
+        window.render_frame(cx);
+    });
+    assert!(matches!(
+        panel_events.borrow().last(),
+        Some(TermEditorPanelEvent::SaveTerm { .. })
+    ));
+
+    // Load Terminology term with translations and without target locales + sync_locales_for_scope.
+    pvcx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.load_term(
+                term_g.clone(),
+                term_rows[0].clone(),
+                &scopes,
+                true,
+                false,
+                window,
+                cx,
+            );
+            p.sync_locales_for_scope(term_g.clone(), &scopes, window, cx);
+        });
+        window.render_frame(cx);
+        assert!(!panel.read(cx).locale_inputs().is_empty());
+        panel.update(cx, |p, cx| {
+            p.load_term(
+                term_g.clone(),
+                no_trans_term[0].clone(),
+                &GlossaryScopeLocales::default(),
+                false,
+                false,
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(panel.read(cx).locale_inputs().is_empty());
+    });
+
+    // Edge case on collect_scope_target_locales: trims, skips blanks and source locale.
     assert_eq!(
         collect_scope_target_locales(&scopes, GlossaryScope::Project, "EN", ["ja".to_string()]),
         vec!["fr".to_string(), "ja".to_string()]
@@ -994,26 +1054,28 @@ fn glossary_view_store_crud_filter_and_scope_switching(cx: &mut TestAppContext) 
         window.render_frame(cx);
     });
 
-    // Open inline edit on row 0, then click row 1 to switch inline editors, then switch back to row 0.
+    // Click row 0 emits EditTerm; switch scopes emits ScopeChanged & GlossariesChanged.
+    events.borrow_mut().clear();
     click_point(&mut vcx, first_row_pt);
-    click_point(
-        &mut vcx,
-        point(px(100.), add_btn_bounds.bottom() + px(260.)),
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|e| matches!(e, GlossaryViewEvent::EditTerm { .. })),
+        "clicking a term row should emit EditTerm"
     );
     click_id(&mut vcx, "glossary-scope-workspace");
     click_id(&mut vcx, "glossary-scope-global");
     click_id(&mut vcx, "glossary-scope-project");
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|e| matches!(e, GlossaryViewEvent::ScopeChanged { .. })),
+        "switching glossary scope should emit ScopeChanged"
+    );
 
-    click_id(&mut vcx, ("glossary-edit-case", 0usize));
-    click_point_and_type(&mut vcx, first_row_pt, "CatalogRenamed");
-    vcx.simulate_keystrokes("enter");
-    vcx.update(|window, cx| {
-        window.render_frame(cx);
-        view.update(cx, |v, cx| v.reload(cx));
-        window.render_frame(cx);
-    });
-
-    // Right-click row 0 to trigger context menu rendering.
+    // Right-click row 0 to trigger single-term context menu rendering.
     vcx.simulate_mouse_down(
         first_row_pt,
         gpui_kit::MouseButton::Right,
@@ -1026,7 +1088,7 @@ fn glossary_view_store_crud_filter_and_scope_switching(cx: &mut TestAppContext) 
     );
     vcx.update(|window, cx| window.render_frame(cx));
 
-    // Verify Forbidden glossary via real store (replacement input + save via Save button).
+    // Verify Forbidden glossary via real store (replacement input + add term).
     let forbid_g = must(
         store.create_glossary_with_workspace(
             &format!("ForbiddenStore-{}", std::process::id()),
@@ -1055,15 +1117,9 @@ fn glossary_view_store_crud_filter_and_scope_switching(cx: &mut TestAppContext) 
     click_point_and_type(&mut vcx, point(px(60.), row_y), "whitelist");
     click_point_and_type(&mut vcx, point(px(260.), row_y), "allowlist");
     click_id(&mut vcx, "glossary-add-term-btn");
-    click_point(&mut vcx, first_row_pt);
-    click_id(&mut vcx, ("glossary-edit-save", 0usize));
 
-    let saved_terms = must(store.list_glossary_terms(&term_gid, None), "list terms");
-    let renamed = must_some(
-        saved_terms.iter().find(|t| t.term == "CatalogRenamed"),
-        "renamed term must be persisted",
-    );
-    assert!(renamed.case_sensitive);
+    let saved_forbid = must(store.list_glossary_terms(&forbid_g.id, None), "list forbid");
+    assert!(saved_forbid.iter().any(|t| t.term == "whitelist"));
 }
 
 // ============================================================================

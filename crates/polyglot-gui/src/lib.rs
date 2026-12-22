@@ -46,6 +46,8 @@ pub mod settings;
 pub mod spellcheck;
 /// Main Polyglot studio window view and workspace orchestration.
 pub mod studio_view;
+/// Docked split panel for editing CAT glossary terms.
+pub mod term_editor_panel;
 /// Built-in color palettes and theme switching helpers.
 pub mod themes;
 /// Unified toolbar FTS5 search popover and result grouping.

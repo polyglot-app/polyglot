@@ -2966,3 +2966,241 @@ output = "build/icu_v1"
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[gpui_kit::test]
+fn glossary_term_editor_split_multi_select_and_batch_delete(cx: &mut TestAppContext) {
+    let Ok(mut store) = polyglot_lib::TranslationStore::open_default() else {
+        return;
+    };
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let base = std::env::temp_dir().join(format!("polyglot-term-editor-{nanos}"));
+    let locales_en = base.join("locales/en");
+    let locales_fr = base.join("locales/fr");
+    std::fs::create_dir_all(&locales_en).unwrap();
+    std::fs::create_dir_all(&locales_fr).unwrap();
+    std::fs::write(
+        base.join("polyglot.toml"),
+        r#"version = 1
+
+[project]
+name = "TermEditorTest"
+source_locale = "en"
+target_locales = ["fr"]
+source_dir = "locales"
+source_format = "icu_v2"
+"#,
+    )
+    .unwrap();
+    std::fs::write(locales_en.join("app.mf2"), "hello = Hello\n").unwrap();
+    std::fs::write(locales_fr.join("app.mf2"), "hello = Bonjour\n").unwrap();
+
+    let cfg_path = base.join("polyglot.toml");
+    let cfg = polyglot_lib::PolyglotConfig::load(&cfg_path).unwrap();
+    let proj = store.sync_project_config(&base, &cfg).unwrap();
+    let glossary = store
+        .create_glossary_with_workspace(
+            &format!("SplitGlossary-{nanos}"),
+            polyglot_lib::GlossaryKind::Terminology,
+            "en",
+            Some("UI terms"),
+            false,
+            None,
+            Some(proj.id),
+        )
+        .unwrap();
+    let terms = store
+        .upsert_glossary_terms(
+            &glossary.id,
+            &[
+                polyglot_lib::GlossaryTermUpsert {
+                    term: "Alpha".to_string(),
+                    definition: Some("First term".to_string()),
+                    ..polyglot_lib::GlossaryTermUpsert::default()
+                },
+                polyglot_lib::GlossaryTermUpsert {
+                    term: "Beta".to_string(),
+                    definition: Some("Second term".to_string()),
+                    ..polyglot_lib::GlossaryTermUpsert::default()
+                },
+                polyglot_lib::GlossaryTermUpsert {
+                    term: "Gamma".to_string(),
+                    definition: Some("Third term".to_string()),
+                    ..polyglot_lib::GlossaryTermUpsert::default()
+                },
+            ],
+            None,
+        )
+        .unwrap();
+    assert_eq!(terms.len(), 3);
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1280.), px(820.)), vec![cfg_path]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    let glossary_id = glossary.id.clone();
+
+    // Open glossary document in the studio.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_glossary_by_id_for_test(0, &glossary_id, cx);
+        });
+        window.render_frame(cx);
+    });
+
+    let gv = vcx.update(|_, cx| studio.read(cx).glossary_view());
+    let panel = vcx.update(|_, cx| studio.read(cx).term_editor_panel());
+
+    let visible_ids: Vec<String> = vcx.update(|_, cx| {
+        gv.read(cx)
+            .visible_terms()
+            .iter()
+            .map(|t| t.id.clone())
+            .collect()
+    });
+    assert_eq!(visible_ids.len(), 3);
+
+    // 1. Plain click opens the Term editor split pane on the first term.
+    vcx.update(|window, cx| {
+        gv.update(cx, |v, cx| {
+            v.handle_term_row_click(visible_ids[0].clone(), Modifiers::none(), window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_term_editor_panel_open());
+        assert_eq!(
+            panel.read(cx).current_term_id(),
+            Some(visible_ids[0].as_str())
+        );
+        assert!(window.find("term-editor-panel").visible());
+    });
+
+    // 2. Edit definition in Term editor and Save -> persists to store and clears dirty flag.
+    vcx.update(|window, cx| {
+        let def_input = panel.read(cx).definition_input();
+        def_input.update(cx, |i, cx| {
+            i.set_value("Updated first term", window, cx);
+        });
+        assert!(panel.read(cx).has_unsaved_changes(cx));
+        panel.update(cx, |p, cx| p.trigger_save(cx));
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!panel.read(cx).has_unsaved_changes(cx));
+        let alpha = gv
+            .read(cx)
+            .visible_terms()
+            .iter()
+            .find(|t| t.term == "Alpha")
+            .expect("Alpha term present");
+        assert_eq!(alpha.definition.as_deref(), Some("Updated first term"));
+    });
+
+    // 3. Next button moves Term editor to Beta and updates GlossaryView selection.
+    vcx.update(|_, cx| {
+        panel.update(cx, |p, cx| p.trigger_next(cx));
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).current_term_name(), Some("Beta"));
+        assert_eq!(gv.read(cx).selected_term_ids().len(), 1);
+        assert!(gv.read(cx).selected_term_ids().contains(&visible_ids[1]));
+    });
+
+    // 4. Shift-click selects range [Beta..Gamma]; Ctrl/Cmd-click toggles Alpha; Cmd+A selects all.
+    vcx.update(|window, cx| {
+        gv.update(cx, |v, cx| {
+            v.handle_term_row_click(visible_ids[2].clone(), Modifiers::shift(), window, cx);
+        });
+        assert_eq!(gv.read(cx).selected_term_ids().len(), 2);
+        assert!(gv.read(cx).selected_term_ids().contains(&visible_ids[1]));
+        assert!(gv.read(cx).selected_term_ids().contains(&visible_ids[2]));
+
+        gv.update(cx, |v, cx| {
+            v.handle_term_row_click(visible_ids[0].clone(), Modifiers::control(), window, cx);
+        });
+        assert_eq!(gv.read(cx).selected_term_ids().len(), 3);
+
+        gv.update(cx, |v, cx| v.clear_term_selection(cx));
+        assert!(gv.read(cx).selected_term_ids().is_empty());
+
+        let focus = gpui_kit::Focusable::focus_handle(gv.read(cx), cx);
+        focus.focus(window, cx);
+        window.render_frame(cx);
+    });
+    vcx.simulate_keystrokes("secondary-a");
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            gv.read(cx).selected_term_ids().len(),
+            3,
+            "Cmd/Ctrl+A should select all visible glossary terms"
+        );
+    });
+
+    // 5. Multi-term delete confirmation dialog: Cancel keeps all terms; Confirm deletes Beta & Gamma
+    //    and closes the Term editor since Beta was open in it.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_delete_terms_dialog(
+                glossary_id.clone(),
+                glossary.name.clone(),
+                vec!["Beta".to_string(), "Gamma".to_string()],
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(window.find("delete-terms-cancel-btn").visible());
+        assert!(window.find("delete-terms-confirm-btn").visible());
+    });
+    let cancel_pt =
+        vcx.update(|window, _| window.find("delete-terms-cancel-btn").bounds().center());
+    vcx.simulate_click(cancel_pt, Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        assert_eq!(gv.read(cx).visible_terms().len(), 3);
+    });
+
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_delete_terms_dialog(
+                glossary_id.clone(),
+                glossary.name.clone(),
+                vec!["Beta".to_string(), "Gamma".to_string()],
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+    });
+    let confirm_pt =
+        vcx.update(|window, _| window.find("delete-terms-confirm-btn").bounds().center());
+    vcx.simulate_click(confirm_pt, Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio.read(cx).is_term_editor_panel_open(),
+            "Term editor should close when its open term is deleted"
+        );
+        let remaining: Vec<String> = gv
+            .read(cx)
+            .visible_terms()
+            .iter()
+            .map(|t| t.term.clone())
+            .collect();
+        assert_eq!(remaining, vec!["Alpha".to_string()]);
+    });
+
+    let _ = store.delete_glossary(&glossary_id);
+    let _ = store.delete_workspace_data(&base);
+    let _ = std::fs::remove_dir_all(&base);
+}

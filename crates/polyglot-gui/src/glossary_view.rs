@@ -1,34 +1,33 @@
 //! Center-pane CAT Glossary Editor view for Protected Terms, Terminology and Forbidden Terms.
 
-use crate::i18n::{keys, t, tf};
+use crate::i18n::{keys, t};
 use crate::with_tooltip;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::input::{Input, InputEvent, InputState, SelectAll};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, list, px,
+    Modifiers, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, div, list, px,
 };
 use polyglot_lib::{
     GlossaryKind, GlossaryRecord, GlossaryScope, GlossaryTermRecord, GlossaryTermUpsert,
     TranslationStore,
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
 /// Vertical overdraw (in pixels) pre-rendered above and below the visible viewport.
 const LIST_OVERDRAW_PX: f32 = 400.0;
 
-/// Debounce delay before materializing inline glossary edits to `glossaries/*.json` on disk.
+/// Debounce delay before materializing glossary edits to `glossaries/*.json` on disk.
 const MATERIALIZE_DEBOUNCE_MS: u64 = 300;
 
 /// Cumulative target locales available for each glossary scope.
@@ -40,20 +39,6 @@ pub struct GlossaryScopeLocales {
     pub workspace: Vec<String>,
     /// Target locales available globally across known projects.
     pub global: Vec<String>,
-}
-
-/// Active inline editor state for a single glossary term row.
-struct TermInlineEditor {
-    term_ix: usize,
-    original_term: String,
-    term_input: Entity<InputState>,
-    definition_input: Entity<InputState>,
-    notes_input: Entity<InputState>,
-    replacement_input: Entity<InputState>,
-    locale_inputs: Vec<(String, Entity<InputState>)>,
-    case_sensitive: bool,
-    exact_match: bool,
-    _subscriptions: Vec<Subscription>,
 }
 
 /// Normalizes, deduplicates (case-insensitively) and sorts target locales for a glossary scope,
@@ -93,9 +78,30 @@ pub enum GlossaryViewEvent {
     GlossariesChanged,
     /// Emitted when the user requests creating a new glossary.
     RequestNewGlossary,
+    /// Emitted when the user clicks a term (or chooses Edit term) to open the Term editor split panel.
+    EditTerm {
+        /// Identifier of the glossary containing the term.
+        glossary_id: String,
+        /// Identifier of the term to edit.
+        term_id: String,
+    },
+    /// Emitted when the user chooses "Delete selected terms" with multiple terms selected.
+    DeleteTerms {
+        /// Identifier of the glossary containing the selected terms.
+        glossary_id: String,
+        /// Display name of the glossary for confirmation copy.
+        glossary_name: String,
+        /// Selected term texts in visible list order.
+        terms: Vec<String>,
+    },
+    /// Emitted when the active glossary's scope changes so an open Term editor can sync target locales.
+    ScopeChanged {
+        /// Identifier of the updated glossary.
+        glossary_id: String,
+    },
 }
 
-/// Center-pane editor for inspecting and modifying a single CAT glossary.
+/// Center-pane editor for inspecting and managing a single CAT glossary's terms.
 pub struct GlossaryView {
     focus_handle: FocusHandle,
     project_root: Option<PathBuf>,
@@ -104,13 +110,13 @@ pub struct GlossaryView {
     glossary: Option<GlossaryRecord>,
     terms: Vec<GlossaryTermRecord>,
     list_state: ListState,
-    editing: Option<TermInlineEditor>,
     filter_input: Entity<InputState>,
     new_term_input: Entity<InputState>,
     new_def_input: Entity<InputState>,
     new_replacement_input: Entity<InputState>,
     filter_query: String,
-    highlighted_term_id: Option<String>,
+    selected_terms: HashSet<String>,
+    selection_anchor: Option<String>,
     status_message: Option<String>,
     pending_materialize: HashSet<String>,
     materialize_task: Option<Task<()>>,
@@ -169,13 +175,13 @@ impl GlossaryView {
             glossary: None,
             terms: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
-            editing: None,
             filter_input,
             new_term_input,
             new_def_input,
             new_replacement_input,
             filter_query: String::new(),
-            highlighted_term_id: None,
+            selected_terms: HashSet::new(),
+            selection_anchor: None,
             status_message: None,
             pending_materialize: HashSet::new(),
             materialize_task: None,
@@ -197,7 +203,6 @@ impl GlossaryView {
         let prev_len = self.list_state.item_count();
         self.project_root = project_root;
         self.workspace_root = workspace_root;
-        self.editing = None;
         self.status_message = None;
         if let Ok(store) = TranslationStore::open_default() {
             if let Ok(db_locales) = store.list_all_project_locales() {
@@ -221,9 +226,11 @@ impl GlossaryView {
         }
         self.scope_locales = scope_locales;
         if same_glossary {
+            self.prune_selection_to_visible();
             self.sync_list_preserving_scroll(prev_len, prev_scroll, None);
         } else {
-            self.highlighted_term_id = None;
+            self.selected_terms.clear();
+            self.selection_anchor = None;
             self.list_state.reset(self.terms.len());
         }
         cx.notify();
@@ -243,15 +250,202 @@ impl GlossaryView {
         self.workspace_root = workspace_root;
         self.status_message = None;
         self.filter_query.clear();
-        self.highlighted_term_id = None;
+        self.selected_terms.clear();
+        self.selection_anchor = None;
         self.glossary = Some(glossary);
         self.terms = terms;
         self.list_state.reset(self.terms.len());
         cx.notify();
     }
 
+    /// Returns the currently loaded glossary record, if any.
+    pub fn glossary(&self) -> Option<&GlossaryRecord> {
+        self.glossary.as_ref()
+    }
+
+    /// Returns the currently visible (filtered) terms in display order.
+    pub fn visible_terms(&self) -> &[GlossaryTermRecord] {
+        &self.terms
+    }
+
+    /// Returns the cumulative target locales known for this glossary's scopes.
+    pub fn scope_locales(&self) -> &GlossaryScopeLocales {
+        &self.scope_locales
+    }
+
+    /// Returns the set of currently selected term identifiers.
+    pub fn selected_term_ids(&self) -> &HashSet<String> {
+        &self.selected_terms
+    }
+
+    /// Selects a single term (updating the anchor) and scrolls to reveal it if present.
+    pub fn set_selected_term(&mut self, term_id: Option<String>, cx: &mut Context<Self>) {
+        self.selected_terms.clear();
+        if let Some(id) = term_id {
+            if let Some(ix) = self.terms.iter().position(|t| t.id == id) {
+                self.list_state.scroll_to_reveal_item(ix);
+            }
+            self.selected_terms.insert(id.clone());
+            self.selection_anchor = Some(id);
+        } else {
+            self.selection_anchor = None;
+        }
+        cx.notify();
+    }
+
+    /// Clears all selected terms and resets the selection anchor.
+    pub fn clear_term_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.selected_terms.is_empty() || self.selection_anchor.is_some() {
+            self.selected_terms.clear();
+            self.selection_anchor = None;
+            cx.notify();
+        }
+    }
+
+    /// Selects every term currently visible under the active filter.
+    pub fn select_all_visible_terms(&mut self, cx: &mut Context<Self>) {
+        if self.terms.is_empty() {
+            return;
+        }
+        self.selected_terms = self.terms.iter().map(|t| t.id.clone()).collect();
+        if self.selection_anchor.is_none() {
+            self.selection_anchor = self.terms.first().map(|t| t.id.clone());
+        }
+        cx.notify();
+    }
+
+    /// Handles a term row click with optional Shift (range) or Ctrl/Cmd (toggle) modifiers.
+    pub fn handle_term_row_click(
+        &mut self,
+        term_id: String,
+        mods: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_handle.focus(window, cx);
+        let toggle_mod = mods.control || mods.platform;
+
+        if mods.shift {
+            let clicked_pos = self.terms.iter().position(|t| t.id == term_id);
+            let anchor_pos = self
+                .selection_anchor
+                .as_ref()
+                .and_then(|anchor| self.terms.iter().position(|t| &t.id == anchor));
+            if let (Some(a), Some(b)) = (anchor_pos, clicked_pos) {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                if !toggle_mod {
+                    self.selected_terms.clear();
+                }
+                for term in &self.terms[lo..=hi] {
+                    self.selected_terms.insert(term.id.clone());
+                }
+            } else {
+                if !toggle_mod {
+                    self.selected_terms.clear();
+                }
+                self.selected_terms.insert(term_id.clone());
+                self.selection_anchor = Some(term_id);
+            }
+            cx.notify();
+            return;
+        }
+
+        if toggle_mod {
+            if !self.selected_terms.remove(&term_id) {
+                self.selected_terms.insert(term_id.clone());
+            }
+            self.selection_anchor = Some(term_id);
+            cx.notify();
+            return;
+        }
+
+        self.selected_terms.clear();
+        self.selected_terms.insert(term_id.clone());
+        self.selection_anchor = Some(term_id.clone());
+        if let Some(glossary_id) = self.glossary.as_ref().map(|g| g.id.clone()) {
+            cx.emit(GlossaryViewEvent::EditTerm {
+                glossary_id,
+                term_id,
+            });
+        }
+        cx.notify();
+    }
+
+    fn selected_term_texts_in_order(&self) -> Vec<String> {
+        self.terms
+            .iter()
+            .filter(|t| self.selected_terms.contains(&t.id))
+            .map(|t| t.term.clone())
+            .collect()
+    }
+
+    fn prune_selection_to_visible(&mut self) {
+        if self.selected_terms.is_empty() && self.selection_anchor.is_none() {
+            return;
+        }
+        let visible: HashSet<&str> = self.terms.iter().map(|t| t.id.as_str()).collect();
+        self.selected_terms
+            .retain(|id| visible.contains(id.as_str()));
+        if self
+            .selection_anchor
+            .as_ref()
+            .is_some_and(|a| !visible.contains(a.as_str()))
+        {
+            self.selection_anchor = None;
+        }
+    }
+
+    fn any_text_input_focused(&self, window: &Window, cx: &App) -> bool {
+        self.filter_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+            || self
+                .new_term_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            || self
+                .new_def_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            || self
+                .new_replacement_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.any_text_input_focused(window, cx) {
+            return;
+        }
+        let mods = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        if key.eq_ignore_ascii_case("a")
+            && (mods.platform || mods.control)
+            && !mods.alt
+            && !mods.shift
+            && !mods.function
+        {
+            self.select_all_visible_terms(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape" && !self.selected_terms.is_empty() {
+            self.clear_term_selection(cx);
+            cx.stop_propagation();
+        }
+    }
+
     /// Scrolls the glossary list to the matching term (clearing any active filter if needed) and
-    /// highlights it.
+    /// selects it.
     pub fn scroll_to_term(
         &mut self,
         term_id: Option<&str>,
@@ -282,7 +476,10 @@ impl GlossaryView {
         }
 
         if let Some(ix) = target_ix {
-            self.highlighted_term_id = Some(self.terms[ix].id.clone());
+            let id = self.terms[ix].id.clone();
+            self.selected_terms.clear();
+            self.selected_terms.insert(id.clone());
+            self.selection_anchor = Some(id);
             self.list_state.scroll_to(ListOffset {
                 item_ix: ix,
                 offset_in_item: px(0.),
@@ -332,198 +529,6 @@ impl GlossaryView {
         }
     }
 
-    fn start_editing_term(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(glossary) = self.glossary.clone() else {
-            return;
-        };
-        let Some(term) = self.terms.get(ix).cloned() else {
-            return;
-        };
-
-        if let Some(prev) = self.editing.take() {
-            let prev_ix = prev.term_ix;
-            if prev_ix < self.terms.len() {
-                self.list_state.remeasure_items(prev_ix..prev_ix + 1);
-            }
-        }
-
-        let term_input = cx.new(|cx| {
-            let mut input =
-                InputState::new(window, cx).placeholder(t(keys::GLOSSARY_TERM_PLACEHOLDER));
-            input.set_value(term.term.clone(), window, cx);
-            input
-        });
-        let definition_input = cx.new(|cx| {
-            let mut input =
-                InputState::new(window, cx).placeholder(t(keys::GLOSSARY_DEF_PLACEHOLDER));
-            input.set_value(term.definition.clone().unwrap_or_default(), window, cx);
-            input
-        });
-        let notes_input = cx.new(|cx| {
-            let mut input =
-                InputState::new(window, cx).placeholder(t(keys::GLOSSARY_EDIT_NOTES_PLACEHOLDER));
-            input.set_value(term.notes.clone().unwrap_or_default(), window, cx);
-            input
-        });
-        let replacement_input = cx.new(|cx| {
-            let mut input =
-                InputState::new(window, cx).placeholder(t(keys::GLOSSARY_REPLACEMENT_PLACEHOLDER));
-            input.set_value(term.replacement.clone().unwrap_or_default(), window, cx);
-            input
-        });
-
-        let mut subscriptions = vec![
-            cx.subscribe_in(&term_input, window, Self::on_edit_input_enter),
-            cx.subscribe_in(&definition_input, window, Self::on_edit_input_enter),
-            cx.subscribe_in(&notes_input, window, Self::on_edit_input_enter),
-            cx.subscribe_in(&replacement_input, window, Self::on_edit_input_enter),
-        ];
-
-        let mut locale_inputs = Vec::new();
-        if glossary.kind == GlossaryKind::Terminology {
-            let locales = collect_scope_target_locales(
-                &self.scope_locales,
-                glossary.scope(),
-                &glossary.source_locale,
-                term.translations.keys().cloned(),
-            );
-            for loc in locales {
-                let initial = term
-                    .translations
-                    .get(&loc)
-                    .map(|r| r.translation.clone())
-                    .unwrap_or_default();
-                let placeholder = tf(
-                    keys::GLOSSARY_EDIT_TRANSLATION_PLACEHOLDER,
-                    &[("locale", loc.as_str().into())],
-                );
-                let input = cx.new(|cx| {
-                    let mut state = InputState::new(window, cx).placeholder(placeholder);
-                    state.set_value(initial, window, cx);
-                    state
-                });
-                subscriptions.push(cx.subscribe_in(&input, window, Self::on_edit_input_enter));
-                locale_inputs.push((loc, input));
-            }
-        }
-
-        term_input.update(cx, |input, cx| input.focus(window, cx));
-        self.editing = Some(TermInlineEditor {
-            term_ix: ix,
-            original_term: term.term,
-            term_input,
-            definition_input,
-            notes_input,
-            replacement_input,
-            locale_inputs,
-            case_sensitive: term.case_sensitive,
-            exact_match: term.exact_match,
-            _subscriptions: subscriptions,
-        });
-        self.status_message = None;
-        self.list_state.remeasure_items(ix..ix + 1);
-        self.list_state.scroll_to_reveal_item(ix);
-        cx.notify();
-    }
-
-    fn cancel_inline_edit(&mut self, cx: &mut Context<Self>) {
-        if let Some(prev) = self.editing.take() {
-            let prev_ix = prev.term_ix;
-            if prev_ix < self.terms.len() {
-                self.list_state.remeasure_items(prev_ix..prev_ix + 1);
-            }
-            cx.notify();
-        }
-    }
-
-    fn on_edit_input_enter(
-        &mut self,
-        _state: &Entity<InputState>,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(event, InputEvent::PressEnter { .. }) {
-            self.save_inline_edit(window, cx);
-        }
-    }
-
-    fn on_inline_editor_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if event.keystroke.key.as_str() == "escape" {
-            self.cancel_inline_edit(cx);
-            cx.stop_propagation();
-        }
-    }
-
-    fn save_inline_edit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(glossary) = self.glossary.clone() else {
-            return;
-        };
-        let Some(editor) = self.editing.as_ref() else {
-            return;
-        };
-        let new_term = editor.term_input.read(cx).value().trim().to_string();
-        if new_term.is_empty() {
-            return;
-        }
-        let definition = editor.definition_input.read(cx).value().trim().to_string();
-        let notes = editor.notes_input.read(cx).value().trim().to_string();
-        let replacement = editor.replacement_input.read(cx).value().trim().to_string();
-        let original_term = editor.original_term.clone();
-        let case_sensitive = editor.case_sensitive;
-        let exact_match = editor.exact_match;
-        let existing_pos = self
-            .terms
-            .get(editor.term_ix)
-            .and_then(|t| t.part_of_speech.clone());
-
-        let mut upsert = GlossaryTermUpsert {
-            term: new_term.clone(),
-            case_sensitive,
-            exact_match,
-            part_of_speech: existing_pos,
-            definition: (!definition.is_empty()).then_some(definition),
-            notes: (!notes.is_empty()).then_some(notes),
-            replacement: (!replacement.is_empty()).then_some(replacement),
-            ..GlossaryTermUpsert::default()
-        };
-        if glossary.kind == GlossaryKind::Terminology {
-            for (loc, input) in &editor.locale_inputs {
-                let val = input.read(cx).value().trim().to_string();
-                upsert.translations.insert(loc.clone(), val);
-            }
-        } else if let Some(existing) = self.terms.get(editor.term_ix) {
-            for (loc, tr) in &existing.translations {
-                upsert
-                    .translations
-                    .insert(loc.clone(), tr.translation.clone());
-            }
-        }
-
-        if let Ok(mut store) = TranslationStore::open_default() {
-            if original_term != new_term {
-                let _ = store.delete_glossary_terms_deferred(&glossary.id, &[original_term], None);
-            }
-            match store.upsert_glossary_terms_deferred(&glossary.id, &[upsert], None) {
-                Ok(_) => {
-                    self.schedule_glossary_materialize(glossary.id.clone(), cx);
-                    self.editing = None;
-                    self.reload(cx);
-                    cx.emit(GlossaryViewEvent::GlossariesChanged);
-                }
-                Err(err) => {
-                    self.status_message = Some(err.to_string());
-                    cx.notify();
-                }
-            }
-        }
-    }
-
     fn schedule_glossary_materialize(&mut self, glossary_id: String, cx: &mut Context<Self>) {
         self.pending_materialize.insert(glossary_id);
         self.materialize_task = Some(cx.spawn(async move |this, cx| {
@@ -544,61 +549,6 @@ impl GlossaryView {
                 })
                 .await;
         }));
-    }
-
-    fn sync_editing_locales_for_scope(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(glossary) = self.glossary.clone() else {
-            return;
-        };
-        if glossary.kind != GlossaryKind::Terminology {
-            return;
-        }
-        let Some(editor) = self.editing.as_mut() else {
-            return;
-        };
-        let existing_values: HashMap<String, String> = editor
-            .locale_inputs
-            .iter()
-            .map(|(loc, inp)| (loc.clone(), inp.read(cx).value().to_string()))
-            .collect();
-        let non_empty_existing: Vec<String> = existing_values
-            .iter()
-            .filter(|(_, v)| !v.trim().is_empty())
-            .map(|(k, _)| k.clone())
-            .collect();
-        let target_locales = collect_scope_target_locales(
-            &self.scope_locales,
-            glossary.scope(),
-            &glossary.source_locale,
-            non_empty_existing,
-        );
-        let mut new_locale_inputs = Vec::with_capacity(target_locales.len());
-        let mut new_subs = vec![
-            cx.subscribe_in(&editor.term_input, window, Self::on_edit_input_enter),
-            cx.subscribe_in(&editor.definition_input, window, Self::on_edit_input_enter),
-            cx.subscribe_in(&editor.notes_input, window, Self::on_edit_input_enter),
-            cx.subscribe_in(&editor.replacement_input, window, Self::on_edit_input_enter),
-        ];
-        for loc in target_locales {
-            let val = existing_values.get(&loc).cloned().unwrap_or_default();
-            let placeholder = tf(
-                keys::GLOSSARY_EDIT_TRANSLATION_PLACEHOLDER,
-                &[("locale", loc.as_str().into())],
-            );
-            let input = cx.new(|cx| {
-                let mut state = InputState::new(window, cx).placeholder(placeholder);
-                state.set_value(val, window, cx);
-                state
-            });
-            new_subs.push(cx.subscribe_in(&input, window, Self::on_edit_input_enter));
-            new_locale_inputs.push((loc, input));
-        }
-        let ix = editor.term_ix;
-        editor.locale_inputs = new_locale_inputs;
-        editor._subscriptions = new_subs;
-        if ix < self.terms.len() {
-            self.list_state.remeasure_items(ix..ix + 1);
-        }
     }
 
     fn on_filter_event(
@@ -685,13 +635,14 @@ impl GlossaryView {
                     (!self.filter_query.trim().is_empty()).then_some(self.filter_query.as_str()),
                 )
                 .unwrap_or_default();
+            self.prune_selection_to_visible();
             self.sync_list_preserving_scroll(prev_len, prev_scroll, removed_ix);
             cx.notify();
             cx.emit(GlossaryViewEvent::GlossariesChanged);
         }
     }
 
-    fn change_scope(&mut self, scope: GlossaryScope, window: &mut Window, cx: &mut Context<Self>) {
+    fn change_scope(&mut self, scope: GlossaryScope, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(glossary) = self.glossary.as_ref() else {
             return;
         };
@@ -701,7 +652,8 @@ impl GlossaryView {
         let Ok(mut store) = TranslationStore::open_default() else {
             return;
         };
-        self.pending_materialize.remove(&glossary.id);
+        let glossary_id = glossary.id.clone();
+        self.pending_materialize.remove(&glossary_id);
         let project_id = if scope == GlossaryScope::Project {
             self.project_root
                 .as_deref()
@@ -715,11 +667,11 @@ impl GlossaryView {
         } else {
             None
         };
-        match store.set_glossary_scope(&glossary.id, scope, project_id, ws_root) {
+        match store.set_glossary_scope(&glossary_id, scope, project_id, ws_root) {
             Ok(updated) => {
                 self.glossary = Some(updated);
                 self.status_message = None;
-                self.sync_editing_locales_for_scope(window, cx);
+                cx.emit(GlossaryViewEvent::ScopeChanged { glossary_id });
                 cx.emit(GlossaryViewEvent::GlossariesChanged);
             }
             Err(err) => {
@@ -800,8 +752,8 @@ impl GlossaryView {
         if self.glossary.as_ref().is_some_and(|g| g.id == glossary_id) {
             self.glossary = None;
             self.terms.clear();
-            self.editing = None;
-            self.highlighted_term_id = None;
+            self.selected_terms.clear();
+            self.selection_anchor = None;
             self.list_state.reset(0);
             cx.notify();
         }
@@ -827,229 +779,10 @@ impl GlossaryView {
         kind: GlossaryKind,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(editor) = self.editing.as_ref().filter(|e| e.term_ix == ix) {
-            return self.render_inline_term_editor(ix, kind, editor, cx);
-        }
         let Some(term) = self.terms.get(ix) else {
             return div().into_any_element();
         };
         self.render_term_row(ix, kind, term, cx)
-    }
-
-    fn render_inline_term_editor(
-        &self,
-        ix: usize,
-        kind: GlossaryKind,
-        editor: &TermInlineEditor,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let case_sensitive = editor.case_sensitive;
-        let exact_match = editor.exact_match;
-
-        v_flex()
-            .id(("glossary-term-editor", ix))
-            .accessibility_id(format!("glossary.term.{ix}.editor"))
-            .w_full()
-            .gap_2p5()
-            .px_4()
-            .py_3()
-            .bg(cx.theme().secondary.opacity(0.28))
-            .border_b_1()
-            .border_color(cx.theme().primary.opacity(0.45))
-            .on_key_down(cx.listener(Self::on_inline_editor_key_down))
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div().w(px(200.)).child(
-                            Input::new(&editor.term_input)
-                                .accessibility_id(format!("glossary.term.{ix}.edit.term"))
-                                .aria_label(t(keys::GLOSSARY_COL_TERM))
-                                .xsmall()
-                                .w_full(),
-                        ),
-                    )
-                    .when(kind == GlossaryKind::Forbidden, |row| {
-                        row.child(
-                            div().w(px(180.)).child(
-                                Input::new(&editor.replacement_input)
-                                    .accessibility_id(format!(
-                                        "glossary.term.{ix}.edit.replacement"
-                                    ))
-                                    .aria_label(t(keys::GLOSSARY_COL_REPLACEMENT))
-                                    .xsmall()
-                                    .w_full(),
-                            ),
-                        )
-                    })
-                    .child(
-                        div().flex_1().child(
-                            Input::new(&editor.definition_input)
-                                .accessibility_id(format!("glossary.term.{ix}.edit.definition"))
-                                .aria_label(t(keys::GLOSSARY_COL_DETAILS))
-                                .xsmall()
-                                .w_full(),
-                        ),
-                    ),
-            )
-            .when(kind == GlossaryKind::Terminology, |col| {
-                col.child(self.render_terminology_locale_inputs(ix, editor, cx))
-            })
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div().flex_1().child(
-                            Input::new(&editor.notes_input)
-                                .accessibility_id(format!("glossary.term.{ix}.edit.notes"))
-                                .aria_label(t(keys::GLOSSARY_EDIT_NOTES_PLACEHOLDER))
-                                .xsmall()
-                                .w_full(),
-                        ),
-                    )
-                    .child(
-                        h_flex()
-                            .id(("glossary-edit-case-wrap", ix))
-                            .accessibility_id(format!("glossary.term.{ix}.edit.case-sensitive"))
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Switch::new(("glossary-edit-case", ix))
-                                    .accessibility_label(t(keys::GLOSSARY_EDIT_CASE_SENSITIVE))
-                                    .xsmall()
-                                    .checked(case_sensitive)
-                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                        if let Some(ed) = this.editing.as_mut() {
-                                            ed.case_sensitive = *checked;
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(t(keys::GLOSSARY_EDIT_CASE_SENSITIVE)),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .id(("glossary-edit-exact-wrap", ix))
-                            .accessibility_id(format!("glossary.term.{ix}.edit.exact-match"))
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Switch::new(("glossary-edit-exact", ix))
-                                    .accessibility_label(t(keys::GLOSSARY_EDIT_EXACT_MATCH))
-                                    .xsmall()
-                                    .checked(exact_match)
-                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                        if let Some(ed) = this.editing.as_mut() {
-                                            ed.exact_match = *checked;
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(t(keys::GLOSSARY_EDIT_EXACT_MATCH)),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Button::new(("glossary-edit-cancel", ix))
-                                    .accessibility_id(format!("glossary.term.{ix}.edit.cancel"))
-                                    .accessibility_label(t(keys::GLOSSARY_EDIT_CANCEL_BTN))
-                                    .outline()
-                                    .xsmall()
-                                    .label(t(keys::GLOSSARY_EDIT_CANCEL_BTN))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cancel_inline_edit(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(("glossary-edit-save", ix))
-                                    .accessibility_id(format!("glossary.term.{ix}.edit.save"))
-                                    .accessibility_label(t(keys::GLOSSARY_EDIT_SAVE_BTN))
-                                    .primary()
-                                    .xsmall()
-                                    .label(t(keys::GLOSSARY_EDIT_SAVE_BTN))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.save_inline_edit(window, cx);
-                                    })),
-                            ),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn render_terminology_locale_inputs(
-        &self,
-        ix: usize,
-        editor: &TermInlineEditor,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        if editor.locale_inputs.is_empty() {
-            return div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(t(keys::GLOSSARY_EDIT_NO_TARGET_LOCALES))
-                .into_any_element();
-        }
-
-        v_flex()
-            .w_full()
-            .gap_1p5()
-            .pl_2()
-            .border_l_2()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(t(keys::GLOSSARY_EDIT_TRANSLATIONS_LABEL)),
-            )
-            .children(editor.locale_inputs.iter().map(|(loc, input)| {
-                let aria = tf(
-                    keys::GLOSSARY_EDIT_TRANSLATION_PLACEHOLDER,
-                    &[("locale", loc.as_str().into())],
-                );
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .w(px(76.))
-                            .flex_shrink_0()
-                            .text_xs()
-                            .font_semibold()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_color(cx.theme().foreground)
-                            .truncate()
-                            .child(loc.clone()),
-                    )
-                    .child(
-                        div().flex_1().child(
-                            Input::new(input)
-                                .accessibility_id(format!("glossary.term.{ix}.edit.locale.{loc}"))
-                                .aria_label(aria)
-                                .xsmall()
-                                .w_full(),
-                        ),
-                    )
-            }))
-            .into_any_element()
     }
 
     fn render_term_row(
@@ -1059,6 +792,9 @@ impl GlossaryView {
         term: &GlossaryTermRecord,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let term_id = term.id.clone();
+        let term_id_click = term_id.clone();
+        let term_id_menu = term_id.clone();
         let term_for_del = term.term.clone();
         let view_entity = cx.entity().clone();
         let details = if kind == GlossaryKind::Terminology && !term.translations.is_empty() {
@@ -1074,7 +810,10 @@ impl GlossaryView {
                 .unwrap_or_default()
         };
 
-        let is_highlighted = self.highlighted_term_id.as_deref() == Some(term.id.as_str());
+        let is_selected = self.selected_terms.contains(&term_id);
+        let selected_bg = cx.theme().primary.opacity(0.12);
+        let selected_hover_bg = cx.theme().primary.opacity(0.18);
+
         h_flex()
             .id(("glossary-term-row", ix))
             .accessibility_id(format!("glossary.term.{ix}"))
@@ -1087,11 +826,22 @@ impl GlossaryView {
             .border_b_1()
             .border_color(cx.theme().border)
             .cursor_pointer()
-            .when(is_highlighted, |row| row.bg(cx.theme().list_active))
-            .hover(|s| s.bg(cx.theme().list_hover))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.start_editing_term(ix, window, cx);
-            }))
+            .when(is_selected, |row| {
+                row.bg(selected_bg).hover(move |s| s.bg(selected_hover_bg))
+            })
+            .when(!is_selected, |row| {
+                row.hover(|s| s.bg(cx.theme().list_hover))
+            })
+            .on_click(
+                cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                    this.handle_term_row_click(
+                        term_id_click.clone(),
+                        event.modifiers(),
+                        window,
+                        cx,
+                    );
+                }),
+            )
             .child(
                 div()
                     .w(px(200.))
@@ -1123,32 +873,78 @@ impl GlossaryView {
                     .truncate()
                     .child(details),
             )
-            .context_menu(move |menu, _window, _cx| {
-                let view_edit = view_entity.clone();
-                let view_del = view_entity.clone();
-                let term_text = term_for_del.clone();
-                menu.item(
-                    PopupMenuItem::new(t(keys::GLOSSARY_CTX_EDIT_TERM))
-                        .icon(IconName::Pencil)
-                        .on_click(move |_, window, cx| {
-                            view_edit.update(cx, |this, cx| {
-                                this.start_editing_term(ix, window, cx);
-                            });
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new(t(keys::GLOSSARY_CTX_DELETE_TERM))
-                        .icon(IconName::Trash)
-                        .danger()
-                        .on_click(move |_, _window, cx| {
-                            view_del.update(cx, |this, cx| {
-                                this.delete_term(term_text.clone(), cx);
-                            });
-                        }),
-                )
+            .context_menu(move |menu, _window, cx| {
+                let is_multi = {
+                    let state = view_entity.read(cx);
+                    state.selected_terms.len() > 1 && state.selected_terms.contains(&term_id_menu)
+                };
+                if is_multi {
+                    build_multi_select_context_menu(menu, view_entity.clone())
+                } else {
+                    build_single_term_context_menu(
+                        menu,
+                        view_entity.clone(),
+                        term_id_menu.clone(),
+                        term_for_del.clone(),
+                    )
+                }
             })
             .into_any_element()
     }
+}
+
+fn build_multi_select_context_menu(menu: PopupMenu, view: Entity<GlossaryView>) -> PopupMenu {
+    menu.item(
+        PopupMenuItem::new(t(keys::GLOSSARY_CTX_DELETE_SELECTED_TERMS))
+            .icon(IconName::Trash)
+            .danger()
+            .on_click(move |_, _window, cx| {
+                view.update(cx, |this, cx| {
+                    let Some(glossary) = this.glossary.as_ref() else {
+                        return;
+                    };
+                    let terms = this.selected_term_texts_in_order();
+                    if !terms.is_empty() {
+                        cx.emit(GlossaryViewEvent::DeleteTerms {
+                            glossary_id: glossary.id.clone(),
+                            glossary_name: glossary.name.clone(),
+                            terms,
+                        });
+                    }
+                });
+            }),
+    )
+}
+
+fn build_single_term_context_menu(
+    menu: PopupMenu,
+    view: Entity<GlossaryView>,
+    term_id: String,
+    term_text: String,
+) -> PopupMenu {
+    let view_edit = view.clone();
+    let view_del = view;
+    menu.item(
+        PopupMenuItem::new(t(keys::GLOSSARY_CTX_EDIT_TERM))
+            .icon(IconName::Pencil)
+            .on_click(move |_, window, cx| {
+                let id = term_id.clone();
+                view_edit.update(cx, |this, cx| {
+                    this.handle_term_row_click(id, Modifiers::none(), window, cx);
+                });
+            }),
+    )
+    .item(
+        PopupMenuItem::new(t(keys::GLOSSARY_CTX_DELETE_TERM))
+            .icon(IconName::Trash)
+            .danger()
+            .on_click(move |_, _window, cx| {
+                let text = term_text.clone();
+                view_del.update(cx, |this, cx| {
+                    this.delete_term(text, cx);
+                });
+            }),
+    )
 }
 
 impl Render for GlossaryView {
@@ -1184,7 +980,14 @@ impl Render for GlossaryView {
         let active_scope = glossary.scope();
 
         v_flex()
+            .id("glossary-view-root")
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
+                if !this.any_text_input_focused(window, cx) {
+                    this.select_all_visible_terms(cx);
+                }
+            }))
+            .capture_key_down(cx.listener(Self::handle_key_down))
             .size_full()
             .bg(cx.theme().background)
             .child(

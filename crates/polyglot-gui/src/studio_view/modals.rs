@@ -410,6 +410,10 @@ impl PolyglotStudio {
         self.project_action_modal_open = false;
         self.import_wizard_open = false;
         self.ensure_editor_visible(cx);
+        if self.term_editor_panel_open {
+            self.term_editor_panel_open = false;
+            self.term_editor_panel.update(cx, |p, cx| p.clear(cx));
+        }
         self.message_editor_panel_open = true;
         let ai_available = self.is_ai_assistant_available();
         let auto_translate_ready = self.settings.auto_translate_message_editor && ai_available;

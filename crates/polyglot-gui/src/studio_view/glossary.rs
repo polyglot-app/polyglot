@@ -291,6 +291,17 @@ impl PolyglotStudio {
         }
     }
 
+    /// Opens a glossary by ID in the center editor (for integration tests).
+    #[doc(hidden)]
+    pub fn open_glossary_by_id_for_test(
+        &mut self,
+        project_ix: usize,
+        glossary_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_glossary_document(project_ix, glossary_id, cx);
+    }
+
     pub(super) fn open_glossary_document(
         &mut self,
         project_ix: usize,
@@ -301,6 +312,12 @@ impl PolyglotStudio {
         self.model.clear_workspace_summary();
         let ws_root = self.workspace_root_for_project(project_ix);
         let scope_locales = self.glossary_scope_locales(Some(project_ix), ws_root.as_deref());
+        if self.term_editor_panel_open
+            && self.term_editor_panel.read(cx).glossary_id() != Some(glossary_id)
+        {
+            self.term_editor_panel_open = false;
+            self.term_editor_panel.update(cx, |p, cx| p.clear(cx));
+        }
         if let Some(proj) = self.model.projects.get_mut(project_ix) {
             proj.active_doc = Some(ActiveDocument::Glossary {
                 glossary_id: glossary_id.to_string(),
@@ -323,6 +340,10 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         self.model.clear_workspace_summary();
+        if self.term_editor_panel_open {
+            self.term_editor_panel_open = false;
+            self.term_editor_panel.update(cx, |p, cx| p.clear(cx));
+        }
         let Some(project_ix) = self.model.active_project_ix else {
             return;
         };
@@ -446,7 +467,547 @@ impl PolyglotStudio {
                     self.open_glossary_wizard(ix, window, cx);
                 }
             }
+            GlossaryViewEvent::EditTerm {
+                glossary_id,
+                term_id,
+            } => {
+                self.open_term_editor(glossary_id, term_id, window, cx);
+            }
+            GlossaryViewEvent::DeleteTerms {
+                glossary_id,
+                glossary_name,
+                terms,
+            } => {
+                self.open_delete_terms_dialog(
+                    glossary_id.clone(),
+                    glossary_name.clone(),
+                    terms.clone(),
+                    window,
+                    cx,
+                );
+            }
+            GlossaryViewEvent::ScopeChanged { glossary_id } => {
+                self.sync_term_editor_locales_for_scope(glossary_id, window, cx);
+            }
         }
+    }
+
+    fn sync_term_editor_locales_for_scope(
+        &mut self,
+        glossary_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.term_editor_panel_open
+            || self.term_editor_panel.read(cx).glossary_id() != Some(glossary_id)
+        {
+            return;
+        }
+        let (glossary_opt, scope_locales) = {
+            let gv = self.glossary_view.read(cx);
+            (gv.glossary().cloned(), gv.scope_locales().clone())
+        };
+        if let Some(glossary) = glossary_opt {
+            self.term_editor_panel.update(cx, |panel, cx| {
+                panel.sync_locales_for_scope(glossary, &scope_locales, window, cx);
+            });
+        }
+    }
+
+    /// Opens the docked Term editor split panel for `term_id` in `glossary_id`, prompting to save
+    /// or discard if another term currently has unsaved changes.
+    pub fn open_term_editor(
+        &mut self,
+        glossary_id: &str,
+        term_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let same_term = self.term_editor_panel_open
+            && self.term_editor_panel.read(cx).glossary_id() == Some(glossary_id)
+            && self.term_editor_panel.read(cx).current_term_id() == Some(term_id);
+        if same_term {
+            let focus = self.term_editor_panel.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+            return;
+        }
+        let gid = glossary_id.to_string();
+        let tid = term_id.to_string();
+        self.guard_unsaved_term_editor(window, cx, move |studio, window, cx| {
+            studio.open_term_editor_unchecked(&gid, &tid, window, cx);
+        });
+    }
+
+    pub(super) fn open_term_editor_unchecked(
+        &mut self,
+        glossary_id: &str,
+        term_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let loaded = {
+            let gv = self.glossary_view.read(cx);
+            let glossary = gv.glossary().filter(|g| g.id == glossary_id).cloned();
+            let terms = gv.visible_terms();
+            let ix = terms.iter().position(|t| t.id == term_id);
+            let term = ix.and_then(|i| terms.get(i).cloned());
+            let has_prev = ix.is_some_and(|i| i > 0);
+            let has_next = ix.is_some_and(|i| i + 1 < terms.len());
+            let scope_locales = gv.scope_locales().clone();
+            glossary
+                .zip(term)
+                .map(|(g, t)| (g, t, scope_locales, has_prev, has_next))
+        };
+        let Some((glossary, term, scope_locales, has_prev, has_next)) = loaded else {
+            return;
+        };
+
+        if self.message_editor_panel_open {
+            self.close_message_editor_panel_unchecked(window, cx);
+        }
+        self.ensure_editor_visible(cx);
+        self.term_editor_panel_open = true;
+        self.term_editor_panel.update(cx, |panel, cx| {
+            panel.load_term(
+                glossary,
+                term,
+                &scope_locales,
+                has_prev,
+                has_next,
+                window,
+                cx,
+            );
+        });
+        self.glossary_view.update(cx, |gv, cx| {
+            gv.set_selected_term(Some(term_id.to_string()), cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn guard_unsaved_term_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_continue: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if !self.term_editor_panel_open || !self.term_editor_panel.read(cx).has_unsaved_changes(cx)
+        {
+            on_continue(self, window, cx);
+            return;
+        }
+
+        let term_name = self
+            .term_editor_panel
+            .read(cx)
+            .current_term_name()
+            .unwrap_or("")
+            .to_string();
+        let can_save = self.term_editor_panel.read(cx).can_save(cx);
+        let studio_entity = cx.entity().clone();
+        let on_continue = std::rc::Rc::new(std::cell::RefCell::new(Some(on_continue)));
+        let body = tf(
+            keys::DIALOG_UNSAVED_TERM_BODY,
+            &[("term", term_name.as_str().into())],
+        );
+
+        let studio_discard = studio_entity.clone();
+        let cont_discard = on_continue.clone();
+        let on_discard = move |window: &mut Window, cx: &mut App| {
+            window.close_dialog(cx);
+            if let Some(cb) = cont_discard.borrow_mut().take() {
+                studio_discard.update(cx, |studio, cx| cb(studio, window, cx));
+            }
+        };
+
+        let studio_save = studio_entity;
+        let cont_save = on_continue;
+        let on_save = move |window: &mut Window, cx: &mut App| {
+            window.close_dialog(cx);
+            let Some(cb) = cont_save.borrow_mut().take() else {
+                return;
+            };
+            studio_save.update(cx, |studio, cx| {
+                if let Some((gid, orig, upsert)) =
+                    studio.term_editor_panel.read(cx).build_upsert(cx)
+                {
+                    studio.save_term_editor_edit(&gid, &orig, upsert, false, window, cx);
+                }
+                cb(studio, window, cx);
+            });
+        };
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let on_discard = on_discard.clone();
+            let on_save = on_save.clone();
+            dialog
+                .title(t(keys::DIALOG_UNSAVED_TERM_TITLE))
+                .w(px(440.))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(body.clone()),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "unsaved-term-cancel-tip",
+                            t(keys::TOOLTIP_DIALOG_CANCEL),
+                            Button::new("unsaved-term-cancel-btn")
+                                .accessibility_id("dialog.unsaved-term.cancel")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "unsaved-term-discard-tip",
+                            t(keys::TOOLTIP_DIALOG_UNSAVED_MESSAGE_DISCARD),
+                            Button::new("unsaved-term-discard-btn")
+                                .accessibility_id("dialog.unsaved-term.discard")
+                                .accessibility_label(t(keys::DIALOG_UNSAVED_MESSAGE_DISCARD_BTN))
+                                .danger()
+                                .label(t(keys::DIALOG_UNSAVED_MESSAGE_DISCARD_BTN))
+                                .on_click(move |_, window, cx| on_discard(window, cx)),
+                        ))
+                        .child(with_tooltip(
+                            "unsaved-term-save-tip",
+                            t(keys::TOOLTIP_DIALOG_UNSAVED_MESSAGE_SAVE),
+                            Button::new("unsaved-term-save-btn")
+                                .accessibility_id("dialog.unsaved-term.save")
+                                .accessibility_label(t(keys::DIALOG_UNSAVED_MESSAGE_SAVE_BTN))
+                                .primary()
+                                .disabled(!can_save)
+                                .label(t(keys::DIALOG_UNSAVED_MESSAGE_SAVE_BTN))
+                                .on_click(move |_, window, cx| on_save(window, cx)),
+                        )),
+                )
+        });
+    }
+
+    pub(super) fn close_term_editor_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.term_editor_panel_open {
+            return;
+        }
+        self.guard_unsaved_term_editor(window, cx, |studio, window, cx| {
+            studio.close_term_editor_panel_unchecked(window, cx);
+        });
+    }
+
+    pub(super) fn close_term_editor_panel_unchecked(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.term_editor_panel_open = false;
+        self.term_editor_panel
+            .update(cx, |panel, cx| panel.clear(cx));
+        cx.notify();
+    }
+
+    fn save_term_editor_edit(
+        &mut self,
+        glossary_id: &str,
+        original_term: &str,
+        upsert: GlossaryTermUpsert,
+        reload_panel: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let saved_term_name = upsert.term.clone();
+        let Ok(mut store) = TranslationStore::open_default() else {
+            return false;
+        };
+        if original_term != upsert.term {
+            let _ = store.delete_glossary_terms_deferred(
+                glossary_id,
+                &[original_term.to_string()],
+                None,
+            );
+        }
+        match store.upsert_glossary_terms(glossary_id, &[upsert], None) {
+            Ok(_) => {
+                self.glossary_view.update(cx, |gv, cx| gv.reload(cx));
+                self.refresh_tree(cx);
+                self.refresh_statuses_for_glossary_change(window, cx);
+                self.invalidate_history_cache();
+                self.schedule_history_refresh(HistoryRefreshReason::DataChanged, cx);
+                if reload_panel && self.term_editor_panel_open {
+                    let next_id = self
+                        .glossary_view
+                        .read(cx)
+                        .visible_terms()
+                        .iter()
+                        .find(|t| t.term == saved_term_name)
+                        .map(|t| t.id.clone());
+                    if let Some(tid) = next_id {
+                        self.open_term_editor_unchecked(glossary_id, &tid, window, cx);
+                    }
+                }
+                cx.notify();
+                true
+            }
+            Err(err) => {
+                self.term_editor_panel.update(cx, |panel, cx| {
+                    panel.set_status_error(Some(err.to_string()), cx);
+                });
+                false
+            }
+        }
+    }
+
+    pub(super) fn on_term_editor_panel_event(
+        &mut self,
+        _panel: &Entity<TermEditorPanel>,
+        event: &TermEditorPanelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TermEditorPanelEvent::Closed => {
+                self.close_term_editor_panel(window, cx);
+            }
+            TermEditorPanelEvent::SaveTerm {
+                glossary_id,
+                original_term,
+                upsert,
+            } => {
+                self.save_term_editor_edit(
+                    glossary_id,
+                    original_term,
+                    upsert.clone(),
+                    true,
+                    window,
+                    cx,
+                );
+            }
+            TermEditorPanelEvent::PreviousTerm {
+                glossary_id,
+                current_term_id,
+                pending_save,
+            } => {
+                self.navigate_term_editor(
+                    glossary_id,
+                    current_term_id,
+                    -1,
+                    pending_save.clone(),
+                    window,
+                    cx,
+                );
+            }
+            TermEditorPanelEvent::NextTerm {
+                glossary_id,
+                current_term_id,
+                pending_save,
+            } => {
+                self.navigate_term_editor(
+                    glossary_id,
+                    current_term_id,
+                    1,
+                    pending_save.clone(),
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+
+    fn navigate_term_editor(
+        &mut self,
+        glossary_id: &str,
+        current_term_id: &str,
+        delta: isize,
+        pending_save: Option<(String, GlossaryTermUpsert)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target_id = {
+            let gv = self.glossary_view.read(cx);
+            let terms = gv.visible_terms();
+            terms
+                .iter()
+                .position(|t| t.id == current_term_id)
+                .and_then(|ix| ix.checked_add_signed(delta))
+                .and_then(|next_ix| terms.get(next_ix))
+                .map(|t| t.id.clone())
+        };
+        if let Some((orig, upsert)) = pending_save
+            && !self.save_term_editor_edit(glossary_id, &orig, upsert, false, window, cx)
+        {
+            return;
+        }
+        if let Some(tid) = target_id {
+            self.open_term_editor_unchecked(glossary_id, &tid, window, cx);
+        }
+    }
+
+    /// Opens a confirmation dialog before permanently deleting multiple selected glossary terms.
+    pub fn open_delete_terms_dialog(
+        &mut self,
+        glossary_id: String,
+        glossary_name: String,
+        terms: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if terms.is_empty() {
+            return;
+        }
+        let count = terms.len();
+        let preview_terms: Vec<String> = terms.iter().take(6).cloned().collect();
+        let remaining = count.saturating_sub(preview_terms.len());
+        let studio_entity = cx.entity().clone();
+        let body = tf(
+            keys::DIALOG_DELETE_TERMS_BODY,
+            &[
+                ("count", (count as i64).into()),
+                ("glossary", glossary_name.as_str().into()),
+            ],
+        );
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_delete = studio_entity.clone();
+            let gid = glossary_id.clone();
+            let gname = glossary_name.clone();
+            let to_delete = terms.clone();
+            let preview_list = preview_terms.clone();
+            dialog
+                .title(t(keys::DIALOG_DELETE_TERMS_TITLE))
+                .w(px(460.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().foreground)
+                                .child(body.clone()),
+                        )
+                        .child(
+                            v_flex()
+                                .px_2p5()
+                                .py_2()
+                                .gap_1()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().secondary.opacity(0.25))
+                                .children(preview_list.into_iter().map(|term| {
+                                    div()
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_xs()
+                                        .text_color(cx.theme().foreground)
+                                        .truncate()
+                                        .child(SharedString::from(term))
+                                }))
+                                .when(remaining > 0, |col| {
+                                    col.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(SharedString::from(format!(
+                                                "+{remaining} more"
+                                            ))),
+                                    )
+                                }),
+                        ),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "delete-terms-cancel-tip",
+                            t(keys::TOOLTIP_DIALOG_CANCEL),
+                            Button::new("delete-terms-cancel-btn")
+                                .accessibility_id("dialog.delete-terms.cancel")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "delete-terms-confirm-tip",
+                            t(keys::TOOLTIP_DIALOG_DELETE_TERMS),
+                            Button::new("delete-terms-confirm-btn")
+                                .accessibility_id("dialog.delete-terms.confirm")
+                                .accessibility_label(t(keys::DIALOG_DELETE_TERMS_BTN))
+                                .danger()
+                                .label(t(keys::DIALOG_DELETE_TERMS_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    studio_delete.update(cx, |studio, cx| {
+                                        studio.delete_glossary_terms(
+                                            &gid,
+                                            &gname,
+                                            to_delete.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )),
+                )
+        });
+    }
+
+    pub(super) fn delete_glossary_terms(
+        &mut self,
+        glossary_id: &str,
+        glossary_name: &str,
+        terms: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if terms.is_empty() {
+            return;
+        }
+        let Ok(mut store) = TranslationStore::open_default() else {
+            return;
+        };
+        let count = terms.len();
+        let should_close_editor = self.term_editor_panel_open
+            && self.term_editor_panel.read(cx).glossary_id() == Some(glossary_id)
+            && self
+                .term_editor_panel
+                .read(cx)
+                .current_term_name()
+                .is_some_and(|name| terms.iter().any(|t| t == name));
+
+        if let Err(err) = store.delete_glossary_terms(glossary_id, &terms, None) {
+            warn!(error = %err, glossary_id, "failed to delete selected glossary terms");
+            return;
+        }
+        if should_close_editor {
+            self.close_term_editor_panel_unchecked(window, cx);
+        }
+        self.glossary_view.update(cx, |gv, cx| {
+            gv.clear_term_selection(cx);
+            gv.reload(cx);
+        });
+        self.refresh_tree(cx);
+        self.refresh_statuses_for_glossary_change(window, cx);
+        self.invalidate_history_cache();
+        self.schedule_history_refresh(HistoryRefreshReason::DataChanged, cx);
+        window.push_notification(
+            Notification::success(tf(
+                keys::NOTIFICATION_GLOSSARY_TERMS_DELETED,
+                &[
+                    ("count", (count as i64).into()),
+                    ("glossary", glossary_name.into()),
+                ],
+            )),
+            cx,
+        );
+        cx.notify();
     }
 
     pub(super) fn refresh_statuses_for_glossary_change(
