@@ -6173,6 +6173,7 @@ dependencies = [
  "keyring-core",
  "notify",
  "polyglot-lib",
+ "polyglot-spellcheck",
  "postcard",
  "pulldown-cmark",
  "reqwest 0.13.5",
@@ -6222,6 +6223,16 @@ dependencies = [
  "uuid",
  "walkdir 3.1.1",
  "whoami",
+]
+
+[[package]]
+name = "polyglot-spellcheck"
+version = "0.8.1"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "windows 0.62.2",
 ]
 
 [[package]]

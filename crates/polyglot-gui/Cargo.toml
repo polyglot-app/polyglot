@@ -8,7 +8,9 @@ description = "Desktop localization studio for ICU MessageFormat v2 and Project 
 publish = false
 
 [features]
+default = ["spellcheck"]
 driver = ["gpui-kit/driver"]
+spellcheck = ["dep:polyglot-spellcheck"]
 
 [dependencies]
 anyhow.workspace = true
@@ -18,6 +20,7 @@ gpui-kit.workspace = true
 keyring-core.workspace = true
 notify.workspace = true
 polyglot-lib.workspace = true
+polyglot-spellcheck = { workspace = true, optional = true }
 postcard.workspace = true
 pulldown-cmark.workspace = true
 reqwest.workspace = true

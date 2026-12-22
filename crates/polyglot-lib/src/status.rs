@@ -50,6 +50,15 @@ impl ProtectedTermMatcher {
         self.exact_sensitive.is_empty() && self.exact_insensitive.is_empty()
     }
 
+    /// Returns all registered protected terms (both case-sensitive and case-insensitive).
+    pub fn all_terms(&self) -> Vec<String> {
+        let mut terms =
+            Vec::with_capacity(self.exact_sensitive.len() + self.exact_insensitive.len());
+        terms.extend(self.exact_sensitive.iter().cloned());
+        terms.extend(self.exact_insensitive.iter().cloned());
+        terms
+    }
+
     /// Returns `true` if `text` (after trimming outer whitespace) exactly matches any protected term.
     pub fn is_exact_match(&self, text: &str) -> bool {
         let trimmed = text.trim();

@@ -44,6 +44,10 @@ allow = ["AGPL-3.0-or-later"]
 name = "polyglot-gui"
 allow = ["AGPL-3.0-or-later"]
 
+[[licenses.exceptions]]
+name = "polyglot-spellcheck"
+allow = ["AGPL-3.0-or-later"]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

@@ -40,6 +40,8 @@ pub mod sandbox;
 pub mod scroll_memory;
 /// Persisted GUI preferences, layout geometry and session state.
 pub mod settings;
+/// Syntax-aware, Protected-Terms-aware spell checking for the Message Editor.
+pub mod spellcheck;
 /// Main Polyglot studio window view and workspace orchestration.
 pub mod studio_view;
 /// Built-in color palettes and theme switching helpers.

@@ -292,6 +292,7 @@ pub struct PolyglotStudio {
     settings_local_probe_status: HashMap<LocalProviderKind, settings_dialog::LocalProbeStatus>,
     settings_local_probe_tasks: HashMap<LocalProviderKind, Task<()>>,
     settings_local_error: Option<String>,
+    learned_spellcheck_words: Arc<std::sync::RwLock<HashSet<String>>>,
     file_dialog_error: Option<String>,
     file_dialog_ext: &'static str,
     file_dialog_sub: Option<Subscription>,
@@ -860,6 +861,14 @@ impl PolyglotStudio {
         };
         #[cfg(not(debug_assertions))]
         let ai_keystore = KeyStore::init_platform();
+        let learned_spellcheck_words: Arc<std::sync::RwLock<HashSet<String>>> =
+            Arc::new(std::sync::RwLock::new(
+                settings
+                    .learned_spellcheck_words
+                    .iter()
+                    .map(|w| w.to_lowercase())
+                    .collect(),
+            ));
         let local_ai_registry: LocalProviderRegistry = Arc::new(std::sync::RwLock::new(
             settings.all_local_provider_configs(),
         ));
@@ -1114,6 +1123,7 @@ impl PolyglotStudio {
             settings_local_probe_status: HashMap::new(),
             settings_local_probe_tasks: HashMap::new(),
             settings_local_error: None,
+            learned_spellcheck_words,
             file_dialog_error: None,
             file_dialog_ext: "mf2",
             file_dialog_sub: None,

@@ -4,6 +4,7 @@ members = [
     "crates/polyglot-lib",
     "crates/polyglot-cli",
     "crates/polyglot-gui",
+    "crates/polyglot-spellcheck",
 ]
 
 [workspace.package]
@@ -14,6 +15,7 @@ repository = "https://github.com/polyglot-app/polyglot"
 
 [workspace.dependencies]
 polyglot-lib = { path = "crates/polyglot-lib", version = "0.8.1" }
+polyglot-spellcheck = { path = "crates/polyglot-spellcheck" }
 
 # Fluent & locale handling
 fluent-syntax = "0.12.0"
@@ -71,6 +73,12 @@ keyring-core = "1.1.0"
 apple-native-keyring-store = { version = "1.0.3", features = ["protected"] }
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }
 windows-native-keyring-store = { version = "1.1.0", default-features = false }
+
+# Native OS spell-checking bindings (used by crates/polyglot-spellcheck)
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSRange", "NSString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSSpellChecker"] }
+windows = { version = "0.62.2", default-features = false, features = ["Win32_Globalization", "Win32_System_Com"] }
 
 # Testing & dev dependencies
 tempfile = "3.27.0"

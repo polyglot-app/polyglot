@@ -317,6 +317,8 @@ fn defaults_to_system_and_polyglot_and_round_trips() {
         palette: ThemePalette::Catppuccin,
         ai_model: Some("anthropic::claude-sonnet-4-5".to_string()),
         auto_translate_new_language: false,
+        spellcheck_enabled: true,
+        learned_spellcheck_words: Vec::new(),
         ai_max_tool_rounds: 128,
         local_ai_providers: Vec::new(),
         config_editor_mode: ConfigEditorMode::Toml,

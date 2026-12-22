@@ -319,6 +319,43 @@ impl PolyglotStudio {
             return;
         };
         let targets = proj.config.targets.clone();
+        #[cfg(feature = "spellcheck")]
+        let protected_terms: Arc<Vec<String>> = {
+            let ws_root = self
+                .model
+                .workspaces
+                .iter()
+                .find(|ws| ws.member_config_paths.contains(&proj.config_path))
+                .map(|ws| ws.root_dir.as_path());
+            let terms =
+                polyglot_lib::load_protected_terms_from_disk(&proj.root_dir, &proj.config, ws_root)
+                    .map(|matcher| matcher.all_terms())
+                    .unwrap_or_default();
+            Arc::new(terms)
+        };
+        #[cfg(feature = "spellcheck")]
+        let spellcheck_enabled = self.settings.spellcheck_enabled;
+        #[cfg(feature = "spellcheck")]
+        let learned_words = self.learned_spellcheck_words.clone();
+        #[cfg(feature = "spellcheck")]
+        let persist_allowed = !self.is_persist_disabled();
+        #[cfg(feature = "spellcheck")]
+        let on_learn_word: Option<crate::spellcheck::LearnWordCallback> =
+            persist_allowed.then(|| {
+                let learned_ref = learned_words.clone();
+                Arc::new(move |_word: &str| {
+                    let mut saved = GuiSettings::load();
+                    let mut list: Vec<String> = learned_ref
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .iter()
+                        .cloned()
+                        .collect();
+                    list.sort();
+                    saved.learned_spellcheck_words = list;
+                    let _ = saved.save();
+                }) as crate::spellcheck::LearnWordCallback
+            });
         let has_prev = self.find_prev_message_target(project_ix, key).is_some();
         let has_next = self.find_next_message_target(project_ix, key).is_some();
         self.command_palette_open = false;
@@ -327,6 +364,14 @@ impl PolyglotStudio {
         self.ensure_editor_visible(cx);
         self.message_preview_modal_open = true;
         self.message_preview_modal.update(cx, |modal, cx| {
+            #[cfg(feature = "spellcheck")]
+            modal.configure_spellcheck(
+                spellcheck_enabled,
+                protected_terms,
+                learned_words,
+                on_learn_word,
+                cx,
+            );
             modal.open_for_project_with_context(
                 project_ix, snapshot, targets, has_prev, has_next, window, cx,
             );

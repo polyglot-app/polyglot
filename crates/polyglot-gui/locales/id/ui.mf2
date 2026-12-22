@@ -1092,3 +1092,8 @@ dialog-unsaved-message-save-btn = Simpan
 dialog-unsaved-message-discard-btn = Buang
 tooltip-dialog-unsaved-message-save = Simpan perubahan pesan yang belum disimpan dan lanjutkan
 tooltip-dialog-unsaved-message-discard = Buang perubahan pesan yang belum disimpan dan lanjutkan
+
+# Pemeriksa Ejaan Editor Pesan
+settings-general-spellcheck = Pemeriksa ejaan di Editor Pesan
+settings-general-spellcheck-desc = Garis bawahi kata yang salah eja menggunakan pemeriksa ejaan OS untuk bahasa aktif sambil mengabaikan variabel sintaks dan Istilah yang Dilindungi.
+tooltip-settings-general-spellcheck = Aktifkan atau nonaktifkan pemeriksa ejaan bawaan di Editor Pesan

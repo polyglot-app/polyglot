@@ -24,7 +24,10 @@ use polyglot_lib::{
     PreviewMessageDiagnostic, Severity, TargetConfig, VariableKind,
     check_single_message_for_preview, find_pattern_by_key, hash_pattern, render_message_key,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+#[cfg(feature = "spellcheck")]
+use std::rc::Rc;
+use std::sync::{Arc, RwLock};
 
 const SCHEMA_MAX_HEIGHT_PX: f32 = 220.0;
 const LIST_OVERDRAW_PX: f32 = 300.0;
@@ -89,6 +92,13 @@ pub struct MessagePreviewModal {
     saved_entries: BTreeMap<String, PreviewLocaleEntry>,
     dirty_locales: BTreeMap<String, String>,
     edit_diagnostic: Option<PreviewMessageDiagnostic>,
+    spellcheck_enabled: bool,
+    protected_terms: Arc<Vec<String>>,
+    learned_words: Arc<RwLock<HashSet<String>>>,
+    #[cfg(feature = "spellcheck")]
+    spell_backend: Rc<polyglot_spellcheck::OsSpellChecker>,
+    #[cfg(feature = "spellcheck")]
+    on_learn_word: Option<crate::spellcheck::LearnWordCallback>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -121,6 +131,13 @@ impl MessagePreviewModal {
             saved_entries: BTreeMap::new(),
             dirty_locales: BTreeMap::new(),
             edit_diagnostic: None,
+            spellcheck_enabled: true,
+            protected_terms: Arc::new(Vec::new()),
+            learned_words: Arc::new(RwLock::new(HashSet::new())),
+            #[cfg(feature = "spellcheck")]
+            spell_backend: Rc::new(polyglot_spellcheck::OsSpellChecker::new()),
+            #[cfg(feature = "spellcheck")]
+            on_learn_word: None,
             _subscriptions: Vec::new(),
         }
     }
@@ -267,6 +284,70 @@ impl MessagePreviewModal {
         self.edit_input.as_ref().map(|inp| inp.read(cx).cursor())
     }
 
+    /// Updates spell-checking configuration (enable flag, project protected terms and learned words)
+    /// and immediately applies it to any active inline locale editor.
+    #[cfg(feature = "spellcheck")]
+    pub fn configure_spellcheck(
+        &mut self,
+        enabled: bool,
+        protected_terms: Arc<Vec<String>>,
+        learned_words: Arc<RwLock<HashSet<String>>>,
+        on_learn_word: Option<crate::spellcheck::LearnWordCallback>,
+        cx: &mut Context<Self>,
+    ) {
+        self.spellcheck_enabled = enabled;
+        self.protected_terms = protected_terms;
+        self.learned_words = learned_words;
+        self.on_learn_word = on_learn_word;
+        self.apply_spellcheck_to_active_editor(cx);
+    }
+
+    /// Toggles spell checking on or off and immediately updates any active inline locale editor.
+    pub fn set_spellcheck_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.spellcheck_enabled = enabled;
+        #[cfg(feature = "spellcheck")]
+        self.apply_spellcheck_to_active_editor(cx);
+        cx.notify();
+    }
+
+    /// Returns whether spell checking is currently enabled on this message editor.
+    pub fn is_spellcheck_enabled(&self) -> bool {
+        self.spellcheck_enabled
+    }
+
+    #[cfg(feature = "spellcheck")]
+    fn build_checker_for_locale(
+        &self,
+        locale: &str,
+    ) -> Option<Rc<dyn gpui_kit::component::input::SpellChecker>> {
+        if !self.spellcheck_enabled {
+            return None;
+        }
+        let format = self.snapshot.as_ref()?.source_format;
+        Some(Rc::new(crate::spellcheck::MessageSpellChecker::new(
+            self.spell_backend.clone(),
+            locale.to_string(),
+            format,
+            self.protected_terms.clone(),
+            self.learned_words.clone(),
+            self.on_learn_word.clone(),
+        )))
+    }
+
+    #[cfg(feature = "spellcheck")]
+    fn apply_spellcheck_to_active_editor(&self, cx: &mut Context<Self>) {
+        let Some(locale) = self.editing_locale.as_deref() else {
+            return;
+        };
+        let Some(input) = self.edit_input.as_ref() else {
+            return;
+        };
+        let checker = self.build_checker_for_locale(locale);
+        input.update(cx, |state, cx| {
+            state.set_spell_checker(checker, cx);
+        });
+    }
+
     /// Switches `locale` into inline value-only edit mode without saving or recompiling.
     pub fn start_editing_locale(
         &mut self,
@@ -293,8 +374,12 @@ impl MessagePreviewModal {
             .unwrap_or_default();
         let placeholder = tf(keys::PREVIEW_EDIT_PLACEHOLDER, &[("locale", locale.into())]);
         let end_offset = initial_value.len();
+        #[cfg(feature = "spellcheck")]
+        let checker = self.build_checker_for_locale(locale);
         let input = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx).placeholder(placeholder);
+            #[cfg(feature = "spellcheck")]
+            state.set_spell_checker(checker, cx);
             state.set_value(initial_value.clone(), window, cx);
             state.set_selected_range(end_offset..end_offset, cx);
             state

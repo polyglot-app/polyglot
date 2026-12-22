@@ -1816,6 +1816,8 @@ mod settings_themes_search_menu_tests {
             palette: ThemePalette::Nord,
             ai_model: Some("openai::gpt-4o".to_string()),
             auto_translate_new_language: false,
+            spellcheck_enabled: true,
+            learned_spellcheck_words: Vec::new(),
             ai_max_tool_rounds: 9999,
             local_ai_providers: Vec::new(),
             config_editor_mode: ConfigEditorMode::Toml,

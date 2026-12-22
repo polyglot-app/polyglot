@@ -1102,3 +1102,8 @@ dialog-unsaved-message-save-btn = Save
 dialog-unsaved-message-discard-btn = Discard
 tooltip-dialog-unsaved-message-save = Save unsaved message edits and continue
 tooltip-dialog-unsaved-message-discard = Discard unsaved message edits and continue
+
+# Message Editor Spell Check
+settings-general-spellcheck = Spell check in Message Editor
+settings-general-spellcheck-desc = Underline misspelled words using the OS spell checker for the active language while ignoring syntax variables and Protected Terms.
+tooltip-settings-general-spellcheck = Toggle native spell checking in the Message Editor

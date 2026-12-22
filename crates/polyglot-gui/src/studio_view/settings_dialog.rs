@@ -185,12 +185,14 @@ impl PolyglotStudio {
             let current_pref = studio.read(cx).settings.theme;
             let current_palette = studio.read(cx).settings.palette;
             let auto_translate_new_language = studio.read(cx).settings.auto_translate_new_language;
+            let spellcheck_enabled = studio.read(cx).settings.spellcheck_enabled;
             let studio_for_tabs = studio.clone();
 
             let tab_body = if active_tab == 0 {
                 Self::render_settings_general_tab(
                     &studio,
                     auto_translate_new_language,
+                    spellcheck_enabled,
                     &max_tool_rounds_input,
                     cx,
                 )
@@ -358,6 +360,23 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Enables or disables native OS spell checking in the Message Editor.
+    pub fn set_spellcheck_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.spellcheck_enabled == enabled {
+            return;
+        }
+        self.settings.spellcheck_enabled = enabled;
+        self.message_preview_modal.update(cx, |modal, cx| {
+            modal.set_spellcheck_enabled(enabled, cx);
+        });
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
+            warn!(error = %err, "failed to persist spellcheck setting");
+        }
+        cx.notify();
+    }
+
     /// Sets the maximum number of tool-calling rounds allowed per AI assistant turn.
     pub fn set_ai_max_tool_rounds(&mut self, rounds: usize, cx: &mut Context<Self>) {
         let clamped = crate::ai::clamp_tool_rounds(rounds);
@@ -376,9 +395,12 @@ impl PolyglotStudio {
     pub(super) fn render_settings_general_tab(
         studio: &Entity<Self>,
         auto_translate_new_language: bool,
+        spellcheck_enabled: bool,
         max_tool_rounds_input: &Entity<InputState>,
         cx: &App,
     ) -> AnyElement {
+        #[cfg(not(feature = "spellcheck"))]
+        let _ = spellcheck_enabled;
         let studio_for_switch = studio.clone();
         let switch_label = t(keys::SETTINGS_TRANSLATE_AUTO_NEW_LANG);
         let switch_tip = t(keys::TOOLTIP_SETTINGS_TRANSLATE_AUTO_NEW_LANG);
@@ -498,6 +520,76 @@ impl PolyglotStudio {
                                     .aria_label(max_rounds_label)
                                     .small(),
                             ),
+                    ),
+            )
+            .when(cfg!(feature = "spellcheck"), |col| {
+                col.child(Self::render_settings_spellcheck_row(
+                    studio,
+                    spellcheck_enabled,
+                    cx,
+                ))
+            })
+            .into_any_element()
+    }
+
+    fn render_settings_spellcheck_row(
+        studio: &Entity<Self>,
+        spellcheck_enabled: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let studio_for_spellcheck = studio.clone();
+        let label = t(keys::SETTINGS_GENERAL_SPELLCHECK);
+        let desc = t(keys::SETTINGS_GENERAL_SPELLCHECK_DESC);
+        let tip = t(keys::TOOLTIP_SETTINGS_GENERAL_SPELLCHECK);
+
+        h_flex()
+            .w_full()
+            .px_3()
+            .py_2p5()
+            .gap_4()
+            .items_center()
+            .justify_between()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .text_color(cx.theme().foreground)
+                            .child(label.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(desc),
+                    ),
+            )
+            .child(
+                div()
+                    .id("settings-general-spellcheck-wrap")
+                    .flex_shrink_0()
+                    .accessibility_id("settings.general.spellcheck")
+                    .tooltip(text_tooltip(tip))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .child(
+                        Switch::new("settings-general-spellcheck-switch")
+                            .accessibility_label(label)
+                            .small()
+                            .checked(spellcheck_enabled)
+                            .on_click(move |checked, _, cx| {
+                                let enabled = *checked;
+                                studio_for_spellcheck.update(cx, |studio, cx| {
+                                    studio.set_spellcheck_enabled(enabled, cx);
+                                });
+                            }),
                     ),
             )
             .into_any_element()

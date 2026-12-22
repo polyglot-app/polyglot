@@ -470,6 +470,12 @@ pub struct GuiSettings {
     /// Whether adding a new language automatically sends a translation prompt to the AI assistant.
     #[serde(default = "default_true")]
     pub auto_translate_new_language: bool,
+    /// Whether native OS spell checking is enabled in the Message Editor.
+    #[serde(default = "default_true")]
+    pub spellcheck_enabled: bool,
+    /// Words accepted via "Learn Spelling" in the Message Editor (stored lowercase).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub learned_spellcheck_words: Vec<String>,
     /// Maximum number of AI tool-call rounds permitted per user turn.
     #[serde(default = "default_ai_max_tool_rounds")]
     pub ai_max_tool_rounds: usize,
@@ -497,6 +503,8 @@ impl Default for GuiSettings {
             palette: ThemePalette::default(),
             ai_model: None,
             auto_translate_new_language: true,
+            spellcheck_enabled: true,
+            learned_spellcheck_words: Vec::new(),
             ai_max_tool_rounds: crate::ai::MAX_TOOL_ROUNDS,
             local_ai_providers: Vec::new(),
             config_editor_mode: ConfigEditorMode::default(),

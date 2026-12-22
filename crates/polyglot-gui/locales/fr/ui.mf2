@@ -1106,3 +1106,8 @@ dialog-unsaved-message-save-btn = Enregistrer
 dialog-unsaved-message-discard-btn = Ignorer
 tooltip-dialog-unsaved-message-save = Enregistrer les modifications non enregistrées et continuer
 tooltip-dialog-unsaved-message-discard = Ignorer les modifications non enregistrées et continuer
+
+# Vérification orthographique de l'éditeur de messages
+settings-general-spellcheck = Vérification orthographique dans l'éditeur de messages
+settings-general-spellcheck-desc = Souligner les mots mal orthographiés avec le vérificateur du système pour la langue active en ignorant les variables de syntaxe et les termes protégés.
+tooltip-settings-general-spellcheck = Activer ou désactiver la vérification orthographique native dans l'éditeur de messages
