@@ -376,7 +376,7 @@ fn message_editor_panel_covers_empty_states_hints_inputs_and_buttons(cx: &mut Te
         window.render_frame(cx);
         assert!(modal.read(cx).variable_values().is_empty());
         // Zero variables: the Variables editor section must not be shown.
-        assert!(!window.find("message-preview-schema-toggle").visible());
+        assert!(window.try_find("message-preview-schema-toggle").is_none());
         // Click header close button.
         window.click("message-preview-close-btn", cx);
         window.render_frame(cx);
