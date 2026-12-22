@@ -786,6 +786,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
         let summary = studio.read(cx).project_summary();
         summary.update(cx, |view, cx| {
             view.set_message_filter(polyglot_gui::project_summary::SummaryFilter::All, cx);
+            view.set_locale_filter(Some("fr".to_string()), cx);
         });
     });
     vcx.run_until_parked();
@@ -794,6 +795,32 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
         let modal = studio.read(cx).message_preview_modal();
         assert!(!modal.read(cx).is_empty_filter_notice());
         assert!(studio.read(cx).is_message_preview_modal_open());
+        // With locale filter "fr", only source ("en") and "fr" should be visible in the editor.
+        let visible_locales: Vec<String> = modal
+            .read(cx)
+            .rendered_previews()
+            .into_iter()
+            .map(|(loc, _, _)| loc)
+            .collect();
+        assert_eq!(visible_locales, vec!["en", "fr"]);
+
+        // Clearing the locale filter restores all locales ("en", "fr", "de").
+        let summary = studio.read(cx).project_summary();
+        summary.update(cx, |view, cx| {
+            view.set_locale_filter(None, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let modal = studio.read(cx).message_preview_modal();
+        let all_locales: Vec<String> = modal
+            .read(cx)
+            .rendered_previews()
+            .into_iter()
+            .map(|(loc, _, _)| loc)
+            .collect();
+        assert_eq!(all_locales, vec!["en", "fr", "de"]);
 
         // Make an unsaved edit on `greeting`, then apply a filter ("items-count") that excludes
         // `greeting` -> editor should auto-save the edit and close.

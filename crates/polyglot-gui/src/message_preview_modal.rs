@@ -79,6 +79,8 @@ pub struct MessagePreviewModal {
     project_ix: Option<usize>,
     snapshot: Option<MessagePreviewSnapshot>,
     targets: Vec<TargetConfig>,
+    locale_filter: Option<String>,
+    visible_locale_indices: Vec<usize>,
     has_prev_message: bool,
     has_next_message: bool,
     empty_filter_notice: bool,
@@ -119,6 +121,8 @@ impl MessagePreviewModal {
             project_ix: None,
             snapshot: None,
             targets: Vec::new(),
+            locale_filter: None,
+            visible_locale_indices: Vec::new(),
             has_prev_message: false,
             has_next_message: false,
             empty_filter_notice: false,
@@ -238,9 +242,9 @@ impl MessagePreviewModal {
             });
         }
 
-        let locale_count = snapshot.locales.len();
         self.snapshot = Some(snapshot);
-        self.list_state.reset(locale_count);
+        self.recompute_visible_locales();
+        self.list_state.reset(self.visible_locale_indices.len());
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -285,6 +289,51 @@ impl MessagePreviewModal {
     /// Returns whether the editor is currently displaying the empty-filter notice.
     pub fn is_empty_filter_notice(&self) -> bool {
         self.empty_filter_notice
+    }
+
+    /// Updates the active language filter from the summary view.
+    ///
+    /// The source language is always kept visible alongside the filtered target locale (if any).
+    pub fn set_locale_filter(
+        &mut self,
+        locale_filter: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.locale_filter == locale_filter {
+            return;
+        }
+        self.locale_filter = locale_filter;
+        self.recompute_visible_locales();
+        if let Some(editing) = self.editing_locale.clone()
+            && self.locale_index(&editing).is_none()
+        {
+            self.sync_active_input_state(window, cx);
+            self.editing_locale = None;
+            self.edit_input = None;
+            self.edit_sub = None;
+            self.edit_diagnostic = None;
+        }
+        self.list_state.reset(self.visible_locale_indices.len());
+        cx.notify();
+    }
+
+    fn recompute_visible_locales(&mut self) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            self.visible_locale_indices.clear();
+            return;
+        };
+        self.visible_locale_indices = snapshot
+            .locales
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, entry)| match self.locale_filter.as_deref() {
+                None => Some(ix),
+                Some(target) => {
+                    (entry.is_source || entry.locale.eq_ignore_ascii_case(target)).then_some(ix)
+                }
+            })
+            .collect();
     }
 
     /// Updates navigation button availability and empty-filter state when summary filters change.
@@ -397,7 +446,7 @@ impl MessagePreviewModal {
         let initial_value = self
             .snapshot
             .as_ref()
-            .and_then(|s| s.locales.get(entry_ix))
+            .and_then(|s| s.locales.iter().find(|e| e.locale == locale))
             .and_then(|e| e.raw_value.clone())
             .unwrap_or_default();
         let placeholder = tf(keys::PREVIEW_EDIT_PLACEHOLDER, &[("locale", locale.into())]);
@@ -604,11 +653,13 @@ impl MessagePreviewModal {
     }
 
     fn locale_index(&self, locale: &str) -> Option<usize> {
-        self.snapshot
-            .as_ref()?
-            .locales
-            .iter()
-            .position(|e| e.locale == locale)
+        let snapshot = self.snapshot.as_ref()?;
+        self.visible_locale_indices.iter().position(|&real_ix| {
+            snapshot
+                .locales
+                .get(real_ix)
+                .is_some_and(|e| e.locale == locale)
+        })
     }
 
     fn run_single_message_check(
@@ -828,14 +879,14 @@ impl MessagePreviewModal {
         cx.notify();
     }
 
-    /// Evaluates the current message across all locales using the active variable values.
+    /// Evaluates the current message across visible locales using the active variable values.
     pub fn rendered_previews(&self) -> Vec<(String, PreviewLocaleStatus, Option<String>)> {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return Vec::new();
         };
-        snapshot
-            .locales
+        self.visible_locale_indices
             .iter()
+            .filter_map(|&real_ix| snapshot.locales.get(real_ix))
             .map(|entry| {
                 let text = if entry.status == PreviewLocaleStatus::Missing {
                     None
@@ -1203,11 +1254,11 @@ impl MessagePreviewModal {
     }
 
     fn render_translations_list(&self, cx: &Context<Self>) -> AnyElement {
-        let Some(snapshot) = self.snapshot.as_ref() else {
+        if self.snapshot.is_none() {
             return div().into_any_element();
-        };
+        }
 
-        if snapshot.locales.is_empty() {
+        if self.visible_locale_indices.is_empty() {
             return div()
                 .px_4()
                 .py_8()
@@ -1243,11 +1294,14 @@ impl MessagePreviewModal {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return div().into_any_element();
         };
-        let Some(entry) = snapshot.locales.get(ix) else {
+        let Some(&real_ix) = self.visible_locale_indices.get(ix) else {
+            return div().into_any_element();
+        };
+        let Some(entry) = snapshot.locales.get(real_ix) else {
             return div().into_any_element();
         };
         let is_first = ix == 0;
-        let is_last = ix + 1 == snapshot.locales.len();
+        let is_last = ix + 1 == self.visible_locale_indices.len();
         div()
             .w_full()
             .px_3()

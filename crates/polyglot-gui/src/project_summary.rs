@@ -330,6 +330,21 @@ impl ProjectSummaryView {
             || !self.search_query.trim().is_empty()
     }
 
+    /// Returns the currently active language filter (BCP 47 locale tag), if any.
+    pub fn active_locale_filter(&self) -> Option<&str> {
+        self.locale_filter.as_deref()
+    }
+
+    /// Sets or clears the active language filter, rebuilds summary rows and notifies listeners.
+    pub fn set_locale_filter(&mut self, locale: Option<String>, cx: &mut Context<Self>) {
+        if self.locale_filter != locale {
+            self.locale_filter = locale;
+            self.rebuild_rows(false, cx);
+            cx.emit(ProjectSummaryEvent::FiltersChanged);
+            cx.notify();
+        }
+    }
+
     /// Sets the active message status filter, rebuilds summary rows and notifies listeners.
     pub fn set_message_filter(&mut self, filter: SummaryFilter, cx: &mut Context<Self>) {
         if self.filter != filter {
