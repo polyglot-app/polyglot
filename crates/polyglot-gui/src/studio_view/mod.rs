@@ -1155,7 +1155,7 @@ impl PolyglotStudio {
             source_save_task: None,
             window_id,
             persist_empty_session: true,
-            launch_tip_index: sandbox::next_launch_tip_index(),
+            launch_tip_index: 0,
             extension_host,
             _extension_cmd_task: Some(extension_cmd_task),
             active_extension_modal: None,
