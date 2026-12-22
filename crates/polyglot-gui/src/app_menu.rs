@@ -309,11 +309,13 @@ pub fn set_app_menus_with_panels(
             vec![
                 MenuItem::action(t(keys::MENU_NEW_PROJECT), NewProject),
                 MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
-                MenuItem::action(t(keys::MENU_IMPORT_PROJECT), ImportProject),
-                MenuItem::action(t(keys::MENU_EXPORT_ARCHIVE), ExportArchive),
-                MenuItem::action(t(keys::MENU_IMPORT_ARCHIVE), ImportArchive),
-                MenuItem::action(t(keys::MENU_OPEN_SANDBOX), OpenSandbox),
                 MenuItem::submenu(Menu::new(t(keys::MENU_OPEN_RECENT)).items(recent_items)),
+                MenuItem::separator(),
+                MenuItem::action(t(keys::MENU_IMPORT_PROJECT), ImportProject),
+                MenuItem::submenu(Menu::new(t(keys::MENU_ARCHIVE)).items([
+                    MenuItem::action(t(keys::MENU_EXPORT_ARCHIVE), ExportArchive),
+                    MenuItem::action(t(keys::MENU_IMPORT_ARCHIVE), ImportArchive),
+                ])),
                 MenuItem::separator(),
                 MenuItem::action(t(keys::MENU_CLOSE_PROJECT_TAB), CloseProjectTab),
                 MenuItem::action(t(keys::MENU_CLOSE_WINDOW), CloseWindow),
