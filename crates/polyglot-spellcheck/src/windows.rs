@@ -77,7 +77,15 @@ impl Backend {
 
         let utf16_map = utf16_to_utf8_map(text);
         let mut results = Vec::new();
-        while let Ok(err) = unsafe { errors.Next() } {
+        loop {
+            let mut next = None;
+            let hr = unsafe { errors.Next(&mut next) };
+            if hr.is_err() {
+                break;
+            }
+            let Some(err) = next else {
+                break;
+            };
             let start = unsafe { err.StartIndex() }.unwrap_or(0) as usize;
             let len = unsafe { err.Length() }.unwrap_or(0) as usize;
             if let Some(range) = utf16_span_to_utf8_range(&utf16_map, start, len) {
