@@ -255,4 +255,49 @@ fn export_and_import_cover_edge_cases_and_directory_entries() {
     let res = import_archive_from_bytes(dir_zip.get_ref(), &dir_dest, false, |_| {}).unwrap();
     assert_eq!(res.files_extracted, 3);
     assert!(dir_dest.join("locales/en/app.mf2").is_file());
+
+    // Exercise Debug, Clone, PartialEq on report/progress types
+    assert_eq!(report.clone(), report);
+    assert!(!format!("{report:?}").is_empty());
+    assert_eq!(res.clone(), res);
+    assert!(!format!("{res:?}").is_empty());
+    let prog = ArchiveProgress {
+        current: 1,
+        total: 2,
+        current_path: Some("polyglot.toml".to_string()),
+    };
+    assert_eq!(prog.clone(), prog);
+    assert!(!format!("{prog:?}").is_empty());
+
+    // Absolute target output & absolute glossaries_dir inside project
+    let abs_proj = tmp.path().join("abs-proj");
+    let abs_out = abs_proj.join("locales/en/abs-out");
+    let abs_gloss = abs_proj.join("glossaries");
+    fs::create_dir_all(&abs_out).unwrap();
+    fs::create_dir_all(&abs_gloss).unwrap();
+    fs::write(abs_proj.join("locales/en/app.mf2"), "hi = Hi\n").unwrap();
+    fs::write(abs_out.join("ignored.md"), "# ignored\n").unwrap();
+    fs::write(abs_gloss.join("g.json"), "{}").unwrap();
+    let abs_out_toml = abs_out.to_string_lossy().replace('\\', "/");
+    let abs_gloss_toml = abs_gloss.to_string_lossy().replace('\\', "/");
+    fs::write(
+        abs_proj.join("polyglot.toml"),
+        format!(
+            "version = 1\n\n[project]\nname = \"Abs\"\nsource_locale = \"en\"\nlocales = [\"en\"]\nsource_dir = \"locales\"\nsource_format = \"icu_v2\"\nglossaries_dir = \"{abs_gloss_toml}\"\n\n[[targets]]\nid = \"web\"\nformat = \"i18next\"\noutput = \"{abs_out_toml}\"\n"
+        ),
+    )
+    .unwrap();
+    let (abs_entries, _) = collect_archive_entries(&abs_proj).unwrap();
+    let abs_paths: Vec<&str> = abs_entries.iter().map(|(p, _)| p.as_str()).collect();
+    assert!(abs_paths.contains(&"glossaries/g.json"));
+    assert!(!abs_paths.iter().any(|p| p.contains("abs-out")));
+
+    // Invalid export output path (e.g. root / cannot create staging file) & root dest import
+    let bad_parent = tmp.path().join("file-blocker");
+    fs::write(&bad_parent, b"blocker").unwrap();
+    assert!(export_archive(&minimal, &bad_parent.join("out.zip"), |_| {}).is_err());
+    assert!(
+        import_archive_from_bytes(dir_zip.get_ref(), std::path::Path::new("/"), true, |_| {})
+            .is_err()
+    );
 }
