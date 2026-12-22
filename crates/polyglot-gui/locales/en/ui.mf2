@@ -1089,10 +1089,12 @@ tooltip-settings-ai-local-save = Save {$provider} host and port settings
 # Side-by-Side Message Editor
 preview-edit-save-btn = Save
 preview-edit-placeholder = Enter message value for {$locale}…
-preview-next-message-btn = Next message
+preview-prev-message-btn = Previous
+preview-next-message-btn = Next
 preview-unsaved-badge = Unsaved
 tooltip-preview-click-to-edit = Click to edit {$locale}
 tooltip-preview-edit-save = Save message changes and recompile
+tooltip-preview-prev-message = Save changes and move to the previous message
 tooltip-preview-next-message = Save changes and move to the next message
 dialog-unsaved-message-title = Unsaved message changes
 dialog-unsaved-message-body = You have unsaved edits for "{$key}". Do you want to save them before closing?

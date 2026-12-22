@@ -1093,10 +1093,12 @@ tooltip-settings-ai-local-save = Enregistrer l'hôte et le port de {$provider}
 # Éditeur de message côte à côte
 preview-edit-save-btn = Enregistrer
 preview-edit-placeholder = Saisissez la valeur du message pour {$locale}…
-preview-next-message-btn = Message suivant
+preview-prev-message-btn = Précédent
+preview-next-message-btn = Suivant
 preview-unsaved-badge = Non enregistré
 tooltip-preview-click-to-edit = Cliquer pour modifier {$locale}
 tooltip-preview-edit-save = Enregistrer les modifications du message et recompiler
+tooltip-preview-prev-message = Enregistrer les modifications et passer au message précédent
 tooltip-preview-next-message = Enregistrer les modifications et passer au message suivant
 dialog-unsaved-message-title = Modifications de message non enregistrées
 dialog-unsaved-message-body = Vous avez des modifications non enregistrées pour « {$key} ». Voulez-vous les enregistrer avant de fermer ?

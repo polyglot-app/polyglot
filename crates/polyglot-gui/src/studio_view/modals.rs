@@ -319,6 +319,7 @@ impl PolyglotStudio {
             return;
         };
         let targets = proj.config.targets.clone();
+        let has_prev = self.find_prev_message_target(project_ix, key).is_some();
         let has_next = self.find_next_message_target(project_ix, key).is_some();
         self.command_palette_open = false;
         self.project_action_modal_open = false;
@@ -326,10 +327,39 @@ impl PolyglotStudio {
         self.ensure_editor_visible(cx);
         self.message_preview_modal_open = true;
         self.message_preview_modal.update(cx, |modal, cx| {
-            modal
-                .open_for_project_with_context(project_ix, snapshot, targets, has_next, window, cx);
+            modal.open_for_project_with_context(
+                project_ix, snapshot, targets, has_prev, has_next, window, cx,
+            );
         });
         cx.notify();
+    }
+
+    pub(super) fn find_prev_message_target(
+        &self,
+        project_ix: Option<usize>,
+        current_key: &str,
+    ) -> Option<(Option<usize>, String)> {
+        let cur_ix = project_ix.or(self.model.active_project_ix)?;
+        let proj = self.model.projects.get(cur_ix)?;
+        if let Ok(catalog) = polyglot_lib::load_catalog(&proj.root_dir, &proj.config)
+            && let Some(prev_key) = polyglot_lib::previous_message_key(&catalog, current_key)
+        {
+            return Some((project_ix, prev_key));
+        }
+        if self.model.projects.len() > 1 {
+            for prev_ix in (0..cur_ix).rev() {
+                if let Some(prev_proj) = self.model.projects.get(prev_ix)
+                    && let Ok(prev_cat) =
+                        polyglot_lib::load_catalog(&prev_proj.root_dir, &prev_proj.config)
+                    && let Some(last_key) = polyglot_lib::ordered_message_keys(&prev_cat)
+                        .into_iter()
+                        .last()
+                {
+                    return Some((Some(prev_ix), last_key));
+                }
+            }
+        }
+        None
     }
 
     pub(super) fn find_next_message_target(
@@ -697,6 +727,26 @@ impl PolyglotStudio {
                 edits,
             } => {
                 self.save_inline_preview_edits(*project_ix, key.clone(), edits.clone(), window, cx);
+            }
+            MessagePreviewModalEvent::PreviousMessage {
+                project_ix,
+                key,
+                edits,
+            } => {
+                if !edits.is_empty() {
+                    self.save_inline_preview_edits(
+                        *project_ix,
+                        key.clone(),
+                        edits.clone(),
+                        window,
+                        cx,
+                    );
+                }
+                if let Some((prev_proj_ix, prev_key)) =
+                    self.find_prev_message_target(*project_ix, key)
+                {
+                    self.open_message_preview_unchecked(prev_proj_ix, &prev_key, window, cx);
+                }
             }
             MessagePreviewModalEvent::NextMessage {
                 project_ix,

@@ -70,7 +70,8 @@ pub use preview::{
     MessagePreviewSnapshot, MessageVariableSpec, PreviewLocaleEntry, PreviewLocaleStatus,
     PreviewMessageDiagnostic, SingleMessageCheckResult, VariableKind, build_message_preview,
     check_single_message_for_preview, find_pattern_by_key, inspect_pattern_variables,
-    next_message_key, ordered_message_keys, parse_single_message_for_preview, render_message_key,
+    next_message_key, ordered_message_keys, parse_single_message_for_preview, previous_message_key,
+    render_message_key,
 };
 pub use runtime::{FluentLocalizer, MessageArg};
 pub use status::{

@@ -43,7 +43,16 @@ pub enum MessagePreviewModalEvent {
         /// Edited `(locale, raw_value)` pairs to write to disk and recompile.
         edits: Vec<(String, String)>,
     },
-    /// Emitted when the user clicks Next message (carrying any unsaved edits to auto-save first).
+    /// Emitted when the user clicks Previous (carrying any unsaved edits to auto-save first).
+    PreviousMessage {
+        /// Optional target project index of the current message.
+        project_ix: Option<usize>,
+        /// Current message key being navigated away from.
+        key: String,
+        /// Unsaved `(locale, raw_value)` pairs to auto-save before moving back.
+        edits: Vec<(String, String)>,
+    },
+    /// Emitted when the user clicks Next (carrying any unsaved edits to auto-save first).
     NextMessage {
         /// Optional target project index of the current message.
         project_ix: Option<usize>,
@@ -67,6 +76,7 @@ pub struct MessagePreviewModal {
     project_ix: Option<usize>,
     snapshot: Option<MessagePreviewSnapshot>,
     targets: Vec<TargetConfig>,
+    has_prev_message: bool,
     has_next_message: bool,
     schema_expanded: bool,
     values: BTreeMap<String, String>,
@@ -76,6 +86,7 @@ pub struct MessagePreviewModal {
     edit_input: Option<Entity<TextareaState>>,
     edit_sub: Option<Subscription>,
     saved_values: BTreeMap<String, Option<String>>,
+    saved_entries: BTreeMap<String, PreviewLocaleEntry>,
     dirty_locales: BTreeMap<String, String>,
     edit_diagnostic: Option<PreviewMessageDiagnostic>,
     _subscriptions: Vec<Subscription>,
@@ -97,6 +108,7 @@ impl MessagePreviewModal {
             project_ix: None,
             snapshot: None,
             targets: Vec::new(),
+            has_prev_message: false,
             has_next_message: false,
             schema_expanded: false,
             values: BTreeMap::new(),
@@ -106,6 +118,7 @@ impl MessagePreviewModal {
             edit_input: None,
             edit_sub: None,
             saved_values: BTreeMap::new(),
+            saved_entries: BTreeMap::new(),
             dirty_locales: BTreeMap::new(),
             edit_diagnostic: None,
             _subscriptions: Vec::new(),
@@ -120,7 +133,7 @@ impl MessagePreviewModal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_for_project_with_context(None, snapshot, Vec::new(), false, window, cx);
+        self.open_for_project_with_context(None, snapshot, Vec::new(), false, false, window, cx);
     }
 
     /// Loads `snapshot` for `project_ix` into the split panel.
@@ -131,16 +144,26 @@ impl MessagePreviewModal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_for_project_with_context(project_ix, snapshot, Vec::new(), false, window, cx);
+        self.open_for_project_with_context(
+            project_ix,
+            snapshot,
+            Vec::new(),
+            false,
+            false,
+            window,
+            cx,
+        );
     }
 
     /// Loads `snapshot` for `project_ix` with target configs (for instant single-message checks)
-    /// and whether a subsequent message exists for Next message navigation.
+    /// and whether previous/next messages exist for navigation.
+    #[allow(clippy::too_many_arguments)]
     pub fn open_for_project_with_context(
         &mut self,
         project_ix: Option<usize>,
         snapshot: MessagePreviewSnapshot,
         targets: Vec<TargetConfig>,
+        has_prev_message: bool,
         has_next_message: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -155,8 +178,14 @@ impl MessagePreviewModal {
             .iter()
             .map(|e| (e.locale.clone(), e.raw_value.clone()))
             .collect();
+        self.saved_entries = snapshot
+            .locales
+            .iter()
+            .map(|e| (e.locale.clone(), e.clone()))
+            .collect();
         self.project_ix = project_ix;
         self.targets = targets;
+        self.has_prev_message = has_prev_message;
         self.has_next_message = has_next_message;
         self.schema_expanded = false;
         self.values = snapshot.default_values();
@@ -223,6 +252,11 @@ impl MessagePreviewModal {
         self.edit_diagnostic.as_ref()
     }
 
+    /// Returns whether another message precedes the current one in the project or workspace.
+    pub fn has_prev_message(&self) -> bool {
+        self.has_prev_message
+    }
+
     /// Returns whether another message follows the current one in the project or workspace.
     pub fn has_next_message(&self) -> bool {
         self.has_next_message
@@ -281,17 +315,29 @@ impl MessagePreviewModal {
         cx.notify();
     }
 
-    /// Exits inline edit mode without discarding unsaved changes (e.g. on Escape).
-    pub fn exit_inline_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_active_input_state(window, cx);
-        let prev_ix = self
-            .editing_locale
-            .as_deref()
-            .and_then(|l| self.locale_index(l));
-        self.editing_locale = None;
+    /// Discards unsaved changes for the active inline editor, exits edit mode and returns focus
+    /// to the panel (e.g. on Escape).
+    pub fn cancel_inline_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(locale) = self.editing_locale.take() else {
+            return;
+        };
+        let prev_ix = self.locale_index(&locale);
+        self.dirty_locales.remove(&locale);
+        let mut restored = false;
+        if let Some(saved) = self.saved_entries.get(&locale).cloned()
+            && let Some(snapshot) = self.snapshot.as_mut()
+            && let Some(entry) = snapshot.locales.iter_mut().find(|e| e.locale == locale)
+        {
+            *entry = saved;
+            snapshot.refresh_variables();
+            restored = true;
+        }
         self.edit_input = None;
         self.edit_sub = None;
         self.edit_diagnostic = None;
+        if restored {
+            self.sync_var_fields(window, cx);
+        }
         if let Some(p) = prev_ix {
             self.list_state.remeasure_items(p..p + 1);
         }
@@ -317,6 +363,24 @@ impl MessagePreviewModal {
             });
         }
         self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Auto-saves any unsaved edits (when error-free) and requests moving to the previous message.
+    pub fn request_prev_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_active_input_state(window, cx);
+        if !self.has_prev_message || self.has_edit_error() {
+            return;
+        }
+        let Some(key) = self.snapshot.as_ref().map(|s| s.key.clone()) else {
+            return;
+        };
+        let edits = self.take_unsaved_edits(window, cx);
+        cx.emit(MessagePreviewModalEvent::PreviousMessage {
+            project_ix: self.project_ix,
+            key,
+            edits,
+        });
         cx.notify();
     }
 
@@ -352,6 +416,13 @@ impl MessagePreviewModal {
             .collect();
         for (loc, val) in &edits {
             self.saved_values.insert(loc.clone(), Some(val.clone()));
+            if let Some(entry) = self
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.locales.iter().find(|e| &e.locale == loc))
+            {
+                self.saved_entries.insert(loc.clone(), entry.clone());
+            }
         }
         self.dirty_locales.clear();
         let prev_ix = self
@@ -686,12 +757,24 @@ impl MessagePreviewModal {
         cx: &mut Context<Self>,
     ) {
         let mods = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        if self.editing_locale.is_some()
+            && key == "enter"
+            && (mods.platform || mods.control)
+            && !mods.alt
+            && !mods.shift
+            && !mods.function
+        {
+            self.save_editing(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if mods.control || mods.alt || mods.platform || mods.function {
             return;
         }
-        if event.keystroke.key.as_str() == "escape" {
+        if key == "escape" {
             if self.editing_locale.is_some() {
-                self.exit_inline_edit(window, cx);
+                self.cancel_inline_edit(window, cx);
             } else {
                 self.close(cx);
             }
@@ -755,6 +838,23 @@ impl MessagePreviewModal {
                     .items_center()
                     .gap_1p5()
                     .flex_shrink_0()
+                    .when(self.has_prev_message, |this| {
+                        this.child(with_tooltip(
+                            "message-preview-prev-tip",
+                            t(keys::TOOLTIP_PREVIEW_PREV_MESSAGE),
+                            Button::new("message-preview-prev-btn")
+                                .accessibility_id("message-preview-modal.prev-message")
+                                .accessibility_label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::ChevronLeft)
+                                .label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
+                                .disabled(self.has_edit_error())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.request_prev_message(window, cx);
+                                })),
+                        ))
+                    })
                     .child(with_tooltip(
                         "message-preview-next-tip",
                         t(keys::TOOLTIP_PREVIEW_NEXT_MESSAGE),

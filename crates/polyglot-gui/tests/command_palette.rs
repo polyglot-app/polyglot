@@ -665,6 +665,10 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
             "re-opening should reset schema form to collapsed"
         );
         assert!(
+            !modal.read(cx).has_prev_message(),
+            "first message should not show Previous button"
+        );
+        assert!(
             modal.read(cx).has_next_message(),
             "greeting should have a following message (items-count)"
         );
@@ -682,9 +686,37 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
         let modal = studio.read(cx).message_preview_modal();
         assert_eq!(modal.read(cx).current_key(), Some("items-count"));
         assert!(
-            !modal.read(cx).has_next_message(),
-            "last message in project should disable Next message"
+            modal.read(cx).has_prev_message(),
+            "second message should show Previous button"
         );
+        assert!(
+            !modal.read(cx).has_next_message(),
+            "last message in project should disable Next"
+        );
+        // Move back via Previous -> returns to greeting, then advance again to items-count.
+        modal.update(cx, |m, cx| {
+            m.request_prev_message(window, cx);
+        });
+    })
+    .expect("prev message frame should succeed");
+
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let modal = studio.read(cx).message_preview_modal();
+        assert_eq!(modal.read(cx).current_key(), Some("greeting"));
+        assert!(!modal.read(cx).has_prev_message());
+        modal.update(cx, |m, cx| {
+            m.request_next_message(window, cx);
+        });
+    })
+    .expect("re-advance to items-count frame should succeed");
+
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let modal = studio.read(cx).message_preview_modal();
+        assert_eq!(modal.read(cx).current_key(), Some("items-count"));
         // Introduce unsaved changes and attempt to close -> dialog keeps panel open.
         modal.update(cx, |m, cx| {
             m.start_editing_locale("de", window, cx);

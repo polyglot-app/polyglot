@@ -496,21 +496,47 @@ fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut T
             if edits.as_slice() == [("fr".to_string(), "Bonjour {$name}".to_string())]
     )));
 
-    // Escape exits edit mode first, and a second Escape emits Closed.
+    // Escape while editing discards unsaved changes, loses focus and returns to preview;
+    // Cmd+Enter while editing saves edits and returns to preview; Escape outside edit closes.
     vcx.update(|window, cx| {
         modal.update(cx, |m, cx| {
             m.start_editing_locale("en", window, cx);
+            m.set_editing_value("Temporary discarded edit".to_string(), window, cx);
         });
         window.render_frame(cx);
         assert_eq!(modal.read(cx).editing_locale(), Some("en"));
-        modal.read(cx).focus_handle(cx).focus(window, cx);
+        assert!(modal.read(cx).has_unsaved_changes());
     });
     send_key(&mut vcx, "escape");
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert_eq!(modal.read(cx).editing_locale(), None);
-        modal.read(cx).focus_handle(cx).focus(window, cx);
+        assert!(
+            !modal.read(cx).has_unsaved_changes(),
+            "Escape should discard unsaved changes for the edited locale"
+        );
+        // Cmd+Enter saves valid edits and returns to preview mode.
+        modal.update(cx, |m, cx| {
+            m.start_editing_locale("en", window, cx);
+            m.set_editing_value("Updated {$name}".to_string(), window, cx);
+        });
+        window.render_frame(cx);
+        assert!(modal.read(cx).has_unsaved_changes());
     });
+    send_key(&mut vcx, "cmd-enter");
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(modal.read(cx).editing_locale(), None);
+        assert!(
+            !modal.read(cx).has_unsaved_changes(),
+            "Cmd+Enter should save edits and clear unsaved state"
+        );
+    });
+    assert!(events.borrow().iter().any(|ev| matches!(
+        ev,
+        MessagePreviewModalEvent::SaveLocaleEdits { edits, .. }
+            if edits.as_slice() == [("en".to_string(), "Updated {$name}".to_string())]
+    )));
     let before_close = events.borrow().len();
     send_key(&mut vcx, "escape");
     vcx.update(|window, cx| {

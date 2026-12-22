@@ -1079,10 +1079,12 @@ tooltip-settings-ai-local-save = Simpan pengaturan host dan port {$provider}
 # Editor Pesan Berdampingan
 preview-edit-save-btn = Simpan
 preview-edit-placeholder = Masukkan nilai pesan untuk {$locale}…
-preview-next-message-btn = Pesan berikutnya
+preview-prev-message-btn = Sebelumnya
+preview-next-message-btn = Berikutnya
 preview-unsaved-badge = Belum disimpan
 tooltip-preview-click-to-edit = Klik untuk mengedit {$locale}
 tooltip-preview-edit-save = Simpan perubahan pesan dan kompilasi ulang
+tooltip-preview-prev-message = Simpan perubahan dan kembali ke pesan sebelumnya
 tooltip-preview-next-message = Simpan perubahan dan lanjut ke pesan berikutnya
 dialog-unsaved-message-title = Perubahan pesan belum disimpan
 dialog-unsaved-message-body = Anda memiliki perubahan yang belum disimpan untuk "{$key}". Apakah Anda ingin menyimpannya sebelum menutup?

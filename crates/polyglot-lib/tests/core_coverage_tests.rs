@@ -1783,7 +1783,8 @@ source_dir = "locales"
         Some(polyglot_lib::Severity::Warning)
     );
 
-    // Ordered message keys and next_message_key follow source-file definition order.
+    // Ordered message keys, previous_message_key and next_message_key follow source-file definition order.
     assert_eq!(polyglot_lib::ordered_message_keys(&cat), vec!["greet"]);
+    assert_eq!(polyglot_lib::previous_message_key(&cat, "greet"), None);
     assert_eq!(polyglot_lib::next_message_key(&cat, "greet"), None);
 }

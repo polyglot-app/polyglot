@@ -424,6 +424,14 @@ pub fn ordered_message_keys(catalog: &ProjectCatalog) -> Vec<String> {
     keys
 }
 
+/// Returns the previous flattened message key before `current_key` in `catalog`'s source locale,
+/// or `None` if `current_key` is the first message (or not found).
+pub fn previous_message_key(catalog: &ProjectCatalog, current_key: &str) -> Option<String> {
+    let keys = ordered_message_keys(catalog);
+    let pos = keys.iter().position(|k| k == current_key)?;
+    pos.checked_sub(1).and_then(|prev| keys.get(prev).cloned())
+}
+
 /// Returns the next flattened message key after `current_key` in `catalog`'s source locale, or
 /// `None` if `current_key` is the last message (or not found).
 pub fn next_message_key(catalog: &ProjectCatalog, current_key: &str) -> Option<String> {
