@@ -1577,7 +1577,11 @@ source_dir = "locales"
     )
     .await;
     assert!(!bad_loc.ok);
-    assert!(bad_loc.content.contains("not configured"));
+    assert!(
+        bad_loc.content.contains("not configured"),
+        "expected 'not configured', got: {}",
+        bad_loc.content
+    );
 
     // Source locale returns explicit error.
     let src_loc = execute_tool(

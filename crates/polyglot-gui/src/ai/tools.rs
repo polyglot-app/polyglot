@@ -1715,9 +1715,11 @@ fn tool_get_translation_diff(handle: &ProjectHandle, args: &Value) -> ToolOutcom
         Ok(s) => s,
         Err(err) => return error_outcome(summary, err),
     };
-    let (config, store, project_id) = match open_synced_store(handle) {
-        Ok(v) => v,
-        Err(err) => return error_outcome(summary, err),
+    let config = match PolyglotConfig::load(&handle.config_path) {
+        Ok(c) => c,
+        Err(err) => {
+            return error_outcome(summary, format!("Failed to load polyglot.toml: {err}"));
+        }
     };
     let locale = match resolve_configured_locale(&config, raw_locale) {
         Ok(loc) => loc,
@@ -1729,6 +1731,10 @@ fn tool_get_translation_diff(handle: &ProjectHandle, args: &Value) -> ToolOutcom
             format!("Locale '{locale}' is the project source locale; pass a target locale instead"),
         );
     }
+    let (_, store, project_id) = match open_synced_store(handle) {
+        Ok(v) => v,
+        Err(err) => return error_outcome(summary, err),
+    };
     let summary = format!("Computed translation diff ({locale})");
     let limit = args
         .get("limit")

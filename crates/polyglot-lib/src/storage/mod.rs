@@ -209,12 +209,24 @@ impl TranslationStore {
         db_path: Option<PathBuf>,
         enable_wal: bool,
     ) -> Result<Self, PolyglotError> {
+        static INIT_DB_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+        let _init_guard = if db_path.is_some() {
+            Some(
+                INIT_DB_LOCK
+                    .get_or_init(|| std::sync::Mutex::new(()))
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()),
+            )
+        } else {
+            None
+        };
+
+        conn.pragma_update(None, "busy_timeout", 5000_i64)?;
         if enable_wal {
             conn.pragma_update(None, "journal_mode", "WAL")?;
             conn.pragma_update(None, "synchronous", "NORMAL")?;
         }
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.pragma_update(None, "busy_timeout", 5000_i64)?;
 
         embedded::migrations::runner()
             .run(&mut conn)
