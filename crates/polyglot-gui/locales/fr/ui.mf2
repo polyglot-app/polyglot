@@ -1126,3 +1126,16 @@ message-editor-ctx-translate-language = Traduire la langue
 settings-general-spellcheck = Vérification orthographique dans l'éditeur de messages
 settings-general-spellcheck-desc = Souligner les mots mal orthographiés avec le vérificateur du système pour la langue active en ignorant les variables de syntaxe et les termes protégés.
 tooltip-settings-general-spellcheck = Activer ou désactiver la vérification orthographique native dans l'éditeur de messages
+
+# Paramètres généraux : Profil utilisateur
+settings-profile-heading = Profil
+settings-profile-username = Nom d'utilisateur
+settings-profile-username-desc = Votre nom d'affichage utilisé pour l'attribution locale et la collaboration entre pairs.
+settings-profile-username-placeholder = Saisissez votre nom…
+settings-profile-languages = Langues
+settings-profile-languages-desc = Langues que vous maîtrisez ou traduisez couramment.
+settings-profile-languages-add-placeholder = Ajouter une langue…
+settings-profile-languages-empty = Aucune langue sélectionnée.
+tooltip-settings-profile-username = Modifier votre nom d'utilisateur de profil
+tooltip-settings-profile-language-add = Ajouter une langue à votre profil
+tooltip-settings-profile-language-remove = Retirer {$language} de votre profil

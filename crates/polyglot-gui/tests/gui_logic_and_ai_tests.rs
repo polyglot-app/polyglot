@@ -1814,6 +1814,7 @@ mod settings_themes_search_menu_tests {
         let mut settings = GuiSettings {
             theme: ThemePreference::Dark,
             palette: ThemePalette::Nord,
+            profile: polyglot_gui::settings::UserProfileSettings::default(),
             ai_model: Some("openai::gpt-4o".to_string()),
             auto_translate_new_language: false,
             auto_translate_message_editor: false,

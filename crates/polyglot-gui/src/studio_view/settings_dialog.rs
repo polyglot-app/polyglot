@@ -1,5 +1,44 @@
 use super::*;
 
+/// Selectable BCP 47 language option for the General Settings Profile languages picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ProfileLanguageOption {
+    pub tag: SharedString,
+    pub label: SharedString,
+}
+
+impl SelectItem for ProfileLanguageOption {
+    type Value = SharedString;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.tag
+    }
+}
+
+fn build_profile_language_options(selected: &[String]) -> SearchableVec<ProfileLanguageOption> {
+    let items: Vec<ProfileLanguageOption> = SUPPORTED_LOCALES
+        .iter()
+        .filter(|loc| !selected.iter().any(|s| s.eq_ignore_ascii_case(loc.tag)))
+        .map(|loc| ProfileLanguageOption {
+            tag: SharedString::from(loc.tag),
+            label: SharedString::from(format!("{} ({})", loc.english_name, loc.tag)),
+        })
+        .collect();
+    SearchableVec::new(items)
+}
+
+fn format_profile_language_chip(tag: &str) -> String {
+    if let Some(loc) = polyglot_lib::find_supported_locale(tag) {
+        format!("{} ({})", loc.english_name, loc.tag)
+    } else {
+        tag.to_string()
+    }
+}
+
 /// Live probe state displayed next to each local AI inference server in Settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum LocalProbeStatus {
@@ -76,6 +115,69 @@ impl PolyglotStudio {
             |_this, _state, event, _window, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
+                }
+            },
+        ));
+
+        let username_str = self.settings.profile.username.clone();
+        let profile_username_input =
+            if let Some(existing) = self.settings_profile_username_input.clone() {
+                existing.update(cx, |inp, cx| {
+                    inp.set_value(username_str.clone(), window, cx);
+                    inp.set_placeholder(t(keys::SETTINGS_PROFILE_USERNAME_PLACEHOLDER), window, cx);
+                });
+                existing
+            } else {
+                let state = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .default_value(username_str.clone())
+                        .placeholder(t(keys::SETTINGS_PROFILE_USERNAME_PLACEHOLDER))
+                });
+                self.settings_profile_username_input = Some(state.clone());
+                state
+            };
+        self.settings_profile_username_sub = Some(cx.subscribe_in(
+            &profile_username_input,
+            window,
+            |this, state, event, window, cx| match event {
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                    let raw = state.read(cx).value().to_string();
+                    this.set_profile_username(&raw, cx);
+                    let normalized = this.settings.profile.username.clone();
+                    if state.read(cx).value().as_ref() != normalized {
+                        state.update(cx, |inp, cx| {
+                            inp.set_value(normalized, window, cx);
+                        });
+                    }
+                }
+                _ => {}
+            },
+        ));
+
+        let lang_options = build_profile_language_options(&self.settings.profile.languages);
+        let profile_lang_select = if let Some(existing) = self.settings_profile_lang_select.clone()
+        {
+            existing.update(cx, |sel, cx| {
+                sel.set_items(lang_options, window, cx);
+                sel.set_selected_index(None, window, cx);
+            });
+            existing
+        } else {
+            let state =
+                cx.new(|cx| SelectState::new(lang_options, None, window, cx).searchable(true));
+            self.settings_profile_lang_select = Some(state.clone());
+            state
+        };
+        self.settings_profile_lang_sub = Some(cx.subscribe_in(
+            &profile_lang_select,
+            window,
+            |this,
+             _state,
+             event: &SelectEvent<SearchableVec<ProfileLanguageOption>>,
+             window,
+             cx| {
+                if let SelectEvent::Confirm(Some(tag)) = event {
+                    this.add_profile_language(tag.as_ref(), window, cx);
                 }
             },
         ));
@@ -184,18 +286,13 @@ impl PolyglotStudio {
             let active_tab = studio.read(cx).settings_active_tab;
             let current_pref = studio.read(cx).settings.theme;
             let current_palette = studio.read(cx).settings.palette;
-            let auto_translate_new_language = studio.read(cx).settings.auto_translate_new_language;
-            let auto_translate_message_editor =
-                studio.read(cx).settings.auto_translate_message_editor;
-            let spellcheck_enabled = studio.read(cx).settings.spellcheck_enabled;
             let studio_for_tabs = studio.clone();
 
             let tab_body = if active_tab == 0 {
                 Self::render_settings_general_tab(
                     &studio,
-                    auto_translate_new_language,
-                    auto_translate_message_editor,
-                    spellcheck_enabled,
+                    &profile_username_input,
+                    &profile_lang_select,
                     &max_tool_rounds_input,
                     cx,
                 )
@@ -379,6 +476,100 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Updates the local user's profile username in `GuiSettings` and the SQLite/Automerge store.
+    pub fn set_profile_username(&mut self, raw: &str, cx: &mut Context<Self>) {
+        let trimmed = raw.trim();
+        let next = if trimmed.is_empty() {
+            polyglot_lib::detect_os_display_name()
+        } else {
+            trimmed.to_string()
+        };
+        if self.settings.profile.username == next {
+            return;
+        }
+        self.settings.profile.username = next;
+        self.persist_profile_settings();
+        cx.notify();
+    }
+
+    /// Adds a BCP 47 language tag to the local user's profile and syncs it to `PersonDoc`.
+    pub fn add_profile_language(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let trimmed = tag.trim();
+        if trimmed.is_empty()
+            || self
+                .settings
+                .profile
+                .languages
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(trimmed))
+        {
+            return;
+        }
+        self.settings.profile.languages.push(trimmed.to_string());
+        self.settings.profile.languages.sort();
+        self.refresh_profile_lang_select(window, cx);
+        self.persist_profile_settings();
+        cx.notify();
+    }
+
+    /// Removes a BCP 47 language tag from the local user's profile and syncs it to `PersonDoc`.
+    pub fn remove_profile_language(
+        &mut self,
+        tag: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.settings.profile.languages.len();
+        self.settings
+            .profile
+            .languages
+            .retain(|existing| !existing.eq_ignore_ascii_case(tag));
+        if self.settings.profile.languages.len() == before {
+            return;
+        }
+        self.refresh_profile_lang_select(window, cx);
+        self.persist_profile_settings();
+        cx.notify();
+    }
+
+    fn refresh_profile_lang_select(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(sel) = self.settings_profile_lang_select.as_ref() {
+            let options = build_profile_language_options(&self.settings.profile.languages);
+            sel.update(cx, |state, cx| {
+                state.set_items(options, window, cx);
+                state.set_selected_index(None, window, cx);
+            });
+        }
+    }
+
+    fn persist_profile_settings(&self) {
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
+            warn!(error = %err, "failed to persist user profile settings");
+        }
+        if !self.is_persist_disabled() {
+            let store_res = match self.db_path.as_deref() {
+                Some(path) => TranslationStore::open_at(path),
+                None => TranslationStore::open_default(),
+            };
+            match store_res {
+                Ok(store) => {
+                    if let Err(err) = store.update_local_profile(
+                        &self.settings.profile.username,
+                        self.settings.profile.email.as_deref(),
+                        &self.settings.profile.languages,
+                    ) {
+                        warn!(error = %err, "failed to sync user profile to Automerge store");
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, "failed to open translation store for profile sync");
+                }
+            }
+        }
+    }
+
     /// Enables or disables native OS spell checking in the Message Editor.
     pub fn set_spellcheck_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.settings.spellcheck_enabled == enabled {
@@ -413,12 +604,19 @@ impl PolyglotStudio {
 
     pub(super) fn render_settings_general_tab(
         studio: &Entity<Self>,
-        auto_translate_new_language: bool,
-        auto_translate_message_editor: bool,
-        spellcheck_enabled: bool,
+        profile_username_input: &Entity<InputState>,
+        profile_lang_select: &Entity<SelectState<SearchableVec<ProfileLanguageOption>>>,
         max_tool_rounds_input: &Entity<InputState>,
         cx: &App,
     ) -> AnyElement {
+        let (auto_translate_new_language, auto_translate_message_editor, spellcheck_enabled) = {
+            let s = &studio.read(cx).settings;
+            (
+                s.auto_translate_new_language,
+                s.auto_translate_message_editor,
+                s.spellcheck_enabled,
+            )
+        };
         #[cfg(not(feature = "spellcheck"))]
         let _ = spellcheck_enabled;
         let studio_for_switch = studio.clone();
@@ -436,13 +634,206 @@ impl PolyglotStudio {
             &[("min", min_rounds.into()), ("max", max_rounds.into())],
         );
 
+        div()
+            .id("settings-general-tab-scroll")
+            .max_h(px(460.))
+            .overflow_y_scrollbar()
+            .pr_1()
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(Self::render_settings_profile_section(
+                        studio,
+                        profile_username_input,
+                        profile_lang_select,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .child(t(keys::SETTINGS_GENERAL_HEADING)),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .px_3()
+                            .py_2p5()
+                            .gap_4()
+                            .items_center()
+                            .justify_between()
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().secondary.opacity(0.25))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_medium()
+                                            .text_color(cx.theme().foreground)
+                                            .child(switch_label.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(t(keys::SETTINGS_TRANSLATE_AUTO_NEW_LANG_DESC)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-general-auto-new-lang-wrap")
+                                    .flex_shrink_0()
+                                    .accessibility_id("settings.general.auto-new-language")
+                                    .tooltip(text_tooltip(switch_tip))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                    .child(
+                                        Switch::new("settings-general-auto-new-lang-switch")
+                                            .accessibility_label(switch_label)
+                                            .small()
+                                            .checked(auto_translate_new_language)
+                                            .on_click(move |checked, _, cx| {
+                                                let enabled = *checked;
+                                                studio_for_switch.update(cx, |studio, cx| {
+                                                    studio.set_auto_translate_new_language(
+                                                        enabled, cx,
+                                                    );
+                                                });
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .child(Self::render_settings_auto_translate_editor_row(
+                        studio,
+                        auto_translate_message_editor,
+                        cx,
+                    ))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .px_3()
+                            .py_2p5()
+                            .gap_4()
+                            .items_center()
+                            .justify_between()
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().secondary.opacity(0.25))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_medium()
+                                            .text_color(cx.theme().foreground)
+                                            .child(max_rounds_label.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(max_rounds_desc),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-general-max-tool-rounds-wrap")
+                                    .w(px(88.))
+                                    .flex_shrink_0()
+                                    .tooltip(text_tooltip(max_rounds_tip))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                    .child(
+                                        Input::new(max_tool_rounds_input)
+                                            .accessibility_id("settings.general.max-tool-rounds")
+                                            .aria_label(max_rounds_label)
+                                            .small(),
+                                    ),
+                            ),
+                    )
+                    .when(cfg!(feature = "spellcheck"), |col| {
+                        col.child(Self::render_settings_spellcheck_row(
+                            studio,
+                            spellcheck_enabled,
+                            cx,
+                        ))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_profile_section(
+        studio: &Entity<Self>,
+        username_input: &Entity<InputState>,
+        lang_select: &Entity<SelectState<SearchableVec<ProfileLanguageOption>>>,
+        cx: &App,
+    ) -> AnyElement {
+        let username_label = t(keys::SETTINGS_PROFILE_USERNAME);
+        let username_desc = t(keys::SETTINGS_PROFILE_USERNAME_DESC);
+        let username_tip = t(keys::TOOLTIP_SETTINGS_PROFILE_USERNAME);
+        let langs_label = t(keys::SETTINGS_PROFILE_LANGUAGES);
+        let langs_desc = t(keys::SETTINGS_PROFILE_LANGUAGES_DESC);
+        let lang_add_tip = t(keys::TOOLTIP_SETTINGS_PROFILE_LANGUAGE_ADD);
+        let selected_langs = studio.read(cx).settings.profile.languages.clone();
+
+        let chips: Vec<AnyElement> = selected_langs
+            .iter()
+            .enumerate()
+            .map(|(ix, tag)| {
+                let tag_owned = tag.clone();
+                let chip_label = format_profile_language_chip(tag);
+                let remove_tip = tf(
+                    keys::TOOLTIP_SETTINGS_PROFILE_LANGUAGE_REMOVE,
+                    &[("language", chip_label.as_str().into())],
+                );
+                let studio_remove = studio.clone();
+                h_flex()
+                    .id(("profile-lang-chip", ix))
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
+                    .child(div().text_xs().child(chip_label))
+                    .child(with_tooltip(
+                        ("profile-lang-remove-tip", ix),
+                        remove_tip.clone(),
+                        Button::new(("profile-lang-remove-btn", ix))
+                            .accessibility_id(format!(
+                                "settings.general.profile.language.{tag}.remove"
+                            ))
+                            .accessibility_label(remove_tip)
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .on_click(move |_, window, cx| {
+                                studio_remove.update(cx, |s, cx| {
+                                    s.remove_profile_language(&tag_owned, window, cx);
+                                });
+                            }),
+                    ))
+                    .into_any_element()
+            })
+            .collect();
+
         v_flex()
-            .gap_3()
+            .gap_2()
             .child(
                 div()
                     .text_sm()
                     .font_semibold()
-                    .child(t(keys::SETTINGS_GENERAL_HEADING)),
+                    .child(t(keys::SETTINGS_PROFILE_HEADING)),
             )
             .child(
                 h_flex()
@@ -466,94 +857,97 @@ impl PolyglotStudio {
                                     .text_sm()
                                     .font_medium()
                                     .text_color(cx.theme().foreground)
-                                    .child(switch_label.clone()),
+                                    .child(username_label.clone()),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(t(keys::SETTINGS_TRANSLATE_AUTO_NEW_LANG_DESC)),
+                                    .child(username_desc),
                             ),
                     )
                     .child(
                         div()
-                            .id("settings-general-auto-new-lang-wrap")
+                            .id("settings-profile-username-wrap")
+                            .w(px(210.))
                             .flex_shrink_0()
-                            .accessibility_id("settings.general.auto-new-language")
-                            .tooltip(text_tooltip(switch_tip))
+                            .tooltip(text_tooltip(username_tip))
                             .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                             .child(
-                                Switch::new("settings-general-auto-new-lang-switch")
-                                    .accessibility_label(switch_label)
-                                    .small()
-                                    .checked(auto_translate_new_language)
-                                    .on_click(move |checked, _, cx| {
-                                        let enabled = *checked;
-                                        studio_for_switch.update(cx, |studio, cx| {
-                                            studio.set_auto_translate_new_language(enabled, cx);
-                                        });
-                                    }),
-                            ),
-                    ),
-            )
-            .child(Self::render_settings_auto_translate_editor_row(
-                studio,
-                auto_translate_message_editor,
-                cx,
-            ))
-            .child(
-                h_flex()
-                    .w_full()
-                    .px_3()
-                    .py_2p5()
-                    .gap_4()
-                    .items_center()
-                    .justify_between()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().secondary.opacity(0.25))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_medium()
-                                    .text_color(cx.theme().foreground)
-                                    .child(max_rounds_label.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(max_rounds_desc),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("settings-general-max-tool-rounds-wrap")
-                            .w(px(88.))
-                            .flex_shrink_0()
-                            .tooltip(text_tooltip(max_rounds_tip))
-                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                            .child(
-                                Input::new(max_tool_rounds_input)
-                                    .accessibility_id("settings.general.max-tool-rounds")
-                                    .aria_label(max_rounds_label)
+                                Input::new(username_input)
+                                    .accessibility_id("settings.general.profile.username")
+                                    .aria_label(username_label)
                                     .small(),
                             ),
                     ),
             )
-            .when(cfg!(feature = "spellcheck"), |col| {
-                col.child(Self::render_settings_spellcheck_row(
-                    studio,
-                    spellcheck_enabled,
-                    cx,
-                ))
-            })
+            .child(
+                v_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2p5()
+                    .gap_2()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary.opacity(0.25))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_4()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_medium()
+                                            .text_color(cx.theme().foreground)
+                                            .child(langs_label),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(langs_desc),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-profile-lang-select-wrap")
+                                    .w(px(210.))
+                                    .flex_shrink_0()
+                                    .accessibility_id("settings.general.profile.language-select")
+                                    .tooltip(text_tooltip(lang_add_tip.clone()))
+                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                    .child(
+                                        Select::new(lang_select)
+                                            .accessibility_label(lang_add_tip)
+                                            .small()
+                                            .placeholder(t(
+                                                keys::SETTINGS_PROFILE_LANGUAGES_ADD_PLACEHOLDER,
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(if chips.is_empty() {
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(keys::SETTINGS_PROFILE_LANGUAGES_EMPTY))
+                            .into_any_element()
+                    } else {
+                        h_flex()
+                            .flex_wrap()
+                            .gap_1p5()
+                            .children(chips)
+                            .into_any_element()
+                    }),
+            )
             .into_any_element()
     }
 

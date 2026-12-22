@@ -113,7 +113,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
 use gpui_kit::component::select::{
-    Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
+    SearchableVec, Select, SelectDelegate, SelectEvent, SelectGroup, SelectItem, SelectState,
 };
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
@@ -289,6 +289,11 @@ pub struct PolyglotStudio {
     settings_provider_search_sub: Option<Subscription>,
     settings_max_tool_rounds_input: Option<Entity<InputState>>,
     settings_max_tool_rounds_sub: Option<Subscription>,
+    settings_profile_username_input: Option<Entity<InputState>>,
+    settings_profile_username_sub: Option<Subscription>,
+    settings_profile_lang_select:
+        Option<Entity<SelectState<SearchableVec<settings_dialog::ProfileLanguageOption>>>>,
+    settings_profile_lang_sub: Option<Subscription>,
     settings_key_error: Option<String>,
     settings_expanded_local_provider: Option<LocalProviderKind>,
     settings_local_host_inputs: HashMap<LocalProviderKind, Entity<InputState>>,
@@ -1127,6 +1132,10 @@ impl PolyglotStudio {
             settings_provider_search_sub: None,
             settings_max_tool_rounds_input: None,
             settings_max_tool_rounds_sub: None,
+            settings_profile_username_input: None,
+            settings_profile_username_sub: None,
+            settings_profile_lang_select: None,
+            settings_profile_lang_sub: None,
             settings_key_error: None,
             settings_expanded_local_provider: None,
             settings_local_host_inputs: HashMap::new(),

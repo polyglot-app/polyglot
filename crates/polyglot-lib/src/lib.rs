@@ -58,8 +58,9 @@ pub use ir::{
     Pattern, PatternElement, ProjectCatalog, SpanInfo, TermEntry,
 };
 pub use locales::{
-    SUPPORTED_LOCALES, SupportedLocale, detect_host_locale, find_supported_locale,
-    match_supported_locale, parse_and_canonicalize_bcp47, search_supported_locales,
+    SUPPORTED_LOCALES, SupportedLocale, detect_host_locale, detect_os_locale,
+    find_supported_locale, match_supported_locale, parse_and_canonicalize_bcp47,
+    search_supported_locales,
 };
 pub use lock::ProjectBuildLock;
 pub use parser::{
@@ -91,9 +92,10 @@ pub use storage::{
     GlossaryRecord, GlossaryScope, GlossarySyncReport, GlossaryTermRecord, GlossaryTermSnapshot,
     GlossaryTermUpsert, GlossaryTranslationRecord, HistoryChangeAction, HistoryItemKind,
     HistoryPageCursor, LocaleDoc, LocaleHistoryItem, LocaleHistoryPage, MaterializeReport,
-    PersonRecord, ProjectRecord, RemoveStaleKeysReport, RevertResult, SearchDocType, SearchHit,
-    SemanticDiffItem, SemanticDiffReport, SyncReport, SyncTargetKeysReport, TeamMemberRecord,
-    TeamRecord, TeamRole, TmSuggestion, TranslationOrigin, TranslationStateKind, TranslationStore,
+    PERSON_DOC_SCHEMA_VERSION, PersonDoc, PersonProfileSnapshot, PersonRecord, ProjectRecord,
+    RemoveStaleKeysReport, RevertResult, SearchDocType, SearchHit, SemanticDiffItem,
+    SemanticDiffReport, SyncReport, SyncTargetKeysReport, TeamMemberRecord, TeamRecord, TeamRole,
+    TmSuggestion, TranslationOrigin, TranslationStateKind, TranslationStore,
     canonicalize_project_root, default_db_path, detect_os_display_name, export_glossary_to_string,
     format_history_timestamp, load_protected_terms_from_disk, parse_glossary_file,
     parse_glossary_str, resolve_storage_dir, storage_app_identifier,

@@ -1112,3 +1112,16 @@ message-editor-ctx-translate-language = Terjemahkan bahasa
 settings-general-spellcheck = Pemeriksa ejaan di Editor Pesan
 settings-general-spellcheck-desc = Garis bawahi kata yang salah eja menggunakan pemeriksa ejaan OS untuk bahasa aktif sambil mengabaikan variabel sintaks dan Istilah yang Dilindungi.
 tooltip-settings-general-spellcheck = Aktifkan atau nonaktifkan pemeriksa ejaan bawaan di Editor Pesan
+
+# Pengaturan Umum: Profil Pengguna
+settings-profile-heading = Profil
+settings-profile-username = Nama pengguna
+settings-profile-username-desc = Nama tampilan Anda untuk atribusi suntingan lokal dan kolaborasi rekan.
+settings-profile-username-placeholder = Masukkan nama Anda…
+settings-profile-languages = Bahasa
+settings-profile-languages-desc = Bahasa yang Anda kuasai atau terjemahkan dengan fasih.
+settings-profile-languages-add-placeholder = Tambahkan bahasa…
+settings-profile-languages-empty = Belum ada bahasa yang dipilih.
+tooltip-settings-profile-username = Edit nama pengguna profil Anda
+tooltip-settings-profile-language-add = Tambahkan bahasa ke profil Anda
+tooltip-settings-profile-language-remove = Hapus {$language} dari profil Anda

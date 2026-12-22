@@ -315,6 +315,7 @@ fn defaults_to_system_and_polyglot_and_round_trips() {
     let custom = GuiSettings {
         theme: ThemePreference::Dark,
         palette: ThemePalette::Catppuccin,
+        profile: polyglot_gui::settings::UserProfileSettings::default(),
         ai_model: Some("anthropic::claude-sonnet-4-5".to_string()),
         auto_translate_new_language: false,
         auto_translate_message_editor: true,

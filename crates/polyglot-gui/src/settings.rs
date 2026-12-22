@@ -385,6 +385,41 @@ fn default_ai_max_tool_rounds() -> usize {
     crate::ai::MAX_TOOL_ROUNDS
 }
 
+fn default_profile_username() -> String {
+    polyglot_lib::detect_os_display_name()
+}
+
+fn default_profile_languages() -> Vec<String> {
+    polyglot_lib::detect_os_locale()
+        .map(str::to_string)
+        .into_iter()
+        .collect()
+}
+
+/// Persisted user profile preferences synchronized with the SQLite/Automerge `PersonDoc`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserProfileSettings {
+    /// Display name / username (defaults to OS display name via `whoami`).
+    #[serde(default = "default_profile_username")]
+    pub username: String,
+    /// Optional email address (persisted for future Pro peer identity; not shown in CE Settings UI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// Canonical BCP 47 language tags the user knows (defaults to detected OS locale when available).
+    #[serde(default = "default_profile_languages")]
+    pub languages: Vec<String>,
+}
+
+impl Default for UserProfileSettings {
+    fn default() -> Self {
+        Self {
+            username: default_profile_username(),
+            email: None,
+            languages: default_profile_languages(),
+        }
+    }
+}
+
 /// Persisted panel visibility, split sizes, and window geometry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedLayoutState {
@@ -464,6 +499,9 @@ pub struct GuiSettings {
     /// Selected color palette family.
     #[serde(default)]
     pub palette: ThemePalette,
+    /// Local user profile (username, optional email and known languages).
+    #[serde(default)]
+    pub profile: UserProfileSettings,
     /// Last selected `genai` namespaced model specification (`"provider::model"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_model: Option<String>,
@@ -505,6 +543,7 @@ impl Default for GuiSettings {
         Self {
             theme: ThemePreference::default(),
             palette: ThemePalette::default(),
+            profile: UserProfileSettings::default(),
             ai_model: None,
             auto_translate_new_language: true,
             auto_translate_message_editor: false,

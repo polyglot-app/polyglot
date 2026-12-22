@@ -1,10 +1,14 @@
 //! People and teams identity storage backed by stable UUIDv4 identifiers.
 
 use crate::error::PolyglotError;
+use crate::locales::detect_os_locale;
+use crate::storage::person_doc::{PersonDoc, normalize_languages};
 use crate::storage::{TranslationStore, now_epoch_ms};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+const PERSON_DOC_COMPACT_THRESHOLD: i64 = 32;
 
 /// A person recorded in the Polyglot database.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -15,6 +19,9 @@ pub struct PersonRecord {
     pub display_name: String,
     /// Optional email address.
     pub email: Option<String>,
+    /// Canonical BCP 47 language tags the person knows.
+    #[serde(default)]
+    pub languages: Vec<String>,
     /// Whether this record represents the local user on this machine.
     pub is_local: bool,
     /// Creation timestamp in Unix epoch milliseconds.
@@ -107,36 +114,74 @@ pub fn detect_os_display_name() -> String {
     "Local User".to_string()
 }
 
-/// Ensures a default local person (`is_local = 1`) exists and returns it.
+/// Ensures a default local person (`is_local = 1`) and their Automerge profile document exist.
 pub(crate) fn ensure_local_person(conn: &Connection) -> Result<PersonRecord, PolyglotError> {
     if let Some(existing) = load_local_person(conn)? {
+        ensure_person_automerge_doc(conn, &existing)?;
         return Ok(existing);
     }
 
     let now = now_epoch_ms();
     let id = Uuid::new_v4().to_string();
     let display_name = detect_os_display_name();
+    let languages: Vec<String> = detect_os_locale().map(str::to_string).into_iter().collect();
+    let languages_json = serde_json::to_string(&languages)?;
 
     conn.execute(
-        "INSERT INTO people (id, display_name, email, is_local, created_at, updated_at)
-         VALUES (?1, ?2, NULL, 1, ?3, ?4)",
-        params![id, display_name, now, now],
+        "INSERT INTO people (id, display_name, email, languages_json, is_local, created_at, updated_at)
+         VALUES (?1, ?2, NULL, ?3, 1, ?4, ?5)",
+        params![id, display_name, languages_json, now, now],
     )?;
 
-    Ok(PersonRecord {
+    let record = PersonRecord {
         id,
         display_name,
         email: None,
+        languages,
         is_local: true,
         created_at: now,
         updated_at: now,
-    })
+    };
+    ensure_person_automerge_doc(conn, &record)?;
+    Ok(record)
+}
+
+fn ensure_person_automerge_doc(
+    conn: &Connection,
+    person: &PersonRecord,
+) -> Result<(), PolyglotError> {
+    let exists: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM person_automerge_docs WHERE person_id = ?1",
+            params![person.id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if exists.is_some() {
+        return Ok(());
+    }
+
+    let mut doc = PersonDoc::new(
+        &person.id,
+        &person.display_name,
+        person.email.as_deref(),
+        &person.languages,
+        person.updated_at,
+    )?;
+    let snapshot = doc.save();
+    let heads = doc.heads_bytes();
+    conn.execute(
+        "INSERT INTO person_automerge_docs (person_id, doc_snapshot, heads, change_count, updated_at)
+         VALUES (?1, ?2, ?3, 0, ?4)",
+        params![person.id, snapshot, heads, person.updated_at],
+    )?;
+    Ok(())
 }
 
 fn load_local_person(conn: &Connection) -> Result<Option<PersonRecord>, PolyglotError> {
     let row = conn
         .query_row(
-            "SELECT id, display_name, email, is_local, created_at, updated_at
+            "SELECT id, display_name, email, languages_json, is_local, created_at, updated_at
              FROM people WHERE is_local = 1 LIMIT 1",
             [],
             map_person_row,
@@ -145,18 +190,263 @@ fn load_local_person(conn: &Connection) -> Result<Option<PersonRecord>, Polyglot
     Ok(row)
 }
 
+fn load_person_by_id(
+    conn: &Connection,
+    person_id: &str,
+) -> Result<Option<PersonRecord>, PolyglotError> {
+    let row = conn
+        .query_row(
+            "SELECT id, display_name, email, languages_json, is_local, created_at, updated_at
+             FROM people WHERE id = ?1 LIMIT 1",
+            params![person_id],
+            map_person_row,
+        )
+        .optional()?;
+    Ok(row)
+}
+
 fn map_person_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PersonRecord> {
+    let langs_json: String = row.get(3)?;
+    let languages: Vec<String> = serde_json::from_str(&langs_json).unwrap_or_default();
     Ok(PersonRecord {
         id: row.get(0)?,
         display_name: row.get(1)?,
         email: row.get(2)?,
-        is_local: row.get::<_, i64>(3)? != 0,
-        created_at: row.get(4)?,
-        updated_at: row.get(5)?,
+        languages,
+        is_local: row.get::<_, i64>(4)? != 0,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
     })
 }
 
+fn load_person_doc_from_conn(
+    conn: &Connection,
+    person_id: &str,
+) -> Result<Option<PersonDoc>, PolyglotError> {
+    let snapshot: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT doc_snapshot FROM person_automerge_docs WHERE person_id = ?1",
+            params![person_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(snapshot) = snapshot else {
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT change_bytes FROM person_automerge_changes WHERE person_id = ?1 ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map(params![person_id], |row| row.get::<_, Vec<u8>>(0))?;
+    let mut changes = Vec::new();
+    for r in rows {
+        changes.push(r?);
+    }
+    Ok(Some(PersonDoc::load_from_parts(&snapshot, &changes)?))
+}
+
 impl TranslationStore {
+    /// Reads the latest local user [`PersonRecord`] directly from SQLite.
+    pub fn load_local_person(&self) -> Result<PersonRecord, PolyglotError> {
+        ensure_local_person(&self.conn)
+    }
+
+    /// Updates the local user's profile in both the Automerge [`PersonDoc`] (recording an
+    /// incremental change for future P2P sync) and the SQLite `people` read-model.
+    pub fn update_local_profile(
+        &self,
+        display_name: &str,
+        email: Option<&str>,
+        languages: &[String],
+    ) -> Result<PersonRecord, PolyglotError> {
+        let current = ensure_local_person(&self.conn)?;
+        let now = now_epoch_ms();
+        let trimmed_name = display_name.trim();
+        let effective_name = if trimmed_name.is_empty() {
+            detect_os_display_name()
+        } else {
+            trimmed_name.to_string()
+        };
+        let norm_email = email
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .map(str::to_string);
+        let norm_languages = normalize_languages(languages);
+
+        let mut doc = match load_person_doc_from_conn(&self.conn, &current.id)? {
+            Some(doc) => doc,
+            None => PersonDoc::new(
+                &current.id,
+                &current.display_name,
+                current.email.as_deref(),
+                &current.languages,
+                current.updated_at,
+            )?,
+        };
+
+        let changed =
+            doc.update_profile(&effective_name, norm_email.as_deref(), &norm_languages, now)?;
+        if !changed {
+            return Ok(current);
+        }
+
+        if let Some(commit) = doc.commit_incremental(Some("update profile"))? {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO person_automerge_changes
+                 (person_id, change_hash, change_bytes, actor_id, message, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    current.id,
+                    commit.change_hash,
+                    commit.change_bytes,
+                    commit.actor_id,
+                    "update profile",
+                    now
+                ],
+            )?;
+            let new_count: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM person_automerge_changes WHERE person_id = ?1",
+                params![current.id],
+                |row| row.get(0),
+            )?;
+            if new_count >= PERSON_DOC_COMPACT_THRESHOLD {
+                let compacted = doc.save();
+                self.conn.execute(
+                    "UPDATE person_automerge_docs
+                     SET doc_snapshot = ?1, heads = ?2, change_count = 0, updated_at = ?3
+                     WHERE person_id = ?4",
+                    params![compacted, commit.heads, now, current.id],
+                )?;
+                self.conn.execute(
+                    "DELETE FROM person_automerge_changes WHERE person_id = ?1",
+                    params![current.id],
+                )?;
+            } else {
+                self.conn.execute(
+                    "UPDATE person_automerge_docs
+                     SET heads = ?1, change_count = ?2, updated_at = ?3
+                     WHERE person_id = ?4",
+                    params![commit.heads, new_count, now, current.id],
+                )?;
+            }
+        }
+
+        let languages_json = serde_json::to_string(&norm_languages)?;
+        self.conn.execute(
+            "UPDATE people
+             SET display_name = ?1, email = ?2, languages_json = ?3, updated_at = ?4
+             WHERE id = ?5",
+            params![effective_name, norm_email, languages_json, now, current.id],
+        )?;
+
+        Ok(PersonRecord {
+            id: current.id,
+            display_name: effective_name,
+            email: norm_email,
+            languages: norm_languages,
+            is_local: true,
+            created_at: current.created_at,
+            updated_at: now,
+        })
+    }
+
+    /// Loads the hydrated Automerge [`PersonDoc`] for `person_id` (for P2P sync/export).
+    pub fn load_person_doc(&self, person_id: &str) -> Result<PersonDoc, PolyglotError> {
+        if let Some(doc) = load_person_doc_from_conn(&self.conn, person_id)? {
+            return Ok(doc);
+        }
+        let Some(person) = load_person_by_id(&self.conn, person_id)? else {
+            return Err(PolyglotError::Storage(format!(
+                "person '{person_id}' not found"
+            )));
+        };
+        ensure_person_automerge_doc(&self.conn, &person)?;
+        load_person_doc_from_conn(&self.conn, person_id)?.ok_or_else(|| {
+            PolyglotError::Storage(format!("failed to load person doc for '{person_id}'"))
+        })
+    }
+
+    /// Applies remote Automerge snapshot or incremental change bytes for `person_id`, persists
+    /// the merged CRDT document and materializes the updated profile into `people`.
+    pub fn apply_remote_person_changes(
+        &self,
+        person_id: &str,
+        change_bytes: &[u8],
+    ) -> Result<PersonRecord, PolyglotError> {
+        let mut doc = match load_person_doc_from_conn(&self.conn, person_id)? {
+            Some(mut existing) => {
+                existing.load_incremental(change_bytes)?;
+                existing
+            }
+            None => PersonDoc::load_from_parts(change_bytes, &[])?,
+        };
+        let snap = doc.snapshot()?;
+        let now = if snap.updated_at > 0 {
+            snap.updated_at
+        } else {
+            now_epoch_ms()
+        };
+        let effective_id = if snap.person_id.is_empty() {
+            person_id.to_string()
+        } else {
+            snap.person_id
+        };
+        let languages_json = serde_json::to_string(&snap.languages)?;
+        let compacted = doc.save();
+        let heads = doc.heads_bytes();
+
+        let existing_person = load_person_by_id(&self.conn, &effective_id)?;
+        let (is_local, created_at) = match existing_person {
+            Some(p) => {
+                self.conn.execute(
+                    "UPDATE people
+                     SET display_name = ?1, email = ?2, languages_json = ?3, updated_at = ?4
+                     WHERE id = ?5",
+                    params![
+                        snap.display_name,
+                        snap.email,
+                        languages_json,
+                        now,
+                        effective_id
+                    ],
+                )?;
+                (p.is_local, p.created_at)
+            }
+            None => {
+                self.conn.execute(
+                    "INSERT INTO people (id, display_name, email, languages_json, is_local, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
+                    params![effective_id, snap.display_name, snap.email, languages_json, now, now],
+                )?;
+                (false, now)
+            }
+        };
+
+        self.conn.execute(
+            "INSERT INTO person_automerge_docs (person_id, doc_snapshot, heads, change_count, updated_at)
+             VALUES (?1, ?2, ?3, 0, ?4)
+             ON CONFLICT(person_id) DO UPDATE SET
+                 doc_snapshot = excluded.doc_snapshot,
+                 heads = excluded.heads,
+                 change_count = 0,
+                 updated_at = excluded.updated_at",
+            params![effective_id, compacted, heads, now],
+        )?;
+        self.conn.execute(
+            "DELETE FROM person_automerge_changes WHERE person_id = ?1",
+            params![effective_id],
+        )?;
+
+        Ok(PersonRecord {
+            id: effective_id,
+            display_name: snap.display_name,
+            email: snap.email,
+            languages: snap.languages,
+            is_local,
+            created_at,
+            updated_at: now,
+        })
+    }
+
     /// Creates a new non-local person with a fresh UUIDv4.
     pub fn create_person(
         &self,
@@ -166,24 +456,27 @@ impl TranslationStore {
         let now = now_epoch_ms();
         let id = Uuid::new_v4().to_string();
         self.conn.execute(
-            "INSERT INTO people (id, display_name, email, is_local, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 0, ?4, ?5)",
+            "INSERT INTO people (id, display_name, email, languages_json, is_local, created_at, updated_at)
+             VALUES (?1, ?2, ?3, '[]', 0, ?4, ?5)",
             params![id, display_name, email, now, now],
         )?;
-        Ok(PersonRecord {
+        let record = PersonRecord {
             id,
             display_name: display_name.to_string(),
             email: email.map(str::to_string),
+            languages: Vec::new(),
             is_local: false,
             created_at: now,
             updated_at: now,
-        })
+        };
+        ensure_person_automerge_doc(&self.conn, &record)?;
+        Ok(record)
     }
 
     /// Lists all people ordered by local user first, then display name.
     pub fn list_people(&self) -> Result<Vec<PersonRecord>, PolyglotError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, display_name, email, is_local, created_at, updated_at
+            "SELECT id, display_name, email, languages_json, is_local, created_at, updated_at
              FROM people ORDER BY is_local DESC, display_name ASC",
         )?;
         let rows = stmt.query_map([], map_person_row)?;

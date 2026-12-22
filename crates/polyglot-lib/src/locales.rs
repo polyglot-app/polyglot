@@ -334,19 +334,25 @@ pub fn match_supported_locale(raw: &str) -> Option<&'static str> {
 }
 
 /// Detects the host OS's current preferred locale and maps it to a canonical tag in
-/// [`SUPPORTED_LOCALES`], preferring regional variants when supported and falling back to `"en"`.
-pub fn detect_host_locale() -> &'static str {
+/// [`SUPPORTED_LOCALES`], returning `None` if no supported OS locale can be determined.
+pub fn detect_os_locale() -> Option<&'static str> {
     if let Some(primary) = sys_locale::get_locale()
         && let Some(matched) = match_supported_locale(&primary)
     {
-        return matched;
+        return Some(matched);
     }
     for candidate in sys_locale::get_locales() {
         if let Some(matched) = match_supported_locale(&candidate) {
-            return matched;
+            return Some(matched);
         }
     }
-    "en"
+    None
+}
+
+/// Detects the host OS's current preferred locale and maps it to a canonical tag in
+/// [`SUPPORTED_LOCALES`], preferring regional variants when supported and falling back to `"en"`.
+pub fn detect_host_locale() -> &'static str {
+    detect_os_locale().unwrap_or("en")
 }
 
 /// Returns supported BCP 47 locales, optionally filtered by a case-insensitive substring match

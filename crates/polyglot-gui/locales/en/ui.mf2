@@ -1122,3 +1122,16 @@ message-editor-ctx-translate-language = Translate language
 settings-general-spellcheck = Spell check in Message Editor
 settings-general-spellcheck-desc = Underline misspelled words using the OS spell checker for the active language while ignoring syntax variables and Protected Terms.
 tooltip-settings-general-spellcheck = Toggle native spell checking in the Message Editor
+
+# General Settings: User Profile
+settings-profile-heading = Profile
+settings-profile-username = Username
+settings-profile-username-desc = Your display name used for local edit attribution and peer collaboration.
+settings-profile-username-placeholder = Enter your name…
+settings-profile-languages = Languages
+settings-profile-languages-desc = Languages you know or translate fluently.
+settings-profile-languages-add-placeholder = Add a language…
+settings-profile-languages-empty = No languages selected.
+tooltip-settings-profile-username = Edit your profile username
+tooltip-settings-profile-language-add = Add a language to your profile
+tooltip-settings-profile-language-remove = Remove {$language} from your profile

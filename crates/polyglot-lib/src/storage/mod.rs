@@ -12,6 +12,7 @@ pub mod glossary_io;
 pub mod glossary_sync;
 pub mod history;
 pub mod identity;
+pub mod person_doc;
 pub mod search;
 pub mod sync;
 pub mod tm;
@@ -40,6 +41,7 @@ pub use history::{
     format_history_timestamp,
 };
 pub use identity::{PersonRecord, TeamMemberRecord, TeamRecord, TeamRole, detect_os_display_name};
+pub use person_doc::{PERSON_DOC_SCHEMA_VERSION, PersonDoc, PersonProfileSnapshot};
 pub use search::{SearchDocType, SearchHit};
 pub use sync::{
     DbLocaleSummary, DbProjectStatus, DeleteWorkspaceDataReport, MaterializeReport, ProjectRecord,

@@ -5,16 +5,40 @@
 
 -- People identified by stable UUIDv4 (device-level P2P peer IDs will link here in a follow-up)
 CREATE TABLE people (
-    id            TEXT    PRIMARY KEY,
-    display_name  TEXT    NOT NULL,
-    email         TEXT,
-    is_local      INTEGER NOT NULL DEFAULT 0,
-    created_at    INTEGER NOT NULL,
-    updated_at    INTEGER NOT NULL
+    id              TEXT    PRIMARY KEY,
+    display_name    TEXT    NOT NULL,
+    email           TEXT,
+    languages_json  TEXT    NOT NULL DEFAULT '[]',
+    is_local        INTEGER NOT NULL DEFAULT 0,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
 );
 
 CREATE UNIQUE INDEX idx_people_single_local
     ON people (is_local) WHERE is_local = 1;
+
+-- Per-person Automerge CRDT snapshots and incremental change logs (for multi-device & P2P profile sync)
+CREATE TABLE person_automerge_docs (
+    person_id     TEXT    PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+    doc_snapshot  BLOB    NOT NULL,
+    heads         BLOB    NOT NULL,
+    change_count  INTEGER NOT NULL DEFAULT 0,
+    updated_at    INTEGER NOT NULL
+);
+
+CREATE TABLE person_automerge_changes (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id     TEXT    NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    change_hash   BLOB    NOT NULL,
+    change_bytes  BLOB    NOT NULL,
+    actor_id      TEXT    NOT NULL,
+    message       TEXT,
+    created_at    INTEGER NOT NULL,
+    UNIQUE (person_id, change_hash)
+);
+
+CREATE INDEX idx_person_changes_created
+    ON person_automerge_changes (person_id, created_at DESC);
 
 -- Teams and memberships (UUIDv4 IDs)
 CREATE TABLE teams (
