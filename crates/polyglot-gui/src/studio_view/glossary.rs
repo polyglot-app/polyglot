@@ -141,61 +141,12 @@ impl PolyglotStudio {
             let Some(proj) = self.model.projects.get(target_ix) else {
                 continue;
             };
-            let Ok(project_record) = store.sync_project_config(&proj.root_dir, &proj.config) else {
-                continue;
-            };
-            let glossaries = store
-                .list_glossaries_for_project(project_record.id)
-                .unwrap_or_default();
-            let existing = glossaries
-                .iter()
-                .find(|g| g.kind == GlossaryKind::Protected && !g.is_global)
-                .or_else(|| {
-                    glossaries
-                        .iter()
-                        .find(|g| g.kind == GlossaryKind::Protected)
-                })
-                .cloned();
-            let glossary = match existing {
-                Some(g) => g,
-                None => match store.create_glossary(
-                    &t(keys::GLOSSARY_KIND_PROTECTED),
-                    GlossaryKind::Protected,
-                    &proj.config.project.source_locale,
-                    None,
-                    false,
-                    Some(project_record.id),
-                ) {
-                    Ok(g) => g,
-                    Err(err) => {
-                        warn!(error = %err, "failed to create Protected Terms glossary");
-                        continue;
-                    }
-                },
-            };
-
-            let mut seen = HashSet::new();
-            let mut upserts = Vec::new();
-            for (key, term) in entries {
-                if seen.insert(term.clone()) {
-                    upserts.push(GlossaryTermUpsert {
-                        term,
-                        case_sensitive: true,
-                        exact_match: true,
-                        notes: Some(format!("Source message: {key}")),
-                        ..GlossaryTermUpsert::default()
-                    });
-                }
+            if let Some((added, name)) =
+                add_protected_terms_for_project(&mut store, &proj.root_dir, &proj.config, entries)
+            {
+                total_added += added;
+                last_glossary_name = name;
             }
-            if upserts.is_empty() {
-                continue;
-            }
-            if let Err(err) = store.upsert_glossary_terms(&glossary.id, &upserts, None) {
-                warn!(error = %err, "failed to add batch terms to Protected Terms glossary");
-                continue;
-            }
-            total_added += upserts.len();
-            last_glossary_name = glossary.name;
         }
 
         if total_added == 0 {
@@ -1273,4 +1224,72 @@ impl PolyglotStudio {
             .and_then(|store| store.protected_term_matcher_for_project(root).ok())
             .is_some_and(|matcher| !matcher.is_empty())
     }
+}
+
+fn find_or_create_protected_glossary(
+    store: &mut TranslationStore,
+    project_id: i64,
+    source_locale: &str,
+) -> Option<polyglot_lib::GlossaryRecord> {
+    let glossaries = store
+        .list_glossaries_for_project(project_id)
+        .unwrap_or_default();
+    if let Some(existing) = glossaries
+        .iter()
+        .find(|g| g.kind == GlossaryKind::Protected && !g.is_global)
+        .or_else(|| {
+            glossaries
+                .iter()
+                .find(|g| g.kind == GlossaryKind::Protected)
+        })
+    {
+        return Some(existing.clone());
+    }
+    match store.create_glossary(
+        &t(keys::GLOSSARY_KIND_PROTECTED),
+        GlossaryKind::Protected,
+        source_locale,
+        None,
+        false,
+        Some(project_id),
+    ) {
+        Ok(g) => Some(g),
+        Err(err) => {
+            warn!(error = %err, "failed to create Protected Terms glossary");
+            None
+        }
+    }
+}
+
+fn add_protected_terms_for_project(
+    store: &mut TranslationStore,
+    root_dir: &Path,
+    config: &polyglot_lib::PolyglotConfig,
+    entries: Vec<(String, String)>,
+) -> Option<(usize, String)> {
+    let project_record = store.sync_project_config(root_dir, config).ok()?;
+    let glossary =
+        find_or_create_protected_glossary(store, project_record.id, &config.project.source_locale)?;
+
+    let mut seen = HashSet::new();
+    let mut upserts = Vec::new();
+    for (key, term) in entries {
+        if seen.insert(term.clone()) {
+            upserts.push(GlossaryTermUpsert {
+                term,
+                case_sensitive: true,
+                exact_match: true,
+                notes: Some(format!("Source message: {key}")),
+                ..GlossaryTermUpsert::default()
+            });
+        }
+    }
+    if upserts.is_empty() {
+        return None;
+    }
+    if let Err(err) = store.upsert_glossary_terms(&glossary.id, &upserts, None) {
+        warn!(error = %err, "failed to add batch terms to Protected Terms glossary");
+        return None;
+    }
+    Some((upserts.len(), glossary.name))
 }

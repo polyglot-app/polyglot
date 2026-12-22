@@ -2551,32 +2551,8 @@ fn partition_quick_translate_outcome(
         changed_translations.push((loc, new_val));
     }
 
-    let mut issues = Vec::new();
-    for (loc, skip_err) in &outcome.skipped {
-        warn!(
-            locale = %loc,
-            error = %skip_err,
-            "skipped invalid AI translation for target locale"
-        );
-        issues.push(format!("{loc}: {skip_err}"));
-    }
-    if !outcome.missing.is_empty() {
-        warn!(
-            missing = ?outcome.missing,
-            "model omitted requested target locale(s)"
-        );
-        issues.push(format!("Omitted locale(s): {}", outcome.missing.join(", ")));
-    }
-    if !unchanged_locales.is_empty() {
-        warn!(
-            unchanged = ?unchanged_locales,
-            "model returned unchanged/source-echoed translation(s)"
-        );
-        issues.push(format!(
-            "Unchanged translation(s): {}",
-            unchanged_locales.join(", ")
-        ));
-    }
+    let issues =
+        collect_quick_translate_issues(&outcome.skipped, &outcome.missing, &unchanged_locales);
 
     let identical_notice = (!naturally_identical_locales.is_empty()).then(|| {
         tf(
@@ -2591,6 +2567,35 @@ fn partition_quick_translate_outcome(
         warning,
         identical_notice,
     }
+}
+
+fn collect_quick_translate_issues(
+    skipped: &[(String, String)],
+    missing: &[String],
+    unchanged_locales: &[String],
+) -> Vec<String> {
+    let mut issues = Vec::new();
+    for (loc, skip_err) in skipped {
+        issues.push(format!("{loc}: {skip_err}"));
+    }
+    if !missing.is_empty() {
+        issues.push(format!("Omitted locale(s): {}", missing.join(", ")));
+    }
+    if !unchanged_locales.is_empty() {
+        issues.push(format!(
+            "Unchanged translation(s): {}",
+            unchanged_locales.join(", ")
+        ));
+    }
+    if !issues.is_empty() {
+        warn!(
+            skipped = skipped.len(),
+            missing = ?missing,
+            unchanged = ?unchanged_locales,
+            "quick message translation reported issues"
+        );
+    }
+    issues
 }
 
 fn load_translation_prep_context(

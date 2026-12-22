@@ -584,31 +584,28 @@ impl PolyglotStudio {
     }
 
     fn persist_profile_settings(&self) {
-        if !self.is_persist_disabled()
-            && let Err(err) = self.settings.save()
-        {
+        if self.is_persist_disabled() {
+            return;
+        }
+        if let Err(err) = self.settings.save() {
             warn!(error = %err, "failed to persist user profile settings");
         }
-        if !self.is_persist_disabled() {
-            let store_res = match self.db_path.as_deref() {
-                Some(path) => TranslationStore::open_at(path),
-                None => TranslationStore::open_default(),
-            };
-            match store_res {
-                Ok(store) => {
-                    if let Err(err) = store.update_local_profile(
-                        &self.settings.profile.username,
-                        self.settings.profile.email.as_deref(),
-                        &self.settings.profile.languages,
-                    ) {
-                        warn!(error = %err, "failed to sync user profile to Automerge store");
-                    }
-                }
-                Err(err) => {
-                    warn!(error = %err, "failed to open translation store for profile sync");
-                }
-            }
+        if let Err(err) = self.sync_profile_to_store() {
+            warn!(error = %err, "failed to sync user profile to Automerge store");
         }
+    }
+
+    fn sync_profile_to_store(&self) -> Result<(), polyglot_lib::PolyglotError> {
+        let store = match self.db_path.as_deref() {
+            Some(path) => TranslationStore::open_at(path)?,
+            None => TranslationStore::open_default()?,
+        };
+        store.update_local_profile(
+            &self.settings.profile.username,
+            self.settings.profile.email.as_deref(),
+            &self.settings.profile.languages,
+        )?;
+        Ok(())
     }
 
     /// Enables or disables native OS spell checking in the Message Editor.

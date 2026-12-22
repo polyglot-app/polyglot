@@ -220,23 +220,27 @@ pub fn init_logging() -> Option<WorkerGuard> {
     }
 
     if let Some(dir) = logs_dir {
-        let report = purge_expired_logs(&dir, LOG_RETENTION_DAYS);
-        for (path, err) in &report.errors {
-            tracing::warn!(
-                path = %path.display(),
-                error = %err,
-                "failed to purge expired log file"
-            );
-        }
-        if report.purged_count > 0 {
-            tracing::info!(
-                purged = report.purged_count,
-                retention_days = LOG_RETENTION_DAYS,
-                logs_dir = %dir.display(),
-                "purged expired log files"
-            );
-        }
+        purge_and_log_expired_logs(&dir);
     }
 
     guard
+}
+
+fn purge_and_log_expired_logs(dir: &Path) {
+    let report = purge_expired_logs(dir, LOG_RETENTION_DAYS);
+    for (path, err) in &report.errors {
+        tracing::warn!(
+            path = %path.display(),
+            error = %err,
+            "failed to purge expired log file"
+        );
+    }
+    if report.purged_count > 0 {
+        tracing::info!(
+            purged = report.purged_count,
+            retention_days = LOG_RETENTION_DAYS,
+            logs_dir = %dir.display(),
+            "purged expired log files"
+        );
+    }
 }

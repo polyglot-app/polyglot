@@ -351,24 +351,14 @@ pub async fn quick_translate_message_with_transcript(
             identical_locales: Vec::new(),
         });
     }
-    info!(
-        model = %model_spec,
-        key = %req.key,
-        source_locale = %req.source_locale,
-        targets = ?req.target_locales,
-        "starting quick message translation via submit_translations tool"
-    );
     let (system_prompt, user_prompt) = build_quick_translate_prompts(req);
-    if let Some(ref tx_ctx) = transcript {
-        let dedup_system = tx_ctx.take_system_prompt_if_new(&system_prompt);
-        tx_ctx.record(TranscriptEvent::QuickTranslateRequest {
-            key: req.key.clone(),
-            source_locale: req.source_locale.clone(),
-            target_locales: req.target_locales.clone(),
-            system_prompt: dedup_system,
-            user_prompt: user_prompt.clone(),
-        });
-    }
+    log_and_record_quick_translate_request(
+        transcript.as_ref(),
+        model_spec,
+        req,
+        &system_prompt,
+        &user_prompt,
+    );
     let chat_req = ChatRequest::new(vec![ChatMessage::user(user_prompt)])
         .with_system(system_prompt)
         .with_tools(vec![submit_translations_tool(&req.target_locales)]);
@@ -396,24 +386,69 @@ pub async fn quick_translate_message_with_transcript(
         }
     };
     let parsed = parse_quick_translate_tool_response(req, &response);
+    log_and_record_quick_translate_outcome(
+        transcript.as_ref(),
+        model_spec,
+        &req.key,
+        &response,
+        &parsed,
+        started,
+    );
+    parsed
+}
+
+fn log_and_record_quick_translate_request(
+    transcript: Option<&TranscriptContext>,
+    model_spec: &str,
+    req: &QuickTranslateRequest,
+    system_prompt: &str,
+    user_prompt: &str,
+) {
+    info!(
+        model = %model_spec,
+        key = %req.key,
+        source_locale = %req.source_locale,
+        targets = ?req.target_locales,
+        "starting quick message translation via submit_translations tool"
+    );
+    if let Some(tx_ctx) = transcript {
+        let dedup_system = tx_ctx.take_system_prompt_if_new(system_prompt);
+        tx_ctx.record(TranscriptEvent::QuickTranslateRequest {
+            key: req.key.clone(),
+            source_locale: req.source_locale.clone(),
+            target_locales: req.target_locales.clone(),
+            system_prompt: dedup_system,
+            user_prompt: user_prompt.to_string(),
+        });
+    }
+}
+
+fn log_and_record_quick_translate_outcome(
+    transcript: Option<&TranscriptContext>,
+    model_spec: &str,
+    key: &str,
+    response: &SingleShotResponse,
+    parsed: &Result<QuickTranslateResult, String>,
+    started: Instant,
+) {
     let logged_calls: Vec<TranscriptToolCall> = response
         .tool_calls
         .iter()
         .map(TranscriptToolCall::from)
         .collect();
-    match &parsed {
+    match parsed {
         Ok(res) => {
             info!(
                 model = %model_spec,
-                key = %req.key,
+                key = %key,
                 translated = res.translations.len(),
                 skipped = res.skipped.len(),
                 missing = ?res.missing,
                 "quick message translation parsed submit_translations tool call"
             );
-            if let Some(ref tx_ctx) = transcript {
+            if let Some(tx_ctx) = transcript {
                 tx_ctx.record(TranscriptEvent::QuickTranslateResponse {
-                    key: req.key.clone(),
+                    key: key.to_string(),
                     status: "ok".to_string(),
                     tool_calls: logged_calls,
                     text: response.text.clone(),
@@ -433,14 +468,14 @@ pub async fn quick_translate_message_with_transcript(
         Err(err) => {
             warn!(
                 model = %model_spec,
-                key = %req.key,
+                key = %key,
                 tool_calls = response.tool_calls.len(),
                 error = %err,
                 "quick message translation failed to extract valid translations"
             );
             record_quick_translate_error(
-                transcript.as_ref(),
-                &req.key,
+                transcript,
+                key,
                 logged_calls,
                 response.text.clone(),
                 err,
@@ -448,7 +483,6 @@ pub async fn quick_translate_message_with_transcript(
             );
         }
     }
-    parsed
 }
 
 fn record_quick_translate_error(

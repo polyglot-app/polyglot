@@ -433,23 +433,17 @@ impl AiTranscriptLogger {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
 
-        if let Err(err) = ensure_private_dir(dir) {
-            warn!(dir = %dir.display(), error = %err, "failed to create AI transcripts directory");
-            return;
-        }
-
         let path = dir.join(format!("{date_str}.jsonl"));
-        match open_private_append(&path) {
-            Ok(mut file) => {
-                if let Err(err) = file.write_all(line.as_bytes()) {
-                    warn!(path = %path.display(), error = %err, "failed to append AI transcript line");
-                }
-            }
-            Err(err) => {
-                warn!(path = %path.display(), error = %err, "failed to open AI transcript file");
-            }
+        if let Err(err) = write_transcript_line(dir, &path, line.as_bytes()) {
+            warn!(path = %path.display(), error = %err, "failed to write AI transcript record");
         }
     }
+}
+
+fn write_transcript_line(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    ensure_private_dir(dir)?;
+    let mut file = open_private_append(path)?;
+    file.write_all(bytes)
 }
 
 /// Deletes `YYYY-MM-DD.jsonl` files in `dir` whose date stem is strictly earlier than `cutoff_date`.

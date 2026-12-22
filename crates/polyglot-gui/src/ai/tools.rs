@@ -1491,37 +1491,7 @@ fn tool_write_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         return error_outcome(summary, format!("Failed to write '{raw_path}': {err}"));
     }
 
-    let mut sync_warning: Option<String> = None;
-    match PolyglotConfig::load(&handle.config_path) {
-        Ok(config) => match TranslationStore::open_default() {
-            Ok(mut store) => {
-                if let Err(err) = store.sync_project_from_disk_fresh(&handle.root_dir, &config) {
-                    tracing::warn!(
-                        path = %raw_path,
-                        error = %err,
-                        "failed to sync project database after write_source_file"
-                    );
-                    sync_warning = Some(err.to_string());
-                }
-            }
-            Err(err) => {
-                tracing::warn!(
-                    path = %raw_path,
-                    error = %err,
-                    "failed to open translation database after write_source_file"
-                );
-                sync_warning = Some(err.to_string());
-            }
-        },
-        Err(err) => {
-            tracing::warn!(
-                path = %raw_path,
-                error = %err,
-                "failed to reload polyglot.toml after write_source_file"
-            );
-            sync_warning = Some(err.to_string());
-        }
-    }
+    let sync_warning = sync_project_db_after_write(handle, raw_path);
 
     let mut payload = json!({
         "ok": true,
@@ -1545,6 +1515,29 @@ fn tool_write_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
             modified_path: Some(full_path),
         }),
     }
+}
+
+fn sync_project_db_after_write(handle: &ProjectHandle, raw_path: &str) -> Option<String> {
+    let err = match PolyglotConfig::load(&handle.config_path) {
+        Ok(config) => match TranslationStore::open_default() {
+            Ok(mut store) => store
+                .sync_project_from_disk_fresh(&handle.root_dir, &config)
+                .err()
+                .map(|e| ("sync project database", e.to_string())),
+            Err(e) => Some(("open translation database", e.to_string())),
+        },
+        Err(e) => Some(("reload polyglot.toml", e.to_string())),
+    };
+    if let Some((stage, message)) = err {
+        tracing::warn!(
+            path = %raw_path,
+            stage,
+            error = %message,
+            "failed to {stage} after write_source_file"
+        );
+        return Some(message);
+    }
+    None
 }
 
 async fn tool_compile_project(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
