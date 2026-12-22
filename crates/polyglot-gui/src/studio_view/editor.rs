@@ -1054,6 +1054,7 @@ impl PolyglotStudio {
                         self.sync_active_output_editor(window, cx);
                     }
                 }
+                self.refresh_open_message_editor_snapshot_for_project(ix, window, cx);
             }
             Err(err) => {
                 if self.reconcile_missing_projects(window, cx) {

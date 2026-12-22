@@ -2058,3 +2058,230 @@ fn manage_database_closes_tabs_purges_db_and_reopening_reinitializes_db(cx: &mut
         "re-opening workspace should restore materialized workspace glossaries from disk"
     );
 }
+
+#[gpui_kit::test]
+fn background_message_translation_updates_editor_and_summary_views(cx: &mut TestAppContext) {
+    struct StaticReplyChat(String);
+
+    impl polyglot_gui::ai::quick_translate::SingleShotChat for StaticReplyChat {
+        fn exec_text<'a>(
+            &'a self,
+            _model_spec: &'a str,
+            _chat_req: genai::chat::ChatRequest,
+            _options: &'a genai::chat::ChatOptions,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send + 'a>>
+        {
+            let reply = self.0.clone();
+            Box::pin(async move { Ok(reply) })
+        }
+    }
+
+    let base = std::env::temp_dir().join(format!(
+        "polyglot-bg-translate-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let proj_dir = base.join("demo");
+    let db_path = base.join("polyglot.db");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("locales/fr")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("locales/pt-BR")).unwrap();
+    std::fs::write(
+        proj_dir.join("polyglot.toml"),
+        r#"version = 1
+
+[project]
+name = "Translate Refresh Demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr", "pt-br"]
+source_dir = "locales"
+"#,
+    )
+    .unwrap();
+    std::fs::write(proj_dir.join("locales/en/ui.mf2"), "menu-file = File\n").unwrap();
+    // `fr` has the exact English text -> Untranslated; `pt-BR` is missing the key -> Missing.
+    std::fs::write(proj_dir.join("locales/fr/ui.mf2"), "menu-file = File\n").unwrap();
+    std::fs::write(proj_dir.join("locales/pt-BR/ui.mf2"), "").unwrap();
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1280.), px(800.)), vec![proj_dir.clone()]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    // Open the Message editor on `menu-file` and verify initial Untranslated / Missing states.
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        studio.update(cx, |s, cx| {
+            s.open_message_editor(None, "menu-file", window, cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).message_editor_panel();
+        let previews = panel.read(cx).rendered_previews();
+        assert_eq!(
+            previews,
+            vec![
+                (
+                    "en".to_string(),
+                    polyglot_lib::PreviewLocaleStatus::Source,
+                    Some("File".to_string()),
+                ),
+                (
+                    "fr".to_string(),
+                    polyglot_lib::PreviewLocaleStatus::Untranslated,
+                    Some("File".to_string()),
+                ),
+                (
+                    "pt-BR".to_string(),
+                    polyglot_lib::PreviewLocaleStatus::Missing,
+                    None,
+                ),
+            ],
+            "initial editor snapshot should show fr Untranslated and pt-BR Missing"
+        );
+
+        // Editing source inline should immediately reclassify target Untranslated status,
+        // and cancelling inline edit should restore it.
+        panel.update(cx, |p, cx| {
+            p.start_editing_locale("en", window, cx);
+            p.set_editing_value("File menu".to_string(), window, cx);
+        });
+        let mid_previews = panel.read(cx).rendered_previews();
+        assert_eq!(
+            mid_previews[1].1,
+            polyglot_lib::PreviewLocaleStatus::Translated,
+            "editing source away from fr text should update fr status tag immediately"
+        );
+        panel.update(cx, |p, cx| {
+            p.cancel_inline_edit(window, cx);
+        });
+
+        let chat = std::sync::Arc::new(StaticReplyChat(
+            r#"{"fr": "Fichier", "pt-BR": "Arquivo"}"#.to_string(),
+        ));
+        studio.update(cx, |s, cx| {
+            s.trigger_background_message_translation_with_chat(
+                None,
+                "menu-file".to_string(),
+                vec!["fr".to_string(), "pt-BR".to_string()],
+                "openai::gpt-4o-mini".to_string(),
+                chat,
+                window,
+                cx,
+            );
+        });
+    });
+
+    // Wait for tokio + background executor + compile tasks to finish.
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        vcx.run_until_parked();
+    }
+
+    let fr_disk = std::fs::read_to_string(proj_dir.join("locales/fr/ui.mf2")).unwrap();
+    let pt_disk = std::fs::read_to_string(proj_dir.join("locales/pt-BR/ui.mf2")).unwrap();
+    assert!(
+        fr_disk.contains("Fichier"),
+        "expected fr file on disk to contain Fichier, got: {fr_disk:?}"
+    );
+    assert!(
+        pt_disk.contains("Arquivo"),
+        "expected pt-BR file on disk to contain Arquivo, got: {pt_disk:?}"
+    );
+
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).message_editor_panel();
+        assert!(
+            !panel.read(cx).is_translating_current(),
+            "translation banner should clear after save completes"
+        );
+        assert!(
+            panel.read(cx).translation_error().is_none(),
+            "unexpected translation error: {:?}",
+            panel.read(cx).translation_error()
+        );
+        assert!(
+            panel.read(cx).can_undo_ai_translation(),
+            "Undo button should be available after AI translation saves"
+        );
+        let previews = panel.read(cx).rendered_previews();
+        assert_eq!(
+            previews,
+            vec![
+                (
+                    "en".to_string(),
+                    polyglot_lib::PreviewLocaleStatus::Source,
+                    Some("File".to_string()),
+                ),
+                (
+                    "fr".to_string(),
+                    polyglot_lib::PreviewLocaleStatus::Translated,
+                    Some("Fichier".to_string()),
+                ),
+                (
+                    "pt-BR".to_string(),
+                    polyglot_lib::PreviewLocaleStatus::Translated,
+                    Some("Arquivo".to_string()),
+                ),
+            ],
+            "MessageEditorPanel must update both text and status tags after translation saves"
+        );
+        assert!(
+            window
+                .find(("message-preview-locale-row", 1usize))
+                .visible(),
+            "updated fr row should be rendered in MessageEditorPanel"
+        );
+        assert!(
+            window
+                .find(("message-preview-locale-row", 2usize))
+                .visible(),
+            "updated pt-BR row should be rendered in MessageEditorPanel"
+        );
+
+        let summary_view = studio.read(cx).project_summary();
+        let summary_items = summary_view
+            .read(cx)
+            .status_summary()
+            .expect("project status summary should be populated");
+        let item = summary_items
+            .items
+            .iter()
+            .find(|i| i.key == "menu-file")
+            .expect("menu-file should be in summary");
+        let fr_status = item.locales.get("fr").expect("fr status");
+        assert!(
+            matches!(
+                fr_status.state,
+                polyglot_lib::LocaleItemState::Translated { .. }
+            ),
+            "summary fr state should be Translated, got: {:?}",
+            fr_status.state
+        );
+        assert_eq!(fr_status.preview.as_deref(), Some("Fichier"));
+        let pt_status = item.locales.get("pt-BR").expect("pt-BR status");
+        assert!(
+            matches!(
+                pt_status.state,
+                polyglot_lib::LocaleItemState::Translated { .. }
+            ),
+            "summary pt-BR state should be Translated, got: {:?}",
+            pt_status.state
+        );
+        assert_eq!(pt_status.preview.as_deref(), Some("Arquivo"));
+    });
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -99,6 +99,8 @@ pub enum MessageEditorPanelEvent {
         key: String,
         /// Target BCP 47 locale tags to translate (all targets or a single chosen target).
         target_locales: Vec<String>,
+        /// Unsaved `(locale, raw_value)` edits to persist before starting translation.
+        pending_edits: Vec<(String, String)>,
     },
     /// Emitted when the user clicks Cancel during an in-flight background AI translation.
     CancelTranslation,
@@ -378,9 +380,11 @@ impl MessageEditorPanel {
         if self.has_edit_error() {
             return;
         }
-        if self.has_unsaved_changes() {
-            self.save_editing(window, cx);
-        }
+        let pending_edits = if self.has_unsaved_changes() {
+            self.take_unsaved_edits(window, cx)
+        } else {
+            Vec::new()
+        };
         let Some(key) = self.snapshot.as_ref().map(|s| s.key.clone()) else {
             return;
         };
@@ -388,6 +392,7 @@ impl MessageEditorPanel {
             project_ix: self.project_ix,
             key,
             target_locales,
+            pending_edits,
         });
         cx.notify();
     }
@@ -743,7 +748,11 @@ impl MessageEditorPanel {
             && let Some(snapshot) = self.snapshot.as_mut()
             && let Some(entry) = snapshot.locales.iter_mut().find(|e| e.locale == locale)
         {
+            let was_source = entry.is_source;
             *entry = saved;
+            if was_source {
+                reclassify_target_statuses(snapshot);
+            }
             snapshot.refresh_variables();
             restored = true;
         }
@@ -975,9 +984,13 @@ impl MessageEditorPanel {
             for (mid, msg) in parsed_res.messages {
                 entry.resource.messages.insert(mid, msg);
             }
+            let edited_is_source = entry.is_source;
             if !entry.is_source {
                 entry.status =
                     classify_edited_preview_status(&entry.resource, &key, &next, source_hash);
+            }
+            if edited_is_source {
+                reclassify_target_statuses(snapshot);
             }
             snapshot.refresh_variables();
             parsed_ok = true;
@@ -1786,6 +1799,23 @@ impl MessageEditorPanel {
                     .child(SharedString::from(display_text)),
             )
             .into_any_element()
+    }
+}
+
+fn reclassify_target_statuses(snapshot: &mut MessagePreviewSnapshot) {
+    let key = snapshot.key.clone();
+    let source_hash = snapshot
+        .locales
+        .iter()
+        .find(|e| e.is_source)
+        .and_then(|e| find_pattern_by_key(&e.resource, &key))
+        .map(hash_pattern);
+    for entry in &mut snapshot.locales {
+        if entry.is_source || entry.status == PreviewLocaleStatus::Missing {
+            continue;
+        }
+        let raw = entry.raw_value.as_deref().unwrap_or("");
+        entry.status = classify_edited_preview_status(&entry.resource, &key, raw, source_hash);
     }
 }
 

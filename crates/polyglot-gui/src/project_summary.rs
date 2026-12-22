@@ -323,6 +323,11 @@ impl ProjectSummaryView {
         self.active_tab
     }
 
+    /// Returns the latest status summary currently rendered by this view, if any.
+    pub fn status_summary(&self) -> Option<&ProjectStatusSummary> {
+        self.summary.as_deref()
+    }
+
     /// Returns `true` when any message filter (status pill, locale filter or search query) is active.
     pub fn has_active_message_filter(&self) -> bool {
         self.filter != SummaryFilter::All
