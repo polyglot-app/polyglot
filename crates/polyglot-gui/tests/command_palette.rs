@@ -823,7 +823,7 @@ fn message_editor_panel_renders_defaults_toggles_schema_and_dismisses(cx: &mut T
         assert_eq!(all_locales, vec!["en", "fr", "de"]);
 
         // Make an unsaved edit on `greeting`, then apply a filter ("items-count") that excludes
-        // `greeting` -> editor should auto-save the edit and close.
+        // `greeting` -> panel stays open, auto-saves the edit and focuses the first matching key.
         modal.update(cx, |m, cx| {
             m.start_editing_locale("fr", window, cx);
             m.set_editing_value("Salut, {$name}!".to_string(), window, cx);
@@ -838,16 +838,18 @@ fn message_editor_panel_renders_defaults_toggles_schema_and_dismisses(cx: &mut T
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
-            !studio.read(cx).is_message_editor_panel_open(),
-            "filtering out the currently edited message should auto-save and close the editor"
+            studio.read(cx).is_message_editor_panel_open(),
+            "filtering out the currently edited message should keep the editor panel open"
         );
-        assert!(
-            !studio
-                .read(cx)
-                .message_editor_panel()
-                .read(cx)
-                .has_unsaved_changes()
+        let panel = studio.read(cx).message_editor_panel();
+        assert_eq!(
+            panel.read(cx).current_key(),
+            Some("items-count"),
+            "editor should focus the first message matching the new active filter"
         );
+        assert!(!panel.read(cx).has_unsaved_changes());
+        assert!(!panel.read(cx).has_prev_message());
+        assert!(!panel.read(cx).has_next_message());
     });
 }
 

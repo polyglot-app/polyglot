@@ -508,15 +508,16 @@ impl PolyglotStudio {
             return;
         };
 
-        if has_active_filter {
-            let contains_current = filtered.iter().any(|(p, k)| {
+        let contains_current = !has_active_filter
+            || filtered.iter().any(|(p, k)| {
                 k == key && (*p == cur_proj_ix || p.is_none() || cur_proj_ix.is_none())
             });
-            if !contains_current {
-                self.auto_save_open_message_editor_edits(window, cx);
-                self.close_message_editor_panel_unchecked(window, cx);
-                return;
+        if !contains_current {
+            self.auto_save_open_message_editor_edits(window, cx);
+            if let Some((first_proj_ix, first_key)) = filtered.first().cloned() {
+                self.open_message_editor_unchecked(first_proj_ix, &first_key, window, cx);
             }
+            return;
         }
 
         let neighbors = self.resolve_message_editor_neighbors(cur_proj_ix, key, cx);
