@@ -584,7 +584,7 @@ tooltip-summary-jump-dup-again = Aller à la définition en double de {$key} dan
 tooltip-summary-preview-message = Prévisualiser {$key} dans toutes les langues
 
 # Fenêtre modale d'aperçu des messages
-preview-modal-title = Aperçu du message
+preview-modal-title = Éditeur de message
 preview-modal-schema-toggle = Variables
 preview-modal-schema-empty = Ce message ne contient aucune variable.
 preview-modal-schema-reset = Réinitialiser les valeurs par défaut
@@ -1093,6 +1093,5 @@ tooltip-settings-ai-local-save = Enregistrer l'hôte et le port de {$provider}
 # Éditeur en ligne de l'aperçu des messages
 preview-edit-done-btn = Terminé
 preview-edit-placeholder = Saisissez la valeur du message pour {$locale}…
-preview-edit-live-label = Aperçu
 tooltip-preview-click-to-edit = Cliquer pour modifier {$locale}
 tooltip-preview-edit-done = Terminer la modification et revenir à l'aperçu

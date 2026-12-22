@@ -592,16 +592,40 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
         let reset_previews = modal.read(cx).rendered_previews();
         assert_eq!(reset_previews[0].2.as_deref(), Some("3 items for Alex"));
 
-        // 2b. Click-to-edit a target locale row (value-only) and flush inline save.
+        // 2b. Click-to-edit a target locale row (value-only).
         modal.update(cx, |m, cx| {
             m.start_editing_locale("de", window, cx);
         });
         window.render_frame(cx);
         assert_eq!(modal.read(cx).editing_locale(), Some("de"));
         modal.update(cx, |m, cx| {
+            m.set_editing_value("Hallo {$name} ({$role})".to_string(), window, cx);
+        });
+    })
+    .expect("schema toggle and inline edit start frame should succeed");
+
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let modal = studio.read(cx).message_preview_modal();
+        assert!(
+            modal.read(cx).variable_values().contains_key("role"),
+            "adding a new variable in an edited message should immediately update variables"
+        );
+        modal.update(cx, |m, cx| {
             m.set_editing_value("Hallo {$name}".to_string(), window, cx);
         });
+    })
+    .expect("inline variable add frame should succeed");
+
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
+        let modal = studio.read(cx).message_preview_modal();
+        assert!(
+            !modal.read(cx).variable_values().contains_key("role"),
+            "removing a variable from an edited message should remove it from variables"
+        );
         modal.update(cx, |m, cx| {
             m.finish_editing(window, cx);
         });
@@ -610,7 +634,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
         let updated_previews = modal.read(cx).rendered_previews();
         assert_eq!(updated_previews[2].2.as_deref(), Some("Hallo Alex"));
     })
-    .expect("schema toggle and variable edit frame should succeed");
+    .expect("inline variable remove and finish frame should succeed");
 
     // 3. Pressing Escape dismisses the modal.
     cx.simulate_keystrokes(handle.into(), "escape");

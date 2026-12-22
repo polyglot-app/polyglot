@@ -231,7 +231,7 @@ impl MessagePreviewModal {
                 .and_then(|e| e.raw_value.as_deref())
                 .unwrap_or("");
             if current != stored {
-                self.apply_inline_edit_value(&locale, current);
+                self.apply_inline_edit_value(&locale, current, window, cx);
             }
         }
         self.flush_pending_edit(cx);
@@ -276,8 +276,12 @@ impl MessagePreviewModal {
     ) {
         if let Some(ref input) = self.edit_input {
             input.update(cx, |state, cx| {
-                state.set_value(value, window, cx);
+                state.set_value(value.clone(), window, cx);
             });
+        }
+        if let Some(locale) = self.editing_locale.clone() {
+            self.apply_inline_edit_value(&locale, value, window, cx);
+            cx.notify();
         }
     }
 
@@ -289,7 +293,13 @@ impl MessagePreviewModal {
             .position(|e| e.locale == locale)
     }
 
-    fn apply_inline_edit_value(&mut self, locale: &str, next: String) -> bool {
+    fn apply_inline_edit_value(
+        &mut self,
+        locale: &str,
+        next: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
         };
@@ -307,6 +317,7 @@ impl MessagePreviewModal {
         };
         entry.raw_value = Some(next.clone());
 
+        let mut parsed_ok = false;
         match parse_single_message_for_preview(source_format, locale, &key, &next) {
             Ok(parsed_res) => {
                 self.edit_parse_error = None;
@@ -317,6 +328,8 @@ impl MessagePreviewModal {
                     entry.status =
                         classify_edited_preview_status(&entry.resource, &key, &next, source_hash);
                 }
+                snapshot.refresh_variables();
+                parsed_ok = true;
             }
             Err(err) => {
                 self.edit_parse_error = Some(err);
@@ -324,7 +337,68 @@ impl MessagePreviewModal {
         }
 
         self.pending_edit = Some((locale.to_string(), next));
+        if parsed_ok {
+            self.sync_var_fields(window, cx);
+        }
         true
+    }
+
+    fn sync_var_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(new_specs) = self.snapshot.as_ref().map(|s| s.variables.clone()) else {
+            return;
+        };
+        if self.var_fields.len() == new_specs.len()
+            && self
+                .var_fields
+                .iter()
+                .zip(&new_specs)
+                .all(|(field, spec)| field.spec == *spec)
+        {
+            return;
+        }
+
+        let mut next_values = BTreeMap::new();
+        for spec in &new_specs {
+            let val = self
+                .values
+                .get(&spec.name)
+                .cloned()
+                .unwrap_or_else(|| spec.default_value.clone());
+            next_values.insert(spec.name.clone(), val);
+        }
+        self.values = next_values;
+        self.var_fields.clear();
+        self._subscriptions.clear();
+
+        for spec in &new_specs {
+            let var_name = spec.name.clone();
+            let placeholder = tf(
+                keys::PREVIEW_MODAL_VAR_PLACEHOLDER,
+                &[("name", var_name.as_str().into())],
+            );
+            let current_val = self
+                .values
+                .get(&var_name)
+                .cloned()
+                .unwrap_or_else(|| spec.default_value.clone());
+            let input = cx.new(|cx| {
+                let mut state = InputState::new(window, cx).placeholder(placeholder);
+                state.set_value(current_val, window, cx);
+                state
+            });
+            let sub = cx.subscribe_in(
+                &input,
+                window,
+                move |this, state, event: &InputEvent, _window, cx| {
+                    this.on_var_input_change(&var_name, state, event, cx);
+                },
+            );
+            self._subscriptions.push(sub);
+            self.var_fields.push(VariableField {
+                spec: spec.clone(),
+                input,
+            });
+        }
     }
 
     fn on_edit_input_change(
@@ -339,7 +413,7 @@ impl MessagePreviewModal {
             return;
         }
         let next = state.read(cx).value().to_string();
-        if !self.apply_inline_edit_value(locale, next) {
+        if !self.apply_inline_edit_value(locale, next, window, cx) {
             return;
         }
         self.edit_save_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -863,37 +937,13 @@ impl MessagePreviewModal {
                         .h(px(84.))
                         .w_full(),
                 )
-                .child(if let Some(err) = parse_err {
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().danger)
-                        .child(SharedString::from(err))
-                        .into_any_element()
-                } else {
-                    h_flex()
-                        .w_full()
-                        .gap_1p5()
-                        .items_baseline()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_medium()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!("{}:", t(keys::PREVIEW_EDIT_LIVE_LABEL))),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(if is_muted {
-                                    cx.theme().muted_foreground
-                                } else {
-                                    cx.theme().foreground
-                                })
-                                .child(SharedString::from(display_text)),
-                        )
-                        .into_any_element()
+                .when_some(parse_err, |this, err| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().danger)
+                            .child(SharedString::from(err)),
+                    )
                 })
                 .into_any_element();
         }

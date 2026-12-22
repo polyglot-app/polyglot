@@ -1715,7 +1715,7 @@ source_dir = "locales"
 
     let cfg = PolyglotConfig::load(&root.join("polyglot.toml")).expect("load cfg");
     let cat = load_catalog(root, &cfg).expect("load cat");
-    let snap = build_message_preview(&cat, "greet").expect("preview snap");
+    let mut snap = build_message_preview(&cat, "greet").expect("preview snap");
     assert_eq!(snap.source_format, SourceFormat::IcuV2);
     assert_eq!(
         snap.locales[0].raw_value.as_deref(),
@@ -1725,4 +1725,19 @@ source_dir = "locales"
         snap.locales[1].raw_value.as_deref(),
         Some("Bonjour, {$name}!")
     );
+
+    // Updating a locale resource and calling refresh_variables discovers newly added variables.
+    let updated = parse_single_message_for_preview(
+        SourceFormat::IcuV2,
+        "en",
+        "greet",
+        "Hello, {$name} ({$role})!",
+    )
+    .expect("valid updated mf2");
+    for (mid, msg) in updated.messages {
+        snap.locales[0].resource.messages.insert(mid, msg);
+    }
+    snap.refresh_variables();
+    let var_names: Vec<&str> = snap.variables.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(var_names, vec!["name", "role"]);
 }

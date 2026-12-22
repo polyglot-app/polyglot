@@ -574,7 +574,7 @@ tooltip-summary-jump-dup-again = Lompat ke definisi duplikat {$key} di {$locatio
 tooltip-summary-preview-message = Pratinjau {$key} di semua bahasa
 
 # Modal Pratinjau Pesan
-preview-modal-title = Pratinjau Pesan
+preview-modal-title = Editor pesan
 preview-modal-schema-toggle = Variabel
 preview-modal-schema-empty = Pesan ini tidak memiliki variabel.
 preview-modal-schema-reset = Atur ulang default
@@ -1079,6 +1079,5 @@ tooltip-settings-ai-local-save = Simpan pengaturan host dan port {$provider}
 # Editor Sebaris Pratinjau Pesan
 preview-edit-done-btn = Selesai
 preview-edit-placeholder = Masukkan nilai pesan untuk {$locale}…
-preview-edit-live-label = Pratinjau
 tooltip-preview-click-to-edit = Klik untuk mengedit {$locale}
 tooltip-preview-edit-done = Selesai mengedit dan kembali ke pratinjau

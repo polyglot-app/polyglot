@@ -99,6 +99,21 @@ impl MessagePreviewSnapshot {
             })
             .collect()
     }
+
+    /// Re-inspects all non-missing locale patterns (source first, then targets) and refreshes
+    /// [`Self::variables`] in place.
+    pub fn refresh_variables(&mut self) {
+        let mut collector = VariableCollector::default();
+        for entry in &self.locales {
+            if entry.status == PreviewLocaleStatus::Missing {
+                continue;
+            }
+            if let Some(pat) = find_pattern_by_key(&entry.resource, &self.key) {
+                collector.visit_pattern(pat, &entry.resource);
+            }
+        }
+        self.variables = collector.into_specs();
+    }
 }
 
 /// Looks up a flattened summary key (`msg` or `msg.attr`) inside a [`LocaleResource`].
@@ -472,6 +487,21 @@ impl VariableCollector {
         }
         self.visited_refs.remove(&visit_key);
     }
+
+    fn into_specs(self) -> Vec<MessageVariableSpec> {
+        self.seen
+            .into_iter()
+            .map(|(name, info)| {
+                let (kind, default_value) = infer_default_for_variable(&name, &info);
+                MessageVariableSpec {
+                    name,
+                    kind,
+                    default_value,
+                    variant_hints: info.variant_hints,
+                }
+            })
+            .collect()
+    }
 }
 
 /// Inspects `pattern` (and any referenced messages/terms in `resource`) and returns all
@@ -482,20 +512,7 @@ pub fn inspect_pattern_variables(
 ) -> Vec<MessageVariableSpec> {
     let mut collector = VariableCollector::default();
     collector.visit_pattern(pattern, resource);
-
-    collector
-        .seen
-        .into_iter()
-        .map(|(name, info)| {
-            let (kind, default_value) = infer_default_for_variable(&name, &info);
-            MessageVariableSpec {
-                name,
-                kind,
-                default_value,
-                variant_hints: info.variant_hints,
-            }
-        })
-        .collect()
+    collector.into_specs()
 }
 
 fn infer_default_for_variable(name: &str, info: &CollectedVar) -> (VariableKind, String) {
