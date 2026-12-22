@@ -501,6 +501,12 @@ fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut T
     vcx.update(|window, cx| {
         modal.update(cx, |m, cx| {
             m.start_editing_locale("en", window, cx);
+        });
+        assert!(
+            modal.read(cx).edit_cursor_offset(cx).unwrap_or(0) > 0,
+            "focusing the inline editor should place the caret at the end of the message"
+        );
+        modal.update(cx, |m, cx| {
             m.set_editing_value("Temporary discarded edit".to_string(), window, cx);
         });
         window.render_frame(cx);

@@ -262,6 +262,11 @@ impl MessagePreviewModal {
         self.has_next_message
     }
 
+    /// Returns the current byte offset of the caret in the active inline editor, if any.
+    pub fn edit_cursor_offset(&self, cx: &App) -> Option<usize> {
+        self.edit_input.as_ref().map(|inp| inp.read(cx).cursor())
+    }
+
     /// Switches `locale` into inline value-only edit mode without saving or recompiling.
     pub fn start_editing_locale(
         &mut self,
@@ -287,9 +292,11 @@ impl MessagePreviewModal {
             .and_then(|e| e.raw_value.clone())
             .unwrap_or_default();
         let placeholder = tf(keys::PREVIEW_EDIT_PLACEHOLDER, &[("locale", locale.into())]);
+        let end_offset = initial_value.len();
         let input = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx).placeholder(placeholder);
             state.set_value(initial_value.clone(), window, cx);
+            state.set_selected_range(end_offset..end_offset, cx);
             state
         });
         input.read(cx).focus_handle(cx).focus(window, cx);
