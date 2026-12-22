@@ -1388,9 +1388,26 @@ impl PolyglotStudio {
         }
     }
 
-    pub(super) fn cancel_background_message_translation(&mut self, cx: &mut Context<Self>) {
+    fn release_message_editor_translation_lock(
+        &mut self,
+        mute_watcher: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.message_editor_translate_task = None;
         self.message_editor_translate_target = None;
+        self.message_editor_translate_lock_guard = None;
+        let lock_key = self.message_editor_translate_lock_key.take();
+        if mute_watcher && let Some(key) = lock_key {
+            self.message_editor_translate_watch_mute = Some((
+                key,
+                Instant::now() + Duration::from_millis(AI_WATCH_GRACE_MS),
+            ));
+        }
+        self.sync_config_editor_readonly(cx);
+    }
+
+    pub(super) fn cancel_background_message_translation(&mut self, cx: &mut Context<Self>) {
+        self.release_message_editor_translation_lock(false, cx);
         self.pending_auto_translate_advance = None;
         self.message_editor_panel.update(cx, |panel, cx| {
             panel.set_translation_state(None, cx);
@@ -1694,12 +1711,25 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.ai_session.streaming {
+            return;
+        }
         let Some(proj) = self.model.projects.get(target_proj_ix) else {
             return;
         };
         let root_dir = proj.root_dir.clone();
         let config = proj.config.clone();
         let config_path = proj.config_path.clone();
+        let lock_key = canonical_config_key(&config_path);
+        // Release any superseded in-window message-editor translation lock before re-acquiring.
+        self.message_editor_translate_lock_guard = None;
+        self.message_editor_translate_lock_key = None;
+        let Ok(lock_guard) =
+            crate::try_acquire_project_locks(self.window_id, std::slice::from_ref(&lock_key))
+        else {
+            return;
+        };
+        self.compile_tasks.remove(&lock_key);
         let db_path = self.db_path.clone();
         let ws_root = self
             .model
@@ -1713,6 +1743,10 @@ impl PolyglotStudio {
             crate::ai::quick_translate::split_provider_and_model(&model_spec);
         let target_id = (project_ix, key.clone());
         self.message_editor_translate_target = Some(target_id.clone());
+        self.message_editor_translate_lock_key = Some(lock_key);
+        self.message_editor_translate_lock_guard = Some(lock_guard);
+        self.sync_config_editor_readonly(cx);
+        cx.notify();
         self.pending_auto_translate_advance = {
             let summary = self.project_summary.read(cx);
             if summary.active_message_filter()
@@ -1889,13 +1923,13 @@ impl PolyglotStudio {
     ) {
         warn!(error = %err, key = %target_id.1, "background message editor translation failed");
         if self.message_editor_translate_target.as_ref() == Some(target_id) {
-            self.message_editor_translate_target = None;
-            self.message_editor_translate_task = None;
+            self.release_message_editor_translation_lock(false, cx);
             self.pending_auto_translate_advance = None;
             self.message_editor_panel.update(cx, |panel, cx| {
                 panel.set_translation_state(None, cx);
                 panel.set_translation_error(Some(err), cx);
             });
+            cx.notify();
         }
     }
 
@@ -1925,8 +1959,7 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         if self.message_editor_translate_target.as_ref() == Some(target_id) {
-            self.message_editor_translate_target = None;
-            self.message_editor_translate_task = None;
+            self.release_message_editor_translation_lock(false, cx);
             self.pending_auto_translate_advance = None;
             self.message_editor_panel.update(cx, |panel, cx| {
                 panel.set_translation_state(None, cx);
@@ -1955,8 +1988,7 @@ impl PolyglotStudio {
     ) {
         let target_id = (project_ix, key.clone());
         if self.message_editor_translate_target.as_ref() == Some(&target_id) {
-            self.message_editor_translate_target = None;
-            self.message_editor_translate_task = None;
+            self.release_message_editor_translation_lock(save_res.is_ok(), cx);
             self.message_editor_panel.update(cx, |panel, cx| {
                 panel.set_translation_state(None, cx);
             });

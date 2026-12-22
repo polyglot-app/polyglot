@@ -541,11 +541,11 @@ impl PolyglotStudio {
         if !self.is_ai_assistant_available() || !self.has_active_ai_scope() {
             return;
         }
+        if self.is_any_ai_control_active() {
+            return;
+        }
         if !self.show_ai_chat {
             self.set_ai_chat_visible(true, cx);
-        }
-        if self.ai_session.streaming {
-            return;
         }
         self.start_ai_turn(prompt, window, cx);
     }
@@ -638,14 +638,60 @@ impl PolyglotStudio {
         &self.ai_session
     }
 
+    /// Returns whether message-editor background auto-translation is currently running.
+    #[cfg(debug_assertions)]
+    pub fn debug_is_message_editor_translating(&self) -> bool {
+        self.is_message_editor_translating()
+    }
+
+    /// Returns whether the active project is currently locked by AI control (AI assistant or
+    /// message-editor auto-translation).
+    #[cfg(debug_assertions)]
+    pub fn debug_is_active_project_ai_locked(&self) -> bool {
+        self.is_active_project_ai_locked()
+    }
+
+    /// Returns whether filesystem watcher events are currently muted for `config_path`.
+    #[cfg(debug_assertions)]
+    pub fn debug_is_project_watch_muted(&self, config_path: &Path) -> bool {
+        self.is_project_watch_muted(config_path)
+    }
+
+    /// Returns whether the AI assistant chat panel is currently streaming a turn.
+    #[cfg(debug_assertions)]
+    pub fn debug_is_ai_chat_streaming(&self) -> bool {
+        self.ai_session.streaming
+    }
+
+    /// Attempts to submit an AI assistant prompt using the active model/scope (for tests).
+    #[cfg(debug_assertions)]
+    pub fn debug_submit_ai_prompt(
+        &mut self,
+        prompt: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_ai_quick_prompt(prompt, window, cx);
+    }
+
+    pub(super) fn is_message_editor_translating(&self) -> bool {
+        self.message_editor_translate_target.is_some()
+            || self.message_editor_translate_lock_key.is_some()
+    }
+
+    pub(super) fn is_any_ai_control_active(&self) -> bool {
+        self.ai_session.streaming || self.is_message_editor_translating()
+    }
+
     pub(super) fn is_project_ai_running(&self, config_path: &Path) -> bool {
         let key = canonical_config_key(config_path);
         (self.ai_session.streaming && self.ai_session.active_target_keys.contains(&key))
+            || self.message_editor_translate_lock_key.as_ref() == Some(&key)
             || crate::is_project_locked_globally(&key)
     }
 
     pub(super) fn is_active_project_ai_locked(&self) -> bool {
-        if !self.ai_session.streaming {
+        if !self.is_any_ai_control_active() {
             return false;
         }
         if let Some(ws_ix) = self.model.active_workspace_summary_ix {
@@ -661,11 +707,16 @@ impl PolyglotStudio {
     }
 
     pub(super) fn is_project_watch_muted(&self, config_path: &Path) -> bool {
-        if !self.ai_session.is_watch_muted() {
-            return false;
-        }
         let key = canonical_config_key(config_path);
-        self.ai_session.active_target_keys.contains(&key)
+        if self.ai_session.is_watch_muted() && self.ai_session.active_target_keys.contains(&key) {
+            return true;
+        }
+        if self.message_editor_translate_lock_key.as_ref() == Some(&key) {
+            return true;
+        }
+        self.message_editor_translate_watch_mute
+            .as_ref()
+            .is_some_and(|(muted_key, until)| muted_key == &key && Instant::now() < *until)
     }
 
     pub(super) fn save_active_chat_draft(&mut self, cx: &mut Context<Self>) {
@@ -848,7 +899,7 @@ impl PolyglotStudio {
     }
 
     pub(super) fn submit_chat_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_active_ai_scope() || self.ai_session.streaming || !self.ai_has_models {
+        if !self.has_active_ai_scope() || self.is_any_ai_control_active() || !self.ai_has_models {
             return;
         }
         let raw = self.chat_input.read(cx).value().to_string();
@@ -1109,7 +1160,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if compile_keys.is_empty() || self.ai_session.streaming {
+        if compile_keys.is_empty() || self.is_any_ai_control_active() {
             return;
         }
         let Some(model_spec) = self.selected_model.clone() else {

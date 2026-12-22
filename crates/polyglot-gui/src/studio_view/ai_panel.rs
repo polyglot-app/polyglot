@@ -5,9 +5,10 @@ impl PolyglotStudio {
         let has_project = self.model.active_project().is_some();
         let session = self.active_ai_session();
         let is_streaming = has_project && session.streaming;
+        let is_auto_translating = self.is_message_editor_translating();
         let is_empty_conversation = session.is_empty_conversation();
         let show_no_keys = has_project && !self.ai_models_loading && !self.ai_has_models;
-        let controls_disabled = !has_project || show_no_keys;
+        let controls_disabled = !has_project || show_no_keys || is_auto_translating;
         let active_project_format = self
             .model
             .active_project()
@@ -115,7 +116,7 @@ impl PolyglotStudio {
                                     .accessibility_label(t(keys::TOOLTIP_AI_REFRESH_MODELS))
                                     .xsmall()
                                     .ghost()
-                                    .disabled(!has_project)
+                                    .disabled(!has_project || is_auto_translating)
                                     .icon(IconName::RefreshCw)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.refresh_ai_models(window, cx);
@@ -129,6 +130,7 @@ impl PolyglotStudio {
                                         .accessibility_id("ai.clear-chat")
                                         .xsmall()
                                         .ghost()
+                                        .disabled(is_auto_translating)
                                         .label(t(keys::AI_CHAT_CLEAR_BTN))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.clear_chat(window, cx);
@@ -150,6 +152,7 @@ impl PolyglotStudio {
                 is_empty_conversation
                     && self.ai_has_models
                     && !is_streaming
+                    && !is_auto_translating
                     && !quick_prompts.is_empty(),
                 session.entries.len(),
                 quick_prompts,
@@ -182,7 +185,9 @@ impl PolyglotStudio {
                     .border_color(cx.theme().border)
                     .bg(cx.theme().background)
                     .items_center()
-                    .when(!has_project, |footer| footer.opacity(0.55))
+                    .when(!has_project || is_auto_translating, |footer| {
+                        footer.opacity(0.55)
+                    })
                     .child(
                         div()
                             .id("ai-chat-input-wrap")

@@ -1116,7 +1116,7 @@ impl PolyglotStudio {
         let is_project_summary = self.model.is_viewing_project_summary();
         let is_summary = (is_workspace_summary && !is_workspace_config) || is_project_summary;
         let is_output = self.model.is_viewing_output();
-        let is_ai_running = self.ai_session.streaming;
+        let is_ai_running = self.is_any_ai_control_active();
         let is_ai_locked = !is_workspace_summary && self.is_active_project_ai_locked();
         let is_config_file = !is_workspace_summary && self.is_active_config_file();
         let config_mode = self.effective_config_editor_mode();
@@ -1257,7 +1257,11 @@ impl PolyglotStudio {
                                 .icon(IconName::Square)
                                 .label(t(keys::AI_CHAT_STOP_BTN))
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.stop_active_ai_turn(window, cx);
+                                    if this.ai_session.streaming {
+                                        this.stop_active_ai_turn(window, cx);
+                                    } else if this.is_message_editor_translating() {
+                                        this.cancel_background_message_translation(cx);
+                                    }
                                 })),
                         )),
                 )

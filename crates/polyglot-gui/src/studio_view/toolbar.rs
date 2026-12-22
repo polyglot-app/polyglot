@@ -38,7 +38,7 @@ impl PolyglotStudio {
             keys::TOOLTIP_TOOLBAR_BUILD_STATUS,
             &[("status", status_label.as_str().into())],
         );
-        let is_ai_running = self.ai_session.streaming;
+        let is_ai_running = self.is_any_ai_control_active();
         let is_sandbox = self.active_tab_is_in_sandbox();
 
         TitleBar::new().w_full().overflow_hidden().child(
@@ -134,6 +134,7 @@ impl PolyglotStudio {
                             row.child(
                                 h_flex()
                                     .id("toolbar-ai-editing")
+                                    .test_support()
                                     .accessibility_id("toolbar.ai-editing")
                                     .aria_label(t(keys::TOOLTIP_TOOLBAR_AI_EDITING))
                                     .tooltip(text_tooltip(t(keys::TOOLTIP_TOOLBAR_AI_EDITING)))

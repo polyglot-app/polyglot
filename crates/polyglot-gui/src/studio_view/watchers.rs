@@ -651,15 +651,22 @@ impl PolyglotStudio {
             return false;
         }
         let mut stop_ai = false;
+        let mut stop_msg_translate = false;
         for (ix, key) in &newly_missing {
             self.model.mark_project_missing(*ix);
             self.compile_tasks.remove(key);
             if self.ai_session.streaming && self.ai_session.active_target_keys.contains(key) {
                 stop_ai = true;
             }
+            if self.message_editor_translate_lock_key.as_ref() == Some(key) {
+                stop_msg_translate = true;
+            }
         }
         if stop_ai {
             self.finish_ai_session(true, window, cx);
+        }
+        if stop_msg_translate {
+            self.cancel_background_message_translation(cx);
         }
         for &ix in &newly_restored {
             self.restore_reappeared_project(ix, window, cx);

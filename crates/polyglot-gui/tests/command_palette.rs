@@ -2788,3 +2788,181 @@ output = "build/icu_v1"
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[gpui_kit::test]
+fn message_editor_auto_translate_locks_editor_mutes_watcher_and_disables_ai_assistant(
+    cx: &mut TestAppContext,
+) {
+    struct GatedToolChat {
+        gate: std::sync::Arc<tokio::sync::Notify>,
+        payload: serde_json::Value,
+    }
+
+    impl polyglot_gui::ai::quick_translate::SingleShotChat for GatedToolChat {
+        fn exec_tool_call<'a>(
+            &'a self,
+            _model_spec: &'a str,
+            _chat_req: genai::chat::ChatRequest,
+            _options: &'a genai::chat::ChatOptions,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = anyhow::Result<
+                            polyglot_gui::ai::quick_translate::SingleShotResponse,
+                        >,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            let gate = self.gate.clone();
+            let args = self.payload.clone();
+            Box::pin(async move {
+                gate.notified().await;
+                Ok(polyglot_gui::ai::quick_translate::SingleShotResponse {
+                    tool_calls: vec![genai::chat::ToolCall {
+                        call_id: "call_gated".to_string(),
+                        fn_name: polyglot_gui::ai::quick_translate::SUBMIT_TRANSLATIONS_TOOL_NAME
+                            .to_string(),
+                        fn_arguments: args,
+                        thought_signatures: None,
+                    }],
+                    text: None,
+                })
+            })
+        }
+    }
+
+    let base = std::env::temp_dir().join(format!(
+        "polyglot_auto_translate_lock_test_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let proj_dir = base.join("project");
+    let config_path = proj_dir.join("polyglot.toml");
+    let db_path = base.join("translations.sqlite");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("locales/fr")).unwrap();
+    std::fs::write(
+        &config_path,
+        r#"version = 1
+
+[project]
+name = "Auto-Translate Lock Demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+
+[[targets]]
+id = "icu_v1"
+format = "icu_v1"
+output = "build/icu_v1"
+"#,
+    )
+    .unwrap();
+    std::fs::write(proj_dir.join("locales/en/ui.mf2"), "hello = Hello\n").unwrap();
+    std::fs::write(proj_dir.join("locales/fr/ui.mf2"), "hello = Hello\n").unwrap();
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1280.), px(800.)), vec![proj_dir.clone()]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+            s.open_active_project_summary(window, cx);
+            s.open_message_editor(None, "hello", window, cx);
+        });
+    });
+    vcx.background_executor
+        .advance_clock(std::time::Duration::from_millis(50));
+    vcx.run_until_parked();
+
+    let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+    let chat = std::sync::Arc::new(GatedToolChat {
+        gate: gate.clone(),
+        payload: serde_json::json!({ "translations": { "fr": "Bonjour" } }),
+    });
+
+    // Start gated auto-translation and verify locks + visual indicators + AI assistant disabled.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.trigger_background_message_translation_with_chat(
+                None,
+                "hello".to_string(),
+                vec!["fr".to_string()],
+                "openai::gpt-4o-mini".to_string(),
+                chat,
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        let s = studio.read(cx);
+        assert!(s.debug_is_message_editor_translating());
+        assert!(
+            s.debug_is_active_project_ai_locked(),
+            "direct file editing must be locked while message-editor auto-translation is running"
+        );
+        assert!(
+            s.debug_is_project_watch_muted(&config_path),
+            "file watcher must be muted while message-editor auto-translation is running"
+        );
+        assert!(
+            window.find("toolbar-ai-editing").visible(),
+            "toolbar AI editing badge should be visible during message-editor auto-translation"
+        );
+        assert!(
+            window.find("ai-control-banner-stop-btn").visible(),
+            "editor AI control banner should be visible during message-editor auto-translation"
+        );
+    });
+
+    // Attempting to submit an AI assistant prompt while auto-translating must be ignored.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.debug_submit_ai_prompt("Translate everything".to_string(), window, cx);
+        });
+        assert!(
+            !studio.read(cx).debug_is_ai_chat_streaming(),
+            "AI assistant must remain disabled while message-editor auto-translation is running"
+        );
+    });
+
+    // Release the gate and wait until auto-translation finishes saving.
+    gate.notify_one();
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        vcx.run_until_parked();
+        let done = vcx.read(|cx| !studio.read(cx).debug_is_message_editor_translating());
+        if done {
+            break;
+        }
+    }
+
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let s = studio.read(cx);
+        assert!(!s.debug_is_message_editor_translating());
+        assert!(
+            !s.debug_is_active_project_ai_locked(),
+            "direct file editing lock must be released once auto-translation completes"
+        );
+        assert!(
+            s.debug_is_project_watch_muted(&config_path),
+            "post-save FSEvents grace window should remain active briefly after auto-translation"
+        );
+        assert!(
+            window.try_find("toolbar-ai-editing").is_none(),
+            "toolbar AI editing badge should clear once auto-translation completes"
+        );
+        assert!(
+            window.try_find("ai-control-banner-stop-btn").is_none(),
+            "editor AI control banner should clear once auto-translation completes"
+        );
+    });
+
+    let _ = std::fs::remove_dir_all(&base);
+}
