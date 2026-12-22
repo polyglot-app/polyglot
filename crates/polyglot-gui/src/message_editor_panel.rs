@@ -1,4 +1,4 @@
-//! Modal dialog for live previewing a localization message and all of its translations
+//! Docked split panel for side-by-side message editing and live previewing across locales
 //! with interactive variable experimentation.
 
 use crate::i18n::{keys, t, tf};
@@ -32,9 +32,9 @@ use std::sync::{Arc, RwLock};
 const SCHEMA_MAX_HEIGHT_PX: f32 = 220.0;
 const LIST_OVERDRAW_PX: f32 = 300.0;
 
-/// Events emitted by [`MessagePreviewModal`] to [`crate::PolyglotStudio`].
+/// Events emitted by [`MessageEditorPanel`] to [`crate::PolyglotStudio`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MessagePreviewModalEvent {
+pub enum MessageEditorPanelEvent {
     /// Emitted when the user requests closing the editor panel.
     Closed,
     /// Emitted when the user clicks Save to persist edited locale values and recompile.
@@ -74,7 +74,7 @@ struct VariableField {
 /// Docked editor split panel showing live-formatted previews of a message across all locales
 /// with click-to-edit inline value editing, instant single-message compiler checks, explicit
 /// Save, unsaved-change tracking and Next message navigation.
-pub struct MessagePreviewModal {
+pub struct MessageEditorPanel {
     focus_handle: FocusHandle,
     project_ix: Option<usize>,
     snapshot: Option<MessagePreviewSnapshot>,
@@ -105,16 +105,16 @@ pub struct MessagePreviewModal {
     _subscriptions: Vec<Subscription>,
 }
 
-impl EventEmitter<MessagePreviewModalEvent> for MessagePreviewModal {}
+impl EventEmitter<MessageEditorPanelEvent> for MessageEditorPanel {}
 
-impl Focusable for MessagePreviewModal {
+impl Focusable for MessageEditorPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
 
-impl MessagePreviewModal {
-    /// Creates an empty [`MessagePreviewModal`] ready to be populated via [`Self::open`].
+impl MessageEditorPanel {
+    /// Creates an empty [`MessageEditorPanel`] ready to be populated via [`Self::open`].
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
@@ -515,7 +515,7 @@ impl MessagePreviewModal {
     }
 
     /// Saves all unsaved message edits (when there are no compiler errors), exits edit mode
-    /// and emits [`MessagePreviewModalEvent::SaveLocaleEdits`].
+    /// and emits [`MessageEditorPanelEvent::SaveLocaleEdits`].
     pub fn save_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_active_input_state(window, cx);
         if self.has_edit_error() {
@@ -525,7 +525,7 @@ impl MessagePreviewModal {
         if !edits.is_empty()
             && let Some(key) = self.snapshot.as_ref().map(|s| s.key.clone())
         {
-            cx.emit(MessagePreviewModalEvent::SaveLocaleEdits {
+            cx.emit(MessageEditorPanelEvent::SaveLocaleEdits {
                 project_ix: self.project_ix,
                 key,
                 edits,
@@ -545,7 +545,7 @@ impl MessagePreviewModal {
             return;
         };
         let edits = self.take_unsaved_edits(window, cx);
-        cx.emit(MessagePreviewModalEvent::PreviousMessage {
+        cx.emit(MessageEditorPanelEvent::PreviousMessage {
             project_ix: self.project_ix,
             key,
             edits,
@@ -563,7 +563,7 @@ impl MessagePreviewModal {
             return;
         };
         let edits = self.take_unsaved_edits(window, cx);
-        cx.emit(MessagePreviewModalEvent::NextMessage {
+        cx.emit(MessageEditorPanelEvent::NextMessage {
             project_ix: self.project_ix,
             key,
             edits,
@@ -900,7 +900,7 @@ impl MessagePreviewModal {
 
     /// Requests closing the split editor panel (parent intercepts if unsaved edits exist).
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        cx.emit(MessagePreviewModalEvent::Closed);
+        cx.emit(MessageEditorPanelEvent::Closed);
         cx.notify();
     }
 
@@ -975,7 +975,7 @@ impl MessagePreviewModal {
                     .min_w_0()
                     .flex_1()
                     .child(
-                        Icon::new(IconName::Play)
+                        Icon::new(IconName::Pencil)
                             .size_3p5()
                             .text_color(cx.theme().primary),
                     )
@@ -1014,7 +1014,7 @@ impl MessagePreviewModal {
                             "message-preview-prev-tip",
                             t(keys::TOOLTIP_PREVIEW_PREV_MESSAGE),
                             Button::new("message-preview-prev-btn")
-                                .accessibility_id("message-preview-modal.prev-message")
+                                .accessibility_id("message-editor-panel.prev-message")
                                 .accessibility_label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
                                 .outline()
                                 .xsmall()
@@ -1030,7 +1030,7 @@ impl MessagePreviewModal {
                         "message-preview-next-tip",
                         t(keys::TOOLTIP_PREVIEW_NEXT_MESSAGE),
                         Button::new("message-preview-next-btn")
-                            .accessibility_id("message-preview-modal.next-message")
+                            .accessibility_id("message-editor-panel.next-message")
                             .accessibility_label(t(keys::PREVIEW_NEXT_MESSAGE_BTN))
                             .outline()
                             .xsmall()
@@ -1045,7 +1045,7 @@ impl MessagePreviewModal {
                         "message-preview-close-tip",
                         t(keys::TOOLTIP_MODAL_CLOSE),
                         Button::new("message-preview-close-btn")
-                            .accessibility_id("message-preview-modal.close")
+                            .accessibility_id("message-editor-panel.close")
                             .accessibility_label(t(keys::TOOLTIP_MODAL_CLOSE))
                             .ghost()
                             .xsmall()
@@ -1076,7 +1076,7 @@ impl MessagePreviewModal {
                 h_flex()
                     .id("message-preview-schema-toggle")
                     .test_support()
-                    .accessibility_id("message-preview-modal.schema.toggle")
+                    .accessibility_id("message-editor-panel.schema.toggle")
                     .aria_label(toggle_tip.clone())
                     .tooltip(text_tooltip(toggle_tip))
                     .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
@@ -1118,7 +1118,7 @@ impl MessagePreviewModal {
                             "message-preview-reset-tip",
                             t(keys::TOOLTIP_PREVIEW_SCHEMA_RESET),
                             Button::new("message-preview-reset-btn")
-                                .accessibility_id("message-preview-modal.schema.reset")
+                                .accessibility_id("message-editor-panel.schema.reset")
                                 .accessibility_label(t(keys::TOOLTIP_PREVIEW_SCHEMA_RESET))
                                 .ghost()
                                 .xsmall()
@@ -1140,7 +1140,7 @@ impl MessagePreviewModal {
             return div()
                 .id("message-preview-schema-empty")
                 .test_support()
-                .accessibility_id("message-preview-modal.schema.empty")
+                .accessibility_id("message-editor-panel.schema.empty")
                 .px_4()
                 .pb_3()
                 .pt_1()
@@ -1158,7 +1158,7 @@ impl MessagePreviewModal {
         v_flex()
             .id("message-preview-schema-body")
             .test_support()
-            .accessibility_id("message-preview-modal.schema.body")
+            .accessibility_id("message-editor-panel.schema.body")
             .max_h(px(SCHEMA_MAX_HEIGHT_PX))
             .overflow_y_scroll()
             .px_3()
@@ -1245,7 +1245,7 @@ impl MessagePreviewModal {
                     .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                     .child(
                         Input::new(&field.input)
-                            .accessibility_id(format!("message-preview-modal.var.{var_name}"))
+                            .accessibility_id(format!("message-editor-panel.var.{var_name}"))
                             .aria_label(aria)
                             .small(),
                     ),
@@ -1275,7 +1275,7 @@ impl MessagePreviewModal {
         div()
             .id("message-preview-locale-list")
             .test_support()
-            .accessibility_id("message-preview-modal.locale-list")
+            .accessibility_id("message-editor-panel.locale-list")
             .relative()
             .flex_1()
             .min_h_0()
@@ -1341,7 +1341,7 @@ impl MessagePreviewModal {
             return v_flex()
                 .id(("message-preview-locale-row", ix))
                 .test_support()
-                .accessibility_id(format!("message-preview-modal.locale.{}", entry.locale))
+                .accessibility_id(format!("message-editor-panel.locale.{}", entry.locale))
                 .w_full()
                 .px_3()
                 .py_2p5()
@@ -1385,7 +1385,7 @@ impl MessagePreviewModal {
                             ("preview-edit-save-tip", ix),
                             save_tip.clone(),
                             Button::new(("preview-edit-save", ix))
-                                .accessibility_id("message-preview-modal.edit-save")
+                                .accessibility_id("message-editor-panel.edit-save")
                                 .accessibility_label(save_tip)
                                 .xsmall()
                                 .primary()
@@ -1398,7 +1398,7 @@ impl MessagePreviewModal {
                 )
                 .child(
                     Textarea::new(edit_input)
-                        .accessibility_id(format!("message-preview-modal.edit.{}", entry.locale))
+                        .accessibility_id(format!("message-editor-panel.edit.{}", entry.locale))
                         .aria_label(tf(
                             keys::PREVIEW_EDIT_PLACEHOLDER,
                             &[("locale", entry.locale.as_str().into())],
@@ -1437,7 +1437,7 @@ impl MessagePreviewModal {
         v_flex()
             .id(("message-preview-locale-row", ix))
             .test_support()
-            .accessibility_id(format!("message-preview-modal.locale.{}", entry.locale))
+            .accessibility_id(format!("message-editor-panel.locale.{}", entry.locale))
             .aria_label(aria)
             .tooltip(text_tooltip(edit_tip))
             .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
@@ -1554,13 +1554,13 @@ fn status_chip(label: String, color: Hsla, cx: &App) -> impl IntoElement {
         .child(label)
 }
 
-impl Render for MessagePreviewModal {
+impl Render for MessageEditorPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let show_empty_filter = self.empty_filter_notice && !self.has_unsaved_changes();
         v_flex()
             .id("message-preview-panel")
             .test_support()
-            .accessibility_id("message-preview-modal.panel")
+            .accessibility_id("message-editor-panel.panel")
             .size_full()
             .overflow_hidden()
             .border_l_1()
@@ -1575,7 +1575,7 @@ impl Render for MessagePreviewModal {
                     v_flex()
                         .id("message-preview-empty-filter")
                         .test_support()
-                        .accessibility_id("message-preview-modal.empty-filter")
+                        .accessibility_id("message-editor-panel.empty-filter")
                         .flex_1()
                         .w_full()
                         .items_center()

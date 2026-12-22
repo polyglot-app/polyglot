@@ -533,16 +533,16 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let editor_targets_proj = self.message_preview_modal_open
+        let editor_targets_proj = self.message_editor_panel_open
             && self
-                .message_preview_modal
+                .message_editor_panel
                 .read(cx)
                 .project_ix()
                 .or(self.model.active_project_ix)
                 == Some(proj_ix);
         if editor_targets_proj {
             self.guard_unsaved_message_editor(window, cx, move |studio, window, cx| {
-                studio.close_message_preview_modal_unchecked(window, cx);
+                studio.close_message_editor_panel_unchecked(window, cx);
                 studio.close_project_tab_unchecked(proj_ix, window, cx);
             });
             return;
@@ -614,16 +614,16 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let editor_is_closing = self.message_preview_modal_open
+        let editor_is_closing = self.message_editor_panel_open
             && self
-                .message_preview_modal
+                .message_editor_panel
                 .read(cx)
                 .project_ix()
                 .or(self.model.active_project_ix)
                 != Some(keep_ix);
         if editor_is_closing {
             self.guard_unsaved_message_editor(window, cx, move |studio, window, cx| {
-                studio.close_message_preview_modal_unchecked(window, cx);
+                studio.close_message_editor_panel_unchecked(window, cx);
                 studio.close_other_project_tabs_unchecked(keep_ix, window, cx);
             });
             return;
@@ -696,9 +696,9 @@ impl PolyglotStudio {
 
     /// Closes all open project tabs in this window.
     pub fn close_all_project_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.message_preview_modal_open {
+        if self.message_editor_panel_open {
             self.guard_unsaved_message_editor(window, cx, |studio, window, cx| {
-                studio.close_message_preview_modal_unchecked(window, cx);
+                studio.close_message_editor_panel_unchecked(window, cx);
                 studio.close_all_project_tabs_unchecked(window, cx);
             });
             return;
@@ -777,16 +777,16 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         let member_indices = self.model.workspace_member_project_indices(workspace_ix);
-        let editor_in_workspace = self.message_preview_modal_open
+        let editor_in_workspace = self.message_editor_panel_open
             && self
-                .message_preview_modal
+                .message_editor_panel
                 .read(cx)
                 .project_ix()
                 .or(self.model.active_project_ix)
                 .is_some_and(|ix| member_indices.contains(&ix));
         if editor_in_workspace {
             self.guard_unsaved_message_editor(window, cx, move |studio, window, cx| {
-                studio.close_message_preview_modal_unchecked(window, cx);
+                studio.close_message_editor_panel_unchecked(window, cx);
                 studio.close_workspace_unchecked(workspace_ix, window, cx);
             });
             return;
@@ -879,7 +879,7 @@ impl PolyglotStudio {
         self.editing_workspace_config = false;
         self.command_palette_open = false;
         self.project_action_modal_open = false;
-        self.message_preview_modal_open = false;
+        self.message_editor_panel_open = false;
         self.import_wizard_open = false;
         self.glossary_wizard_open = false;
         self.toolbar_search_open = false;
@@ -1168,8 +1168,8 @@ impl PolyglotStudio {
                     self.open_workspace_config_editor(ws_ix, None, window, cx);
                 }
             }
-            ProjectSummaryEvent::PreviewMessage { project_ix, key } => {
-                self.open_message_preview(*project_ix, key, window, cx);
+            ProjectSummaryEvent::EditMessage { project_ix, key } => {
+                self.open_message_editor(*project_ix, key, window, cx);
             }
             ProjectSummaryEvent::DoNotTranslate {
                 project_ix,

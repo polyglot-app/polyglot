@@ -286,26 +286,26 @@ impl PolyglotStudio {
     ///
     /// If the message editor is already open with unsaved edits for a different key, prompts the
     /// user to save or discard before switching.
-    pub fn open_message_preview(
+    pub fn open_message_editor(
         &mut self,
         project_ix: Option<usize>,
         key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let same_key = self.message_preview_modal_open
-            && self.message_preview_modal.read(cx).current_key() == Some(key)
-            && self.message_preview_modal.read(cx).project_ix() == project_ix;
+        let same_key = self.message_editor_panel_open
+            && self.message_editor_panel.read(cx).current_key() == Some(key)
+            && self.message_editor_panel.read(cx).project_ix() == project_ix;
         if same_key {
             return;
         }
         let key_owned = key.to_string();
         self.guard_unsaved_message_editor(window, cx, move |studio, window, cx| {
-            studio.open_message_preview_unchecked(project_ix, &key_owned, window, cx);
+            studio.open_message_editor_unchecked(project_ix, &key_owned, window, cx);
         });
     }
 
-    pub(super) fn open_message_preview_unchecked(
+    pub(super) fn open_message_editor_unchecked(
         &mut self,
         project_ix: Option<usize>,
         key: &str,
@@ -375,8 +375,8 @@ impl PolyglotStudio {
         self.project_action_modal_open = false;
         self.import_wizard_open = false;
         self.ensure_editor_visible(cx);
-        self.message_preview_modal_open = true;
-        self.message_preview_modal.update(cx, |modal, cx| {
+        self.message_editor_panel_open = true;
+        self.message_editor_panel.update(cx, |modal, cx| {
             #[cfg(feature = "spellcheck")]
             modal.configure_spellcheck(
                 spellcheck_enabled,
@@ -447,19 +447,19 @@ impl PolyglotStudio {
     }
 
     fn auto_save_open_message_editor_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let has_unsaved = self.message_preview_modal.read(cx).has_unsaved_changes();
-        let has_error = self.message_preview_modal.read(cx).has_edit_error();
+        let has_unsaved = self.message_editor_panel.read(cx).has_unsaved_changes();
+        let has_error = self.message_editor_panel.read(cx).has_edit_error();
         if !has_unsaved || has_error {
             return;
         }
-        let (proj_ix, cur_key, edits) = self.message_preview_modal.update(cx, |m, cx| {
+        let (proj_ix, cur_key, edits) = self.message_editor_panel.update(cx, |m, cx| {
             let pix = m.project_ix();
             let k = m.current_key().unwrap_or_default().to_string();
             let ed = m.take_unsaved_edits(window, cx);
             (pix, k, ed)
         });
         if !edits.is_empty() && !cur_key.is_empty() {
-            self.save_inline_preview_edits(proj_ix, cur_key, edits, window, cx);
+            self.save_message_editor_edits(proj_ix, cur_key, edits, window, cx);
         }
     }
 
@@ -468,7 +468,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.message_preview_modal_open {
+        if !self.message_editor_panel_open {
             return;
         }
         let (has_active_filter, filtered, locale_filter) = {
@@ -479,11 +479,11 @@ impl PolyglotStudio {
                 summary.active_locale_filter().map(str::to_string),
             )
         };
-        self.message_preview_modal.update(cx, |m, cx| {
+        self.message_editor_panel.update(cx, |m, cx| {
             m.set_locale_filter(locale_filter, window, cx);
         });
         let (cur_proj_ix, cur_key, was_empty_notice) = {
-            let modal = self.message_preview_modal.read(cx);
+            let modal = self.message_editor_panel.read(cx);
             (
                 modal.project_ix(),
                 modal.current_key().map(str::to_string),
@@ -493,14 +493,14 @@ impl PolyglotStudio {
 
         if has_active_filter && filtered.is_empty() {
             self.auto_save_open_message_editor_edits(window, cx);
-            self.message_preview_modal.update(cx, |m, cx| {
+            self.message_editor_panel.update(cx, |m, cx| {
                 m.set_navigation_state(false, false, true, cx);
             });
             return;
         }
 
         if was_empty_notice && let Some((first_proj_ix, first_key)) = filtered.first().cloned() {
-            self.open_message_preview_unchecked(first_proj_ix, &first_key, window, cx);
+            self.open_message_editor_unchecked(first_proj_ix, &first_key, window, cx);
             return;
         }
 
@@ -514,13 +514,13 @@ impl PolyglotStudio {
             });
             if !contains_current {
                 self.auto_save_open_message_editor_edits(window, cx);
-                self.close_message_preview_modal_unchecked(window, cx);
+                self.close_message_editor_panel_unchecked(window, cx);
                 return;
             }
         }
 
         let neighbors = self.resolve_message_editor_neighbors(cur_proj_ix, key, cx);
-        self.message_preview_modal.update(cx, |m, cx| {
+        self.message_editor_panel.update(cx, |m, cx| {
             m.set_navigation_state(
                 neighbors.prev.is_some(),
                 neighbors.next.is_some(),
@@ -594,19 +594,19 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
         on_proceed: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let has_unsaved = self.message_preview_modal_open
-            && self.message_preview_modal.read(cx).has_unsaved_changes();
+        let has_unsaved = self.message_editor_panel_open
+            && self.message_editor_panel.read(cx).has_unsaved_changes();
         if !has_unsaved {
             on_proceed(self, window, cx);
             return;
         }
         let key = self
-            .message_preview_modal
+            .message_editor_panel
             .read(cx)
             .current_key()
             .unwrap_or_default()
             .to_string();
-        let has_error = self.message_preview_modal.read(cx).has_edit_error();
+        let has_error = self.message_editor_panel.read(cx).has_edit_error();
         let studio_entity = cx.entity().clone();
         let body = tf(
             keys::DIALOG_UNSAVED_MESSAGE_BODY,
@@ -692,7 +692,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.message_preview_modal.update(cx, |m, cx| {
+        self.message_editor_panel.update(cx, |m, cx| {
             m.discard_unsaved_changes(cx);
         });
         if let Some(f) = proceed {
@@ -706,14 +706,14 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (proj_ix, cur_key, edits) = self.message_preview_modal.update(cx, |m, cx| {
+        let (proj_ix, cur_key, edits) = self.message_editor_panel.update(cx, |m, cx| {
             let pix = m.project_ix();
             let k = m.current_key().unwrap_or_default().to_string();
             let ed = m.take_unsaved_edits(window, cx);
             (pix, k, ed)
         });
         if !edits.is_empty() && !cur_key.is_empty() {
-            self.save_inline_preview_edits(proj_ix, cur_key, edits, window, cx);
+            self.save_message_editor_edits(proj_ix, cur_key, edits, window, cx);
         }
         if let Some(f) = proceed {
             f(self, window, cx);
@@ -877,60 +877,60 @@ impl PolyglotStudio {
         }
     }
 
-    pub(super) fn close_message_preview_modal(
+    pub(super) fn close_message_editor_panel(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.message_preview_modal_open {
+        if !self.message_editor_panel_open {
             return;
         }
         self.guard_unsaved_message_editor(window, cx, |studio, window, cx| {
-            studio.close_message_preview_modal_unchecked(window, cx);
+            studio.close_message_editor_panel_unchecked(window, cx);
         });
     }
 
-    pub(super) fn close_message_preview_modal_unchecked(
+    pub(super) fn close_message_editor_panel_unchecked(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.message_preview_modal_open {
+        if !self.message_editor_panel_open {
             return;
         }
-        self.message_preview_modal.update(cx, |m, cx| {
+        self.message_editor_panel.update(cx, |m, cx| {
             m.discard_unsaved_changes(cx);
         });
-        self.message_preview_modal_open = false;
+        self.message_editor_panel_open = false;
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
-    pub(super) fn on_message_preview_modal_event(
+    pub(super) fn on_message_editor_panel_event(
         &mut self,
-        _modal: &Entity<MessagePreviewModal>,
-        event: &MessagePreviewModalEvent,
+        _modal: &Entity<MessageEditorPanel>,
+        event: &MessageEditorPanelEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
-            MessagePreviewModalEvent::Closed => {
-                self.close_message_preview_modal(window, cx);
+            MessageEditorPanelEvent::Closed => {
+                self.close_message_editor_panel(window, cx);
             }
-            MessagePreviewModalEvent::SaveLocaleEdits {
+            MessageEditorPanelEvent::SaveLocaleEdits {
                 project_ix,
                 key,
                 edits,
             } => {
-                self.save_inline_preview_edits(*project_ix, key.clone(), edits.clone(), window, cx);
+                self.save_message_editor_edits(*project_ix, key.clone(), edits.clone(), window, cx);
             }
-            MessagePreviewModalEvent::PreviousMessage {
+            MessageEditorPanelEvent::PreviousMessage {
                 project_ix,
                 key,
                 edits,
             } => {
                 if !edits.is_empty() {
-                    self.save_inline_preview_edits(
+                    self.save_message_editor_edits(
                         *project_ix,
                         key.clone(),
                         edits.clone(),
@@ -942,16 +942,16 @@ impl PolyglotStudio {
                     .resolve_message_editor_neighbors(*project_ix, key, cx)
                     .prev
                 {
-                    self.open_message_preview_unchecked(prev_proj_ix, &prev_key, window, cx);
+                    self.open_message_editor_unchecked(prev_proj_ix, &prev_key, window, cx);
                 }
             }
-            MessagePreviewModalEvent::NextMessage {
+            MessageEditorPanelEvent::NextMessage {
                 project_ix,
                 key,
                 edits,
             } => {
                 if !edits.is_empty() {
-                    self.save_inline_preview_edits(
+                    self.save_message_editor_edits(
                         *project_ix,
                         key.clone(),
                         edits.clone(),
@@ -963,13 +963,13 @@ impl PolyglotStudio {
                     .resolve_message_editor_neighbors(*project_ix, key, cx)
                     .next
                 {
-                    self.open_message_preview_unchecked(next_proj_ix, &next_key, window, cx);
+                    self.open_message_editor_unchecked(next_proj_ix, &next_key, window, cx);
                 }
             }
         }
     }
 
-    pub(super) fn save_inline_preview_edits(
+    pub(super) fn save_message_editor_edits(
         &mut self,
         project_ix: Option<usize>,
         key: String,
@@ -994,7 +994,7 @@ impl PolyglotStudio {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    persist_inline_preview_edits(
+                    persist_message_editor_edits(
                         db_path.as_deref(),
                         &root_dir,
                         &config,
@@ -1378,7 +1378,7 @@ impl PolyglotStudio {
     }
 }
 
-fn persist_inline_preview_edits(
+fn persist_message_editor_edits(
     db_path: Option<&Path>,
     project_root: &Path,
     config: &polyglot_lib::PolyglotConfig,

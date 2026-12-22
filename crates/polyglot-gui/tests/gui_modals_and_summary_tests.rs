@@ -12,7 +12,7 @@ use polyglot_gui::command_palette::{
     CommandPaletteContext, CommandPaletteEvent, CommandPaletteView, kbd_for_shortcut,
 };
 use polyglot_gui::import_wizard_modal::{ImportWizardEvent, ImportWizardModal};
-use polyglot_gui::message_preview_modal::{MessagePreviewModal, MessagePreviewModalEvent};
+use polyglot_gui::message_editor_panel::{MessageEditorPanel, MessageEditorPanelEvent};
 use polyglot_gui::project_action_modal::{
     ProjectActionKind, ProjectActionModal, ProjectActionModalEvent, ProjectOption,
 };
@@ -331,12 +331,12 @@ source_dir = "locales"
 }
 
 #[gpui_kit::test]
-fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut TestAppContext) {
+fn message_editor_panel_covers_empty_states_hints_inputs_and_buttons(cx: &mut TestAppContext) {
     let tmp = TempDirGuard::new("preview-modal");
     let catalog = load_preview_catalog(tmp.path());
 
     let (handle, modal, events) =
-        open_view_window(cx, size(px(1280.), px(800.)), MessagePreviewModal::new);
+        open_view_window(cx, size(px(1280.), px(800.)), MessageEditorPanel::new);
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
 
     // Before opening: focus_handle, current_key, rendered_previews, reset_defaults, render.
@@ -386,7 +386,7 @@ fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut T
     });
     assert_eq!(
         events.borrow().last(),
-        Some(&MessagePreviewModalEvent::Closed)
+        Some(&MessageEditorPanelEvent::Closed)
     );
 
     // Open with variable hints + number variable, type into input, reset via button, test overlay.
@@ -492,7 +492,7 @@ fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut T
     });
     assert!(events.borrow().iter().any(|ev| matches!(
         ev,
-        MessagePreviewModalEvent::SaveLocaleEdits { edits, .. }
+        MessageEditorPanelEvent::SaveLocaleEdits { edits, .. }
             if edits.as_slice() == [("fr".to_string(), "Bonjour {$name}".to_string())]
     )));
 
@@ -540,7 +540,7 @@ fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut T
     });
     assert!(events.borrow().iter().any(|ev| matches!(
         ev,
-        MessagePreviewModalEvent::SaveLocaleEdits { edits, .. }
+        MessageEditorPanelEvent::SaveLocaleEdits { edits, .. }
             if edits.as_slice() == [("en".to_string(), "Updated {$name}".to_string())]
     )));
     let before_close = events.borrow().len();
@@ -551,7 +551,7 @@ fn message_preview_modal_covers_empty_states_hints_inputs_and_buttons(cx: &mut T
     assert_eq!(events.borrow().len(), before_close + 1);
     assert_eq!(
         events.borrow().last(),
-        Some(&MessagePreviewModalEvent::Closed)
+        Some(&MessageEditorPanelEvent::Closed)
     );
     let _ = panel_center;
 }

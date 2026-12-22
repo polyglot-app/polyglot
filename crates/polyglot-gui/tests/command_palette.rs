@@ -488,7 +488,7 @@ impl Drop for TempPreviewProject {
 }
 
 #[gpui_kit::test]
-fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut TestAppContext) {
+fn message_editor_panel_renders_defaults_toggles_schema_and_dismisses(cx: &mut TestAppContext) {
     let project = TempPreviewProject::create();
     let win_size = size(px(1280.), px(800.));
     let (handle, studio) = common::open_studio_window(cx, win_size, vec![project.0.clone()]);
@@ -496,18 +496,18 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     // 1. Open message preview modal for `items-count`.
     cx.update_window(handle.into(), |_, window, cx| {
         studio.update(cx, |s, cx| {
-            s.open_message_preview(None, "items-count", window, cx);
+            s.open_message_editor(None, "items-count", window, cx);
         });
         window.render_frame(cx);
 
-        assert!(studio.read(cx).is_message_preview_modal_open());
+        assert!(studio.read(cx).is_message_editor_panel_open());
         assert!(
             window.find("message-preview-panel").visible(),
             "message preview panel should be visible"
         );
 
         // Schema form must be collapsed (hidden) by default, while the toggle header is visible.
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         assert!(
             !modal.read(cx).is_schema_expanded(),
             "schema form should be collapsed by default"
@@ -561,7 +561,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
 
     // 2. Expand the collapsible schema form and experiment with variable values.
     cx.update_window(handle.into(), |_, window, cx| {
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         modal.update(cx, |m, cx| {
             m.toggle_schema(cx);
         });
@@ -607,7 +607,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         assert!(
             modal.read(cx).variable_values().contains_key("role"),
             "adding a new variable in an edited message should immediately update variables"
@@ -621,7 +621,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         assert!(
             !modal.read(cx).variable_values().contains_key("role"),
             "removing a variable from an edited message should remove it from variables"
@@ -643,7 +643,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(
-            !studio.read(cx).is_message_preview_modal_open(),
+            !studio.read(cx).is_message_editor_panel_open(),
             "pressing Escape should close the message preview modal"
         );
     })
@@ -654,12 +654,12 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     //    trigger the confirmation dialog instead of closing silently.
     cx.update_window(handle.into(), |_, window, cx| {
         studio.update(cx, |s, cx| {
-            s.open_message_preview(None, "greeting", window, cx);
+            s.open_message_editor(None, "greeting", window, cx);
         });
         window.render_frame(cx);
 
-        assert!(studio.read(cx).is_message_preview_modal_open());
-        let modal = studio.read(cx).message_preview_modal();
+        assert!(studio.read(cx).is_message_editor_panel_open());
+        let modal = studio.read(cx).message_editor_panel();
         assert!(
             !modal.read(cx).is_schema_expanded(),
             "re-opening should reset schema form to collapsed"
@@ -683,7 +683,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         assert_eq!(modal.read(cx).current_key(), Some("items-count"));
         assert!(
             modal.read(cx).has_prev_message(),
@@ -703,7 +703,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         assert_eq!(modal.read(cx).current_key(), Some("greeting"));
         assert!(!modal.read(cx).has_prev_message());
         modal.update(cx, |m, cx| {
@@ -715,7 +715,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         assert_eq!(modal.read(cx).current_key(), Some("items-count"));
         // Introduce unsaved changes and attempt to close -> dialog keeps panel open.
         modal.update(cx, |m, cx| {
@@ -731,11 +731,11 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
-            studio.read(cx).is_message_preview_modal_open(),
+            studio.read(cx).is_message_editor_panel_open(),
             "closing with unsaved edits should open confirmation dialog and keep panel open"
         );
         // Discard unsaved edits and close cleanly.
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         modal.update(cx, |m, cx| {
             m.discard_unsaved_changes(cx);
             m.close(cx);
@@ -745,7 +745,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
-            !studio.read(cx).is_message_preview_modal_open(),
+            !studio.read(cx).is_message_editor_panel_open(),
             "closing after discarding unsaved edits should dismiss the panel"
         );
     });
@@ -755,10 +755,10 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     vcx.update(|window, cx| {
         studio.update(cx, |s, cx| {
             s.open_active_project_summary(window, cx);
-            s.open_message_preview(None, "greeting", window, cx);
+            s.open_message_editor(None, "greeting", window, cx);
         });
         window.render_frame(cx);
-        assert!(studio.read(cx).is_message_preview_modal_open());
+        assert!(studio.read(cx).is_message_editor_panel_open());
 
         // Set a filter with zero matches (Untranslated) -> empty-filter notice shown.
         let summary = studio.read(cx).project_summary();
@@ -772,7 +772,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     vcx.run_until_parked();
     vcx.update(|window, cx| {
         window.render_frame(cx);
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         assert!(
             modal.read(cx).is_empty_filter_notice(),
             "empty active filter should display the adjust-filters notice in the message editor"
@@ -792,9 +792,9 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     vcx.run_until_parked();
     vcx.update(|window, cx| {
         window.render_frame(cx);
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         assert!(!modal.read(cx).is_empty_filter_notice());
-        assert!(studio.read(cx).is_message_preview_modal_open());
+        assert!(studio.read(cx).is_message_editor_panel_open());
         // With locale filter "fr", only source ("en") and "fr" should be visible in the editor.
         let visible_locales: Vec<String> = modal
             .read(cx)
@@ -813,7 +813,7 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     vcx.run_until_parked();
     vcx.update(|window, cx| {
         window.render_frame(cx);
-        let modal = studio.read(cx).message_preview_modal();
+        let modal = studio.read(cx).message_editor_panel();
         let all_locales: Vec<String> = modal
             .read(cx)
             .rendered_previews()
@@ -838,13 +838,13 @@ fn message_preview_modal_renders_defaults_toggles_schema_and_dismisses(cx: &mut 
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
-            !studio.read(cx).is_message_preview_modal_open(),
+            !studio.read(cx).is_message_editor_panel_open(),
             "filtering out the currently edited message should auto-save and close the editor"
         );
         assert!(
             !studio
                 .read(cx)
-                .message_preview_modal()
+                .message_editor_panel()
                 .read(cx)
                 .has_unsaved_changes()
         );

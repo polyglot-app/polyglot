@@ -366,8 +366,8 @@ impl PolyglotStudio {
             return;
         }
         self.settings.spellcheck_enabled = enabled;
-        self.message_preview_modal.update(cx, |modal, cx| {
-            modal.set_spellcheck_enabled(enabled, cx);
+        self.message_editor_panel.update(cx, |panel, cx| {
+            panel.set_spellcheck_enabled(enabled, cx);
         });
         if !self.is_persist_disabled()
             && let Err(err) = self.settings.save()

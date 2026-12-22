@@ -27,7 +27,7 @@ pub mod i18n;
 /// Multi-step modal wizard for importing external localization files.
 pub mod import_wizard_modal;
 /// Live message preview modal with interactive variable inputs.
-pub mod message_preview_modal;
+pub mod message_editor_panel;
 /// Multi-step modal for project-scoped actions such as creating files, adding languages or adding targets.
 pub mod project_action_modal;
 #[doc(hidden)]

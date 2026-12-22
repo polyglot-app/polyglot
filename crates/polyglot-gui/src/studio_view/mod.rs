@@ -71,7 +71,7 @@ use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::history_panel::{HistoryPanelEvent, HistoryPanelView};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
 use crate::import_wizard_modal::{ImportWizardEvent, ImportWizardModal};
-use crate::message_preview_modal::{MessagePreviewModal, MessagePreviewModalEvent};
+use crate::message_editor_panel::{MessageEditorPanel, MessageEditorPanelEvent};
 use crate::project_action_modal::{
     ProjectActionKind, ProjectActionModal, ProjectActionModalEvent, ProjectOption,
     SourceFileTypeOption, new_source_file_type_options, render_file_type_dropdown,
@@ -231,8 +231,8 @@ pub struct PolyglotStudio {
     command_palette_open: bool,
     project_action_modal: Entity<ProjectActionModal>,
     project_action_modal_open: bool,
-    message_preview_modal: Entity<MessagePreviewModal>,
-    message_preview_modal_open: bool,
+    message_editor_panel: Entity<MessageEditorPanel>,
+    message_editor_panel_open: bool,
     import_wizard: Entity<ImportWizardModal>,
     import_wizard_open: bool,
     glossary_view: Entity<GlossaryView>,
@@ -707,13 +707,13 @@ impl PolyglotStudio {
     }
 
     /// Returns whether the message preview modal is currently open.
-    pub fn is_message_preview_modal_open(&self) -> bool {
-        self.message_preview_modal_open
+    pub fn is_message_editor_panel_open(&self) -> bool {
+        self.message_editor_panel_open
     }
 
     /// Returns a handle to the message preview modal entity.
-    pub fn message_preview_modal(&self) -> Entity<MessagePreviewModal> {
-        self.message_preview_modal.clone()
+    pub fn message_editor_panel(&self) -> Entity<MessageEditorPanel> {
+        self.message_editor_panel.clone()
     }
 
     /// Returns a handle to the project summary view entity.
@@ -996,11 +996,11 @@ impl PolyglotStudio {
             window,
             Self::on_project_action_modal_event,
         );
-        let message_preview_modal = cx.new(|cx| MessagePreviewModal::new(window, cx));
-        let message_preview_modal_sub = cx.subscribe_in(
-            &message_preview_modal,
+        let message_editor_panel = cx.new(|cx| MessageEditorPanel::new(window, cx));
+        let message_editor_panel_sub = cx.subscribe_in(
+            &message_editor_panel,
             window,
-            Self::on_message_preview_modal_event,
+            Self::on_message_editor_panel_event,
         );
         let import_wizard = cx.new(|cx| ImportWizardModal::new(window, cx));
         let import_wizard_sub =
@@ -1067,8 +1067,8 @@ impl PolyglotStudio {
             command_palette_open: false,
             project_action_modal,
             project_action_modal_open: false,
-            message_preview_modal,
-            message_preview_modal_open: false,
+            message_editor_panel,
+            message_editor_panel_open: false,
             import_wizard,
             import_wizard_open: false,
             glossary_view,
@@ -1183,7 +1183,7 @@ impl PolyglotStudio {
                 quit_sub,
                 command_palette_sub,
                 project_action_modal_sub,
-                message_preview_modal_sub,
+                message_editor_panel_sub,
                 import_wizard_sub,
                 glossary_view_sub,
                 glossary_wizard_sub,
@@ -1324,9 +1324,9 @@ impl PolyglotStudio {
     }
 
     pub(super) fn toggle_editor_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.show_editor && self.message_preview_modal_open {
+        if self.show_editor && self.message_editor_panel_open {
             self.guard_unsaved_message_editor(window, cx, |studio, window, cx| {
-                studio.close_message_preview_modal_unchecked(window, cx);
+                studio.close_message_editor_panel_unchecked(window, cx);
                 studio.set_editor_visible(false, cx);
             });
             return;
@@ -1466,13 +1466,13 @@ impl PolyglotStudio {
                 });
             })
             .child(resizable_panel().visible(self.show_editor).child(
-                if self.message_preview_modal_open {
+                if self.message_editor_panel_open {
                     h_resizable("polyglot-editor-preview-split")
                         .child(resizable_panel().child(self.render_center_editor(cx)))
                         .child(
                             resizable_panel()
                                 .size_range(px(280.)..px(960.))
-                                .child(self.message_preview_modal.clone()),
+                                .child(self.message_editor_panel.clone()),
                         )
                         .into_any_element()
                 } else {

@@ -51,8 +51,8 @@ pub enum ProjectSummaryEvent {
     OpenConfig,
     /// Open the workspace configuration editor for the active workspace overview.
     OpenWorkspaceConfig,
-    /// Open the live message preview modal for a source message key.
-    PreviewMessage {
+    /// Open the side-by-side message editor panel for a source message key.
+    EditMessage {
         project_ix: Option<usize>,
         key: String,
     },
@@ -997,7 +997,7 @@ impl ProjectSummaryView {
             .cursor_pointer()
             .hover(|s| s.bg(cx.theme().secondary.opacity(0.28)))
             .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(ProjectSummaryEvent::PreviewMessage {
+                cx.emit(ProjectSummaryEvent::EditMessage {
                     project_ix,
                     key: row_preview_key.clone(),
                 });
@@ -1207,11 +1207,11 @@ impl ProjectSummaryView {
                 let view_delete = summary_view.clone();
                 let key_delete = menu_key.clone();
                 menu.item(
-                    PopupMenuItem::new(t(keys::SUMMARY_CTX_PREVIEW_MESSAGE))
-                        .icon(IconName::Play)
+                    PopupMenuItem::new(t(keys::SUMMARY_CTX_EDIT_MESSAGE))
+                        .icon(IconName::Pencil)
                         .on_click(move |_, _window, cx| {
                             view_preview.update(cx, |_, cx| {
-                                cx.emit(ProjectSummaryEvent::PreviewMessage {
+                                cx.emit(ProjectSummaryEvent::EditMessage {
                                     project_ix,
                                     key: key_preview.clone(),
                                 });
