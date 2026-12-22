@@ -3204,3 +3204,93 @@ source_format = "icu_v2"
     let _ = store.delete_workspace_data(&base);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[gpui_kit::test]
+fn archive_export_and_import_modal_progress_flow(cx: &mut TestAppContext) {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let base = std::env::temp_dir().join(format!("polyglot-gui-archive-{nanos}"));
+    let proj_dir = base.join("source-proj");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("build/web")).unwrap();
+    std::fs::write(
+        proj_dir.join("polyglot.toml"),
+        r#"version = 1
+
+[project]
+name = "ArchiveGuiDemo"
+source_locale = "en"
+target_locales = ["fr"]
+source_dir = "locales"
+source_format = "icu_v2"
+
+[[targets]]
+id = "web"
+format = "i18next"
+output = "build/web"
+"#,
+    )
+    .unwrap();
+    std::fs::write(proj_dir.join("locales/en/ui.mf2"), "hello = Hello\n").unwrap();
+    std::fs::write(proj_dir.join("locales/en/notes.md"), "# Notes\n").unwrap();
+    std::fs::write(proj_dir.join("build/web/compiled.json"), "{}").unwrap();
+
+    let cfg_path = proj_dir.join("polyglot.toml");
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1280.), px(820.)), vec![cfg_path.clone()]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    let archive_zip = base.join("exported.zip");
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.start_export_archive(cfg_path.clone(), archive_zip.clone(), window, cx);
+        });
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_archive_operation_busy());
+        assert!(window.find("archive-progress-overlay").visible());
+    });
+
+    for _ in 0..40 {
+        vcx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let busy = vcx.update(|window, cx| {
+            window.render_frame(cx);
+            studio.read(cx).is_archive_operation_busy()
+        });
+        if !busy {
+            break;
+        }
+    }
+    assert!(archive_zip.is_file());
+
+    let import_dest = base.join("imported-proj");
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.start_import_archive(archive_zip.clone(), import_dest.clone(), false, window, cx);
+        });
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_archive_operation_busy());
+        assert!(window.find("archive-progress-overlay").visible());
+    });
+
+    for _ in 0..40 {
+        vcx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let busy = vcx.update(|window, cx| {
+            window.render_frame(cx);
+            studio.read(cx).is_archive_operation_busy()
+        });
+        if !busy {
+            break;
+        }
+    }
+
+    assert!(import_dest.join("polyglot.toml").is_file());
+    assert!(import_dest.join("locales/en/ui.mf2").is_file());
+    assert!(import_dest.join("locales/en/notes.md").is_file());
+    assert!(!import_dest.join("build").exists());
+
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -1,0 +1,88 @@
+name: Publish Sandbox Archive to R2
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Sandbox archive version (e.g. 0.8.1). Leave blank to use [workspace.package].version from root Cargo.toml."
+        required: false
+        type: string
+        default: ""
+      bucket:
+        description: "Cloudflare R2 bucket name."
+        required: false
+        type: string
+        default: "polyglot-downloads"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-sandbox
+  cancel-in-progress: false
+
+env:
+  WRANGLER_HIDE_BANNER: "true"
+
+jobs:
+  publish-sandbox:
+    name: Build & Upload Sandbox Archive to Cloudflare R2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install wrangler CLI
+        run: npm install -g wrangler
+
+      - name: Resolve sandbox version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          ver="${INPUT_VERSION#v}"
+          if [[ -z "$ver" ]]; then
+            ver="$(./scripts/workspace-version.sh)"
+          fi
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "Packaging sandbox archive for version ${ver}"
+
+      - name: Build polyglot-cli
+        run: cargo build --locked -p polyglot-cli --release
+
+      - name: Package sandbox archive via polyglot archive export
+        env:
+          POLYGLOT_CLI_BIN: target/release/polyglot
+        run: |
+          ./scripts/package-sandbox.sh "${{ steps.version.outputs.version }}" "dist/sandbox"
+          cd dist/sandbox
+          sha256sum "polyglot-sandbox-${{ steps.version.outputs.version }}.zip" > "polyglot-sandbox-${{ steps.version.outputs.version }}.zip.sha256"
+          ls -lh
+
+      - name: Upload sandbox archive to Cloudflare R2
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BUCKET: ${{ inputs.bucket }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          filename="polyglot-sandbox-${VERSION}.zip"
+          wrangler r2 object put "${BUCKET}/sandbox/${filename}" \
+            --file "dist/sandbox/${filename}" \
+            --content-type "application/zip" \
+            --cache-control "public, max-age=31536000, immutable" \
+            --remote
+          wrangler r2 object put "${BUCKET}/sandbox/${filename}.sha256" \
+            --file "dist/sandbox/${filename}.sha256" \
+            --content-type "text/plain; charset=utf-8" \
+            --cache-control "public, max-age=31536000, immutable" \
+            --remote
+          echo "Uploaded https://downloads.polyglotstudio.app/sandbox/${filename}"

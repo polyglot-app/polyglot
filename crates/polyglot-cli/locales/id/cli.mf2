@@ -164,3 +164,13 @@ cli-glossary-import-about = Impor glosarium dari file TBX, CSV, TSV atau JSON
 cli-glossary-export-about = Ekspor glosarium ke TBX, CSV, TSV atau JSON
 
 target-format-documents = Dokumen Teks Biasa (.md/.txt)
+
+# Subperintah arsip
+cli-archive-about = Ekspor atau impor arsip ZIP Polyglot (khusus sumber)
+cli-archive-export-about = Ekspor manifes, pesan sumber, dokumen dan glosarium ke arsip ZIP
+cli-archive-import-about = Impor dan ekstrak arsip ZIP Polyglot ke direktori
+cli-archive-config-help = Jalur ke polyglot.toml atau direktori proyek/ruang kerja
+cli-archive-export-output-help = Jalur keluaran untuk arsip .zip yang diekspor
+cli-archive-import-file-help = Jalur ke arsip .zip Polyglot yang akan diimpor
+cli-archive-import-output-help = Direktori tujuan untuk mengekstrak arsip
+cli-archive-import-force-help = Timpa direktori tujuan jika sudah ada dan tidak kosong

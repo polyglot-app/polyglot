@@ -646,3 +646,97 @@ fn cli_renders_pretty_snippets_for_compiler_errors_and_warnings_fixtures() {
         .stderr(predicate::str::contains("error[E000]"))
         .stderr(predicate::str::contains("[[targets]]"));
 }
+
+#[test]
+fn cli_archive_export_and_import_workflow() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("src-proj");
+    let en_dir = proj.join("locales/en");
+    let build_dir = proj.join("build/web");
+    fs::create_dir_all(&en_dir).unwrap();
+    fs::create_dir_all(&build_dir).unwrap();
+    fs::write(
+        proj.join("polyglot.toml"),
+        r#"version = 1
+
+[project]
+name = "ArchiveCliTest"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+source_format = "icu_v2"
+
+[[targets]]
+id = "web"
+format = "i18next"
+output = "build/web"
+"#,
+    )
+    .unwrap();
+    fs::write(en_dir.join("app.mf2"), "hello = Hello\n").unwrap();
+    fs::write(en_dir.join("readme.md"), "# Hello\n").unwrap();
+    fs::write(build_dir.join("compiled.json"), "{}").unwrap();
+
+    let archive_zip = tmp.path().join("archive.zip");
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args([
+            "archive",
+            "export",
+            "--config",
+            proj.to_str().unwrap(),
+            "--output",
+            archive_zip.to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Exported 3 file(s) across 1 project(s)",
+        ));
+
+    let imported = tmp.path().join("restored");
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args([
+            "archive",
+            "import",
+            archive_zip.to_str().unwrap(),
+            "--output",
+            imported.to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Imported 3 file(s) (project)"));
+
+    assert!(imported.join("polyglot.toml").is_file());
+    assert!(imported.join("locales/en/app.mf2").is_file());
+    assert!(imported.join("locales/en/readme.md").is_file());
+    assert!(!imported.join("build").exists());
+
+    // Refuses without --force on non-empty destination, succeeds with --force.
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args([
+            "archive",
+            "import",
+            archive_zip.to_str().unwrap(),
+            "--output",
+            imported.to_str().unwrap(),
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("not empty"));
+
+    Command::cargo_bin("polyglot")
+        .unwrap()
+        .args([
+            "archive",
+            "import",
+            archive_zip.to_str().unwrap(),
+            "--output",
+            imported.to_str().unwrap(),
+            "--force",
+        ])
+        .assert()
+        .success();
+}

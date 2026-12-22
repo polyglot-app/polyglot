@@ -1,7 +1,6 @@
 //! Download and extraction helpers for Polyglot's built-in sandbox workspace.
 
 use anyhow::{Context as _, Result, bail};
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -79,14 +78,13 @@ pub fn is_in_sandbox(path: &Path) -> bool {
     target_canon.starts_with(&sb_canon)
 }
 
-/// Returns the primary (Cloudflare R2) and fallback (GitHub Releases) URLs for the sandbox archive.
-pub fn sandbox_download_urls(version: &str) -> [String; 2] {
+/// Returns the Cloudflare R2 URL for the versioned sandbox archive (`sandbox/` folder).
+pub fn sandbox_download_urls(version: &str) -> [String; 1] {
     let clean = version.trim().trim_start_matches('v');
     let filename = format!("polyglot-sandbox-{clean}.zip");
-    [
-        format!("https://downloads.polyglotstudio.app/v{clean}/{filename}"),
-        format!("https://github.com/polyglot-app/polyglot/releases/download/v{clean}/{filename}"),
-    ]
+    [format!(
+        "https://downloads.polyglotstudio.app/sandbox/{filename}"
+    )]
 }
 
 /// Formats a byte count into a human-friendly size label (e.g. `127 KB`, `1.4 MB`).
@@ -158,81 +156,18 @@ async fn download_from_url(
     Ok(buf)
 }
 
-/// Extracts `bytes` (a `.zip` archive) into `dest_dir` via a temporary staging folder,
-/// rejecting path-traversal entries (`../`) and reporting per-entry progress.
+/// Extracts `bytes` (a `.zip` archive) into `dest_dir` via [`polyglot_lib::import_archive_from_bytes`],
+/// rejecting path-traversal entries (`../`), validating `polyglot.toml` and reporting per-entry progress.
 pub fn extract_zip_bytes(
     bytes: &[u8],
     dest_dir: &Path,
-    on_progress: impl Fn(usize, usize),
+    mut on_progress: impl FnMut(usize, usize),
 ) -> Result<()> {
-    let parent = dest_dir
-        .parent()
-        .context("sandbox destination has no parent directory")?;
-    std::fs::create_dir_all(parent)
-        .with_context(|| format!("failed to create {}", parent.display()))?;
-
-    let staging_dir = parent.join(format!(".sandbox-staging-{}", std::process::id()));
-    if staging_dir.exists() {
-        std::fs::remove_dir_all(&staging_dir)
-            .with_context(|| format!("failed to clean {}", staging_dir.display()))?;
-    }
-    std::fs::create_dir_all(&staging_dir)
-        .with_context(|| format!("failed to create {}", staging_dir.display()))?;
-
-    let result = extract_into_staging(bytes, &staging_dir, &on_progress);
-    if let Err(err) = result {
-        let _ = std::fs::remove_dir_all(&staging_dir);
-        return Err(err);
-    }
-
-    if dest_dir.exists() {
-        std::fs::remove_dir_all(dest_dir)
-            .with_context(|| format!("failed to replace {}", dest_dir.display()))?;
-    }
-    std::fs::rename(&staging_dir, dest_dir).with_context(|| {
-        format!(
-            "failed to move {} to {}",
-            staging_dir.display(),
-            dest_dir.display()
-        )
-    })?;
-    Ok(())
-}
-
-fn extract_into_staging(
-    bytes: &[u8],
-    staging_dir: &Path,
-    on_progress: &impl Fn(usize, usize),
-) -> Result<()> {
-    let reader = Cursor::new(bytes);
-    let mut archive = zip::ZipArchive::new(reader).context("invalid sandbox zip archive")?;
-    let total = archive.len();
-    on_progress(0, total);
-
-    for idx in 0..total {
-        let mut entry = archive
-            .by_index(idx)
-            .with_context(|| format!("failed to read zip entry {idx}"))?;
-        let Some(rel_path) = entry.enclosed_name() else {
-            bail!("sandbox archive contains unsafe path: {:?}", entry.name());
-        };
-        let out_path = staging_dir.join(rel_path);
-        if entry.is_dir() {
-            std::fs::create_dir_all(&out_path)
-                .with_context(|| format!("failed to create {}", out_path.display()))?;
-        } else {
-            if let Some(parent) = out_path.parent() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("failed to create {}", parent.display()))?;
-            }
-            let mut out_file = std::fs::File::create(&out_path)
-                .with_context(|| format!("failed to create {}", out_path.display()))?;
-            std::io::copy(&mut entry, &mut out_file)
-                .with_context(|| format!("failed to write {}", out_path.display()))?;
-        }
-        on_progress(idx + 1, total);
-    }
-    Ok(())
+    polyglot_lib::import_archive_from_bytes(bytes, dest_dir, true, |progress| {
+        on_progress(progress.current, progress.total);
+    })
+    .map(|_| ())
+    .map_err(|err| anyhow::anyhow!("{err}"))
 }
 
 /// Downloads `polyglot-sandbox-<version>.zip` (trying Cloudflare R2 first, then GitHub Releases)

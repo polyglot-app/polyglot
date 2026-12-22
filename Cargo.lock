@@ -6195,7 +6195,6 @@ dependencies = [
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
  "zeroize",
- "zip",
 ]
 
 [[package]]
@@ -6233,6 +6232,7 @@ dependencies = [
  "uuid",
  "walkdir 3.1.1",
  "whoami",
+ "zip",
 ]
 
 [[package]]

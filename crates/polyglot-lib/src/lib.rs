@@ -1,5 +1,7 @@
 //! Core parser, intermediate representation, diagnostics, and format emitters for Polyglot.
 
+/// Source-only ZIP archive export and import for projects and workspaces.
+pub mod archive;
 /// Project discovery, catalog loading and target compilation.
 pub mod compiler;
 /// Configuration types and manifest loading for `polyglot.toml`.
@@ -25,6 +27,10 @@ pub mod runtime;
 pub mod status;
 pub mod storage;
 
+pub use archive::{
+    ArchiveExportReport, ArchiveImportReport, ArchiveProgress, collect_archive_entries,
+    export_archive, import_archive_from_bytes, import_archive_from_path,
+};
 pub use compiler::{
     BuildReport, CompileScope, build_catalog_from_sources, compile_catalog,
     compile_catalog_for_scope, compile_catalog_with_protected, compile_project,

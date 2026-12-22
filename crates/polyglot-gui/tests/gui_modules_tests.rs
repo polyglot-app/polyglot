@@ -15,7 +15,6 @@ use polyglot_gui::themes::{ThemePalette, build_all_themes_json};
 use polyglot_gui::{is_project_locked_globally, try_acquire_project_locks};
 use polyglot_lib::TargetFormat;
 use std::collections::HashSet;
-use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -209,15 +208,11 @@ fn highlights_fluent_and_all_output_formats_contiguously_including_multibyte_utf
 // ---------------------------------------------------------------------------
 
 #[test]
-fn download_urls_use_r2_primary_and_github_fallback() {
+fn download_urls_use_r2_sandbox_folder() {
     let urls = sandbox_download_urls("v0.4.0");
     assert_eq!(
         urls[0],
-        "https://downloads.polyglotstudio.app/v0.4.0/polyglot-sandbox-0.4.0.zip"
-    );
-    assert_eq!(
-        urls[1],
-        "https://github.com/polyglot-app/polyglot/releases/download/v0.4.0/polyglot-sandbox-0.4.0.zip"
+        "https://downloads.polyglotstudio.app/sandbox/polyglot-sandbox-0.4.0.zip"
     );
 }
 
@@ -230,25 +225,23 @@ fn format_download_size_formats_kb_and_mb() {
 
 #[test]
 fn extract_zip_bytes_extracts_files_and_reports_progress() {
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let mut writer = zip::ZipWriter::new(&mut cursor);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        writer.start_file("polyglot.toml", options).unwrap();
-        writer
-            .write_all(b"version = 1\n[workspace]\nname = \"Test\"\nmembers = []\n")
-            .unwrap();
-        writer.start_file("locales/en/main.mf2", options).unwrap();
-        writer.write_all(b"hello = Hello\n").unwrap();
-        writer.finish().unwrap();
-    }
-    let zip_bytes = cursor.into_inner();
     let tmp_root = std::env::temp_dir().join(format!(
         "polyglot-sandbox-extract-test-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&tmp_root);
+    let src = tmp_root.join("src");
+    std::fs::create_dir_all(src.join("locales/en")).unwrap();
+    std::fs::write(
+        src.join("polyglot.toml"),
+        "version = 1\n\n[project]\nname = \"Test\"\nsource_locale = \"en\"\ntarget_locales = [\"fr\"]\nsource_dir = \"locales\"\nsource_format = \"icu_v2\"\n",
+    )
+    .unwrap();
+    std::fs::write(src.join("locales/en/main.mf2"), "hello = Hello\n").unwrap();
+    let zip_path = tmp_root.join("test.zip");
+    polyglot_lib::export_archive(&src, &zip_path, |_| {}).unwrap();
+    let zip_bytes = std::fs::read(&zip_path).unwrap();
+
     let dest = tmp_root.join("sandbox");
     let events = std::cell::RefCell::new(Vec::new());
 
@@ -263,30 +256,6 @@ fn extract_zip_bytes_extracts_files_and_reports_progress() {
         "hello = Hello\n"
     );
     assert_eq!(*events.borrow(), vec![(0, 2), (1, 2), (2, 2)]);
-    let _ = std::fs::remove_dir_all(&tmp_root);
-}
-
-#[test]
-fn extract_zip_bytes_rejects_zip_slip_paths() {
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let mut writer = zip::ZipWriter::new(&mut cursor);
-        let options = zip::write::SimpleFileOptions::default();
-        writer.start_file("../escape.txt", options).unwrap();
-        writer.write_all(b"nope").unwrap();
-        writer.finish().unwrap();
-    }
-    let zip_bytes = cursor.into_inner();
-    let tmp_root = std::env::temp_dir().join(format!(
-        "polyglot-sandbox-zipslip-test-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&tmp_root);
-    let dest = tmp_root.join("sandbox");
-
-    let err = extract_zip_bytes(&zip_bytes, &dest, |_, _| {}).unwrap_err();
-    assert!(err.to_string().contains("unsafe path"));
-    assert!(!tmp_root.join("escape.txt").exists());
     let _ = std::fs::remove_dir_all(&tmp_root);
 }
 

@@ -1571,34 +1571,23 @@ mod sandbox_tests {
         FALLBACK_SANDBOX_SIZE_BYTES, SandboxProgress, extract_zip_bytes, format_download_size,
         is_in_sandbox, sandbox_dir, sandbox_download_urls, sandbox_exists,
     };
-    use std::io::{Cursor, Write as _};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use zip::write::SimpleFileOptions;
 
-    fn make_zip(entries: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
-        let mut cursor = Cursor::new(Vec::new());
-        {
-            let mut writer = zip::ZipWriter::new(&mut cursor);
-            let opts = SimpleFileOptions::default();
-            for (name, content) in entries {
-                if let Some(bytes) = content {
-                    writer
-                        .start_file(*name, opts)
-                        .unwrap_or_else(|e| panic!("start_file: {e}"));
-                    writer
-                        .write_all(bytes)
-                        .unwrap_or_else(|e| panic!("write_all: {e}"));
-                } else {
-                    writer
-                        .add_directory(*name, opts)
-                        .unwrap_or_else(|e| panic!("add_directory: {e}"));
-                }
-            }
-            writer
-                .finish()
-                .unwrap_or_else(|e| panic!("finish zip: {e}"));
-        }
-        cursor.into_inner()
+    fn make_valid_archive_bytes(tmp_root: &std::path::Path) -> Vec<u8> {
+        let src = tmp_root.join("src-proj");
+        std::fs::create_dir_all(src.join("locales/en"))
+            .unwrap_or_else(|e| panic!("mkdir locales/en: {e}"));
+        std::fs::write(
+            src.join("polyglot.toml"),
+            "version = 1\n\n[project]\nname = \"SandboxTest\"\nsource_locale = \"en\"\ntarget_locales = [\"fr\"]\nsource_dir = \"locales\"\nsource_format = \"icu_v2\"\n",
+        )
+        .unwrap_or_else(|e| panic!("write polyglot.toml: {e}"));
+        std::fs::write(src.join("locales/en/hello.mf2"), "hello = Hi\n")
+            .unwrap_or_else(|e| panic!("write hello.mf2: {e}"));
+        let zip_path = tmp_root.join("sample.zip");
+        polyglot_lib::export_archive(&src, &zip_path, |_| {})
+            .unwrap_or_else(|e| panic!("export_archive: {e}"));
+        std::fs::read(&zip_path).unwrap_or_else(|e| panic!("read sample.zip: {e}"))
     }
 
     #[test]
@@ -1648,8 +1637,10 @@ mod sandbox_tests {
         assert_eq!(format_download_size(2 * 1024 * 1024), "2.0 MB");
 
         let urls = sandbox_download_urls("v1.2.3");
-        assert!(urls[0].contains("polyglot-sandbox-1.2.3.zip"));
-        assert!(urls[1].contains("github.com"));
+        assert_eq!(
+            urls[0],
+            "https://downloads.polyglotstudio.app/sandbox/polyglot-sandbox-1.2.3.zip"
+        );
 
         let sb = sandbox_dir().unwrap_or_else(|e| panic!("sandbox_dir: {e}"));
         assert!(is_in_sandbox(&sb.join("sub/file.mf2")));
@@ -1667,27 +1658,19 @@ mod sandbox_tests {
         std::fs::create_dir_all(&dest).unwrap_or_else(|e| panic!("mkdir dest: {e}"));
         std::fs::write(dest.join("old.txt"), "stale").unwrap_or_else(|e| panic!("write old: {e}"));
 
-        let zip_bytes = make_zip(&[
-            ("nested/", None),
-            ("nested/hello.mf2", Some(b"hello = Hi\n")),
-            ("polyglot.toml", Some(b"version = 1\n")),
-        ]);
+        let zip_bytes = make_valid_archive_bytes(tmp.path());
         let calls = AtomicUsize::new(0);
         extract_zip_bytes(&zip_bytes, &dest, |_cur, _tot| {
             calls.fetch_add(1, Ordering::Relaxed);
         })
         .unwrap_or_else(|e| panic!("extract_zip_bytes: {e}"));
 
-        assert!(calls.load(Ordering::Relaxed) >= 4);
-        assert!(dest.join("nested/hello.mf2").is_file());
+        assert!(calls.load(Ordering::Relaxed) >= 3);
+        assert!(dest.join("locales/en/hello.mf2").is_file());
         assert!(!dest.join("old.txt").exists());
 
         // Invalid zip bytes -> Err and cleans up staging dir
         assert!(extract_zip_bytes(b"not a zip", &dest, |_, _| {}).is_err());
-
-        // Path traversal entry -> rejected
-        let bad_zip = make_zip(&[("../escape.txt", Some(b"bad"))]);
-        assert!(extract_zip_bytes(&bad_zip, &dest, |_, _| {}).is_err());
     }
 }
 

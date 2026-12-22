@@ -21,7 +21,7 @@ if [[ "$force" -eq 0 && -f "$stamp_file" && "$(cat "$stamp_file")" == "$stamp_ke
     all_present=1
     while read -r _hash filename; do
         [[ -z "${filename:-}" ]] && continue
-        [[ "$filename" == *-ce || "$filename" == *-ce.* || "$filename" == *.cdx.json || "$filename" == polyglot-sandbox-*.zip || "$filename" == LICENSE || "$filename" == LICENSE-PRO ]] || continue
+        [[ "$filename" == *-ce || "$filename" == *-ce.* || "$filename" == *.cdx.json || "$filename" == LICENSE || "$filename" == LICENSE-PRO ]] || continue
         [[ "$filename" == polyglot-cli-*-linux-*-ce.tar.gz || "$filename" == polyglot-cli-*-pc-windows-*-ce.zip ]] && continue
         if [[ ! -f "$out_dir/${filename}" ]]; then
             all_present=0
@@ -44,7 +44,6 @@ gh release download "${tag}" \
     --pattern '*-ce' \
     --pattern '*-ce.*' \
     --pattern '*.cdx.json' \
-    --pattern 'polyglot-sandbox-*.zip' \
     --pattern 'LICENSE' \
     --pattern 'LICENSE-PRO' \
     --pattern 'SHA256SUMS.txt' \

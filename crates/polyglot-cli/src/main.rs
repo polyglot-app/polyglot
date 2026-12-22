@@ -153,6 +153,31 @@ enum Commands {
         #[command(subcommand)]
         command: GlossaryCommands,
     },
+    #[command(about = t(keys::CLI_ARCHIVE_ABOUT))]
+    Archive {
+        #[command(subcommand)]
+        command: ArchiveCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ArchiveCommands {
+    #[command(about = t(keys::CLI_ARCHIVE_EXPORT_ABOUT))]
+    Export {
+        #[arg(short, long, default_value = "polyglot.toml", help = t(keys::CLI_ARCHIVE_CONFIG_HELP))]
+        config: PathBuf,
+        #[arg(short, long, help = t(keys::CLI_ARCHIVE_EXPORT_OUTPUT_HELP))]
+        output: PathBuf,
+    },
+    #[command(about = t(keys::CLI_ARCHIVE_IMPORT_ABOUT))]
+    Import {
+        #[arg(help = t(keys::CLI_ARCHIVE_IMPORT_FILE_HELP))]
+        archive: PathBuf,
+        #[arg(short, long, help = t(keys::CLI_ARCHIVE_IMPORT_OUTPUT_HELP))]
+        output: PathBuf,
+        #[arg(long, help = t(keys::CLI_ARCHIVE_IMPORT_FORCE_HELP))]
+        force: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -283,6 +308,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
         }
         Commands::Db { command } => cmd_db(command),
         Commands::Glossary { command } => cmd_glossary(command),
+        Commands::Archive { command } => cmd_archive(command),
     }
 }
 
@@ -1030,4 +1056,38 @@ fn cmd_glossary_export(glossary_id: &str, output: &Path) -> Result<()> {
     std::fs::write(output, content)?;
     println!("Exported glossary {glossary_id} to {}", output.display());
     Ok(())
+}
+
+fn cmd_archive(command: ArchiveCommands) -> Result<()> {
+    match command {
+        ArchiveCommands::Export { config, output } => {
+            let report = polyglot_lib::export_archive(&config, &output, |_| {})?;
+            println!(
+                "Exported {} file(s) across {} project(s) to {} ({} bytes)",
+                report.files_exported,
+                report.projects_included,
+                report.output_path.display(),
+                report.bytes_written
+            );
+            Ok(())
+        }
+        ArchiveCommands::Import {
+            archive,
+            output,
+            force,
+        } => {
+            let report = polyglot_lib::import_archive_from_path(&archive, &output, force, |_| {})?;
+            let kind = if report.is_workspace {
+                "workspace"
+            } else {
+                "project"
+            };
+            println!(
+                "Imported {} file(s) ({kind}) into {}",
+                report.files_extracted,
+                report.dest_dir.display()
+            );
+            Ok(())
+        }
+    }
 }

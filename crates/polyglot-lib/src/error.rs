@@ -84,4 +84,8 @@ pub enum PolyglotError {
     /// Storage backend error.
     #[error("storage error: {0}")]
     Storage(String),
+
+    /// Archive export or import error.
+    #[error("archive error: {0}")]
+    Archive(String),
 }

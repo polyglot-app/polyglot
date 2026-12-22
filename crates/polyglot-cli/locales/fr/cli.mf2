@@ -171,3 +171,13 @@ cli-glossary-import-about = Importer un glossaire depuis un fichier TBX, CSV, TS
 cli-glossary-export-about = Exporter un glossaire vers TBX, CSV, TSV ou JSON
 
 target-format-documents = Documents texte brut (.md/.txt)
+
+# Sous-commandes d'archives
+cli-archive-about = Exporter ou importer des archives ZIP Polyglot (sources uniquement)
+cli-archive-export-about = Exporter les manifestes, messages sources, documents et glossaires vers une archive ZIP
+cli-archive-import-about = Importer et extraire une archive ZIP Polyglot dans un repertoire
+cli-archive-config-help = Chemin vers polyglot.toml ou le repertoire du projet/espace de travail
+cli-archive-export-output-help = Chemin de sortie pour l'archive .zip exportee
+cli-archive-import-file-help = Chemin vers l'archive .zip Polyglot a importer
+cli-archive-import-output-help = Repertoire de destination pour extraire l'archive
+cli-archive-import-force-help = Ecraser le repertoire de destination s'il existe deja et n'est pas vide

@@ -1,5 +1,6 @@
 mod ai_chat;
 mod ai_panel;
+mod archive;
 mod context_menus;
 mod diagnostics;
 mod dialogs;
@@ -45,12 +46,12 @@ use crate::ai::providers::{
 use crate::ai::tools::{NamedProjectHandle, ProjectHandle, ToolTarget, ToolUiEffect};
 use crate::app_menu::{
     AddLanguage, AddTarget, BuildProject, ClearRecentProjects, CloseProjectTab, CloseWindow,
-    EnforceProtectedTerms, ExtensionMenuAction, FocusSearch, ImportGlossary, ImportProject,
-    MenuPanelVisibility, MinimizeWindow, NewGlossary, NewProject, NewSourceFile, NextProjectTab,
-    OpenAbout, OpenProject, OpenRecentProject, OpenSandbox, OpenSettings, PrevProjectTab,
-    RemoveStaleKeys, ShowProject, SyncMissingKeys, ToggleAiChatPanel, ToggleCommandPalette,
-    ToggleDiagnosticsPanel, ToggleEditor, ToggleHistoryPanel, ToggleSidebar, ZoomWindow,
-    abbreviate_home, set_app_menus_with_panels,
+    EnforceProtectedTerms, ExportArchive, ExtensionMenuAction, FocusSearch, ImportArchive,
+    ImportGlossary, ImportProject, MenuPanelVisibility, MinimizeWindow, NewGlossary, NewProject,
+    NewSourceFile, NextProjectTab, OpenAbout, OpenProject, OpenRecentProject, OpenSandbox,
+    OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject, SyncMissingKeys, ToggleAiChatPanel,
+    ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleEditor, ToggleHistoryPanel, ToggleSidebar,
+    ZoomWindow, abbreviate_home, set_app_menus_with_panels,
 };
 use crate::command_palette::{
     BUILD_PROJECT_SHORTCUT, COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView,
@@ -342,6 +343,8 @@ pub struct PolyglotStudio {
     sandbox_download_bytes: Option<u64>,
     sandbox_task: Option<Task<()>>,
     _sandbox_size_task: Option<Task<()>>,
+    archive_progress: archive::ArchiveProgressState,
+    archive_task: Option<Task<()>>,
     last_self_save: Option<(PathBuf, Instant)>,
     pending_source_save: Option<(PathBuf, String, usize)>,
     source_save_task: Option<Task<()>>,
@@ -390,6 +393,12 @@ impl Render for PolyglotStudio {
             }))
             .on_action(cx.listener(|this, _: &ImportProject, window, cx| {
                 this.open_import_wizard(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ExportArchive, window, cx| {
+                this.on_export_archive_click(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ImportArchive, window, cx| {
+                this.on_import_archive_click(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenSandbox, window, cx| {
                 this.open_or_download_sandbox(false, window, cx);
@@ -576,6 +585,9 @@ impl Render for PolyglotStudio {
                 }),
                 |root, modal_el| root.child(deferred(modal_el).with_priority(10)),
             )
+            .when_some(self.render_archive_progress_overlay(cx), |root, overlay| {
+                root.child(deferred(overlay).with_priority(11))
+            })
             .into_any_element()
     }
 }
@@ -1230,6 +1242,8 @@ impl PolyglotStudio {
             sandbox_download_bytes: None,
             sandbox_task: None,
             _sandbox_size_task: None,
+            archive_progress: archive::ArchiveProgressState::Idle,
+            archive_task: None,
             last_self_save: None,
             pending_source_save: None,
             source_save_task: None,

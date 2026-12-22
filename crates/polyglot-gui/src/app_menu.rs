@@ -27,6 +27,10 @@ gpui_kit::actions!(
         NewProject,
         /// Opens the project import wizard.
         ImportProject,
+        /// Exports the active project or workspace to a source-only ZIP archive.
+        ExportArchive,
+        /// Imports a Polyglot ZIP archive into a destination folder and opens it.
+        ImportArchive,
         /// Opens or downloads the built-in sandbox workspace.
         OpenSandbox,
         /// Closes the active project tab.
@@ -306,6 +310,8 @@ pub fn set_app_menus_with_panels(
                 MenuItem::action(t(keys::MENU_NEW_PROJECT), NewProject),
                 MenuItem::action(t(keys::MENU_OPEN_PROJECT), OpenProject),
                 MenuItem::action(t(keys::MENU_IMPORT_PROJECT), ImportProject),
+                MenuItem::action(t(keys::MENU_EXPORT_ARCHIVE), ExportArchive),
+                MenuItem::action(t(keys::MENU_IMPORT_ARCHIVE), ImportArchive),
                 MenuItem::action(t(keys::MENU_OPEN_SANDBOX), OpenSandbox),
                 MenuItem::submenu(Menu::new(t(keys::MENU_OPEN_RECENT)).items(recent_items)),
                 MenuItem::separator(),

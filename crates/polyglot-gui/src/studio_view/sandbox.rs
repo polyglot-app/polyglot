@@ -55,7 +55,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sandbox_progress.is_busy() {
+        if self.sandbox_progress.is_busy() || self.archive_progress.is_busy() {
             return;
         }
         let dest_dir = match sandbox_dir() {
@@ -86,6 +86,13 @@ impl PolyglotStudio {
         self.sandbox_progress = SandboxProgress::Downloading {
             downloaded: 0,
             total: self.sandbox_download_bytes,
+        };
+        self.archive_progress = archive::ArchiveProgressState::Importing {
+            is_sandbox: true,
+            downloading: Some((0, self.sandbox_download_bytes)),
+            current: 0,
+            total: 0,
+            current_path: None,
         };
         cx.notify();
 
@@ -131,6 +138,27 @@ impl PolyglotStudio {
     ) -> bool {
         match msg {
             SandboxChannelMsg::Progress(progress) => {
+                self.archive_progress = match progress {
+                    SandboxProgress::Idle => archive::ArchiveProgressState::Idle,
+                    SandboxProgress::Downloading { downloaded, total } => {
+                        archive::ArchiveProgressState::Importing {
+                            is_sandbox: true,
+                            downloading: Some((downloaded, total)),
+                            current: 0,
+                            total: 0,
+                            current_path: None,
+                        }
+                    }
+                    SandboxProgress::Extracting { current, total } => {
+                        archive::ArchiveProgressState::Importing {
+                            is_sandbox: true,
+                            downloading: None,
+                            current,
+                            total,
+                            current_path: None,
+                        }
+                    }
+                };
                 self.sandbox_progress = progress;
                 cx.notify();
                 false
@@ -216,6 +244,7 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         self.sandbox_progress = SandboxProgress::Idle;
+        self.archive_progress = archive::ArchiveProgressState::Idle;
         self.sandbox_task = None;
         match res {
             Ok(path) => {
@@ -343,6 +372,7 @@ impl PolyglotStudio {
     pub(super) fn cancel_sandbox_download(&mut self, cx: &mut Context<Self>) {
         self.sandbox_task = None;
         self.sandbox_progress = SandboxProgress::Idle;
+        self.archive_progress = archive::ArchiveProgressState::Idle;
         cx.notify();
     }
 
