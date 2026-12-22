@@ -1118,6 +1118,7 @@ tooltip-message-editor-cancel-translation = Annuler la traduction IA en arrière
 message-editor-undo-translation-btn = Annuler la traduction
 tooltip-message-editor-undo-translation = Rétablir les traductions cibles précédentes
 message-editor-translate-error = Échec de la traduction automatique : {$error}
+message-editor-translate-identical-notice = La traduction est naturellement identique à la source pour : {$locales}
 message-editor-ctx-translate = Traduire
 message-editor-ctx-translate-language = Traduire la langue
 

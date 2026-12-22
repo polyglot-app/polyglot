@@ -56,6 +56,9 @@ pub struct QuickTranslateResult {
     pub skipped: Vec<(String, String)>,
     /// Requested target locales that the model omitted from `submit_translations`.
     pub missing: Vec<String>,
+    /// Target locales where the model explicitly marked the natural translation as identical
+    /// to the source text (e.g. true cognates such as `"Services"` in French).
+    pub identical_locales: Vec<String>,
 }
 
 /// Abstraction over `genai::Client::exec_chat` enabling deterministic unit and headless tests.
@@ -126,6 +129,11 @@ pub fn submit_translations_tool(target_locales: &[String]) -> Tool {
                     "properties": properties,
                     "required": target_locales,
                     "additionalProperties": { "type": "string" }
+                },
+                "identical_locales": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Optional list of target locale tags where the natural, idiomatic translation in that language is intentionally identical to the source text (e.g. true cognates like 'Services' in French)."
                 }
             },
             "required": ["translations"],
@@ -154,7 +162,7 @@ pub fn build_quick_translate_request(req: &QuickTranslateRequest) -> ChatRequest
 
     let system = format!(
         "Translate one {format_name} UI message into each requested target language and submit the result by calling the `{SUBMIT_TRANSLATIONS_TOOL_NAME}` tool. \
-Translate naturally into each target language (do not echo the source language unless a term is protected). \
+Translate naturally into each target language. If a target language's natural translation is genuinely identical to the source text (a true cognate like 'Services' in French), still include it in `translations` and also list that locale in `identical_locales`. \
 {placeholder_hint}{protected_rule} \
 Provide value-only strings (do not include the message key or `=`)."
     );
@@ -228,11 +236,28 @@ pub fn parse_quick_translate_tool_response(
         })
         .collect();
 
+    let identical_set: std::collections::HashSet<String> = call
+        .fn_arguments
+        .get("identical_locales")
+        .and_then(serde_json::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
     let mut translations = Vec::new();
     let mut skipped = Vec::new();
     let mut missing = Vec::new();
+    let mut identical_locales = Vec::new();
 
     for target_locale in &req.target_locales {
+        if identical_set.contains(&target_locale.to_ascii_lowercase()) {
+            identical_locales.push(target_locale.clone());
+        }
         let Some(raw_val) = lower_map.get(&target_locale.to_ascii_lowercase()) else {
             missing.push(target_locale.clone());
             continue;
@@ -283,6 +308,7 @@ pub fn parse_quick_translate_tool_response(
         translations,
         skipped,
         missing,
+        identical_locales,
     })
 }
 
@@ -306,6 +332,7 @@ pub async fn quick_translate_message_with(
             translations: Vec::new(),
             skipped: Vec::new(),
             missing: Vec::new(),
+            identical_locales: Vec::new(),
         });
     }
     info!(

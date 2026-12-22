@@ -149,6 +149,7 @@ pub struct MessageEditorPanel {
     translation_state: Option<(Option<usize>, String, MessageTranslationPhase)>,
     undo_ai_translation: Option<UndoAiTranslation>,
     translation_error: Option<String>,
+    translation_notice: Option<String>,
     spellcheck_enabled: bool,
     protected_terms: Arc<Vec<String>>,
     learned_words: Arc<RwLock<HashSet<String>>>,
@@ -196,6 +197,7 @@ impl MessageEditorPanel {
             translation_state: None,
             undo_ai_translation: None,
             translation_error: None,
+            translation_notice: None,
             spellcheck_enabled: true,
             protected_terms: Arc::new(Vec::new()),
             learned_words: Arc::new(RwLock::new(HashSet::new())),
@@ -256,6 +258,7 @@ impl MessageEditorPanel {
         self.edit_diagnostic = None;
         self.undo_ai_translation = None;
         self.translation_error = None;
+        self.translation_notice = None;
         self.dirty_locales.clear();
         self.saved_values = snapshot
             .locales
@@ -460,6 +463,17 @@ impl MessageEditorPanel {
     /// Returns the active background translation error message, if any.
     pub fn translation_error(&self) -> Option<&str> {
         self.translation_error.as_deref()
+    }
+
+    /// Sets or clears an inline informational background translation notice (e.g. cognate/identical target).
+    pub fn set_translation_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
+        self.translation_notice = notice;
+        cx.notify();
+    }
+
+    /// Returns the active background translation informational notice, if any.
+    pub fn translation_notice(&self) -> Option<&str> {
+        self.translation_notice.as_deref()
     }
 
     /// Requests cancelling the currently running background AI translation.
@@ -802,6 +816,7 @@ impl MessageEditorPanel {
         let edits = self.take_unsaved_edits(window, cx);
         self.undo_ai_translation = None;
         self.translation_error = None;
+        self.translation_notice = None;
         cx.emit(MessageEditorPanelEvent::PreviousMessage {
             project_ix: self.project_ix,
             key,
@@ -822,6 +837,7 @@ impl MessageEditorPanel {
         let edits = self.take_unsaved_edits(window, cx);
         self.undo_ai_translation = None;
         self.translation_error = None;
+        self.translation_notice = None;
         cx.emit(MessageEditorPanelEvent::NextMessage {
             project_ix: self.project_ix,
             key,
@@ -1007,6 +1023,7 @@ impl MessageEditorPanel {
             self.dirty_locales.insert(locale.to_string(), next);
             self.undo_ai_translation = None;
             self.translation_error = None;
+            self.translation_notice = None;
         }
 
         if parsed_ok {
@@ -1920,6 +1937,59 @@ impl MessageEditorPanel {
         Some(banner)
     }
 
+    fn render_translation_notice_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let notice = self.translation_notice.as_ref()?;
+        Some(
+            h_flex()
+                .id("message-editor-translate-notice-banner")
+                .test_support()
+                .accessibility_id("message-editor-panel.translate-notice")
+                .w_full()
+                .px_3()
+                .py_1p5()
+                .border_b_1()
+                .border_color(cx.theme().info.opacity(0.35))
+                .bg(cx.theme().info.opacity(0.08))
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            Icon::new(IconName::Info)
+                                .size_3p5()
+                                .flex_shrink_0()
+                                .text_color(cx.theme().info),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(SharedString::from(notice.clone())),
+                        ),
+                )
+                .child(
+                    Button::new("message-editor-dismiss-notice-btn")
+                        .accessibility_id("message-editor-panel.dismiss-translate-notice")
+                        .accessibility_label(t(keys::TOOLTIP_MODAL_CLOSE))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_translation_notice(None, cx);
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_translation_error_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let err = self.translation_error.as_ref()?;
         let msg = tf(
@@ -2089,6 +2159,9 @@ impl Render for MessageEditorPanel {
             })
             .child(self.render_header(cx))
             .when_some(self.render_translation_status_banner(cx), |this, banner| {
+                this.child(banner)
+            })
+            .when_some(self.render_translation_notice_banner(cx), |this, banner| {
                 this.child(banner)
             })
             .when_some(self.render_translation_error_banner(cx), |this, banner| {

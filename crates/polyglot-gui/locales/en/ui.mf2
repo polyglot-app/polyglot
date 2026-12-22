@@ -1114,6 +1114,7 @@ tooltip-message-editor-cancel-translation = Cancel background AI translation
 message-editor-undo-translation-btn = Undo
 tooltip-message-editor-undo-translation = Revert AI-generated target translations
 message-editor-translate-error = Auto-translation failed: {$error}
+message-editor-translate-identical-notice = Translation is naturally identical to the source for: {$locales}
 message-editor-ctx-translate = Translate
 message-editor-ctx-translate-language = Translate language
 

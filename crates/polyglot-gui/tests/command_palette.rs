@@ -2374,5 +2374,41 @@ source_dir = "locales"
         let previews = panel.read(cx).rendered_previews();
         assert_eq!(previews[1].2.as_deref(), Some("Menu Fichier"));
     });
+
+    // Naturally identical cognate flagged via `identical_locales`: shows calm info notice instead of error.
+    vcx.update(|window, cx| {
+        let identical_chat = std::sync::Arc::new(StaticToolChat(serde_json::json!({
+            "translations": { "fr": "File" },
+            "identical_locales": ["fr"]
+        })));
+        studio.update(cx, |s, cx| {
+            s.trigger_background_message_translation_with_chat(
+                None,
+                "menu-file".to_string(),
+                vec!["fr".to_string()],
+                "openai::gpt-4o-mini".to_string(),
+                identical_chat,
+                window,
+                cx,
+            );
+        });
+    });
+    for _ in 0..15 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).message_editor_panel();
+        assert!(
+            panel.read(cx).translation_error().is_none(),
+            "cognate flagged in identical_locales should not show an error banner"
+        );
+        let notice = panel
+            .read(cx)
+            .translation_notice()
+            .expect("cognate flagged in identical_locales should show an info notice");
+        assert!(notice.contains("fr"), "got: {notice}");
+    });
     let _ = std::fs::remove_dir_all(&base);
 }

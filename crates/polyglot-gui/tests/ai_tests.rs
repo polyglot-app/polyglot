@@ -1478,7 +1478,8 @@ async fn quick_translate_prompt_parser_validation_and_mock_client() {
                 "translations": {
                     "FR": "welcome = Bienvenue sur Polyglot, {$name} !",
                     "de": "{{{ broken syntax"
-                }
+                },
+                "identical_locales": ["FR"]
             }),
             thought_signatures: None,
         }],
@@ -1496,6 +1497,7 @@ async fn quick_translate_prompt_parser_validation_and_mock_client() {
     assert_eq!(parsed.skipped.len(), 1);
     assert_eq!(parsed.skipped[0].0, "de");
     assert_eq!(parsed.missing, vec!["id".to_string()]);
+    assert_eq!(parsed.identical_locales, vec!["fr".to_string()]);
 
     // Plain-text response without tool call returns explicit Err (no raw-JSON fallback).
     let text_only = SingleShotResponse {

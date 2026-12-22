@@ -1388,6 +1388,7 @@ impl PolyglotStudio {
         self.message_editor_translate_target = Some(target_id.clone());
         self.message_editor_panel.update(cx, |panel, cx| {
             panel.set_translation_error(None, cx);
+            panel.set_translation_notice(None, cx);
             panel.set_undo_ai_translation(None, cx);
             panel.set_translation_state(
                 Some((
@@ -1463,24 +1464,29 @@ impl PolyglotStudio {
                 }
             };
 
-            let (changed_translations, changed_previous_targets, partial_warning) =
-                partition_quick_translate_outcome(
-                    outcome,
-                    &previous_targets,
-                    &source_value_for_check,
-                    source_is_protected,
-                );
+            let partitioned = partition_quick_translate_outcome(
+                outcome,
+                &previous_targets,
+                &source_value_for_check,
+                source_is_protected,
+            );
 
-            if changed_translations.is_empty() {
-                let err = partial_warning.unwrap_or_else(|| {
-                    "Model returned no new translations for the requested target locale(s)"
-                        .to_string()
-                });
+            if partitioned.changed_translations.is_empty() {
                 let _ = this.update(cx, |studio, cx| {
-                    studio.finish_translation_with_error(&target_id, err, cx);
+                    studio.finish_translation_without_changes(
+                        &target_id,
+                        partitioned.warning,
+                        partitioned.identical_notice,
+                        cx,
+                    );
                 });
                 return;
             }
+
+            let changed_translations = partitioned.changed_translations;
+            let changed_previous_targets = partitioned.changed_previous_targets;
+            let partial_warning = partitioned.warning;
+            let identical_notice = partitioned.identical_notice;
 
             let _ = this.update(cx, |studio, cx| {
                 studio.message_editor_panel.update(cx, |panel, cx| {
@@ -1520,6 +1526,7 @@ impl PolyglotStudio {
                     key,
                     changed_previous_targets,
                     partial_warning,
+                    identical_notice,
                     save_res,
                     window,
                     cx,
@@ -1547,6 +1554,43 @@ impl PolyglotStudio {
         }
     }
 
+    fn finish_translation_without_changes(
+        &mut self,
+        target_id: &(Option<usize>, String),
+        warning: Option<String>,
+        identical_notice: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(notice) = identical_notice
+            && warning.is_none()
+        {
+            self.finish_translation_with_notice(target_id, notice, cx);
+            return;
+        }
+        let err = warning.unwrap_or_else(|| {
+            "Model returned no new translations for the requested target locale(s)".to_string()
+        });
+        self.finish_translation_with_error(target_id, err, cx);
+    }
+
+    fn finish_translation_with_notice(
+        &mut self,
+        target_id: &(Option<usize>, String),
+        notice: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.message_editor_translate_target.as_ref() == Some(target_id) {
+            self.message_editor_translate_target = None;
+            self.message_editor_translate_task = None;
+            self.message_editor_panel.update(cx, |panel, cx| {
+                panel.set_translation_state(None, cx);
+                panel.set_translation_error(None, cx);
+                panel.set_translation_notice(Some(notice), cx);
+            });
+            cx.notify();
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn finish_translation_after_save(
         &mut self,
@@ -1555,6 +1599,7 @@ impl PolyglotStudio {
         key: String,
         previous_targets: Vec<(String, Option<String>)>,
         partial_warning: Option<String>,
+        identical_notice: Option<String>,
         save_res: Result<
             (Vec<PathBuf>, Option<polyglot_lib::MessagePreviewSnapshot>),
             polyglot_lib::PolyglotError,
@@ -1593,6 +1638,7 @@ impl PolyglotStudio {
                             cx,
                         );
                         panel.set_translation_error(partial_warning, cx);
+                        panel.set_translation_notice(identical_notice, cx);
                     });
                 }
                 self.schedule_compile_with_scope(
@@ -2063,11 +2109,12 @@ impl PolyglotStudio {
     }
 }
 
-type PartitionedQuickTranslations = (
-    Vec<(String, String)>,
-    Vec<(String, Option<String>)>,
-    Option<String>,
-);
+struct PartitionedQuickTranslations {
+    changed_translations: Vec<(String, String)>,
+    changed_previous_targets: Vec<(String, Option<String>)>,
+    warning: Option<String>,
+    identical_notice: Option<String>,
+}
 
 fn partition_quick_translate_outcome(
     outcome: crate::ai::quick_translate::QuickTranslateResult,
@@ -2078,14 +2125,29 @@ fn partition_quick_translate_outcome(
     let mut changed_translations = Vec::new();
     let mut changed_previous_targets = Vec::new();
     let mut unchanged_locales = Vec::new();
+    let mut naturally_identical_locales = Vec::new();
 
     for (loc, new_val) in outcome.translations {
         let prev_val = previous_targets
             .iter()
             .find(|(l, _)| l.eq_ignore_ascii_case(&loc))
             .and_then(|(_, v)| v.as_deref());
+        let marked_identical = outcome
+            .identical_locales
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(&loc));
         let same_as_prev = prev_val.is_some_and(|prev| prev.trim() == new_val.trim());
         let echoed_source = !source_is_protected && new_val.trim() == source_value.trim();
+
+        if marked_identical && echoed_source {
+            naturally_identical_locales.push(loc.clone());
+            // Still write if the key was previously missing on disk; skip no-op rewrites if already present.
+            if prev_val.is_none() {
+                changed_previous_targets.push((loc.clone(), None));
+                changed_translations.push((loc, new_val));
+            }
+            continue;
+        }
         if same_as_prev || echoed_source {
             unchanged_locales.push(loc);
             continue;
@@ -2121,8 +2183,19 @@ fn partition_quick_translate_outcome(
         ));
     }
 
+    let identical_notice = (!naturally_identical_locales.is_empty()).then(|| {
+        tf(
+            keys::MESSAGE_EDITOR_TRANSLATE_IDENTICAL_NOTICE,
+            &[("locales", naturally_identical_locales.join(", ").into())],
+        )
+    });
     let warning = (!issues.is_empty()).then(|| issues.join("; "));
-    (changed_translations, changed_previous_targets, warning)
+    PartitionedQuickTranslations {
+        changed_translations,
+        changed_previous_targets,
+        warning,
+        identical_notice,
+    }
 }
 
 fn load_translation_prep_context(
