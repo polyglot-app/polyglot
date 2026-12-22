@@ -1104,6 +1104,8 @@ tooltip-message-editor-cancel-translation = Batalkan terjemahan AI latar belakan
 message-editor-undo-translation-btn = Urungkan
 tooltip-message-editor-undo-translation = Kembalikan terjemahan target sebelum terjemahan AI
 message-editor-translate-error = Terjemahan otomatis gagal: {$error}
+message-editor-ctx-translate = Terjemahkan
+message-editor-ctx-translate-language = Terjemahkan bahasa
 
 # Pemeriksa Ejaan Editor Pesan
 settings-general-spellcheck = Pemeriksa ejaan di Editor Pesan

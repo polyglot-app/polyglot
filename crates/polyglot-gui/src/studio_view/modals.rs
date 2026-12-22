@@ -376,8 +376,8 @@ impl PolyglotStudio {
         self.import_wizard_open = false;
         self.ensure_editor_visible(cx);
         self.message_editor_panel_open = true;
-        let auto_translate_ready =
-            self.settings.auto_translate_message_editor && self.is_ai_assistant_available();
+        let ai_available = self.is_ai_assistant_available();
+        let auto_translate_ready = self.settings.auto_translate_message_editor && ai_available;
         self.message_editor_panel.update(cx, |modal, cx| {
             #[cfg(feature = "spellcheck")]
             modal.configure_spellcheck(
@@ -387,6 +387,7 @@ impl PolyglotStudio {
                 on_learn_word,
                 cx,
             );
+            modal.set_ai_available(ai_available, cx);
             modal.set_auto_translate_enabled(auto_translate_ready);
             modal.open_for_project_with_context(
                 project_ix, snapshot, targets, has_prev, has_next, window, cx,
@@ -400,8 +401,10 @@ impl PolyglotStudio {
     }
 
     pub(super) fn sync_message_editor_auto_translate_flag(&mut self, cx: &mut Context<Self>) {
-        let ready = self.settings.auto_translate_message_editor && self.is_ai_assistant_available();
-        self.message_editor_panel.update(cx, |panel, _| {
+        let ai_available = self.is_ai_assistant_available();
+        let ready = self.settings.auto_translate_message_editor && ai_available;
+        self.message_editor_panel.update(cx, |panel, cx| {
+            panel.set_ai_available(ai_available, cx);
             panel.set_auto_translate_enabled(ready);
         });
     }
@@ -977,6 +980,19 @@ impl PolyglotStudio {
                     self.open_message_editor_unchecked(next_proj_ix, &next_key, window, cx);
                 }
             }
+            MessageEditorPanelEvent::TranslateTargets {
+                project_ix,
+                key,
+                target_locales,
+            } => {
+                self.trigger_manual_message_translation(
+                    *project_ix,
+                    key.clone(),
+                    target_locales.clone(),
+                    window,
+                    cx,
+                );
+            }
             MessageEditorPanelEvent::CancelTranslation => {
                 self.cancel_background_message_translation(cx);
             }
@@ -1003,6 +1019,48 @@ impl PolyglotStudio {
             panel.set_translation_state(None, cx);
         });
         cx.notify();
+    }
+
+    fn trigger_manual_message_translation(
+        &mut self,
+        project_ix: Option<usize>,
+        key: String,
+        target_locales: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_ai_assistant_available() || target_locales.is_empty() {
+            return;
+        }
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_proj_ix) else {
+            return;
+        };
+        let Ok(catalog) = polyglot_lib::load_catalog(&proj.root_dir, &proj.config) else {
+            return;
+        };
+        let Some(snapshot) = polyglot_lib::build_message_preview(&catalog, &key) else {
+            return;
+        };
+        let Some(source_val) = snapshot
+            .locales
+            .iter()
+            .find(|e| e.is_source)
+            .and_then(|e| e.raw_value.clone())
+        else {
+            return;
+        };
+        self.start_background_message_translation(
+            target_proj_ix,
+            project_ix,
+            key,
+            source_val,
+            target_locales,
+            window,
+            cx,
+        );
     }
 
     pub(super) fn save_message_editor_edits(

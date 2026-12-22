@@ -375,11 +375,8 @@ fn message_editor_panel_covers_empty_states_hints_inputs_and_buttons(cx: &mut Te
         modal.update(cx, |m, cx| m.open(no_vars, window, cx));
         window.render_frame(cx);
         assert!(modal.read(cx).variable_values().is_empty());
-        // Click schema toggle to expand empty schema body.
-        window.click("message-preview-schema-toggle", cx);
-        window.render_frame(cx);
-        assert!(modal.read(cx).is_schema_expanded());
-        assert!(window.find("message-preview-schema-empty").visible());
+        // Zero variables: the Variables editor section must not be shown.
+        assert!(!window.find("message-preview-schema-toggle").visible());
         // Click header close button.
         window.click("message-preview-close-btn", cx);
         window.render_frame(cx);
@@ -654,6 +651,32 @@ fn message_editor_panel_covers_empty_states_hints_inputs_and_buttons(cx: &mut Te
     assert!(events.borrow().iter().any(
         |ev| matches!(ev, MessageEditorPanelEvent::UndoTranslation { key, .. } if key == &active_key)
     ));
+
+    // Manual context-menu translation requests are blocked when AI is unavailable and emit
+    // TranslateTargets (for all targets or a single target) when AI is available.
+    vcx.update(|window, cx| {
+        modal.update(cx, |m, cx| {
+            m.set_ai_available(false, cx);
+            m.request_translate_targets(vec!["fr".to_string()], window, cx);
+        });
+        assert!(
+            !events
+                .borrow()
+                .iter()
+                .any(|ev| matches!(ev, MessageEditorPanelEvent::TranslateTargets { .. })),
+            "manual translation should be blocked when no AI provider is available"
+        );
+        modal.update(cx, |m, cx| {
+            m.set_ai_available(true, cx);
+            m.request_translate_targets(vec!["fr".to_string()], window, cx);
+        });
+        window.render_frame(cx);
+    });
+    assert!(events.borrow().iter().any(|ev| matches!(
+        ev,
+        MessageEditorPanelEvent::TranslateTargets { key, target_locales, .. }
+            if key == &active_key && target_locales.as_slice() == ["fr"]
+    )));
 
     let before_close = events.borrow().len();
     send_key(&mut vcx, "escape");

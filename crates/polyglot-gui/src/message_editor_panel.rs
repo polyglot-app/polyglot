@@ -7,6 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tag::Tag;
@@ -90,6 +91,15 @@ pub enum MessageEditorPanelEvent {
         /// Unsaved `(locale, raw_value)` pairs to auto-save before advancing.
         edits: Vec<(String, String)>,
     },
+    /// Emitted when the user triggers manual background translation from the context menu.
+    TranslateTargets {
+        /// Optional target project index.
+        project_ix: Option<usize>,
+        /// Message key to translate.
+        key: String,
+        /// Target BCP 47 locale tags to translate (all targets or a single chosen target).
+        target_locales: Vec<String>,
+    },
     /// Emitted when the user clicks Cancel during an in-flight background AI translation.
     CancelTranslation,
     /// Emitted when the user clicks Undo in the header to revert AI-generated target translations.
@@ -132,6 +142,7 @@ pub struct MessageEditorPanel {
     saved_entries: BTreeMap<String, PreviewLocaleEntry>,
     dirty_locales: BTreeMap<String, String>,
     edit_diagnostic: Option<PreviewMessageDiagnostic>,
+    ai_available: bool,
     auto_translate_enabled: bool,
     translation_state: Option<(Option<usize>, String, MessageTranslationPhase)>,
     undo_ai_translation: Option<UndoAiTranslation>,
@@ -178,6 +189,7 @@ impl MessageEditorPanel {
             saved_entries: BTreeMap::new(),
             dirty_locales: BTreeMap::new(),
             edit_diagnostic: None,
+            ai_available: false,
             auto_translate_enabled: false,
             translation_state: None,
             undo_ai_translation: None,
@@ -338,9 +350,46 @@ impl MessageEditorPanel {
         self.empty_filter_notice
     }
 
+    /// Sets whether an AI provider/model is currently configured and available.
+    pub fn set_ai_available(&mut self, available: bool, cx: &mut Context<Self>) {
+        if self.ai_available != available {
+            self.ai_available = available;
+            cx.notify();
+        }
+    }
+
     /// Sets whether saving a modified source message will automatically trigger AI translation.
     pub fn set_auto_translate_enabled(&mut self, enabled: bool) {
         self.auto_translate_enabled = enabled;
+    }
+
+    /// Requests manual background AI translation for `target_locales` (all targets or a single
+    /// target locale), even when auto-translate is disabled or the source was not edited.
+    pub fn request_translate_targets(
+        &mut self,
+        target_locales: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.ai_available || self.is_translating_current() || target_locales.is_empty() {
+            return;
+        }
+        self.sync_active_input_state(window, cx);
+        if self.has_edit_error() {
+            return;
+        }
+        if self.has_unsaved_changes() {
+            self.save_editing(window, cx);
+        }
+        let Some(key) = self.snapshot.as_ref().map(|s| s.key.clone()) else {
+            return;
+        };
+        cx.emit(MessageEditorPanelEvent::TranslateTargets {
+            project_ix: self.project_ix,
+            key,
+            target_locales,
+        });
+        cx.notify();
     }
 
     /// Returns the active background translation phase for the currently displayed message, if any.
@@ -1912,9 +1961,79 @@ fn status_chip(label: String, color: Hsla, cx: &App) -> impl IntoElement {
         .child(label)
 }
 
+fn build_message_editor_context_menu(
+    menu: PopupMenu,
+    panel_entity: Entity<MessageEditorPanel>,
+    target_locales: Vec<String>,
+    can_translate: bool,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let panel_all = panel_entity.clone();
+    let all_targets = target_locales.clone();
+    let menu = menu.item(
+        PopupMenuItem::new(t(keys::MESSAGE_EDITOR_CTX_TRANSLATE))
+            .icon(IconName::Sparkles)
+            .disabled(!can_translate)
+            .on_click(move |_, window, cx| {
+                let targets = all_targets.clone();
+                panel_all.update(cx, |panel, cx| {
+                    panel.request_translate_targets(targets, window, cx);
+                });
+            }),
+    );
+    if !can_translate {
+        return menu.item(
+            PopupMenuItem::new(t(keys::MESSAGE_EDITOR_CTX_TRANSLATE_LANGUAGE))
+                .icon(IconName::Languages)
+                .disabled(true),
+        );
+    }
+    menu.submenu_with_icon(
+        Some(Icon::new(IconName::Languages)),
+        t(keys::MESSAGE_EDITOR_CTX_TRANSLATE_LANGUAGE),
+        window,
+        cx,
+        move |mut sub, _window, _cx| {
+            for loc in &target_locales {
+                let loc_owned = loc.clone();
+                let panel_loc = panel_entity.clone();
+                sub = sub.item(PopupMenuItem::new(loc_owned.clone()).on_click(
+                    move |_, window, cx| {
+                        let single = vec![loc_owned.clone()];
+                        panel_loc.update(cx, |panel, cx| {
+                            panel.request_translate_targets(single, window, cx);
+                        });
+                    },
+                ));
+            }
+            sub
+        },
+    )
+}
+
 impl Render for MessageEditorPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let show_empty_filter = self.empty_filter_notice && !self.has_unsaved_changes();
+        let has_variables = !self.var_fields.is_empty();
+        let target_locales: Vec<String> = self
+            .snapshot
+            .as_ref()
+            .map(|s| {
+                s.locales
+                    .iter()
+                    .filter(|e| !e.is_source)
+                    .map(|e| e.locale.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let can_translate = self.ai_available
+            && !show_empty_filter
+            && !self.is_translating_current()
+            && !target_locales.is_empty()
+            && !self.has_edit_error();
+        let panel_entity = cx.entity().clone();
+
         v_flex()
             .id("message-preview-panel")
             .test_support()
@@ -1927,6 +2046,16 @@ impl Render for MessageEditorPanel {
             .text_color(cx.theme().foreground)
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::handle_key_down))
+            .context_menu(move |menu, window, cx| {
+                build_message_editor_context_menu(
+                    menu,
+                    panel_entity.clone(),
+                    target_locales.clone(),
+                    can_translate,
+                    window,
+                    cx,
+                )
+            })
             .child(self.render_header(cx))
             .when_some(self.render_translation_status_banner(cx), |this, banner| {
                 this.child(banner)
@@ -1968,8 +2097,10 @@ impl Render for MessageEditorPanel {
                 )
             })
             .when(!show_empty_filter, |this| {
-                this.child(self.render_schema_section(cx))
-                    .child(self.render_translations_list(cx))
+                this.when(has_variables, |this| {
+                    this.child(self.render_schema_section(cx))
+                })
+                .child(self.render_translations_list(cx))
             })
     }
 }

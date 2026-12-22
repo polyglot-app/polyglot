@@ -584,6 +584,7 @@ impl PolyglotStudio {
         self.selected_model = Some(selected.to_string());
         self.ai_has_models = true;
         self.ai_models_loading = false;
+        self.sync_message_editor_auto_translate_flag(cx);
 
         let entries: Vec<ChatEntry> = state
             .entries
@@ -787,6 +788,7 @@ impl PolyglotStudio {
             .or_else(|| available_specs.first().cloned());
 
         self.selected_model = chosen.clone();
+        self.sync_message_editor_auto_translate_flag(cx);
         self.model_select.update(cx, |select, cx| {
             select.set_items(ModelSelectDelegate::new(groups), window, cx);
             if let Some(ref spec) = chosen {
