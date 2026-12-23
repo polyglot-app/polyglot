@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "id": "a1b2c3d4-3333-4000-8000-000000000003",
+  "name": "Taskflow — Forbidden Terms",
+  "kind": "forbidden",
+  "source_locale": "en",
+  "description": "Deprecated, inconsistent or off-brand words and phrases that should not appear in Taskflow UI copy or marketing pages, along with preferred replacements.",
+  "terms": [
+    {
+      "term": "todo",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Informal synonym for a task item.",
+      "notes": "Always use 'task' in user-facing UI and marketing copy.",
+      "replacement": "task",
+      "translations": {}
+    },
+    {
+      "term": "to-do",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Hyphenated synonym for a task item.",
+      "notes": "Always use 'task' consistently across mobile and web.",
+      "replacement": "task",
+      "translations": {}
+    },
+    {
+      "term": "TaskFlow",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Incorrect camelCase spelling of the brand name.",
+      "notes": "Only capitalize the initial 'T'.",
+      "replacement": "Taskflow",
+      "translations": {}
+    },
+    {
+      "term": "login",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "verb",
+      "definition": "Non-standard authentication verb.",
+      "notes": "Use 'Sign in' for buttons, headings and prompts.",
+      "replacement": "sign in",
+      "translations": {}
+    },
+    {
+      "term": "log in",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "verb",
+      "definition": "Inconsistent authentication phrase.",
+      "notes": "Use 'Sign in' consistently across all surfaces.",
+      "replacement": "sign in",
+      "translations": {}
+    },
+    {
+      "term": "logout",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "verb",
+      "definition": "Non-standard sign-out label.",
+      "notes": "Use 'Sign out' in account settings and confirmation dialogs.",
+      "replacement": "sign out",
+      "translations": {}
+    },
+    {
+      "term": "log out",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "verb",
+      "definition": "Inconsistent sign-out phrase.",
+      "notes": "Use 'Sign out' consistently across mobile and web.",
+      "replacement": "sign out",
+      "translations": {}
+    },
+    {
+      "term": "click here",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "phrase",
+      "definition": "Non-descriptive link text that harms screen-reader accessibility.",
+      "notes": "Use a specific action label such as 'Learn more' or 'Open web app'.",
+      "replacement": "Learn more",
+      "translations": {}
+    }
+  ]
+}

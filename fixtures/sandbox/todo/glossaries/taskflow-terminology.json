@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "id": "a1b2c3d4-2222-4000-8000-000000000002",
+  "name": "Taskflow — Product Terminology",
+  "kind": "terminology",
+  "source_locale": "en",
+  "description": "Approved multilingual product terminology shared across the Taskflow Mobile App and Website to ensure consistent UI labels across Spanish, Indonesian, Simplified Chinese and Japanese.",
+  "terms": [
+    {
+      "term": "Inbox",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Default staging list where newly captured, uncategorized tasks land.",
+      "notes": "Used in navigation tabs and list headers.",
+      "replacement": null,
+      "translations": {
+        "es": "Bandeja de entrada",
+        "id": "Kotak Masuk",
+        "zh-Hans": "收集箱",
+        "ja": "インボックス"
+      }
+    },
+    {
+      "term": "Subtask",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "A smaller checklist item nested inside a parent task.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "es": "Subtarea",
+        "id": "Subtugas",
+        "zh-Hans": "子任务",
+        "ja": "サブタスク"
+      }
+    },
+    {
+      "term": "Due date",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "The target date or deadline by which a task should be completed.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "es": "Fecha límite",
+        "id": "Tenggat waktu",
+        "zh-Hans": "截止日期",
+        "ja": "期限"
+      }
+    },
+    {
+      "term": "Reminder",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "A scheduled notification alerting the user about an upcoming or due task.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "es": "Recordatorio",
+        "id": "Pengingat",
+        "zh-Hans": "提醒",
+        "ja": "リマインダー"
+      }
+    },
+    {
+      "term": "Priority",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Importance level assigned to a task (None, Low, Medium, High or Urgent).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "es": "Prioridad",
+        "id": "Prioritas",
+        "zh-Hans": "优先级",
+        "ja": "優先度"
+      }
+    },
+    {
+      "term": "Quiet hours",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Scheduled time window during which non-urgent push notifications are muted.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "es": "Horas de silencio",
+        "id": "Jam tenang",
+        "zh-Hans": "勿扰时段",
+        "ja": "おやすみ時間"
+      }
+    },
+    {
+      "term": "Daily digest",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Scheduled morning summary notification listing tasks due today.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "es": "Resumen diario",
+        "id": "Ringkasan harian",
+        "zh-Hans": "每日摘要",
+        "ja": "ダイジェスト"
+      }
+    },
+    {
+      "term": "Shared project",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "A collaborative task list synced in real time among multiple members.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "es": "Proyecto compartido",
+        "id": "Proyek bersama",
+        "zh-Hans": "共享项目",
+        "ja": "共有プロジェクト"
+      }
+    },
+    {
+      "term": "Help Center",
+      "case_sensitive": false,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Self-service documentation and support portal for Taskflow users.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "es": "Centro de ayuda",
+        "id": "Pusat Bantuan",
+        "zh-Hans": "帮助中心",
+        "ja": "ヘルプセンター"
+      }
+    }
+  ]
+}

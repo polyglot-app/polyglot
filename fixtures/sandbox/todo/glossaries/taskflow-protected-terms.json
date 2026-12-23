@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "id": "a1b2c3d4-1111-4000-8000-000000000001",
+  "name": "Taskflow — Protected Terms",
+  "kind": "protected",
+  "source_locale": "en",
+  "description": "Brand names, product tiers, platform names and technical acronyms that must never be translated, transliterated or inflected in any target locale.",
+  "terms": [
+    {
+      "term": "Taskflow",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "The flagship productivity and task-management product name.",
+      "notes": "Always keep the exact casing 'Taskflow' in every locale.",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Taskflow Pro",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Paid individual subscription tier.",
+      "notes": "Keep 'Taskflow Pro' untranslated when referring to the branded plan name.",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Taskflow Inc.",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Legal corporate entity name used in copyright notices.",
+      "notes": "Do not translate 'Inc.' in legal copyright lines.",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "iOS",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Apple mobile operating system.",
+      "notes": "Preserve lowercase 'i' and uppercase 'OS'.",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Android",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Google mobile operating system.",
+      "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "App Store",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Apple digital distribution platform for iOS apps.",
+      "notes": "Always keep 'App Store' in English per Apple marketing guidelines.",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Google Play",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Google digital distribution platform for Android apps.",
+      "notes": "Always keep 'Google Play' in English per Google brand guidelines.",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "SAML SSO",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Security Assertion Markup Language Single Sign-On authentication standard.",
+      "notes": "Keep the 'SAML' acronym untranslated; 'SSO' may remain in English or use the local standard equivalent.",
+      "replacement": null,
+      "translations": {}
+    }
+  ]
+}
