@@ -55,10 +55,20 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_or_download_sandbox_spec(default_sandbox(), force_reset, window, cx);
+    }
+
+    pub(super) fn open_or_download_sandbox_spec(
+        &mut self,
+        spec: &'static SandboxSpec,
+        force_reset: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.sandbox_progress.is_busy() || self.archive_progress.is_busy() {
             return;
         }
-        let dest_dir = match sandbox_dir() {
+        let dest_dir = match sandbox_project_dir(spec.id) {
             Ok(dir) => dir,
             Err(err) => {
                 Self::open_error_dialog(
@@ -83,13 +93,19 @@ impl PolyglotStudio {
             return;
         }
 
+        let estimated_total = if spec.id == default_sandbox().id {
+            self.sandbox_download_bytes
+                .or(Some(spec.fallback_size_bytes))
+        } else {
+            Some(spec.fallback_size_bytes)
+        };
         self.sandbox_progress = SandboxProgress::Downloading {
             downloaded: 0,
-            total: self.sandbox_download_bytes,
+            total: estimated_total,
         };
         self.archive_progress = archive::ArchiveProgressState::Importing {
             is_sandbox: true,
-            downloading: Some((0, self.sandbox_download_bytes)),
+            downloading: Some((0, estimated_total)),
             current: 0,
             total: 0,
             current_path: None,
@@ -105,8 +121,13 @@ impl PolyglotStudio {
             }
         });
         let dl_handle = self.tokio_rt.spawn(async move {
-            let result =
-                download_and_extract_sandbox(env!("CARGO_PKG_VERSION"), dest_dir, prog_tx).await;
+            let result = download_and_extract_sandbox_for(
+                spec,
+                env!("CARGO_PKG_VERSION"),
+                dest_dir,
+                prog_tx,
+            )
+            .await;
             let _ = tx.send(SandboxChannelMsg::Done {
                 result,
                 force_reset,
@@ -289,82 +310,113 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    pub(super) fn render_empty_sandbox_row(
+        &self,
+        ix: usize,
+        spec: &'static SandboxSpec,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let title = t(spec.title_key);
+        let desc = t(spec.description_key);
+        let open_label = t(keys::EDITOR_EMPTY_SANDBOX_OPEN_BTN);
+        let open_tip = tf(
+            keys::TOOLTIP_EMPTY_SANDBOX_OPEN_ITEM,
+            &[("name", title.as_str().into())],
+        );
+
+        h_flex()
+            .id(("empty-sandbox-row", ix))
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_2()
+            .py_1p5()
+            .rounded(cx.theme().radius)
+            .hover(|s| s.bg(cx.theme().accent))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Icon::new(IconName::FlaskConical)
+                            .size_3p5()
+                            .flex_none()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(desc),
+                            ),
+                    ),
+            )
+            .child(with_tooltip(
+                ("empty-sandbox-open-tip", ix),
+                open_tip.clone(),
+                Button::new(("empty-sandbox-open-btn", ix))
+                    .accessibility_id(format!("editor.empty.sandbox.{}.open", spec.id))
+                    .accessibility_label(open_tip)
+                    .xsmall()
+                    .secondary()
+                    .label(open_label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_or_download_sandbox_spec(spec, false, window, cx);
+                    })),
+            ))
+            .into_any_element()
+    }
+
     pub(super) fn render_empty_sandbox_cta(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.sandbox_progress.is_busy() {
             return self.render_sandbox_progress_bar(cx);
         }
 
-        if sandbox_exists() {
-            return h_flex()
-                .mt_3()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .child(with_tooltip(
-                    "empty-sandbox-open-tip",
-                    t(keys::TOOLTIP_EMPTY_SANDBOX_OPEN),
-                    Button::new("empty-sandbox-open-btn")
-                        .accessibility_id("editor.empty.open-sandbox")
-                        .small()
-                        .ghost()
-                        .text_xs()
-                        .icon(IconName::FlaskConical)
-                        .label(t(keys::EDITOR_EMPTY_SANDBOX_OPEN))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_or_download_sandbox(false, window, cx);
-                        })),
-                ))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("·"),
-                )
-                .child(with_tooltip(
-                    "empty-sandbox-reset-tip",
-                    t(keys::TOOLTIP_EMPTY_SANDBOX_RESET),
-                    Button::new("empty-sandbox-reset-btn")
-                        .accessibility_id("editor.empty.reset-sandbox")
-                        .small()
-                        .ghost()
-                        .text_xs()
-                        .label(t(keys::EDITOR_EMPTY_SANDBOX_RESET))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_or_download_sandbox(true, window, cx);
-                        })),
-                ))
-                .into_any_element();
-        }
-
-        let size_label = match self.sandbox_download_bytes {
-            Some(bytes) => format!("({})", format_download_size(bytes)),
-            None => format!("(~{})", format_download_size(FALLBACK_SANDBOX_SIZE_BYTES)),
-        };
-
-        h_flex()
+        v_flex()
+            .w(px(380.))
+            .max_w_full()
             .mt_3()
-            .items_center()
-            .justify_center()
-            .gap_1p5()
-            .child(with_tooltip(
-                "empty-sandbox-download-tip",
-                t(keys::TOOLTIP_EMPTY_SANDBOX_DOWNLOAD),
-                Button::new("empty-sandbox-download-btn")
-                    .accessibility_id("editor.empty.open-sandbox")
-                    .small()
-                    .ghost()
-                    .text_xs()
-                    .icon(IconName::FlaskConical)
-                    .label(t(keys::EDITOR_EMPTY_SANDBOX_DOWNLOAD))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_or_download_sandbox(false, window, cx);
-                    })),
-            ))
+            .overflow_hidden()
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
             .child(
                 div()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
                     .text_xs()
+                    .font_semibold()
                     .text_color(cx.theme().muted_foreground)
-                    .child(size_label),
+                    .child(t(keys::EDITOR_EMPTY_SANDBOXES_HEADING)),
+            )
+            .child(
+                v_flex().p_1p5().gap_0p5().children(
+                    SANDBOXES
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, spec)| self.render_empty_sandbox_row(ix, spec, cx)),
+                ),
             )
             .into_any_element()
     }

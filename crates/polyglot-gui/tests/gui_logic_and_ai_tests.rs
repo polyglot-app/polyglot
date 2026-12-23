@@ -1568,8 +1568,9 @@ mod highlighter_tests {
 mod sandbox_tests {
     use crate::test_helpers::TempDir;
     use polyglot_gui::sandbox::{
-        FALLBACK_SANDBOX_SIZE_BYTES, SandboxProgress, extract_zip_bytes, format_download_size,
-        is_in_sandbox, sandbox_dir, sandbox_download_urls, sandbox_exists,
+        FALLBACK_SANDBOX_SIZE_BYTES, SANDBOXES, SandboxProgress, default_sandbox,
+        extract_zip_bytes, format_download_size, is_in_sandbox, sandbox_dir, sandbox_download_urls,
+        sandbox_download_urls_for, sandbox_exists, sandbox_project_dir, sandbox_project_exists,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1643,8 +1644,19 @@ mod sandbox_tests {
         );
 
         let sb = sandbox_dir().unwrap_or_else(|e| panic!("sandbox_dir: {e}"));
+        assert!(!SANDBOXES.is_empty());
+        let def = default_sandbox();
+        assert_eq!(def.id, "polyglot-app");
+        let sub_dir = sandbox_project_dir(def.id).unwrap_or_else(|e| panic!("sub_dir: {e}"));
+        assert_eq!(sub_dir, sb.join("polyglot-app"));
+        assert!(is_in_sandbox(&sub_dir));
         assert!(is_in_sandbox(&sb.join("sub/file.mf2")));
-        let _ = sandbox_exists();
+        assert_eq!(
+            sandbox_download_urls_for(def, "v1.2.3")[0],
+            "https://downloads.polyglotstudio.app/sandbox/polyglot-sandbox-1.2.3.zip"
+        );
+        assert_eq!(sandbox_exists(), sandbox_project_exists(def.id));
+        assert!(!sandbox_project_exists("nonexistent-sandbox-id"));
 
         let tmp = TempDir::new("sandbox_zip");
         assert!(!is_in_sandbox(tmp.path()));

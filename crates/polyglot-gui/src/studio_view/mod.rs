@@ -82,8 +82,8 @@ use crate::project_action_modal::{
 use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView, WorkspaceProjectSlice};
 use crate::prompts_editor::{PromptsEditorEvent, PromptsEditorTab, PromptsEditorView};
 use crate::sandbox::{
-    FALLBACK_SANDBOX_SIZE_BYTES, SandboxProgress, download_and_extract_sandbox,
-    format_download_size, is_in_sandbox, probe_sandbox_size, sandbox_dir, sandbox_exists,
+    SANDBOXES, SandboxProgress, SandboxSpec, default_sandbox, download_and_extract_sandbox_for,
+    is_in_sandbox, probe_sandbox_size, sandbox_exists, sandbox_project_dir,
 };
 use crate::settings::{
     ConfigEditorMode, GuiSettings, LocalProviderConfig, LocalProviderKind, SavedActiveDocument,

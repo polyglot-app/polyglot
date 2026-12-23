@@ -1,5 +1,6 @@
-//! Download and extraction helpers for Polyglot's built-in sandbox workspace.
+//! Download and extraction helpers for Polyglot's built-in sandbox workspaces.
 
+use crate::i18n::keys;
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -7,6 +8,35 @@ use tokio::sync::mpsc;
 
 /// Fallback approximate size shown on the launch screen before the remote `HEAD` probe completes.
 pub const FALLBACK_SANDBOX_SIZE_BYTES: u64 = 130_000;
+
+/// Definition of a downloadable built-in sandbox workspace shown on the launch screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SandboxSpec {
+    /// Stable slug used as the subfolder name under `<DATA_DIR>/sandbox/<id>` and in accessibility IDs.
+    pub id: &'static str,
+    /// Localization key for the sandbox display title.
+    pub title_key: &'static str,
+    /// Localization key for the muted description shown below the title.
+    pub description_key: &'static str,
+    /// Archive filename prefix before `-<version>.zip` (e.g. `"polyglot-sandbox"`).
+    pub archive_prefix: &'static str,
+    /// Fallback approximate download size in bytes before a `HEAD` probe completes.
+    pub fallback_size_bytes: u64,
+}
+
+/// Built-in sandbox workspaces available from the launch screen.
+pub const SANDBOXES: &[SandboxSpec] = &[SandboxSpec {
+    id: "polyglot-app",
+    title_key: keys::SANDBOX_POLYGLOT_APP_TITLE,
+    description_key: keys::SANDBOX_POLYGLOT_APP_DESC,
+    archive_prefix: "polyglot-sandbox",
+    fallback_size_bytes: FALLBACK_SANDBOX_SIZE_BYTES,
+}];
+
+/// Returns the default built-in sandbox specification (`polyglot-app`).
+pub fn default_sandbox() -> &'static SandboxSpec {
+    &SANDBOXES[0]
+}
 
 /// Live progress state for downloading and extracting the sandbox workspace.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,16 +86,27 @@ impl SandboxProgress {
     }
 }
 
-/// Resolves the sandbox directory path (`<DATA_DIR>/sandbox`).
+/// Resolves the root sandbox directory path (`<DATA_DIR>/sandbox`).
 pub fn sandbox_dir() -> Result<PathBuf> {
     let data_dir = polyglot_lib::storage::resolve_storage_dir()
         .context("failed to resolve Polyglot data directory")?;
     Ok(data_dir.join("sandbox"))
 }
 
-/// Returns `true` if a sandbox workspace has already been extracted into `<DATA_DIR>/sandbox`.
+/// Resolves the install directory for a specific sandbox project (`<DATA_DIR>/sandbox/<id>`).
+pub fn sandbox_project_dir(id: &str) -> Result<PathBuf> {
+    Ok(sandbox_dir()?.join(id))
+}
+
+/// Returns `true` if the sandbox project with slug `id` has already been extracted into
+/// `<DATA_DIR>/sandbox/<id>`.
+pub fn sandbox_project_exists(id: &str) -> bool {
+    sandbox_project_dir(id).is_ok_and(|dir| dir.join("polyglot.toml").is_file())
+}
+
+/// Returns `true` if the default sandbox workspace has already been extracted.
 pub fn sandbox_exists() -> bool {
-    sandbox_dir().is_ok_and(|dir| dir.join("polyglot.toml").is_file())
+    sandbox_project_exists(default_sandbox().id)
 }
 
 /// Returns `true` when `path` equals or lies inside `<DATA_DIR>/sandbox`.
@@ -78,13 +119,18 @@ pub fn is_in_sandbox(path: &Path) -> bool {
     target_canon.starts_with(&sb_canon)
 }
 
-/// Returns the Cloudflare R2 URL for the versioned sandbox archive (`sandbox/` folder).
-pub fn sandbox_download_urls(version: &str) -> [String; 1] {
+/// Returns the Cloudflare R2 URL for the given versioned sandbox archive (`sandbox/` folder).
+pub fn sandbox_download_urls_for(spec: &SandboxSpec, version: &str) -> [String; 1] {
     let clean = version.trim().trim_start_matches('v');
-    let filename = format!("polyglot-sandbox-{clean}.zip");
+    let filename = format!("{}-{clean}.zip", spec.archive_prefix);
     [format!(
         "https://downloads.polyglotstudio.app/sandbox/{filename}"
     )]
+}
+
+/// Returns the Cloudflare R2 URL for the default versioned sandbox archive (`sandbox/` folder).
+pub fn sandbox_download_urls(version: &str) -> [String; 1] {
+    sandbox_download_urls_for(default_sandbox(), version)
 }
 
 /// Formats a byte count into a human-friendly size label (e.g. `127 KB`, `1.4 MB`).
@@ -108,10 +154,10 @@ fn build_http_client(timeout: Duration) -> Result<reqwest::Client> {
         .context("failed to initialize HTTP client")
 }
 
-/// Issues a lightweight `HEAD` request to determine the exact download size in bytes.
-pub async fn probe_sandbox_size(version: &str) -> Option<u64> {
+/// Issues a lightweight `HEAD` request to determine the exact download size in bytes for `spec`.
+pub async fn probe_sandbox_size_for(spec: &SandboxSpec, version: &str) -> Option<u64> {
     let client = build_http_client(Duration::from_secs(6)).ok()?;
-    for url in sandbox_download_urls(version) {
+    for url in sandbox_download_urls_for(spec, version) {
         let Ok(resp) = client.head(&url).send().await else {
             continue;
         };
@@ -123,6 +169,12 @@ pub async fn probe_sandbox_size(version: &str) -> Option<u64> {
         }
     }
     None
+}
+
+/// Issues a lightweight `HEAD` request to determine the exact download size in bytes for the
+/// default sandbox.
+pub async fn probe_sandbox_size(version: &str) -> Option<u64> {
+    probe_sandbox_size_for(default_sandbox(), version).await
 }
 
 async fn download_from_url(
@@ -170,15 +222,16 @@ pub fn extract_zip_bytes(
     .map_err(|err| anyhow::anyhow!("{err}"))
 }
 
-/// Downloads `polyglot-sandbox-<version>.zip` (trying Cloudflare R2 first, then GitHub Releases)
-/// and extracts it into `dest_dir`, sending progress updates over `tx`.
-pub async fn download_and_extract_sandbox(
+/// Downloads `<archive_prefix>-<version>.zip` for `spec` and extracts it into `dest_dir`,
+/// sending progress updates over `tx`.
+pub async fn download_and_extract_sandbox_for(
+    spec: &SandboxSpec,
     version: &str,
     dest_dir: PathBuf,
     tx: mpsc::UnboundedSender<SandboxProgress>,
 ) -> Result<PathBuf> {
     let client = build_http_client(Duration::from_secs(60))?;
-    let urls = sandbox_download_urls(version);
+    let urls = sandbox_download_urls_for(spec, version);
     let mut last_err = None;
     let mut archive_bytes = None;
 
@@ -214,4 +267,14 @@ pub async fn download_and_extract_sandbox(
     .context("sandbox extraction task panicked")??;
 
     Ok(dest_dir)
+}
+
+/// Downloads the default sandbox archive and extracts it into `dest_dir`, sending progress updates
+/// over `tx`.
+pub async fn download_and_extract_sandbox(
+    version: &str,
+    dest_dir: PathBuf,
+    tx: mpsc::UnboundedSender<SandboxProgress>,
+) -> Result<PathBuf> {
+    download_and_extract_sandbox_for(default_sandbox(), version, dest_dir, tx).await
 }
