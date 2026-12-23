@@ -516,6 +516,10 @@ pub struct GuiSettings {
     /// AI-translates all target languages in the background.
     #[serde(default)]
     pub auto_translate_message_editor: bool,
+    /// Whether jumping to a message definition prefers opening the Message Editor
+    /// (with the project summary split view) over the raw text editor.
+    #[serde(default = "default_true")]
+    pub prefer_message_editor: bool,
     /// Whether native OS spell checking is enabled in the Message Editor.
     #[serde(default = "default_true")]
     pub spellcheck_enabled: bool,
@@ -557,6 +561,7 @@ impl Default for GuiSettings {
             ai_model: None,
             auto_translate_new_language: true,
             auto_translate_message_editor: false,
+            prefer_message_editor: true,
             spellcheck_enabled: true,
             learned_spellcheck_words: Vec::new(),
             ai_max_tool_rounds: crate::ai::MAX_TOOL_ROUNDS,

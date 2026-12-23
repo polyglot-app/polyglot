@@ -1234,9 +1234,27 @@ fn diagnostics_panel_jumps_to_primary_and_related_definitions(cx: &mut TestAppCo
     assert!(missing_diag.primary_span().is_none());
     assert_eq!(missing_diag.related.len(), 1);
 
-    // Jumping to a MissingLocaleMessage diagnostic falls back to its related source definition.
+    // With prefer_message_editor enabled (the default), jumping to a MissingLocaleMessage
+    // diagnostic opens the corresponding Project Summary view and split Message Editor.
     vcx.update(|window, cx| {
         studio.update(cx, |s, cx| {
+            s.jump_to_diagnostic(&missing_diag, window, cx);
+        });
+    });
+    render_and_settle(&mut vcx);
+
+    vcx.update(|_, cx| {
+        let s = studio.read(cx);
+        assert!(s.is_message_editor_panel_open());
+        assert_eq!(s.active_file(), None);
+        assert!(s.message_editor_panel().read(cx).current_key().is_some());
+    });
+
+    // When prefer_message_editor is disabled, jumping to the same diagnostic opens the raw
+    // source file in the text editor instead.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_prefer_message_editor(false, cx);
             s.jump_to_diagnostic(&missing_diag, window, cx);
         });
     });
@@ -1250,9 +1268,12 @@ fn diagnostics_panel_jumps_to_primary_and_related_definitions(cx: &mut TestAppCo
         assert_eq!(active_file, en_file.as_path());
     });
 
-    // Jumping to polyglot.toml while editor is hidden reveals the editor and switches to raw TOML.
+    // Re-enable prefer_message_editor and verify polyglot.toml still falls back to raw TOML.
     vcx.update(|_, cx| {
-        studio.update(cx, |s, cx| s.set_editor_visible(false, cx));
+        studio.update(cx, |s, cx| {
+            s.set_prefer_message_editor(true, cx);
+            s.set_editor_visible(false, cx);
+        });
         assert!(!studio.read(cx).is_editor_visible());
     });
     let toml_span = polyglot_lib::SpanInfo {

@@ -1149,6 +1149,9 @@ message-editor-ctx-translate = Translate
 message-editor-ctx-translate-language = Translate language
 
 # Message Editor Spell Check
+settings-general-prefer-message-editor = Prefer message editor
+settings-general-prefer-message-editor-desc = Open message definitions in the Message Editor with the project summary view instead of jumping to the raw text editor.
+tooltip-settings-general-prefer-message-editor = Prefer opening message definitions in the Message Editor instead of the text editor
 settings-general-spellcheck = Spell check in Message Editor
 settings-general-spellcheck-desc = Underline misspelled words using the OS spell checker for the active language while ignoring syntax variables and Protected Terms.
 tooltip-settings-general-spellcheck = Toggle native spell checking in the Message Editor

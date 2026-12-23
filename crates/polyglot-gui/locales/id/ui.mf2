@@ -1139,6 +1139,9 @@ message-editor-ctx-translate = Terjemahkan
 message-editor-ctx-translate-language = Terjemahkan bahasa
 
 # Pemeriksa Ejaan Editor Pesan
+settings-general-prefer-message-editor = Utamakan editor pesan
+settings-general-prefer-message-editor-desc = Buka definisi pesan di Editor Pesan bersama tampilan ringkasan proyek alih-alih melompat ke editor teks mentah.
+tooltip-settings-general-prefer-message-editor = Utamakan membuka definisi pesan di Editor Pesan alih-alih editor teks
 settings-general-spellcheck = Pemeriksa ejaan di Editor Pesan
 settings-general-spellcheck-desc = Garis bawahi kata yang salah eja menggunakan pemeriksa ejaan OS untuk bahasa aktif sambil mengabaikan variabel sintaks dan Istilah yang Dilindungi.
 tooltip-settings-general-spellcheck = Aktifkan atau nonaktifkan pemeriksa ejaan bawaan di Editor Pesan

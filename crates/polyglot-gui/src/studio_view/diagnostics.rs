@@ -55,7 +55,10 @@ impl PolyglotStudio {
         }
     }
 
-    /// Jumps the source editor to the given [`SpanInfo`], loading the file and focusing the editor.
+    /// Jumps to the given [`SpanInfo`]. When `prefer_message_editor` is enabled and the span
+    /// points to a message definition in a configured project, opens the corresponding summary
+    /// view and the split Message Editor for that key. Otherwise loads the file into the text
+    /// editor and positions the cursor at the span.
     pub fn jump_to_span(&mut self, span: &SpanInfo, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self
             .model
@@ -67,6 +70,12 @@ impl PolyglotStudio {
         };
         if !path.is_file() {
             warn!(path = %path.display(), "jump_to_span target file does not exist");
+            return;
+        }
+        if self.settings.prefer_message_editor
+            && let Some(target_line) = span.line
+            && self.try_jump_to_message_editor(&path, target_line, window, cx)
+        {
             return;
         }
         self.ensure_editor_visible(cx);
@@ -99,6 +108,82 @@ impl PolyglotStudio {
         }
         self.sync_tree_selection_to_active_doc(cx);
         self.persist_session(cx);
+    }
+
+    fn try_jump_to_message_editor(
+        &mut self,
+        path: &Path,
+        target_line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let canonical_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let target_project_ix = self
+            .model
+            .active_project_ix
+            .filter(|&ix| {
+                self.model.projects.get(ix).is_some_and(|p| {
+                    let root =
+                        std::fs::canonicalize(&p.root_dir).unwrap_or_else(|_| p.root_dir.clone());
+                    canonical_path.starts_with(&root)
+                })
+            })
+            .or_else(|| {
+                self.model.projects.iter().position(|p| {
+                    let root =
+                        std::fs::canonicalize(&p.root_dir).unwrap_or_else(|_| p.root_dir.clone());
+                    canonical_path.starts_with(&root)
+                })
+            })
+            .or(self.model.active_project_ix);
+        let Some(proj_ix) = target_project_ix else {
+            return false;
+        };
+        let Some(proj) = self.model.projects.get(proj_ix) else {
+            return false;
+        };
+        let Some(key) = resolve_message_key_at_span(proj, &canonical_path, target_line) else {
+            return false;
+        };
+
+        let in_matching_workspace_summary = self
+            .model
+            .active_workspace_summary_ix
+            .filter(|_| !self.editing_workspace_config && !self.editing_ai_prompts)
+            .is_some_and(|ws_ix| {
+                self.model
+                    .workspace_member_project_indices(ws_ix)
+                    .contains(&proj_ix)
+            });
+
+        if in_matching_workspace_summary {
+            self.ensure_editor_visible(cx);
+            self.project_summary.update(cx, |summary, cx| {
+                summary.set_active_tab(crate::project_summary::SummaryTab::Messages, window, cx);
+            });
+            self.open_message_editor(Some(proj_ix), &key, window, cx);
+        } else {
+            self.editing_ai_prompts = false;
+            self.editing_workspace_config = false;
+            let switched = self.model.active_project_ix != Some(proj_ix);
+            if switched {
+                self.model.select_project(proj_ix);
+                self.activate_project_ui(proj_ix, window, cx);
+            }
+            self.model.clear_workspace_summary();
+            if let Some(proj) = self.model.projects.get_mut(proj_ix) {
+                proj.set_active_project_summary();
+            }
+            self.ensure_editor_visible(cx);
+            self.sync_project_summary_view(switched, window, cx);
+            self.project_summary.update(cx, |summary, cx| {
+                summary.set_active_tab(crate::project_summary::SummaryTab::Messages, window, cx);
+            });
+            self.open_message_editor(None, &key, window, cx);
+        }
+        self.sync_tree_selection_to_active_doc(cx);
+        self.persist_session(cx);
+        true
     }
 
     pub(super) fn render_diagnostics_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -719,4 +804,76 @@ impl PolyglotStudio {
         }
         links
     }
+}
+
+fn resolve_message_key_at_span(
+    proj: &crate::workspace_model::LoadedProject,
+    canonical_path: &Path,
+    target_line: usize,
+) -> Option<String> {
+    if !proj.is_configured {
+        return None;
+    }
+    let canonical_config =
+        std::fs::canonicalize(&proj.config_path).unwrap_or_else(|_| proj.config_path.clone());
+    if canonical_path == canonical_config {
+        return None;
+    }
+    let catalog = polyglot_lib::load_catalog(&proj.root_dir, &proj.config).ok()?;
+    let file_content = std::fs::read_to_string(canonical_path).ok();
+
+    let mut exact_match: Option<&polyglot_lib::MessageEntry> = None;
+    let mut range_match: Option<(usize, &polyglot_lib::MessageEntry)> = None;
+
+    for resource in catalog.locales.values() {
+        for msg in resource.messages.values() {
+            let Some(msg_path) =
+                crate::project_summary::resolve_span_path(&proj.root_dir, &msg.span)
+            else {
+                continue;
+            };
+            let canonical_msg_path = std::fs::canonicalize(&msg_path).unwrap_or(msg_path);
+            if canonical_msg_path != canonical_path {
+                continue;
+            }
+            let Some(start_line) = msg.span.line else {
+                continue;
+            };
+            if start_line == target_line {
+                exact_match = Some(msg);
+                break;
+            }
+            if start_line < target_line
+                && let Some(range) = &msg.span.byte_range
+                && let Some(content) = file_content.as_deref()
+            {
+                let bytes = content.as_bytes();
+                let end_byte = range.end.min(bytes.len());
+                let end_idx = end_byte.saturating_sub(1).max(range.start).min(bytes.len());
+                let end_line = bytes[..end_idx].iter().filter(|&&b| b == b'\n').count() + 1;
+                if target_line <= end_line
+                    && range_match.is_none_or(|(best_start, _)| start_line > best_start)
+                {
+                    range_match = Some((start_line, msg));
+                }
+            }
+        }
+        if exact_match.is_some() {
+            break;
+        }
+    }
+
+    let msg = exact_match.or_else(|| range_match.map(|(_, m)| m))?;
+    if polyglot_lib::build_message_preview(&catalog, &msg.id).is_some() {
+        return Some(msg.id.clone());
+    }
+    if msg.value.is_none() {
+        for attr_name in msg.attributes.keys() {
+            let attr_key = format!("{}.{attr_name}", msg.id);
+            if polyglot_lib::build_message_preview(&catalog, &attr_key).is_some() {
+                return Some(attr_key);
+            }
+        }
+    }
+    None
 }

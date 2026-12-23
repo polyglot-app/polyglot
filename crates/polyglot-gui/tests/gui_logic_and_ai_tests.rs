@@ -1801,6 +1801,7 @@ mod settings_themes_search_menu_tests {
             ai_model: Some("openai::gpt-4o".to_string()),
             auto_translate_new_language: false,
             auto_translate_message_editor: false,
+            prefer_message_editor: true,
             spellcheck_enabled: true,
             learned_spellcheck_words: Vec::new(),
             ai_max_tool_rounds: 9999,

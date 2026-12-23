@@ -608,6 +608,20 @@ impl PolyglotStudio {
         Ok(())
     }
 
+    /// Enables or disables preferring the Message Editor when jumping to message definitions.
+    pub fn set_prefer_message_editor(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.prefer_message_editor == enabled {
+            return;
+        }
+        self.settings.prefer_message_editor = enabled;
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
+            warn!(error = %err, "failed to persist prefer_message_editor setting");
+        }
+        cx.notify();
+    }
+
     /// Enables or disables native OS spell checking in the Message Editor.
     pub fn set_spellcheck_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.settings.spellcheck_enabled == enabled {
@@ -704,6 +718,7 @@ impl PolyglotStudio {
         let (
             auto_translate_new_language,
             auto_translate_message_editor,
+            prefer_message_editor,
             spellcheck_enabled,
             ai_transcript_logging,
         ) = {
@@ -711,6 +726,7 @@ impl PolyglotStudio {
             (
                 s.auto_translate_new_language,
                 s.auto_translate_message_editor,
+                s.prefer_message_editor,
                 s.spellcheck_enabled,
                 s.ai_transcript_logging,
             )
@@ -861,6 +877,11 @@ impl PolyglotStudio {
                         studio,
                         ai_transcript_logging,
                         transcript_retention_input,
+                        cx,
+                    ))
+                    .child(Self::render_settings_prefer_message_editor_row(
+                        studio,
+                        prefer_message_editor,
                         cx,
                     ))
                     .when(cfg!(feature = "spellcheck"), |col| {
@@ -1254,6 +1275,69 @@ impl PolyglotStudio {
                                     .aria_label(retention_label)
                                     .small(),
                             ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_prefer_message_editor_row(
+        studio: &Entity<Self>,
+        prefer_message_editor: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let studio_for_switch = studio.clone();
+        let label = t(keys::SETTINGS_GENERAL_PREFER_MESSAGE_EDITOR);
+        let desc = t(keys::SETTINGS_GENERAL_PREFER_MESSAGE_EDITOR_DESC);
+        let tip = t(keys::TOOLTIP_SETTINGS_GENERAL_PREFER_MESSAGE_EDITOR);
+
+        h_flex()
+            .w_full()
+            .px_3()
+            .py_2p5()
+            .gap_4()
+            .items_center()
+            .justify_between()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .text_color(cx.theme().foreground)
+                            .child(label.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(desc),
+                    ),
+            )
+            .child(
+                div()
+                    .id("settings-general-prefer-message-editor-wrap")
+                    .flex_shrink_0()
+                    .accessibility_id("settings.general.prefer-message-editor")
+                    .tooltip(text_tooltip(tip))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .child(
+                        Switch::new("settings-general-prefer-message-editor-switch")
+                            .accessibility_label(label)
+                            .small()
+                            .checked(prefer_message_editor)
+                            .on_click(move |checked, _, cx| {
+                                let enabled = *checked;
+                                studio_for_switch.update(cx, |studio, cx| {
+                                    studio.set_prefer_message_editor(enabled, cx);
+                                });
+                            }),
                     ),
             )
             .into_any_element()

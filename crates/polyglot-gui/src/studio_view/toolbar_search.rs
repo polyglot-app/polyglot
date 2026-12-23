@@ -336,9 +336,6 @@ impl PolyglotStudio {
             byte_range: None,
         };
         self.jump_to_span(&span, window, cx);
-        self.source_editor.update(cx, |ed, cx| {
-            ed.focus(window, cx);
-        });
         cx.notify();
     }
 
