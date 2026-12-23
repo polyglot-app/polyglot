@@ -1637,23 +1637,23 @@ mod sandbox_tests {
         assert_eq!(format_download_size(512), "1 KB");
         assert_eq!(format_download_size(2 * 1024 * 1024), "2.0 MB");
 
-        let urls = sandbox_download_urls("v1.2.3");
+        let urls = sandbox_download_urls();
         assert_eq!(
             urls[0],
-            "https://downloads.polyglotstudio.app/sandbox/polyglot-sandbox-1.2.3.zip"
+            "https://downloads.polyglotstudio.app/sandbox/todo-sandbox.zip"
         );
 
         let sb = sandbox_dir().unwrap_or_else(|e| panic!("sandbox_dir: {e}"));
-        assert!(!SANDBOXES.is_empty());
+        assert_eq!(SANDBOXES.len(), 2);
         let def = default_sandbox();
-        assert_eq!(def.id, "polyglot-app");
+        assert_eq!(def.id, "todo");
         let sub_dir = sandbox_project_dir(def.id).unwrap_or_else(|e| panic!("sub_dir: {e}"));
-        assert_eq!(sub_dir, sb.join("polyglot-app"));
+        assert_eq!(sub_dir, sb.join("todo"));
         assert!(is_in_sandbox(&sub_dir));
         assert!(is_in_sandbox(&sb.join("sub/file.mf2")));
         assert_eq!(
-            sandbox_download_urls_for(def, "v1.2.3")[0],
-            "https://downloads.polyglotstudio.app/sandbox/polyglot-sandbox-1.2.3.zip"
+            sandbox_download_urls_for(&SANDBOXES[1])[0],
+            "https://downloads.polyglotstudio.app/sandbox/polyglot-sandbox.zip"
         );
         assert_eq!(sandbox_exists(), sandbox_project_exists(def.id));
         assert!(!sandbox_project_exists("nonexistent-sandbox-id"));

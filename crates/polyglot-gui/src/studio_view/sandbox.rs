@@ -34,7 +34,7 @@ impl PolyglotStudio {
         }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Option<u64>>();
         let handle = self.tokio_rt.spawn(async move {
-            let size = probe_sandbox_size(env!("CARGO_PKG_VERSION")).await;
+            let size = probe_sandbox_size().await;
             let _ = tx.send(size);
         });
         let abort_guard = AbortOnDrop(handle.abort_handle());
@@ -121,13 +121,7 @@ impl PolyglotStudio {
             }
         });
         let dl_handle = self.tokio_rt.spawn(async move {
-            let result = download_and_extract_sandbox_for(
-                spec,
-                env!("CARGO_PKG_VERSION"),
-                dest_dir,
-                prog_tx,
-            )
-            .await;
+            let result = download_and_extract_sandbox_for(spec, dest_dir, prog_tx).await;
             let _ = tx.send(SandboxChannelMsg::Done {
                 result,
                 force_reset,

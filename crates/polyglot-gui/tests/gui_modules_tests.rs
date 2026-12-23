@@ -6,7 +6,11 @@ use gpui_kit::{HighlightStyle, SharedString};
 use polyglot_gui::ai::MAX_TOOL_ROUNDS;
 use polyglot_gui::highlighter::{PolyglotHighlighter, PolyglotLanguage};
 use polyglot_gui::i18n::{EN_FTL, GENERATED_KEYS_RS, keys, localizer};
-use polyglot_gui::sandbox::{extract_zip_bytes, format_download_size, sandbox_download_urls};
+use polyglot_gui::sandbox::{
+    SANDBOXES, extract_zip_bytes, format_download_size, parse_sha256_checksum,
+    sandbox_download_urls, sandbox_download_urls_for, sandbox_sha256_url_for, sha256_hex,
+    verify_sha256,
+};
 use polyglot_gui::settings::{
     ConfigEditorMode, GuiSettings, SavedActiveDocument, SavedLayoutState, SavedProjectSession,
     SavedWindowBounds, SavedWorkspaceSession, ThemePreference,
@@ -209,11 +213,66 @@ fn highlights_fluent_and_all_output_formats_contiguously_including_multibyte_utf
 
 #[test]
 fn download_urls_use_r2_sandbox_folder() {
-    let urls = sandbox_download_urls("v0.4.0");
+    assert_eq!(SANDBOXES.len(), 2);
+    assert_eq!(SANDBOXES[0].id, "todo");
+    assert_eq!(SANDBOXES[1].id, "polyglot-app");
+
+    let urls = sandbox_download_urls();
     assert_eq!(
         urls[0],
-        "https://downloads.polyglotstudio.app/sandbox/polyglot-sandbox-0.4.0.zip"
+        "https://downloads.polyglotstudio.app/sandbox/todo-sandbox.zip"
     );
+    assert_eq!(
+        sandbox_sha256_url_for(&SANDBOXES[0]),
+        "https://downloads.polyglotstudio.app/sandbox/todo-sandbox.zip.sha256"
+    );
+    assert_eq!(
+        sandbox_download_urls_for(&SANDBOXES[1])[0],
+        "https://downloads.polyglotstudio.app/sandbox/polyglot-sandbox.zip"
+    );
+    assert_eq!(
+        sandbox_sha256_url_for(&SANDBOXES[1]),
+        "https://downloads.polyglotstudio.app/sandbox/polyglot-sandbox.zip.sha256"
+    );
+}
+
+#[test]
+fn sha256_digest_parsing_and_verification() {
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+
+    let parsed = parse_sha256_checksum(
+        "  BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  todo-sandbox.zip\n",
+    )
+    .expect("valid checksum");
+    assert_eq!(
+        parsed,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert!(parse_sha256_checksum("").is_err());
+    assert!(parse_sha256_checksum("not-a-hash").is_err());
+
+    verify_sha256(
+        b"abc",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  todo-sandbox.zip",
+    )
+    .expect("matching sha256");
+    let err = verify_sha256(
+        b"tampered",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  todo-sandbox.zip",
+    )
+    .expect_err("mismatched sha256 must fail");
+    assert!(err.to_string().contains("mismatch"));
 }
 
 #[test]
