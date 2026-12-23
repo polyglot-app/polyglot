@@ -9,9 +9,9 @@
 Polyglot is a modern AI-assisted translation studio; the free community edition is available as a beta preview for early feedback and the pro version will add peer to peer collaboration and is a commercial offering. The community edition is free forever and includes all the [features](https://polyglotstudio.app/#features) on the website.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://staging.polyglotstudio.app/screenshots/studio-overview-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="https://staging.polyglotstudio.app/screenshots/studio-overview-light.png" />
-  <img alt="Polyglot desktop app showing the workspace project tree, syntax-highlighted .mf2 editor, live diagnostics panel, and AI translation sidebar." src="https://staging.polyglotstudio.app/screenshots/studio-overview-dark.png" />
+  <source media="(prefers-color-scheme: dark)" srcset="https://staging.polyglotstudio.app/screenshots/studio-overview-dark.webp" />
+  <source media="(prefers-color-scheme: light)" srcset="https://staging.polyglotstudio.app/screenshots/studio-overview-light.webp" />
+  <img alt="Polyglot desktop app showing the workspace project tree, syntax-highlighted .mf2 editor, live diagnostics panel, and AI translation sidebar." src="https://staging.polyglotstudio.app/screenshots/studio-overview-dark.webp" />
 </picture>
 
 ## Development
