@@ -408,6 +408,16 @@ impl PolyglotStudio {
         if !self.archive_progress.is_busy() {
             return None;
         }
+        if matches!(
+            self.archive_progress,
+            ArchiveProgressState::Importing {
+                is_sandbox: true,
+                ..
+            }
+        ) && self.is_launch_view_visible()
+        {
+            return None;
+        }
         let frac = self.archive_progress.fraction();
         let (title, detail, can_cancel_sandbox) = match &self.archive_progress {
             ArchiveProgressState::Idle => return None,

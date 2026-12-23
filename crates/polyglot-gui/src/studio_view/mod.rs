@@ -801,6 +801,28 @@ impl PolyglotStudio {
             && !self.show_ai_chat
     }
 
+    /// Returns whether the launch screen (including its inline sandbox progress bar) is currently visible.
+    pub fn is_launch_view_visible(&self) -> bool {
+        if self.all_panels_hidden() {
+            return true;
+        }
+        if !self.show_editor || self.editing_ai_prompts {
+            return false;
+        }
+        !self.model.is_viewing_workspace_summary()
+            && !self.model.is_viewing_project_summary()
+            && !self.model.active_project().is_some_and(|p| p.is_missing)
+            && !matches!(
+                self.model
+                    .active_project()
+                    .and_then(|p| p.active_doc.as_ref()),
+                Some(ActiveDocument::Glossary { .. })
+            )
+            && !self.model.is_viewing_output()
+            && !self.is_active_config_file()
+            && self.model.active_file().is_none()
+    }
+
     /// Returns whether the diagnostics panel is currently visible.
     pub fn is_diagnostics_visible(&self) -> bool {
         self.show_diagnostics

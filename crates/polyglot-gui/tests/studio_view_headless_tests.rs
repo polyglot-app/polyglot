@@ -1691,3 +1691,68 @@ fn clicking_project_tab_stops_mouse_down_propagation_and_switches_tab(cx: &mut T
         assert_eq!(studio.read(cx).active_project_index(), Some(0));
     });
 }
+
+#[gpui_kit::test]
+fn sandbox_progress_modal_suppressed_on_launch_screen_only(cx: &mut TestAppContext) {
+    use polyglot_gui::sandbox::SandboxProgress;
+
+    let tmp = TempTestDir::new("sandbox-progress-overlay");
+    let config_path = create_mf2_project(tmp.path(), "sandbox-prog-app", false);
+
+    cx.update(|cx| {
+        polyglot_gui::init_gui_kit(cx);
+        polyglot_gui::app_menu::init_app_menu(false, false, &[], cx);
+    });
+    let mut studio: Option<Entity<PolyglotStudio>> = None;
+    let handle = cx.open_window(
+        size(px(1440.), px(900.)),
+        |window: &mut Window, cx: &mut gpui_kit::Context<Root>| {
+            let view = cx.new(|cx| PolyglotStudio::new_isolated_empty_window(window, cx));
+            studio = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let studio = studio.expect("studio entity created");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    // On the launch screen, sandbox progress renders inline without the modal overlay.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_sandbox_progress_for_test(
+                SandboxProgress::Downloading {
+                    downloaded: 50,
+                    total: Some(100),
+                },
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_launch_view_visible());
+        assert!(window.find("empty-sandbox-cancel-btn").visible());
+        assert!(window.try_find("archive-progress-overlay").is_none());
+    });
+
+    // Once a project is open (launch view hidden), sandbox progress shows the modal overlay.
+    vcx.update(|window, cx| {
+        studio
+            .update(cx, |s, cx| s.open_project_path(&config_path, window, cx))
+            .expect("open project");
+    });
+    render_and_settle(&mut vcx);
+
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!studio.read(cx).is_launch_view_visible());
+        assert!(window.find("archive-progress-overlay").visible());
+        assert!(window.try_find("empty-sandbox-cancel-btn").is_none());
+    });
+
+    // Clearing progress hides the modal overlay.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_sandbox_progress_for_test(SandboxProgress::Idle, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("archive-progress-overlay").is_none());
+    });
+}

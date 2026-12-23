@@ -145,6 +145,45 @@ impl PolyglotStudio {
         }));
     }
 
+    pub(super) fn apply_sandbox_progress(
+        &mut self,
+        progress: SandboxProgress,
+        cx: &mut Context<Self>,
+    ) {
+        self.archive_progress = match progress {
+            SandboxProgress::Idle => archive::ArchiveProgressState::Idle,
+            SandboxProgress::Downloading { downloaded, total } => {
+                archive::ArchiveProgressState::Importing {
+                    is_sandbox: true,
+                    downloading: Some((downloaded, total)),
+                    current: 0,
+                    total: 0,
+                    current_path: None,
+                }
+            }
+            SandboxProgress::Extracting { current, total } => {
+                archive::ArchiveProgressState::Importing {
+                    is_sandbox: true,
+                    downloading: None,
+                    current,
+                    total,
+                    current_path: None,
+                }
+            }
+        };
+        self.sandbox_progress = progress;
+        cx.notify();
+    }
+
+    #[doc(hidden)]
+    pub fn set_sandbox_progress_for_test(
+        &mut self,
+        progress: SandboxProgress,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_sandbox_progress(progress, cx);
+    }
+
     pub(super) fn handle_sandbox_msg(
         &mut self,
         msg: SandboxChannelMsg,
@@ -153,29 +192,7 @@ impl PolyglotStudio {
     ) -> bool {
         match msg {
             SandboxChannelMsg::Progress(progress) => {
-                self.archive_progress = match progress {
-                    SandboxProgress::Idle => archive::ArchiveProgressState::Idle,
-                    SandboxProgress::Downloading { downloaded, total } => {
-                        archive::ArchiveProgressState::Importing {
-                            is_sandbox: true,
-                            downloading: Some((downloaded, total)),
-                            current: 0,
-                            total: 0,
-                            current_path: None,
-                        }
-                    }
-                    SandboxProgress::Extracting { current, total } => {
-                        archive::ArchiveProgressState::Importing {
-                            is_sandbox: true,
-                            downloading: None,
-                            current,
-                            total,
-                            current_path: None,
-                        }
-                    }
-                };
-                self.sandbox_progress = progress;
-                cx.notify();
+                self.apply_sandbox_progress(progress, cx);
                 false
             }
             SandboxChannelMsg::Done {
