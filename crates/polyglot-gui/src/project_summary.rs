@@ -19,7 +19,8 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset,
     ListState, Modifiers, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
+    list, px,
 };
 use polyglot_lib::{
     DocumentItemState, DocumentItemStatus, DuplicateKeyOccurrence, ExtraKeyEntry,
@@ -286,6 +287,7 @@ pub struct ProjectSummaryView {
     doc_filter: DocumentSummaryFilter,
     locale_filters: Vec<String>,
     locale_filter_anchor: Option<String>,
+    locales_expanded: bool,
     has_protected_glossary: bool,
     selected_messages: HashSet<(Option<usize>, String)>,
     selection_anchor: Option<(Option<usize>, String)>,
@@ -331,6 +333,7 @@ impl ProjectSummaryView {
             doc_filter: DocumentSummaryFilter::All,
             locale_filters: Vec::new(),
             locale_filter_anchor: None,
+            locales_expanded: true,
             has_protected_glossary: false,
             selected_messages: HashSet::new(),
             selection_anchor: None,
@@ -594,6 +597,25 @@ impl ProjectSummaryView {
             cx.emit(ProjectSummaryEvent::FiltersChanged);
             cx.notify();
         }
+    }
+
+    /// Returns whether the collapsible Languages filter section is currently expanded.
+    pub fn is_locales_expanded(&self) -> bool {
+        self.locales_expanded
+    }
+
+    /// Toggles the collapsible Languages filter section and remeasures its virtualized list row.
+    pub fn toggle_locales_expanded(&mut self, cx: &mut Context<Self>) {
+        self.locales_expanded = !self.locales_expanded;
+        if let Some(ix) = self
+            .cached_rows
+            .iter()
+            .position(|r| matches!(r, SummaryRow::LocalesSection))
+            && ix < self.list_state.item_count()
+        {
+            self.list_state.remeasure_items(ix..ix + 1);
+        }
+        cx.notify();
     }
 
     fn visible_locale_tags(&self, for_documents: bool) -> Vec<String> {
@@ -1126,6 +1148,7 @@ impl ProjectSummaryView {
 
         h_flex()
             .id(("summary-locale-row", ix))
+            .test_support()
             .accessibility_id(format!("summary.locale.{}", loc.locale))
             .aria_label(locale_tip.clone())
             .tooltip(text_tooltip(locale_tip))
@@ -2188,59 +2211,63 @@ impl ProjectSummaryView {
         summary: &ProjectStatusSummary,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        v_flex()
+        let mut section = v_flex()
             .w_full()
-            .pb_5()
+            .when(self.locales_expanded, |col| col.pb_5())
+            .when(!self.locales_expanded, |col| col.pb_3())
             .gap_2()
-            .child(self.render_locales_heading_row(cx))
-            .child(if self.cached_visible_locales.is_empty() {
-                h_flex()
-                    .w_full()
-                    .px_3()
-                    .py_2p5()
-                    .gap_3()
-                    .items_center()
-                    .justify_between()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(t(keys::SUMMARY_NO_TARGET_LOCALES)),
-                    )
-                    .when(self.workspace_agg.is_none(), |row| {
-                        row.child(with_tooltip(
-                            "summary-configure-locales-tip",
-                            t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES),
-                            Button::new("summary-configure-locales-btn")
-                                .accessibility_id("summary.configure-locales")
-                                .xsmall()
-                                .outline()
-                                .icon(IconName::Settings2)
-                                .label(t(keys::SUMMARY_ADD_LOCALES_BTN))
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(ProjectSummaryEvent::OpenConfig);
-                                })),
-                        ))
-                    })
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .children(self.cached_visible_locales.iter().enumerate().filter_map(
-                        |(row_ix, &loc_ix)| {
-                            summary
-                                .locales
-                                .get(loc_ix)
-                                .map(|loc| self.render_locale_row(row_ix, loc, cx))
-                        },
+            .child(self.render_locales_heading_row(cx));
+        if !self.locales_expanded {
+            return section.into_any_element();
+        }
+        section = section.child(if self.cached_visible_locales.is_empty() {
+            h_flex()
+                .w_full()
+                .px_3()
+                .py_2p5()
+                .gap_3()
+                .items_center()
+                .justify_between()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(keys::SUMMARY_NO_TARGET_LOCALES)),
+                )
+                .when(self.workspace_agg.is_none(), |row| {
+                    row.child(with_tooltip(
+                        "summary-configure-locales-tip",
+                        t(keys::TOOLTIP_SUMMARY_CONFIGURE_LOCALES),
+                        Button::new("summary-configure-locales-btn")
+                            .accessibility_id("summary.configure-locales")
+                            .xsmall()
+                            .outline()
+                            .icon(IconName::Settings2)
+                            .label(t(keys::SUMMARY_ADD_LOCALES_BTN))
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(ProjectSummaryEvent::OpenConfig);
+                            })),
                     ))
-                    .into_any_element()
-            })
-            .into_any_element()
+                })
+                .into_any_element()
+        } else {
+            v_flex()
+                .w_full()
+                .gap_1p5()
+                .children(self.cached_visible_locales.iter().enumerate().filter_map(
+                    |(row_ix, &loc_ix)| {
+                        summary
+                            .locales
+                            .get(loc_ix)
+                            .map(|loc| self.render_locale_row(row_ix, loc, cx))
+                    },
+                ))
+                .into_any_element()
+        });
+        section.into_any_element()
     }
 
     fn render_message_filter_toolbar(
@@ -2336,15 +2363,36 @@ impl ProjectSummaryView {
     }
 
     fn render_locales_heading_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let toggle_tip = t(keys::TOOLTIP_SUMMARY_LOCALES_TOGGLE);
+        let chevron = if self.locales_expanded {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
         h_flex()
             .w_full()
             .items_center()
             .justify_between()
             .child(
-                div()
+                h_flex()
+                    .id("summary-locales-toggle")
+                    .test_support()
+                    .accessibility_id("summary.locales.toggle")
+                    .aria_label(toggle_tip.clone())
+                    .tooltip(text_tooltip(toggle_tip))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .items_center()
+                    .gap_1()
+                    .rounded(cx.theme().radius)
+                    .cursor_pointer()
                     .text_xs()
                     .font_semibold()
                     .text_color(cx.theme().muted_foreground)
+                    .hover(|s| s.text_color(cx.theme().foreground))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_locales_expanded(cx);
+                    }))
+                    .child(Icon::new(chevron).size_3p5())
                     .child(t(keys::SUMMARY_LOCALES_HEADING)),
             )
             .when(!self.locale_filters.is_empty(), |row| {
@@ -2518,42 +2566,46 @@ impl ProjectSummaryView {
         summary: &ProjectStatusSummary,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        v_flex()
+        let mut section = v_flex()
             .w_full()
-            .pb_5()
+            .when(self.locales_expanded, |col| col.pb_5())
+            .when(!self.locales_expanded, |col| col.pb_3())
             .gap_2()
-            .child(self.render_locales_heading_row(cx))
-            .child(if self.cached_visible_doc_locales.is_empty() {
-                div()
-                    .w_full()
-                    .px_3()
-                    .py_2p5()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(t(keys::SUMMARY_NO_TARGET_LOCALES))
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .children(
-                        self.cached_visible_doc_locales
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(row_ix, &loc_ix)| {
-                                summary
-                                    .documents
-                                    .locales
-                                    .get(loc_ix)
-                                    .map(|loc| self.render_document_locale_row(row_ix, loc, cx))
-                            }),
-                    )
-                    .into_any_element()
-            })
-            .into_any_element()
+            .child(self.render_locales_heading_row(cx));
+        if !self.locales_expanded {
+            return section.into_any_element();
+        }
+        section = section.child(if self.cached_visible_doc_locales.is_empty() {
+            div()
+                .w_full()
+                .px_3()
+                .py_2p5()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(keys::SUMMARY_NO_TARGET_LOCALES))
+                .into_any_element()
+        } else {
+            v_flex()
+                .w_full()
+                .gap_1p5()
+                .children(
+                    self.cached_visible_doc_locales
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(row_ix, &loc_ix)| {
+                            summary
+                                .documents
+                                .locales
+                                .get(loc_ix)
+                                .map(|loc| self.render_document_locale_row(row_ix, loc, cx))
+                        }),
+                )
+                .into_any_element()
+        });
+        section.into_any_element()
     }
 
     fn render_document_locale_row(

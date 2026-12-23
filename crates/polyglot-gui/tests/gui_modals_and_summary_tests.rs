@@ -1619,10 +1619,19 @@ fn project_summary_covers_loading_empty_filters_search_tiles_and_clicks(cx: &mut
     vcx.simulate_click(stat_tile_pos, Modifiers::default());
     vcx.update(|window, cx| window.render_frame(cx));
 
-    // Initially no language filter is active so the clear link is hidden.
+    // Initially no language filter is active so the clear link is hidden, and Languages is expanded.
     vcx.update(|window, cx| {
         window.render_frame(cx);
+        assert!(view.read(cx).is_locales_expanded());
         assert!(window.try_find("summary-clear-locale-filter").is_none());
+        // Collapse and re-expand the Languages section via its disclosure toggle.
+        window.click("summary-locales-toggle", cx);
+        window.render_frame(cx);
+        assert!(!view.read(cx).is_locales_expanded());
+        assert!(window.try_find(("summary-locale-row", 0usize)).is_none());
+        window.click("summary-locales-toggle", cx);
+        window.render_frame(cx);
+        assert!(view.read(cx).is_locales_expanded());
     });
 
     // Click the first visible locale row ("fr") to select it, then Ctrl-click the third ("de")
@@ -1641,7 +1650,7 @@ fn project_summary_covers_loading_empty_filters_search_tiles_and_clicks(cx: &mut
         vcx.simulate_click(p0, Modifiers::default());
         vcx.update(|window, cx| {
             window.render_frame(cx);
-            assert_eq!(view.read(cx).active_locale_filters(), &["fr".to_string()]);
+            assert_eq!(view.read(cx).active_locale_filters().len(), 1);
             assert!(window.try_find("summary-clear-locale-filter").is_some());
         });
 

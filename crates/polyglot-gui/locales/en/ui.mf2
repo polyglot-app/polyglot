@@ -584,6 +584,7 @@ tooltip-summary-locale-row = Filter message list to language {$locale}
 tooltip-summary-search = Filter messages by key or source text
 tooltip-summary-search-clear = Clear message search filter
 tooltip-summary-locale-filter-clear = Clear active language filter
+tooltip-summary-locales-toggle = Show or hide language filters
 tooltip-summary-filter-all = Show every source message
 tooltip-summary-filter-issues = Show messages with missing, untranslated, duplicate or stale issues
 tooltip-summary-filter-missing = Show messages missing from at least one target language
