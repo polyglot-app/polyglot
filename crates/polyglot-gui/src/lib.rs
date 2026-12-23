@@ -76,6 +76,7 @@ use gpui_kit::{
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 pub use studio_view::PolyglotStudio;
@@ -103,6 +104,29 @@ pub fn set_edition_label(label: impl Into<String>) {
 /// Returns the configured edition badge label for the About dialog, if any.
 pub fn edition_label() -> Option<&'static str> {
     EDITION_LABEL.get().map(String::as_str)
+}
+
+static HIDE_SIDEBAR_CTA: AtomicBool = AtomicBool::new(false);
+
+/// Hides the default Community Edition sidebar footer CTA ("Upgrade to Pro") at the bottom of
+/// the project tree.
+///
+/// Commercial shells (such as Polyglot Pro) can call this at startup — or override
+/// [`StudioExtension::render_sidebar_footer`] to return [`SidebarFooterSlot::Hidden`] — to
+/// suppress the default upgrade link without affecting custom extension footers.
+pub fn hide_sidebar_cta() {
+    set_sidebar_cta_hidden(true);
+}
+
+/// Sets whether the default Community Edition sidebar footer CTA is hidden.
+pub fn set_sidebar_cta_hidden(hidden: bool) {
+    HIDE_SIDEBAR_CTA.store(hidden, Ordering::Relaxed);
+}
+
+/// Returns `true` when [`hide_sidebar_cta`] (or [`set_sidebar_cta_hidden(true)`]) has been
+/// called to suppress the default sidebar footer CTA.
+pub fn is_sidebar_cta_hidden() -> bool {
+    HIDE_SIDEBAR_CTA.load(Ordering::Relaxed)
 }
 
 /// Builds a compact tooltip view slightly smaller than the default menu/body size.

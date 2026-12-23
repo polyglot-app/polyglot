@@ -291,6 +291,16 @@ fn studio_host_channel_delivers_all_commands() {
 }
 
 #[test]
+fn hide_sidebar_cta_toggles_visibility_flag() {
+    polyglot_gui::set_sidebar_cta_hidden(false);
+    assert!(!polyglot_gui::is_sidebar_cta_hidden());
+    polyglot_gui::hide_sidebar_cta();
+    assert!(polyglot_gui::is_sidebar_cta_hidden());
+    polyglot_gui::set_sidebar_cta_hidden(false);
+    assert!(!polyglot_gui::is_sidebar_cta_hidden());
+}
+
+#[test]
 fn noop_extension_defaults_are_empty() {
     let noop = NoopExtension;
     let (host, _rx) = StudioHost::channel();

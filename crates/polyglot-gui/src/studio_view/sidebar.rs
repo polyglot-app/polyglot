@@ -1048,6 +1048,9 @@ impl PolyglotStudio {
             crate::extension::SidebarFooterSlot::Hidden => None,
             crate::extension::SidebarFooterSlot::Custom(el) => Some(el),
             crate::extension::SidebarFooterSlot::Default => {
+                if crate::is_sidebar_cta_hidden() {
+                    return None;
+                }
                 let label = t(keys::SIDEBAR_STATUS_UPGRADE_PRO);
                 let tip = t(keys::TOOLTIP_SIDEBAR_UPGRADE_PRO);
                 Some(
@@ -1070,7 +1073,7 @@ impl PolyglotStudio {
                         .cursor_pointer()
                         .hover(|s| s.bg(cx.theme().list_hover))
                         .on_click(|_, _, cx| {
-                            cx.open_url("https://polyglotstudio.app/#pricing");
+                            cx.open_url("https://polyglotstudio.app/upgrade/");
                         })
                         .child(
                             div()
