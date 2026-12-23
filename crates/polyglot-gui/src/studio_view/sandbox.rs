@@ -321,6 +321,113 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    pub(super) fn delete_sandbox_spec(
+        &mut self,
+        spec: &'static SandboxSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sandbox_progress.is_busy() || self.archive_progress.is_busy() {
+            return;
+        }
+        let dest_dir = match sandbox_project_dir(spec.id) {
+            Ok(dir) => dir,
+            Err(err) => {
+                Self::open_error_dialog(
+                    t(keys::DIALOG_SANDBOX_DELETE_ERROR_TITLE),
+                    err.to_string(),
+                    window,
+                    cx,
+                );
+                return;
+            }
+        };
+        self.delete_sandbox_at_dir(spec, dest_dir, window, cx);
+    }
+
+    pub(super) fn delete_sandbox_at_dir(
+        &mut self,
+        spec: &'static SandboxSpec,
+        dest_dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sandbox_progress.is_busy() || self.archive_progress.is_busy() {
+            return;
+        }
+
+        self.close_loaded_items_under_root(&dest_dir, window, cx);
+        match self
+            .open_translation_store()
+            .and_then(|mut store| store.delete_workspace_data(&dest_dir))
+        {
+            Ok(report) => {
+                info!(
+                    projects = report.projects_deleted,
+                    glossaries = report.glossaries_deleted,
+                    tm_segments = report.tm_segments_deleted,
+                    search_docs = report.search_documents_deleted,
+                    "purged SQLite data for deleted sandbox"
+                );
+            }
+            Err(err) => {
+                warn!(error = %err, "failed to purge SQLite data while deleting sandbox");
+            }
+        }
+
+        if dest_dir.exists()
+            && let Err(err) = std::fs::remove_dir_all(&dest_dir)
+        {
+            Self::open_error_dialog(
+                t(keys::DIALOG_SANDBOX_DELETE_ERROR_TITLE),
+                err.to_string(),
+                window,
+                cx,
+            );
+            return;
+        }
+
+        let canon = PathBuf::from(polyglot_lib::storage::canonicalize_project_root(&dest_dir));
+        let stale_recents: Vec<PathBuf> = self
+            .settings
+            .recent_projects
+            .iter()
+            .filter(|p| {
+                PathBuf::from(polyglot_lib::storage::canonicalize_project_root(p))
+                    .starts_with(&canon)
+            })
+            .cloned()
+            .collect();
+        if !stale_recents.is_empty() {
+            for p in stale_recents {
+                self.settings.remove_recent_project(&p);
+            }
+            let _ = self.settings.save();
+            self.sync_app_menus(cx);
+        }
+
+        let title = t(spec.title_key);
+        window.push_notification(
+            Notification::success(tf(
+                keys::NOTIFICATION_SANDBOX_DELETED,
+                &[("name", title.as_str().into())],
+            )),
+            cx,
+        );
+        cx.notify();
+    }
+
+    #[doc(hidden)]
+    pub fn delete_sandbox_at_dir_for_test(
+        &mut self,
+        spec: &'static SandboxSpec,
+        dest_dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.delete_sandbox_at_dir(spec, dest_dir, window, cx);
+    }
+
     pub(super) fn render_empty_sandbox_row(
         &self,
         ix: usize,
@@ -334,6 +441,7 @@ impl PolyglotStudio {
             keys::TOOLTIP_EMPTY_SANDBOX_OPEN_ITEM,
             &[("name", title.as_str().into())],
         );
+        let view = cx.entity().clone();
 
         h_flex()
             .id(("empty-sandbox-row", ix))
@@ -399,6 +507,21 @@ impl PolyglotStudio {
                         this.open_or_download_sandbox_spec(spec, false, window, cx);
                     })),
             )
+            .context_menu(move |menu, _window, _cx| {
+                let is_downloaded = sandbox_project_exists(spec.id);
+                let v_del = view.clone();
+                menu.item(
+                    PopupMenuItem::new(t(keys::SANDBOX_CTX_DELETE))
+                        .icon(IconName::Trash)
+                        .danger()
+                        .disabled(!is_downloaded)
+                        .on_click(move |_, window, cx| {
+                            v_del.update(cx, |s, cx| {
+                                s.delete_sandbox_spec(spec, window, cx);
+                            });
+                        }),
+                )
+            })
             .into_any_element()
     }
 

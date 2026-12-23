@@ -1774,3 +1774,42 @@ fn sandbox_progress_modal_suppressed_on_launch_screen_only(cx: &mut TestAppConte
         assert!(window.try_find("archive-progress-overlay").is_none());
     });
 }
+
+#[gpui_kit::test]
+fn delete_sandbox_removes_directory_and_notifies_without_confirmation(cx: &mut TestAppContext) {
+    use polyglot_gui::sandbox::default_sandbox;
+
+    let tmp = TempTestDir::new("sandbox-delete");
+    let sandbox_dir = tmp.path().join("todo");
+    std::fs::create_dir_all(&sandbox_dir).expect("create fake sandbox dir");
+    let config_path = create_mf2_project(&sandbox_dir, "TodoSandbox", false);
+    assert!(config_path.is_file());
+
+    cx.update(|cx| {
+        polyglot_gui::init_gui_kit(cx);
+        polyglot_gui::app_menu::init_app_menu(false, false, &[], cx);
+    });
+    let mut studio: Option<Entity<PolyglotStudio>> = None;
+    let handle = cx.open_window(
+        size(px(1440.), px(900.)),
+        |window: &mut Window, cx: &mut gpui_kit::Context<Root>| {
+            let view = cx.new(|cx| PolyglotStudio::new_isolated_empty_window(window, cx));
+            studio = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let studio = studio.expect("studio entity created");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.delete_sandbox_at_dir_for_test(default_sandbox(), sandbox_dir.clone(), window, cx);
+        });
+        window.render_frame(cx);
+    });
+
+    assert!(
+        !sandbox_dir.exists(),
+        "sandbox directory should be deleted from disk immediately without a confirmation dialog"
+    );
+}

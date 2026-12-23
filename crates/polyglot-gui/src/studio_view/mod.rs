@@ -83,7 +83,7 @@ use crate::project_summary::{ProjectSummaryEvent, ProjectSummaryView, WorkspaceP
 use crate::prompts_editor::{PromptsEditorEvent, PromptsEditorTab, PromptsEditorView};
 use crate::sandbox::{
     SANDBOXES, SandboxProgress, SandboxSpec, default_sandbox, download_and_extract_sandbox_for,
-    is_in_sandbox, probe_sandbox_size, sandbox_exists, sandbox_project_dir,
+    is_in_sandbox, probe_sandbox_size, sandbox_exists, sandbox_project_dir, sandbox_project_exists,
 };
 use crate::settings::{
     ConfigEditorMode, GuiSettings, LocalProviderConfig, LocalProviderKind, SavedActiveDocument,
