@@ -128,7 +128,7 @@ pub struct MessageEditorPanel {
     project_ix: Option<usize>,
     snapshot: Option<MessagePreviewSnapshot>,
     targets: Vec<TargetConfig>,
-    locale_filter: Option<String>,
+    locale_filters: Vec<String>,
     visible_locale_indices: Vec<usize>,
     has_prev_message: bool,
     has_next_message: bool,
@@ -176,7 +176,7 @@ impl MessageEditorPanel {
             project_ix: None,
             snapshot: None,
             targets: Vec::new(),
-            locale_filter: None,
+            locale_filters: Vec::new(),
             visible_locale_indices: Vec::new(),
             has_prev_message: false,
             has_next_message: false,
@@ -524,19 +524,19 @@ impl MessageEditorPanel {
         cx.notify();
     }
 
-    /// Updates the active language filter from the summary view.
+    /// Updates the active language filter(s) from the summary view.
     ///
-    /// The source language is always kept visible alongside the filtered target locale (if any).
-    pub fn set_locale_filter(
+    /// The source language is always kept visible alongside the filtered target locales (if any).
+    pub fn set_locale_filters(
         &mut self,
-        locale_filter: Option<String>,
+        locale_filters: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.locale_filter == locale_filter {
+        if self.locale_filters == locale_filters {
             return;
         }
-        self.locale_filter = locale_filter;
+        self.locale_filters = locale_filters;
         self.recompute_visible_locales();
         if let Some(editing) = self.editing_locale.clone()
             && self.locale_index(&editing).is_none()
@@ -560,10 +560,16 @@ impl MessageEditorPanel {
             .locales
             .iter()
             .enumerate()
-            .filter_map(|(ix, entry)| match self.locale_filter.as_deref() {
-                None => Some(ix),
-                Some(target) => {
-                    (entry.is_source || entry.locale.eq_ignore_ascii_case(target)).then_some(ix)
+            .filter_map(|(ix, entry)| {
+                if self.locale_filters.is_empty() {
+                    Some(ix)
+                } else {
+                    (entry.is_source
+                        || self
+                            .locale_filters
+                            .iter()
+                            .any(|target| entry.locale.eq_ignore_ascii_case(target)))
+                    .then_some(ix)
                 }
             })
             .collect();

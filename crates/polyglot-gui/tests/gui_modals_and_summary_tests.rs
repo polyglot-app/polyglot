@@ -1619,17 +1619,64 @@ fn project_summary_covers_loading_empty_filters_search_tiles_and_clicks(cx: &mut
     vcx.simulate_click(stat_tile_pos, Modifiers::default());
     vcx.update(|window, cx| window.render_frame(cx));
 
-    // Click the first visible locale row (between stats strip and filter toolbar) to set locale filter,
-    // then clear it via `summary-clear-locale-filter`.
-    let locale_row_pos = point(px(120.), filter_top - px(110.));
-    vcx.simulate_click(locale_row_pos, Modifiers::default());
+    // Initially no language filter is active so the clear link is hidden.
     vcx.update(|window, cx| {
         window.render_frame(cx);
-        if window.try_find("summary-clear-locale-filter").is_some() {
+        assert!(window.try_find("summary-clear-locale-filter").is_none());
+    });
+
+    // Click the first visible locale row ("fr") to select it, then Ctrl-click the third ("de")
+    // or Shift-click to select multiple languages, then clear via `summary-clear-locale-filter`.
+    let fr_pos = vcx.update(|window, _| {
+        window
+            .try_find(("summary-locale-row", 0usize))
+            .map(|el| el.bounds().center())
+    });
+    let es_pos = vcx.update(|window, _| {
+        window
+            .try_find(("summary-locale-row", 1usize))
+            .map(|el| el.bounds().center())
+    });
+    if let (Some(p0), Some(p1)) = (fr_pos, es_pos) {
+        vcx.simulate_click(p0, Modifiers::default());
+        vcx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).active_locale_filters(), &["fr".to_string()]);
+            assert!(window.try_find("summary-clear-locale-filter").is_some());
+        });
+
+        // Ctrl-click adds a second language to the active filter.
+        vcx.simulate_click(
+            p1,
+            Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+        );
+        vcx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).active_locale_filters().len(), 2);
+        });
+
+        // Shift-click from anchor selects the contiguous range.
+        vcx.simulate_click(p0, Modifiers::default());
+        vcx.update(|window, cx| window.render_frame(cx));
+        vcx.simulate_click(
+            p1,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        vcx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).active_locale_filters().len(), 2);
             window.click("summary-clear-locale-filter", cx);
             window.render_frame(cx);
-        }
-    });
+            assert!(view.read(cx).active_locale_filters().is_empty());
+            assert!(window.try_find("summary-clear-locale-filter").is_none());
+        });
+    }
 
     // Click the search input (just above filter pills), type a query, clear via button, then test no-match.
     let search_pos = point(px(200.), filter_top - px(24.));

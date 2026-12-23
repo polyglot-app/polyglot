@@ -1633,7 +1633,8 @@ fn clicking_project_tab_stops_mouse_down_propagation_and_switches_tab(cx: &mut T
     let proj_a = create_mf2_project(&dir.path().join("alpha"), "Alpha", false);
     let proj_b = create_mf2_project(&dir.path().join("beta"), "Beta", false);
 
-    let (handle, studio) = open_studio_with_settings(cx, GuiSettings::default(), vec![proj_a, proj_b]);
+    let (handle, studio) =
+        open_studio_with_settings(cx, GuiSettings::default(), vec![proj_a, proj_b]);
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
     render_and_settle(&mut vcx);
 

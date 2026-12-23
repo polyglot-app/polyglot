@@ -487,7 +487,7 @@ summary-extra-heading = Stale Keys (Missing from Source)
 summary-duplicates-heading = Duplicate Keys
 summary-duplicate-first = First: {$location}
 summary-duplicate-again = Duplicate: {$location}
-summary-locale-filter-clear = Language: {$locale}
+summary-locale-filter-clear = Clear language filter
 
 # Tooltips & Accessibility Labels
 tooltip-toolbar-overflow-projects = Show projects outside the visible tab bar
@@ -583,7 +583,7 @@ tooltip-summary-configure-locales = Open polyglot.toml to add or manage target l
 tooltip-summary-locale-row = Filter message list to language {$locale}
 tooltip-summary-search = Filter messages by key or source text
 tooltip-summary-search-clear = Clear message search filter
-tooltip-summary-locale-filter-clear = Clear active language filter ({$locale})
+tooltip-summary-locale-filter-clear = Clear active language filter
 tooltip-summary-filter-all = Show every source message
 tooltip-summary-filter-issues = Show messages with missing, untranslated, duplicate or stale issues
 tooltip-summary-filter-missing = Show messages missing from at least one target language

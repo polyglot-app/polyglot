@@ -400,11 +400,11 @@ impl PolyglotStudio {
         let has_prev = neighbors.prev.is_some();
         let has_next = neighbors.next.is_some();
         let empty_filter = neighbors.empty_filter;
-        let locale_filter = self
+        let locale_filters = self
             .project_summary
             .read(cx)
-            .active_locale_filter()
-            .map(str::to_string);
+            .active_locale_filters()
+            .to_vec();
         self.pending_auto_translate_advance = None;
         self.command_palette_open = false;
         self.project_action_modal_open = false;
@@ -431,7 +431,7 @@ impl PolyglotStudio {
             modal.open_for_project_with_context(
                 project_ix, snapshot, targets, has_prev, has_next, window, cx,
             );
-            modal.set_locale_filter(locale_filter, window, cx);
+            modal.set_locale_filters(locale_filters, window, cx);
             if empty_filter {
                 modal.set_navigation_state(false, false, true, cx);
             }
@@ -547,17 +547,17 @@ impl PolyglotStudio {
         if self.message_editor_panel.read(cx).is_translating_current() {
             return;
         }
-        let (has_active_filter, active_filter, filtered, locale_filter) = {
+        let (has_active_filter, active_filter, filtered, locale_filters) = {
             let summary = self.project_summary.read(cx);
             (
                 summary.has_active_message_filter(),
                 summary.active_message_filter(),
                 summary.filtered_message_targets(),
-                summary.active_locale_filter().map(str::to_string),
+                summary.active_locale_filters().to_vec(),
             )
         };
         self.message_editor_panel.update(cx, |m, cx| {
-            m.set_locale_filter(locale_filter, window, cx);
+            m.set_locale_filters(locale_filters, window, cx);
         });
         let (cur_proj_ix, cur_key, was_empty_notice) = {
             let modal = self.message_editor_panel.read(cx);

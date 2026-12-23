@@ -284,12 +284,13 @@ mod project_summary_tests {
         locale_filter: Option<&str>,
         search_query: &str,
     ) -> BuiltSummaryRows {
+        let locale_filters: Vec<String> = locale_filter.map(str::to_owned).into_iter().collect();
         build_summary_rows_with_groups(
             summary,
             source_locale,
             &[],
             filter,
-            locale_filter,
+            &locale_filters,
             search_query,
         )
     }
@@ -767,7 +768,7 @@ mod project_summary_tests {
         assert_eq!(agg.item_group_ix, vec![0, 0, 0, 1, 1]);
 
         let built =
-            build_summary_rows_with_groups(&summary, "", &agg.groups, SummaryFilter::All, None, "");
+            build_summary_rows_with_groups(&summary, "", &agg.groups, SummaryFilter::All, &[], "");
         // Should contain a ProjectGroupHeading for Website (3 of 3) and CLI (2 of 2)
         assert!(built.rows.contains(&SummaryRow::ProjectGroupHeading {
             group_ix: 0,
@@ -788,7 +789,7 @@ mod project_summary_tests {
             "",
             &agg.groups,
             SummaryFilter::All,
-            None,
+            &[],
             "cli",
         );
         assert!(
@@ -2071,8 +2072,9 @@ output = "build/docs"
         assert_eq!(stats.overall_completion_pct, Some(25));
         assert_eq!(stats.issues_count, 4);
 
+        let fr_filter = vec!["fr".to_string()];
         let count_doc_items = |filter: DocumentSummaryFilter, query: &str| {
-            build_document_summary_rows(&docs_summary, &entries, &[], filter, Some("fr"), query)
+            build_document_summary_rows(&docs_summary, &entries, &[], filter, &fr_filter, query)
                 .rows
                 .iter()
                 .filter(|r| matches!(r, SummaryRow::DocumentItem { .. }))
@@ -2158,7 +2160,7 @@ output = "build/docs"
             &ws_agg.doc_entries,
             &ws_agg.groups,
             DocumentSummaryFilter::All,
-            None,
+            &[],
             "",
         );
         assert!(ws_rows.rows.iter().any(|r| matches!(

@@ -478,7 +478,7 @@ summary-extra-heading = Kunci Ekstra (Tidak Ada di Sumber)
 summary-duplicates-heading = Kunci Duplikat
 summary-duplicate-first = Pertama: {$location}
 summary-duplicate-again = Duplikat: {$location}
-summary-locale-filter-clear = Bahasa: {$locale}
+summary-locale-filter-clear = Hapus filter bahasa
 
 # Tooltip & Label Aksesibilitas
 tooltip-toolbar-overflow-projects = Tampilkan proyek di luar bilah tab yang terlihat
@@ -572,7 +572,7 @@ tooltip-summary-configure-locales = Buka polyglot.toml untuk menambah atau menge
 tooltip-summary-locale-row = Filter daftar pesan ke bahasa {$locale}
 tooltip-summary-search = Filter pesan berdasarkan kunci atau teks sumber
 tooltip-summary-search-clear = Bersihkan filter pencarian pesan
-tooltip-summary-locale-filter-clear = Bersihkan filter bahasa aktif ({$locale})
+tooltip-summary-locale-filter-clear = Hapus filter bahasa aktif
 tooltip-summary-filter-all = Tampilkan setiap pesan sumber
 tooltip-summary-filter-issues = Tampilkan pesan dengan masalah hilang, belum diterjemahkan, duplikat, atau ekstra
 tooltip-summary-filter-missing = Tampilkan pesan yang hilang dari setidaknya satu bahasa target

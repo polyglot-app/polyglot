@@ -488,7 +488,7 @@ summary-extra-heading = Clés superflues (absentes de la source)
 summary-duplicates-heading = Clés en double
 summary-duplicate-first = Premier : {$location}
 summary-duplicate-again = Doublon : {$location}
-summary-locale-filter-clear = Langue : {$locale}
+summary-locale-filter-clear = Effacer le filtre de langue
 
 # Info-bulles et libellés d'accessibilité
 tooltip-toolbar-overflow-projects = Afficher les projets qui ne tiennent pas dans la barre d'onglets visible
@@ -582,7 +582,7 @@ tooltip-summary-configure-locales = Ouvrir polyglot.toml pour ajouter ou gérer 
 tooltip-summary-locale-row = Filtrer la liste des messages sur la langue {$locale}
 tooltip-summary-search = Filtrer les messages par clé ou par texte source
 tooltip-summary-search-clear = Effacer le filtre de recherche de messages
-tooltip-summary-locale-filter-clear = Effacer le filtre de langue actif ({$locale})
+tooltip-summary-locale-filter-clear = Effacer le filtre de langue actif
 tooltip-summary-filter-all = Afficher tous les messages source
 tooltip-summary-filter-issues = Afficher les messages présentant des problèmes : manquants, non traduits, en double ou superflus
 tooltip-summary-filter-missing = Afficher les messages manquants dans au moins une langue cible

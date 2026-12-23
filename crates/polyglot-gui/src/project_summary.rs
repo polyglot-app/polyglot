@@ -284,7 +284,8 @@ pub struct ProjectSummaryView {
     active_tab: SummaryTab,
     filter: SummaryFilter,
     doc_filter: DocumentSummaryFilter,
-    locale_filter: Option<String>,
+    locale_filters: Vec<String>,
+    locale_filter_anchor: Option<String>,
     has_protected_glossary: bool,
     selected_messages: HashSet<(Option<usize>, String)>,
     selection_anchor: Option<(Option<usize>, String)>,
@@ -328,7 +329,8 @@ impl ProjectSummaryView {
             active_tab: SummaryTab::Messages,
             filter: SummaryFilter::All,
             doc_filter: DocumentSummaryFilter::All,
-            locale_filter: None,
+            locale_filters: Vec::new(),
+            locale_filter_anchor: None,
             has_protected_glossary: false,
             selected_messages: HashSet::new(),
             selection_anchor: None,
@@ -542,7 +544,7 @@ impl ProjectSummaryView {
     /// Returns `true` when any message filter (status pill, locale filter or search query) is active.
     pub fn has_active_message_filter(&self) -> bool {
         self.filter != SummaryFilter::All
-            || self.locale_filter.is_some()
+            || !self.locale_filters.is_empty()
             || !self.search_query.trim().is_empty()
     }
 
@@ -551,19 +553,126 @@ impl ProjectSummaryView {
         self.filter
     }
 
-    /// Returns the currently active language filter (BCP 47 locale tag), if any.
-    pub fn active_locale_filter(&self) -> Option<&str> {
-        self.locale_filter.as_deref()
+    /// Returns the currently active language filters (BCP 47 locale tags), if any.
+    pub fn active_locale_filters(&self) -> &[String] {
+        &self.locale_filters
     }
 
-    /// Sets or clears the active language filter, rebuilds summary rows and notifies listeners.
+    /// Returns the sole active language filter (BCP 47 locale tag) when exactly one is selected.
+    pub fn active_locale_filter(&self) -> Option<&str> {
+        (self.locale_filters.len() == 1).then(|| self.locale_filters[0].as_str())
+    }
+
+    /// Sets or clears a single active language filter, rebuilds summary rows and notifies listeners.
     pub fn set_locale_filter(&mut self, locale: Option<String>, cx: &mut Context<Self>) {
-        if self.locale_filter != locale {
-            self.locale_filter = locale;
+        self.set_locale_filters(locale.into_iter().collect(), cx);
+    }
+
+    /// Sets the active language filters, rebuilds summary rows and notifies listeners.
+    pub fn set_locale_filters(&mut self, locales: Vec<String>, cx: &mut Context<Self>) {
+        let mut deduped = Vec::with_capacity(locales.len());
+        for loc in locales {
+            if !deduped.contains(&loc) {
+                deduped.push(loc);
+            }
+        }
+        if self.locale_filters != deduped {
+            self.locale_filter_anchor = deduped.last().cloned();
+            self.locale_filters = deduped;
             self.rebuild_rows(false, cx);
             cx.emit(ProjectSummaryEvent::FiltersChanged);
             cx.notify();
         }
+    }
+
+    /// Clears all active language filters, rebuilds summary rows and notifies listeners.
+    pub fn clear_locale_filters(&mut self, cx: &mut Context<Self>) {
+        if !self.locale_filters.is_empty() {
+            self.locale_filters.clear();
+            self.locale_filter_anchor = None;
+            self.rebuild_rows(false, cx);
+            cx.emit(ProjectSummaryEvent::FiltersChanged);
+            cx.notify();
+        }
+    }
+
+    fn visible_locale_tags(&self, for_documents: bool) -> Vec<String> {
+        let Some(summary) = self.summary.as_ref() else {
+            return Vec::new();
+        };
+        if for_documents {
+            self.cached_visible_doc_locales
+                .iter()
+                .filter_map(|&ix| summary.documents.locales.get(ix).map(|l| l.locale.clone()))
+                .collect()
+        } else {
+            self.cached_visible_locales
+                .iter()
+                .filter_map(|&ix| summary.locales.get(ix).map(|l| l.locale.clone()))
+                .collect()
+        }
+    }
+
+    fn push_unique_locale(&mut self, locale: String) {
+        if !self.locale_filters.contains(&locale) {
+            self.locale_filters.push(locale);
+        }
+    }
+
+    fn apply_shift_locale_selection(
+        &mut self,
+        locale: String,
+        toggle_mod: bool,
+        for_documents: bool,
+    ) {
+        let visible = self.visible_locale_tags(for_documents);
+        let clicked_pos = visible.iter().position(|l| l == &locale);
+        let anchor_pos = self
+            .locale_filter_anchor
+            .as_ref()
+            .and_then(|anchor| visible.iter().position(|l| l == anchor));
+        if !toggle_mod {
+            self.locale_filters.clear();
+        }
+        if let (Some(a), Some(b)) = (anchor_pos, clicked_pos) {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            for loc in &visible[lo..=hi] {
+                self.push_unique_locale(loc.clone());
+            }
+        } else {
+            self.push_unique_locale(locale.clone());
+            self.locale_filter_anchor = Some(locale);
+        }
+    }
+
+    fn handle_locale_row_click(
+        &mut self,
+        locale: String,
+        mods: Modifiers,
+        for_documents: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let toggle_mod = mods.control || mods.platform;
+        if mods.shift {
+            self.apply_shift_locale_selection(locale, toggle_mod, for_documents);
+        } else if toggle_mod {
+            if let Some(pos) = self.locale_filters.iter().position(|l| l == &locale) {
+                self.locale_filters.remove(pos);
+            } else {
+                self.locale_filters.push(locale.clone());
+            }
+            self.locale_filter_anchor = Some(locale);
+        } else if self.locale_filters.len() == 1 && self.locale_filters[0] == locale {
+            self.locale_filters.clear();
+            self.locale_filter_anchor = None;
+        } else {
+            self.locale_filters.clear();
+            self.locale_filters.push(locale.clone());
+            self.locale_filter_anchor = Some(locale);
+        }
+        self.rebuild_rows(false, cx);
+        cx.emit(ProjectSummaryEvent::FiltersChanged);
+        cx.notify();
     }
 
     /// Sets the active message status filter, rebuilds summary rows and notifies listeners.
@@ -609,7 +718,7 @@ impl ProjectSummaryView {
                 &self.source_locale,
                 groups,
                 self.filter,
-                self.locale_filter.as_deref(),
+                &self.locale_filters,
                 &self.search_query,
             );
             &rows_owned.rows
@@ -737,20 +846,26 @@ impl ProjectSummaryView {
         if reset_filters {
             self.filter = SummaryFilter::All;
             self.doc_filter = DocumentSummaryFilter::All;
-            self.locale_filter = None;
+            self.locale_filters.clear();
+            self.locale_filter_anchor = None;
             if !self.search_query.is_empty() {
                 self.search_query.clear();
                 self.search_input.update(cx, |input, cx| {
                     input.set_value("", window, cx);
                 });
             }
-        } else if let Some(ref active_loc) = self.locale_filter {
-            let still_present = self.summary.as_ref().is_some_and(|s| {
-                s.locales.iter().any(|l| l.locale == *active_loc)
-                    || s.documents.locales.iter().any(|l| l.locale == *active_loc)
+        } else if !self.locale_filters.is_empty() {
+            let summary_ref = self.summary.as_ref();
+            self.locale_filters.retain(|active_loc| {
+                summary_ref.is_some_and(|s| {
+                    s.locales.iter().any(|l| l.locale == *active_loc)
+                        || s.documents.locales.iter().any(|l| l.locale == *active_loc)
+                })
             });
-            if !still_present {
-                self.locale_filter = None;
+            if let Some(ref anchor) = self.locale_filter_anchor
+                && !self.locale_filters.contains(anchor)
+            {
+                self.locale_filter_anchor = self.locale_filters.last().cloned();
             }
         }
 
@@ -806,7 +921,7 @@ impl ProjectSummaryView {
                     &self.source_locale,
                     groups,
                     self.filter,
-                    self.locale_filter.as_deref(),
+                    &self.locale_filters,
                     &self.search_query,
                 );
                 self.cached_visible_locales = built.visible_locales;
@@ -819,7 +934,7 @@ impl ProjectSummaryView {
                     &self.cached_doc_entries,
                     groups,
                     self.doc_filter,
-                    self.locale_filter.as_deref(),
+                    &self.locale_filters,
                     &self.search_query,
                 );
                 self.cached_visible_doc_locales = built.visible_locales;
@@ -993,7 +1108,7 @@ impl ProjectSummaryView {
         loc: &LocaleStatusSummary,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_selected = self.locale_filter.as_deref() == Some(loc.locale.as_str());
+        let is_selected = self.locale_filters.contains(&loc.locale);
         let pct = loc.completion_percent();
         let locale_owned = loc.locale.clone();
         let bar_color = if loc.duplicate_count > 0 || loc.missing_count > 0 {
@@ -1034,15 +1149,8 @@ impl ProjectSummaryView {
             })
             .cursor_pointer()
             .hover(|s| s.bg(cx.theme().secondary.opacity(0.35)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.locale_filter.as_deref() == Some(locale_owned.as_str()) {
-                    this.locale_filter = None;
-                } else {
-                    this.locale_filter = Some(locale_owned.clone());
-                }
-                this.rebuild_rows(false, cx);
-                cx.emit(ProjectSummaryEvent::FiltersChanged);
-                cx.notify();
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.handle_locale_row_click(locale_owned.clone(), event.modifiers(), false, cx);
             }))
             .child(
                 div()
@@ -1166,11 +1274,12 @@ impl ProjectSummaryView {
         let source_dup_span = item.source_duplicates.first().cloned();
 
         let visible_locales: Vec<(String, polyglot_lib::LocaleItemStatus)> =
-            if let Some(ref active_loc) = self.locale_filter {
+            if !self.locale_filters.is_empty() {
                 item.locales
-                    .get(active_loc)
-                    .map(|s| vec![(active_loc.clone(), s.clone())])
-                    .unwrap_or_default()
+                    .iter()
+                    .filter(|(k, _)| self.locale_filters.contains(k))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
             } else {
                 item.locales
                     .iter()
@@ -1192,7 +1301,7 @@ impl ProjectSummaryView {
         let menu_source_preview = item.source_preview.clone();
         let summary_view = cx.entity().clone();
         let (display_preview, is_source_fallback) =
-            display_preview_for_locale(item, self.locale_filter.as_deref());
+            display_preview_for_locale(item, self.active_locale_filter());
         let display_preview = display_preview.to_string();
 
         let is_selected = self.is_message_selected(project_ix, &item.key);
@@ -2083,13 +2192,7 @@ impl ProjectSummaryView {
             .w_full()
             .pb_5()
             .gap_2()
-            .child(
-                div()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(t(keys::SUMMARY_LOCALES_HEADING)),
-            )
+            .child(self.render_locales_heading_row(cx))
             .child(if self.cached_visible_locales.is_empty() {
                 h_flex()
                     .w_full()
@@ -2232,70 +2335,71 @@ impl ProjectSummaryView {
             .into_any_element()
     }
 
-    fn render_search_and_locale_clear_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_search = !self.search_query.is_empty();
-        let active_locale_filter = self.locale_filter.clone();
+    fn render_locales_heading_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .w_full()
-            .gap_2()
             .items_center()
+            .justify_between()
             .child(
                 div()
-                    .id("summary-search-wrap")
-                    .flex_1()
-                    .min_w_0()
-                    .tooltip(text_tooltip(t(keys::TOOLTIP_SUMMARY_SEARCH)))
-                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                    .child(
-                        Input::new(&self.search_input)
-                            .accessibility_id("summary.search")
-                            .aria_label(t(keys::TOOLTIP_SUMMARY_SEARCH))
-                            .small()
-                            .suffix(if has_search {
-                                with_tooltip(
-                                    "summary-search-clear-tip",
-                                    t(keys::TOOLTIP_SUMMARY_SEARCH_CLEAR),
-                                    Button::new("summary-search-clear-btn")
-                                        .accessibility_id("summary.search.clear")
-                                        .accessibility_label(t(keys::TOOLTIP_SUMMARY_SEARCH_CLEAR))
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(IconName::X)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.clear_search(window, cx);
-                                        })),
-                                )
-                                .into_any_element()
-                            } else {
-                                div().into_any_element()
-                            }),
-                    ),
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(keys::SUMMARY_LOCALES_HEADING)),
             )
-            .when_some(active_locale_filter, |bar, loc| {
-                let clear_tip = tf(
-                    keys::TOOLTIP_SUMMARY_LOCALE_FILTER_CLEAR,
-                    &[("locale", loc.as_str().into())],
-                );
-                bar.child(with_tooltip(
+            .when(!self.locale_filters.is_empty(), |row| {
+                let clear_label = t(keys::SUMMARY_LOCALE_FILTER_CLEAR);
+                let clear_tip = t(keys::TOOLTIP_SUMMARY_LOCALE_FILTER_CLEAR);
+                row.child(with_tooltip(
                     "summary-clear-locale-filter-tip",
                     clear_tip,
                     Button::new("summary-clear-locale-filter")
                         .accessibility_id("summary.locale-filter.clear")
+                        .accessibility_label(clear_label.clone())
+                        .link()
                         .xsmall()
-                        .primary()
-                        .icon(IconName::X)
-                        .label(tf(
-                            keys::SUMMARY_LOCALE_FILTER_CLEAR,
-                            &[("locale", loc.as_str().into())],
-                        ))
+                        .label(clear_label)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.locale_filter = None;
-                            this.rebuild_rows(false, cx);
-                            cx.emit(ProjectSummaryEvent::FiltersChanged);
-                            cx.notify();
+                            this.clear_locale_filters(cx);
                         })),
                 ))
             })
+    }
+
+    fn render_search_and_locale_clear_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_search = !self.search_query.is_empty();
+        h_flex().w_full().gap_2().items_center().child(
+            div()
+                .id("summary-search-wrap")
+                .flex_1()
+                .min_w_0()
+                .tooltip(text_tooltip(t(keys::TOOLTIP_SUMMARY_SEARCH)))
+                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                .child(
+                    Input::new(&self.search_input)
+                        .accessibility_id("summary.search")
+                        .aria_label(t(keys::TOOLTIP_SUMMARY_SEARCH))
+                        .small()
+                        .suffix(if has_search {
+                            with_tooltip(
+                                "summary-search-clear-tip",
+                                t(keys::TOOLTIP_SUMMARY_SEARCH_CLEAR),
+                                Button::new("summary-search-clear-btn")
+                                    .accessibility_id("summary.search.clear")
+                                    .accessibility_label(t(keys::TOOLTIP_SUMMARY_SEARCH_CLEAR))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::X)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.clear_search(window, cx);
+                                    })),
+                            )
+                            .into_any_element()
+                        } else {
+                            div().into_any_element()
+                        }),
+                ),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2418,13 +2522,7 @@ impl ProjectSummaryView {
             .w_full()
             .pb_5()
             .gap_2()
-            .child(
-                div()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(t(keys::SUMMARY_LOCALES_HEADING)),
-            )
+            .child(self.render_locales_heading_row(cx))
             .child(if self.cached_visible_doc_locales.is_empty() {
                 div()
                     .w_full()
@@ -2464,7 +2562,7 @@ impl ProjectSummaryView {
         loc: &LocaleDocumentStatusSummary,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_selected = self.locale_filter.as_deref() == Some(loc.locale.as_str());
+        let is_selected = self.locale_filters.contains(&loc.locale);
         let pct = loc.completion_percent();
         let locale_owned = loc.locale.clone();
         let bar_color = if loc.missing_count > 0 {
@@ -2504,15 +2602,8 @@ impl ProjectSummaryView {
             })
             .cursor_pointer()
             .hover(|s| s.bg(cx.theme().secondary.opacity(0.35)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.locale_filter.as_deref() == Some(locale_owned.as_str()) {
-                    this.locale_filter = None;
-                } else {
-                    this.locale_filter = Some(locale_owned.clone());
-                }
-                this.rebuild_rows(false, cx);
-                cx.emit(ProjectSummaryEvent::FiltersChanged);
-                cx.notify();
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.handle_locale_row_click(locale_owned.clone(), event.modifiers(), true, cx);
             }))
             .child(
                 div()
@@ -2749,11 +2840,7 @@ impl ProjectSummaryView {
         let visible_locales: Vec<(String, DocumentItemStatus)> = doc
             .locales
             .iter()
-            .filter(|(loc, _)| {
-                self.locale_filter
-                    .as_deref()
-                    .is_none_or(|f| f == loc.as_str())
-            })
+            .filter(|(loc, _)| self.locale_filters.is_empty() || self.locale_filters.contains(loc))
             .map(|(l, s)| (l.clone(), s.clone()))
             .collect();
 
@@ -3375,14 +3462,16 @@ fn item_matches_filters(
     item: &MessageStatusEntry,
     source_locale: &str,
     filter: SummaryFilter,
-    locale_filter: Option<&str>,
+    locale_filters: &[String],
     query_lower: &str,
 ) -> bool {
     if !query_lower.is_empty() {
-        let locale_preview_matches = locale_filter
-            .and_then(|loc| item.locales.get(loc))
-            .and_then(|s| s.preview.as_deref())
-            .is_some_and(|p| contains_ascii_ignore_case(p, query_lower));
+        let locale_preview_matches = locale_filters.iter().any(|loc| {
+            item.locales
+                .get(loc)
+                .and_then(|s| s.preview.as_deref())
+                .is_some_and(|p| contains_ascii_ignore_case(p, query_lower))
+        });
         if !contains_ascii_ignore_case(&item.key, query_lower)
             && !contains_ascii_ignore_case(&item.source_preview, query_lower)
             && !locale_preview_matches
@@ -3391,14 +3480,18 @@ fn item_matches_filters(
         }
     }
 
-    let source_dup =
-        locale_filter.is_none_or(|l| l == source_locale) && !item.source_duplicates.is_empty();
+    let source_dup = (locale_filters.is_empty()
+        || locale_filters.iter().any(|l| l == source_locale))
+        && !item.source_duplicates.is_empty();
 
     let check_locales = |pred: &dyn Fn(&polyglot_lib::LocaleItemStatus) -> bool| -> bool {
-        if let Some(loc) = locale_filter {
-            item.locales.get(loc).is_some_and(pred)
-        } else {
+        if locale_filters.is_empty() {
             item.locales.values().any(pred)
+        } else {
+            locale_filters
+                .iter()
+                .filter_map(|loc| item.locales.get(loc))
+                .any(pred)
         }
     };
 
@@ -3419,16 +3512,24 @@ fn item_matches_filters(
             if source_dup {
                 return false;
             }
-            if let Some(loc) = locale_filter {
-                item.locales
-                    .get(loc)
-                    .is_some_and(|s| s.state.is_translated() && s.duplicates.is_empty())
-            } else {
+            if locale_filters.is_empty() {
                 !item.locales.is_empty()
                     && item
                         .locales
                         .values()
                         .all(|s| s.state.is_translated() && s.duplicates.is_empty())
+            } else {
+                let mut matched_any = false;
+                for loc in locale_filters {
+                    let Some(s) = item.locales.get(loc) else {
+                        continue;
+                    };
+                    matched_any = true;
+                    if !s.state.is_translated() || !s.duplicates.is_empty() {
+                        return false;
+                    }
+                }
+                matched_any
             }
         }
     }
@@ -3437,7 +3538,7 @@ fn item_matches_filters(
 fn extra_matches_filters(
     extra: &ExtraKeyEntry,
     filter: SummaryFilter,
-    locale_filter: Option<&str>,
+    locale_filters: &[String],
     query_lower: &str,
 ) -> bool {
     if !matches!(
@@ -3446,9 +3547,7 @@ fn extra_matches_filters(
     ) {
         return false;
     }
-    if let Some(loc) = locale_filter
-        && extra.locale != loc
-    {
+    if !locale_filters.is_empty() && !locale_filters.contains(&extra.locale) {
         return false;
     }
     query_lower.is_empty()
@@ -3460,7 +3559,7 @@ fn extra_matches_filters(
 fn duplicate_matches_filters(
     dup: &DuplicateKeyOccurrence,
     filter: SummaryFilter,
-    locale_filter: Option<&str>,
+    locale_filters: &[String],
     query_lower: &str,
 ) -> bool {
     if !matches!(
@@ -3469,9 +3568,7 @@ fn duplicate_matches_filters(
     ) {
         return false;
     }
-    if let Some(loc) = locale_filter
-        && dup.locale != loc
-    {
+    if !locale_filters.is_empty() && !locale_filters.contains(&dup.locale) {
         return false;
     }
     query_lower.is_empty()
@@ -3484,7 +3581,7 @@ fn push_grouped_message_rows(
     summary: &ProjectStatusSummary,
     groups: &[WorkspaceProjectGroup],
     filter: SummaryFilter,
-    locale_filter: Option<&str>,
+    locale_filters: &[String],
     query_lower: &str,
 ) {
     let mut per_group: Vec<(usize, Vec<usize>, usize)> = Vec::with_capacity(groups.len());
@@ -3502,7 +3599,7 @@ fn push_grouped_message_rows(
                         item,
                         &group.source_locale,
                         filter,
-                        locale_filter,
+                        locale_filters,
                         item_query,
                     )
                 })
@@ -3559,7 +3656,7 @@ fn push_flat_message_rows(
     summary: &ProjectStatusSummary,
     source_locale: &str,
     filter: SummaryFilter,
-    locale_filter: Option<&str>,
+    locale_filters: &[String],
     query_lower: &str,
 ) {
     let item_indices: Vec<usize> = summary
@@ -3567,7 +3664,7 @@ fn push_flat_message_rows(
         .iter()
         .enumerate()
         .filter_map(|(ix, item)| {
-            item_matches_filters(item, source_locale, filter, locale_filter, query_lower)
+            item_matches_filters(item, source_locale, filter, locale_filters, query_lower)
                 .then_some(ix)
         })
         .collect();
@@ -3605,7 +3702,7 @@ pub fn build_summary_rows_with_groups(
     source_locale: &str,
     groups: &[WorkspaceProjectGroup],
     filter: SummaryFilter,
-    locale_filter: Option<&str>,
+    locale_filters: &[String],
     search_query: &str,
 ) -> BuiltSummaryRows {
     let query_lower = search_query.trim().to_ascii_lowercase();
@@ -3625,7 +3722,7 @@ pub fn build_summary_rows_with_groups(
         .iter()
         .enumerate()
         .filter_map(|(ix, d)| {
-            duplicate_matches_filters(d, filter, locale_filter, &query_lower).then_some(ix)
+            duplicate_matches_filters(d, filter, locale_filters, &query_lower).then_some(ix)
         })
         .collect();
 
@@ -3634,7 +3731,7 @@ pub fn build_summary_rows_with_groups(
         .iter()
         .enumerate()
         .filter_map(|(ix, e)| {
-            extra_matches_filters(e, filter, locale_filter, &query_lower).then_some(ix)
+            extra_matches_filters(e, filter, locale_filters, &query_lower).then_some(ix)
         })
         .collect();
 
@@ -3682,7 +3779,7 @@ pub fn build_summary_rows_with_groups(
                 summary,
                 groups,
                 filter,
-                locale_filter,
+                locale_filters,
                 &query_lower,
             );
         } else {
@@ -3691,7 +3788,7 @@ pub fn build_summary_rows_with_groups(
                 summary,
                 source_locale,
                 filter,
-                locale_filter,
+                locale_filters,
                 &query_lower,
             );
         }
@@ -3802,7 +3899,7 @@ pub fn compute_document_summary_stats(
     });
     let issues_count = entries
         .iter()
-        .filter(|e| document_matches_filters(e, DocumentSummaryFilter::Issues, None, ""))
+        .filter(|e| document_matches_filters(e, DocumentSummaryFilter::Issues, &[], ""))
         .count();
     let has_documents = docs.total_source_documents > 0 || !entries.is_empty();
     DocumentSummaryStats {
@@ -3821,7 +3918,7 @@ pub fn compute_document_summary_stats(
 fn document_matches_filters(
     doc: &DocumentRowEntry,
     filter: DocumentSummaryFilter,
-    locale_filter: Option<&str>,
+    locale_filters: &[String],
     query_lower: &str,
 ) -> bool {
     if !query_lower.is_empty()
@@ -3831,10 +3928,13 @@ fn document_matches_filters(
         return false;
     }
     let check_locales = |pred: &dyn Fn(&DocumentItemStatus) -> bool| -> bool {
-        if let Some(loc) = locale_filter {
-            doc.locales.get(loc).is_some_and(pred)
-        } else {
+        if locale_filters.is_empty() {
             doc.locales.values().any(pred)
+        } else {
+            locale_filters
+                .iter()
+                .filter_map(|loc| doc.locales.get(loc))
+                .any(pred)
         }
     };
     match filter {
@@ -3857,17 +3957,26 @@ fn document_matches_filters(
             doc.is_extra_only || check_locales(&|s| s.state == DocumentItemState::Extra)
         }
         DocumentSummaryFilter::Translated => {
-            !doc.is_extra_only
-                && !doc.locales.is_empty()
-                && if let Some(loc) = locale_filter {
-                    doc.locales
-                        .get(loc)
-                        .is_some_and(|s| s.state == DocumentItemState::Translated)
-                } else {
-                    doc.locales
-                        .values()
-                        .all(|s| s.state == DocumentItemState::Translated)
+            if doc.is_extra_only || doc.locales.is_empty() {
+                return false;
+            }
+            if locale_filters.is_empty() {
+                doc.locales
+                    .values()
+                    .all(|s| s.state == DocumentItemState::Translated)
+            } else {
+                let mut matched_any = false;
+                for loc in locale_filters {
+                    let Some(s) = doc.locales.get(loc) else {
+                        continue;
+                    };
+                    matched_any = true;
+                    if s.state != DocumentItemState::Translated {
+                        return false;
+                    }
                 }
+                matched_any
+            }
         }
     }
 }
@@ -3879,7 +3988,7 @@ pub fn build_document_summary_rows(
     entries: &[DocumentRowEntry],
     groups: &[WorkspaceProjectGroup],
     filter: DocumentSummaryFilter,
-    locale_filter: Option<&str>,
+    locale_filters: &[String],
     search_query: &str,
 ) -> BuiltSummaryRows {
     let query_lower = search_query.trim().to_ascii_lowercase();
@@ -3892,7 +4001,7 @@ pub fn build_document_summary_rows(
         .collect();
     let issues_count = entries
         .iter()
-        .filter(|e| document_matches_filters(e, DocumentSummaryFilter::Issues, None, ""))
+        .filter(|e| document_matches_filters(e, DocumentSummaryFilter::Issues, &[], ""))
         .count();
 
     let mut rows = vec![
@@ -3915,7 +4024,7 @@ pub fn build_document_summary_rows(
                 .clone()
                 .filter(|&doc_ix| {
                     entries.get(doc_ix).is_some_and(|e| {
-                        document_matches_filters(e, filter, locale_filter, &query_lower)
+                        document_matches_filters(e, filter, locale_filters, &query_lower)
                     })
                 })
                 .collect();
@@ -3947,7 +4056,7 @@ pub fn build_document_summary_rows(
         let matching: Vec<usize> = entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| document_matches_filters(e, filter, locale_filter, &query_lower))
+            .filter(|(_, e)| document_matches_filters(e, filter, locale_filters, &query_lower))
             .map(|(ix, _)| ix)
             .collect();
         rows.push(SummaryRow::DocumentsHeading {
