@@ -954,7 +954,7 @@ tooltip-toolbar-sandbox = Berjalan di ruang kerja sandbox lokal Polyglot. Bereks
 # Riwayat & Penjelajah Waktu
 menu-view-history = Riwayat
 command-toggle-history = Tampilkan atau sembunyikan panel Riwayat
-tooltip-toolbar-history = Tampilkan atau sembunyikan bilah samping Riwayat
+tooltip-toolbar-ai-assistant = Tampilkan atau sembunyikan bilah samping Asisten AI
 history-panel-title = Riwayat
 tooltip-history-close = Tutup bilah samping Riwayat
 history-filter-messages = Pesan

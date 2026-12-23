@@ -183,22 +183,22 @@ impl PolyglotStudio {
                                     cx.stop_propagation();
                                 })
                                 .child(with_tooltip(
-                                    "toolbar-history-tip",
-                                    t(keys::TOOLTIP_TOOLBAR_HISTORY),
-                                    Button::new("toolbar-toggle-history")
-                                        .accessibility_id("toolbar.toggle-history")
-                                        .accessibility_label(t(keys::TOOLTIP_TOOLBAR_HISTORY))
+                                    "toolbar-ai-assistant-tip",
+                                    t(keys::TOOLTIP_TOOLBAR_AI_ASSISTANT),
+                                    Button::new("toolbar-toggle-ai-assistant")
+                                        .accessibility_id("toolbar.toggle-ai-assistant")
+                                        .accessibility_label(t(keys::TOOLTIP_TOOLBAR_AI_ASSISTANT))
                                         .xsmall()
-                                        .icon(IconName::Undo2)
+                                        .icon(IconName::Bot)
                                         .map(|b| {
-                                            if self.show_history {
+                                            if self.show_ai_chat {
                                                 b.primary()
                                             } else {
                                                 b.ghost()
                                             }
                                         })
                                         .on_click(cx.listener(|this, _ev, _window, cx| {
-                                            this.set_history_visible(!this.show_history, cx);
+                                            this.set_ai_chat_visible(!this.show_ai_chat, cx);
                                         })),
                                 )),
                         ),

@@ -258,7 +258,7 @@ fn empty_studio_welcome_recents_about_and_panel_toggles(cx: &mut TestAppContext)
         assert!(studio.read(cx).all_panels_hidden());
         assert!(window.find("empty-open-btn").visible());
         assert!(window.try_find("toolbar-search-box").is_none());
-        assert!(window.try_find("toolbar-toggle-history").is_none());
+        assert!(window.try_find("toolbar-toggle-ai-assistant").is_none());
     });
 
     vcx.dispatch_action(ToggleSidebar);
@@ -1431,7 +1431,7 @@ fn new_empty_window_shows_only_launch_screen_and_restores_panels_on_open(cx: &mu
         assert!(studio.read(cx).all_panels_hidden());
         assert!(window.find("empty-open-btn").visible());
         assert!(window.try_find("toolbar-search-box").is_none());
-        assert!(window.try_find("toolbar-toggle-history").is_none());
+        assert!(window.try_find("toolbar-toggle-ai-assistant").is_none());
     });
 
     // Opening a project restores the workspace panels and toolbar.
@@ -1447,7 +1447,25 @@ fn new_empty_window_shows_only_launch_screen_and_restores_panels_on_open(cx: &mu
         assert!(!studio.read(cx).all_panels_hidden());
         assert!(studio.read(cx).is_sidebar_visible());
         assert!(studio.read(cx).is_editor_visible());
-        assert!(window.try_find("toolbar-toggle-history").is_some());
+        assert!(window.try_find("toolbar-toggle-ai-assistant").is_some());
+    });
+
+    // Clicking the toolbar AI assistant button toggles the AI assistant sidebar.
+    let was_ai_visible = vcx.update(|_, cx| studio.read(cx).is_ai_chat_visible());
+    let btn_center = vcx
+        .update(|window, cx| {
+            window.render_frame(cx);
+            window.find("toolbar-toggle-ai-assistant").bounds().center()
+        });
+    vcx.simulate_click(btn_center, Modifiers::default());
+    render_and_settle(&mut vcx);
+    vcx.update(|_, cx| {
+        assert_eq!(studio.read(cx).is_ai_chat_visible(), !was_ai_visible);
+    });
+    vcx.simulate_click(btn_center, Modifiers::default());
+    render_and_settle(&mut vcx);
+    vcx.update(|_, cx| {
+        assert_eq!(studio.read(cx).is_ai_chat_visible(), was_ai_visible);
     });
 }
 

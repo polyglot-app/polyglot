@@ -962,7 +962,7 @@ tooltip-toolbar-sandbox = Running in Polyglot's local sandbox workspace. Experim
 # History & Time Travel Sidebar
 menu-view-history = History
 command-toggle-history = Toggle History panel
-tooltip-toolbar-history = Toggle History & Time Travel sidebar
+tooltip-toolbar-ai-assistant = Toggle AI assistant sidebar
 history-panel-title = History
 tooltip-history-close = Close History sidebar
 history-filter-messages = Messages

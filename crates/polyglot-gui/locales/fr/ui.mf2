@@ -966,7 +966,7 @@ tooltip-toolbar-sandbox = Exécution dans l'espace de travail bac à sable local
 # Historique et voyage dans le temps
 menu-view-history = Historique
 command-toggle-history = Afficher ou masquer le panneau Historique
-tooltip-toolbar-history = Afficher ou masquer la barre latérale d'historique
+tooltip-toolbar-ai-assistant = Afficher ou masquer la barre latérale de l'assistant IA
 history-panel-title = Historique
 tooltip-history-close = Fermer la barre latérale d'historique
 history-filter-messages = Messages
