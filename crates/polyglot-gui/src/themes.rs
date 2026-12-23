@@ -4,6 +4,40 @@ use gpui_kit::{App, SharedString, Window};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU16, Ordering};
+
+static BASE_FONT_SIZE_PX: AtomicU16 = AtomicU16::new(crate::settings::DEFAULT_BASE_FONT_SIZE);
+
+/// Returns the currently active base UI font size in logical pixels.
+pub fn current_base_font_size() -> u16 {
+    BASE_FONT_SIZE_PX.load(Ordering::Relaxed)
+}
+
+/// Applies the base UI font size (clamped to `12..=22` px) to the global GPUI theme and
+/// updates root `rem` scaling on all open windows.
+pub fn apply_base_font_size(size_px: u16, active_window: Option<&mut Window>, cx: &mut App) {
+    let clamped = crate::settings::clamp_base_font_size(size_px);
+    BASE_FONT_SIZE_PX.store(clamped, Ordering::Relaxed);
+    let px_val = gpui_kit::px(f32::from(clamped));
+    Theme::update(cx, |theme| {
+        theme.font_size = px_val;
+    });
+    let active_id = if let Some(window) = active_window {
+        window.set_rem_size(px_val);
+        Some(window.window_handle().window_id())
+    } else {
+        None
+    };
+    for handle in cx.windows() {
+        if active_id == Some(handle.window_id()) {
+            continue;
+        }
+        let _ = handle.update(cx, |_, window, _| {
+            window.set_rem_size(px_val);
+        });
+    }
+    cx.refresh_windows();
+}
 
 /// Brand-first Polyglot palette plus 10 classic editor/UI theme families,
 /// each providing non-black dark and balanced light modes.
@@ -1130,6 +1164,6 @@ pub fn apply_palette_and_mode(
     }
 
     Theme::update(cx, |theme| {
-        theme.font_size = gpui_kit::px(crate::UI_REM_SIZE_PX);
+        theme.font_size = gpui_kit::px(f32::from(current_base_font_size()));
     });
 }

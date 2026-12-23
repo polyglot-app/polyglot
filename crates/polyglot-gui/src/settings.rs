@@ -80,6 +80,22 @@ impl ThemePreference {
     }
 }
 
+/// Default base font size (in logical pixels) used for root `rem` scaling.
+pub const DEFAULT_BASE_FONT_SIZE: u16 = 14;
+/// Minimum user-configurable base font size in logical pixels.
+pub const MIN_BASE_FONT_SIZE: u16 = 12;
+/// Maximum user-configurable base font size in logical pixels.
+pub const MAX_BASE_FONT_SIZE: u16 = 22;
+
+/// Clamps a user-configured base font size into [`MIN_BASE_FONT_SIZE`]..=[`MAX_BASE_FONT_SIZE`].
+pub fn clamp_base_font_size(size: u16) -> u16 {
+    size.clamp(MIN_BASE_FONT_SIZE, MAX_BASE_FONT_SIZE)
+}
+
+fn default_base_font_size() -> u16 {
+    DEFAULT_BASE_FONT_SIZE
+}
+
 /// Maximum number of recent project paths remembered in GUI settings.
 pub const MAX_RECENT_PROJECTS: usize = 10;
 
@@ -503,6 +519,9 @@ pub struct GuiSettings {
     /// Selected color palette family.
     #[serde(default)]
     pub palette: ThemePalette,
+    /// Base UI font size in logical pixels used for root `rem` scaling (`12..=22`, default `14`).
+    #[serde(default = "default_base_font_size")]
+    pub base_font_size: u16,
     /// Local user profile (username, optional email and known languages).
     #[serde(default)]
     pub profile: UserProfileSettings,
@@ -557,6 +576,7 @@ impl Default for GuiSettings {
         Self {
             theme: ThemePreference::default(),
             palette: ThemePalette::default(),
+            base_font_size: DEFAULT_BASE_FONT_SIZE,
             profile: UserProfileSettings::default(),
             ai_model: None,
             auto_translate_new_language: true,
@@ -619,6 +639,7 @@ impl GuiSettings {
         if trimmed.starts_with('{') {
             if let Ok(mut settings) = serde_json::from_str::<GuiSettings>(trimmed) {
                 settings.recent_projects.truncate(MAX_RECENT_PROJECTS);
+                settings.base_font_size = clamp_base_font_size(settings.base_font_size);
                 settings.ai_max_tool_rounds =
                     crate::ai::clamp_tool_rounds(settings.ai_max_tool_rounds);
                 return settings;

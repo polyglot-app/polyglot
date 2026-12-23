@@ -1808,6 +1808,7 @@ mod settings_themes_search_menu_tests {
         let mut settings = GuiSettings {
             theme: ThemePreference::Dark,
             palette: ThemePalette::Nord,
+            base_font_size: 16,
             profile: polyglot_gui::settings::UserProfileSettings::default(),
             ai_model: Some("openai::gpt-4o".to_string()),
             auto_translate_new_language: false,
@@ -1904,6 +1905,18 @@ mod settings_themes_search_menu_tests {
         cx.update(|cx| {
             polyglot_gui::init_gui_kit(cx);
             apply_palette_and_mode(ThemePalette::Everforest, Some(ThemeMode::Dark), None, cx);
+            polyglot_gui::themes::apply_base_font_size(18, None, cx);
+            assert_eq!(polyglot_gui::themes::current_base_font_size(), 18);
+            polyglot_gui::themes::apply_base_font_size(99, None, cx);
+            assert_eq!(
+                polyglot_gui::themes::current_base_font_size(),
+                polyglot_gui::settings::MAX_BASE_FONT_SIZE
+            );
+            polyglot_gui::themes::apply_base_font_size(
+                polyglot_gui::settings::DEFAULT_BASE_FONT_SIZE,
+                None,
+                cx,
+            );
             ThemePreference::Light.apply(ThemePalette::Ayu, None, cx);
             ThemePreference::System.apply(ThemePalette::Polyglot, None, cx);
 

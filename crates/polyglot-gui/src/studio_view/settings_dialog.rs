@@ -338,7 +338,14 @@ impl PolyglotStudio {
                     cx,
                 )
             } else if active_tab == 1 {
-                Self::render_settings_appearance_tab(&studio, current_pref, current_palette, cx)
+                let current_font_size = studio.read(cx).settings.base_font_size;
+                Self::render_settings_appearance_tab(
+                    &studio,
+                    current_pref,
+                    current_palette,
+                    current_font_size,
+                    cx,
+                )
             } else if active_tab >= 3
                 && let Some(ext_tab) = ext_tabs.get(active_tab - 3)
             {
@@ -417,6 +424,28 @@ impl PolyglotStudio {
         self.settings.theme = chosen;
         chosen.apply(self.settings.palette, Some(window), cx);
         if let Err(err) = self.settings.save() {
+            warn!(error = %err, "failed to save GUI settings");
+        }
+        cx.notify();
+    }
+
+    /// Updates the base UI font size (clamped to `12..=22` px), applies it live across all open
+    /// windows and persists the preference.
+    pub fn apply_base_font_size(
+        &mut self,
+        size_px: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let clamped = crate::settings::clamp_base_font_size(size_px);
+        if self.settings.base_font_size == clamped {
+            return;
+        }
+        self.settings.base_font_size = clamped;
+        crate::themes::apply_base_font_size(clamped, Some(window), cx);
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
             warn!(error = %err, "failed to save GUI settings");
         }
         cx.notify();
@@ -1410,6 +1439,7 @@ impl PolyglotStudio {
         studio: &Entity<Self>,
         current_pref: ThemePreference,
         current_palette: ThemePalette,
+        current_font_size: u16,
         cx: &App,
     ) -> AnyElement {
         let studio_for_mode = studio.clone();
@@ -1464,6 +1494,11 @@ impl PolyglotStudio {
                             .child(current_pref.description()),
                     ),
             )
+            .child(Self::render_settings_font_size_row(
+                studio,
+                current_font_size,
+                cx,
+            ))
             .child(
                 v_flex()
                     .gap_1p5()
@@ -1486,7 +1521,7 @@ impl PolyglotStudio {
                     .child(
                         div()
                             .id("palette-list-scroll")
-                            .h(px(280.))
+                            .h(px(220.))
                             .border_1()
                             .border_color(cx.theme().border)
                             .rounded(cx.theme().radius)
@@ -1504,6 +1539,127 @@ impl PolyglotStudio {
                                 }),
                             )),
                     ),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_font_size_row(
+        studio: &Entity<Self>,
+        current_font_size: u16,
+        cx: &App,
+    ) -> AnyElement {
+        let default_size = crate::settings::DEFAULT_BASE_FONT_SIZE;
+        let min_size = crate::settings::MIN_BASE_FONT_SIZE;
+        let max_size = crate::settings::MAX_BASE_FONT_SIZE;
+        let studio_dec = studio.clone();
+        let studio_inc = studio.clone();
+        let studio_reset = studio.clone();
+        let desc = tf(
+            keys::SETTINGS_FONT_SIZE_DESC,
+            &[("default", (default_size as i64).into())],
+        );
+        let dec_tip = t(keys::TOOLTIP_SETTINGS_FONT_SIZE_DECREASE);
+        let inc_tip = t(keys::TOOLTIP_SETTINGS_FONT_SIZE_INCREASE);
+        let reset_tip = tf(
+            keys::TOOLTIP_SETTINGS_FONT_SIZE_RESET,
+            &[("default", (default_size as i64).into())],
+        );
+
+        h_flex()
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_3()
+            .items_center()
+            .justify_between()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .text_color(cx.theme().foreground)
+                            .child(t(keys::SETTINGS_FONT_SIZE_HEADING)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(desc),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1p5()
+                    .when(current_font_size != default_size, |row| {
+                        row.child(with_tooltip(
+                            "settings-font-size-reset-tip",
+                            reset_tip.clone(),
+                            Button::new("settings-font-size-reset-btn")
+                                .accessibility_id("settings.appearance.font-size.reset")
+                                .accessibility_label(reset_tip)
+                                .xsmall()
+                                .ghost()
+                                .label(t(keys::SETTINGS_FONT_SIZE_RESET))
+                                .on_click(move |_, window, cx| {
+                                    studio_reset.update(cx, |studio, cx| {
+                                        studio.apply_base_font_size(default_size, window, cx);
+                                    });
+                                }),
+                        ))
+                    })
+                    .child(with_tooltip(
+                        "settings-font-size-dec-tip",
+                        dec_tip.clone(),
+                        Button::new("settings-font-size-dec-btn")
+                            .accessibility_id("settings.appearance.font-size.decrease")
+                            .accessibility_label(dec_tip)
+                            .xsmall()
+                            .secondary()
+                            .disabled(current_font_size <= min_size)
+                            .label("−")
+                            .on_click(move |_, window, cx| {
+                                studio_dec.update(cx, |studio, cx| {
+                                    let next = current_font_size.saturating_sub(1);
+                                    studio.apply_base_font_size(next, window, cx);
+                                });
+                            }),
+                    ))
+                    .child(
+                        div()
+                            .min_w(px(46.))
+                            .text_center()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(format!("{current_font_size} px")),
+                    )
+                    .child(with_tooltip(
+                        "settings-font-size-inc-tip",
+                        inc_tip.clone(),
+                        Button::new("settings-font-size-inc-btn")
+                            .accessibility_id("settings.appearance.font-size.increase")
+                            .accessibility_label(inc_tip)
+                            .xsmall()
+                            .secondary()
+                            .disabled(current_font_size >= max_size)
+                            .label("+")
+                            .on_click(move |_, window, cx| {
+                                studio_inc.update(cx, |studio, cx| {
+                                    let next = current_font_size.saturating_add(1);
+                                    studio.apply_base_font_size(next, window, cx);
+                                });
+                            }),
+                    )),
             )
             .into_any_element()
     }

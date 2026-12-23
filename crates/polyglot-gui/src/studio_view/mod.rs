@@ -877,6 +877,7 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) -> Self {
         settings.theme.apply(settings.palette, Some(window), cx);
+        crate::themes::apply_base_font_size(settings.base_font_size, Some(window), cx);
 
         let tokio_rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()

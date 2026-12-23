@@ -607,6 +607,7 @@ pub fn run_with_extension(brand: AppBrand, ext: Box<dyn StudioExtension>) {
             cx,
         );
         saved_settings.theme.apply(saved_settings.palette, None, cx);
+        themes::apply_base_font_size(saved_settings.base_font_size, None, cx);
 
         let options = WindowOptions {
             window_bounds: Some(window_bounds),
