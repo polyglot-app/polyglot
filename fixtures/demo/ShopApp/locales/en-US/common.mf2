@@ -1,7 +1,0 @@
-### Common UI Labels
-
-nav.home = Home
-nav.orders = Orders
-nav.settings = Settings
-action.save = Save changes
-action.cancel = Cancel

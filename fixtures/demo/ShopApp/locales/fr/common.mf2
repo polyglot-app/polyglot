@@ -1,7 +1,0 @@
-### Libellés communs
-
-nav.home = Accueil
-nav.orders = Commandes
-nav.settings = Paramètres
-action.save = Enregistrer
-action.cancel = Annuler

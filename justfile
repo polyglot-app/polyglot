@@ -192,10 +192,6 @@ build-cli-i18n:
 # Compile both GUI and CLI .mf2 catalogs into generated Fluent (.ftl) and Rust keys
 build-i18n: build-gui-i18n build-cli-i18n
 
-# Capture real app screenshots headlessly for the repository README (no visible windows)
-capture-readme-screenshots *args:
-    cargo test --locked -p polyglot-gui --test capture_screenshots -- --scene overview --out-dir docs/screenshots {{args}}
-
 # Run full verification suite (check, test, clippy)
 verify: check test clippy
 

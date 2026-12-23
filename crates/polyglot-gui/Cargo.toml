@@ -40,12 +40,6 @@ name = "desktop_launch"
 path = "tests/desktop_launch.rs"
 required-features = ["driver"]
 
-[[test]]
-name = "capture_screenshots"
-path = "tests/capture_screenshots.rs"
-test = false
-harness = false
-
 [build-dependencies]
 polyglot-lib.workspace = true
 
