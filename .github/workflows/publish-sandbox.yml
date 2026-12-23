@@ -31,10 +31,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -55,15 +51,16 @@ jobs:
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
           echo "Packaging sandbox archive for version ${ver}"
 
-      - name: Build polyglot-cli
-        run: cargo build --locked -p polyglot-cli --release
+      - name: Package sandbox archive via polyglot-action
+        uses: polyglot-app/polyglot-action@v1
+        with:
+          command: archive export
+          working-directory: "."
+          output: dist/sandbox/polyglot-sandbox-${{ steps.version.outputs.version }}.zip
 
-      - name: Package sandbox archive via polyglot archive export
-        env:
-          POLYGLOT_CLI_BIN: target/release/polyglot
+      - name: Generate SHA-256 checksum
+        working-directory: dist/sandbox
         run: |
-          ./scripts/package-sandbox.sh "${{ steps.version.outputs.version }}" "dist/sandbox"
-          cd dist/sandbox
           sha256sum "polyglot-sandbox-${{ steps.version.outputs.version }}.zip" > "polyglot-sandbox-${{ steps.version.outputs.version }}.zip.sha256"
           ls -lh
 
