@@ -1,4 +1,4 @@
-use crate::config::{SourceFormat, TargetConfig, TargetFormat};
+use crate::config::{TargetConfig, TargetFormat};
 use crate::diagnostics::{CompilerDiagnostic, WarningCode};
 use crate::emitters::common::{
     CompiledFile, TargetCompileResult, default_match_variant, generated_preamble,
@@ -17,12 +17,7 @@ pub fn emit_fluent(catalog: &ProjectCatalog, target: &TargetConfig) -> TargetCom
     let mut diagnostics = Vec::new();
 
     for (locale, resource) in &catalog.locales {
-        let content = serialize_locale_ftl(
-            resource,
-            target,
-            catalog.source_format != SourceFormat::Fluent,
-            &mut diagnostics,
-        );
+        let content = serialize_locale_ftl(resource, target, true, &mut diagnostics);
         let rel = PathBuf::from(format!("{locale}.ftl"));
         files.push(CompiledFile {
             relative_path: rel,

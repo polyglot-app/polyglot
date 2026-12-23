@@ -543,15 +543,6 @@ fn system_prompt_matches_source_format() {
     assert!(mf2.contains("locales/en/app.mf2"));
     assert!(mf2.contains("Glossary Invariants"));
     assert!(mf2.contains("`Polyglot`"));
-    assert!(!mf2.contains("Project Fluent (.ftl) Syntax Guide"));
-
-    let mut flt_ctx = sample_ctx(SourceFormat::Fluent);
-    flt_ctx.active_file = Some("locales/en/app.ftl".to_string());
-    let flt = system_prompt(Some(&flt_ctx));
-    assert!(flt.contains("Project Fluent (.ftl)"));
-    assert!(flt.contains("*[other]"));
-    assert!(flt.contains("locales/en/app.ftl"));
-    assert!(!flt.contains("ICU MessageFormat 2 (.mf2) Syntax Guide"));
 
     let none = system_prompt(None);
     assert!(none.contains("No localization project is currently open"));
@@ -565,7 +556,7 @@ fn workspace_system_prompt_and_auto_translate_prompts_include_projects_and_local
             sample_ctx(SourceFormat::IcuV2),
             ProjectContext {
                 project_name: "CLI".to_string(),
-                ..sample_ctx(SourceFormat::Fluent)
+                ..sample_ctx(SourceFormat::IcuV2)
             },
         ],
     };
@@ -574,7 +565,6 @@ fn workspace_system_prompt_and_auto_translate_prompts_include_projects_and_local
     assert!(sys.contains("Demo App"));
     assert!(sys.contains("CLI"));
     assert!(sys.contains("ICU MessageFormat 2 (.mf2) Syntax Guide"));
-    assert!(sys.contains("Project Fluent (.ftl) Syntax Guide"));
     assert!(sys.contains("`project` parameter"));
 
     let single_prompt = build_auto_translate_project_prompt("Demo App", "en", "fr");
@@ -791,21 +781,14 @@ async fn locale_tools_and_write_sandbox() {
 }
 
 #[tokio::test]
-async fn compile_tool_reports_diagnostics_for_mf2_and_fluent() {
-    for (format, bad_file, bad_content, good_content) in [
-        (
-            SourceFormat::IcuV2,
-            "locales/en/broken.mf2",
-            "bad-key = {{ unclosed\n",
-            "good-key = Hello {$name}\n",
-        ),
-        (
-            SourceFormat::Fluent,
-            "locales/en/broken.ftl",
-            "bad-key = { $unclosed\n",
-            "good-key = Hello { $name }\n",
-        ),
-    ] {
+async fn compile_tool_reports_diagnostics_for_mf2() {
+    let (format, bad_file, bad_content, good_content) = (
+        SourceFormat::IcuV2,
+        "locales/en/broken.mf2",
+        "bad-key = {{ unclosed\n",
+        "good-key = Hello {$name}\n",
+    );
+    {
         let tmp = TempDir::new(&format!("{format:?}"));
         let cfg_path = create_sample_project_with_format(&tmp.0, format).unwrap();
         let handle = ProjectHandle::new(tmp.0.clone(), cfg_path, format);
@@ -857,7 +840,7 @@ async fn workspace_target_routes_tools_to_matching_project_and_rejects_unknown()
     let tmp_a = TempDir::new("ws-a");
     let cfg_a = create_sample_project_with_format(&tmp_a.0, SourceFormat::IcuV2).unwrap();
     let tmp_b = TempDir::new("ws-b");
-    let cfg_b = create_sample_project_with_format(&tmp_b.0, SourceFormat::Fluent).unwrap();
+    let cfg_b = create_sample_project_with_format(&tmp_b.0, SourceFormat::IcuV2).unwrap();
 
     let target = ToolTarget::Workspace {
         projects: vec![
@@ -867,7 +850,7 @@ async fn workspace_target_routes_tools_to_matching_project_and_rejects_unknown()
             },
             NamedProjectHandle {
                 name: "Beta".to_string(),
-                handle: ProjectHandle::new(tmp_b.0.clone(), cfg_b.clone(), SourceFormat::Fluent),
+                handle: ProjectHandle::new(tmp_b.0.clone(), cfg_b.clone(), SourceFormat::IcuV2),
             },
         ],
     };

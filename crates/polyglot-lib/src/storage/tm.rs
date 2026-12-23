@@ -238,23 +238,18 @@ struct SourceSyncEntry {
 struct TargetSyncEntry {
     id: i64,
     key: String,
-    raw_body: String,
     attributes: IndexMap<String, String>,
     file_id: i64,
-    rel_path: Option<String>,
     has_value: bool,
 }
 
 struct SourceProtectedEntry {
     raw_body: String,
-    value_hash: Option<u64>,
-    protected_attrs: HashMap<String, (String, u64)>,
+    value_hash: u64,
 }
 
 struct TargetEntryRow {
     key: String,
-    raw_body: String,
-    attributes_json: String,
     ir_postcard: Option<Vec<u8>>,
     rel_path: Option<String>,
 }
@@ -552,13 +547,11 @@ impl TranslationStore {
         let project = self.sync_project_config(project_root, config)?;
         let canonical_locale = canonicalize_locale_tag(locale);
         let locale = canonical_locale.as_str();
-        let normalized_updates =
-            normalize_fluent_attr_upserts(&self.conn, &project, locale, updates)?;
         let (doc_row_id, mut locale_doc, change_count) =
             load_or_create_locale_doc(&self.conn, project.id, locale, project.source_format)?;
 
-        let mut prepared = Vec::with_capacity(normalized_updates.len());
-        for u in &normalized_updates {
+        let mut prepared = Vec::with_capacity(updates.len());
+        for u in updates {
             let rel_path = resolve_target_rel_path(&self.conn, &project, locale, u)?;
             let file_id =
                 ensure_target_source_file(&self.conn, &project, locale, &rel_path, &u.key)?;
@@ -988,67 +981,27 @@ fn load_flat_diff_source_entries(
 
     let mut out = Vec::new();
     for row in rows {
-        let (key, raw_body, attrs_json, semantic_hash, comment, ir_bytes, rel_path, is_flat_file) =
+        let (key, raw_body, _attrs_json, semantic_hash, comment, ir_bytes, rel_path, is_flat_file) =
             row?;
         let msg: Option<MessageEntry> = ir_bytes
             .as_deref()
             .and_then(|b| postcard::from_bytes(b).ok());
-        if source_format == SourceFormat::Fluent {
-            let raw_attrs: IndexMap<String, String> =
-                serde_json::from_str(&attrs_json).unwrap_or_default();
-            let has_value = msg
-                .as_ref()
-                .map(|m| m.value.is_some())
-                .unwrap_or(!raw_body.trim().is_empty());
-            if has_value || raw_attrs.is_empty() {
-                let plain_text = msg
-                    .as_ref()
-                    .and_then(|m| m.value.as_ref())
-                    .and_then(exact_plain_text)
-                    .or_else(|| Some(raw_body.trim().to_string()));
-                out.push(FlatDiffSourceEntry {
-                    key: key.clone(),
-                    raw_body,
-                    semantic_hash,
-                    plain_text,
-                    comment: comment.clone(),
-                    rel_path: rel_path.clone(),
-                    is_flat_file,
-                });
-            }
-            for (attr_name, attr_raw) in raw_attrs {
-                let attr_pat = msg.as_ref().and_then(|m| m.attributes.get(&attr_name));
-                let (attr_hash, _, _) = compute_entry_metrics(attr_pat, &attr_raw);
-                let plain_text = attr_pat
-                    .and_then(exact_plain_text)
-                    .or_else(|| Some(attr_raw.trim().to_string()));
-                out.push(FlatDiffSourceEntry {
-                    key: format!("{key}.{attr_name}"),
-                    raw_body: attr_raw,
-                    semantic_hash: attr_hash,
-                    plain_text,
-                    comment: comment.clone(),
-                    rel_path: rel_path.clone(),
-                    is_flat_file,
-                });
-            }
-        } else {
-            let plain_text = msg
-                .as_ref()
-                .and_then(|m| m.value.as_ref())
-                .and_then(exact_plain_text)
-                .or_else(|| Some(raw_body.trim().to_string()));
-            out.push(FlatDiffSourceEntry {
-                key,
-                raw_body,
-                semantic_hash,
-                plain_text,
-                comment,
-                rel_path,
-                is_flat_file,
-            });
-        }
+        let plain_text = msg
+            .as_ref()
+            .and_then(|m| m.value.as_ref())
+            .and_then(exact_plain_text)
+            .or_else(|| Some(raw_body.trim().to_string()));
+        out.push(FlatDiffSourceEntry {
+            key,
+            raw_body,
+            semantic_hash,
+            plain_text,
+            comment,
+            rel_path,
+            is_flat_file,
+        });
     }
+    let _ = source_format;
     Ok(out)
 }
 
@@ -1056,11 +1009,10 @@ fn load_flat_diff_target_entries(
     conn: &Connection,
     project_id: i64,
     target_locale: &str,
-    source_format: SourceFormat,
+    _source_format: SourceFormat,
 ) -> Result<HashMap<String, FlatDiffTargetEntry>, PolyglotError> {
     let mut stmt = conn.prepare(
-        "SELECT e.entry_key, e.raw_body, e.attributes_json, e.semantic_hash, e.is_empty,
-                e.ir_postcard, sf.rel_path
+        "SELECT e.entry_key, e.raw_body, e.semantic_hash, e.is_empty, sf.rel_path
          FROM entries e
          LEFT JOIN source_files sf ON sf.id = e.file_id
          WHERE e.project_id = ?1 AND e.locale = ?2 AND e.entry_kind = 'message'",
@@ -1069,118 +1021,26 @@ fn load_flat_diff_target_entries(
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?,
-            row.get::<_, i64>(4)? != 0,
-            row.get::<_, Option<Vec<u8>>>(5)?,
-            row.get::<_, Option<String>>(6)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, i64>(3)? != 0,
+            row.get::<_, Option<String>>(4)?,
         ))
     })?;
 
     let mut out = HashMap::new();
     for row in rows {
-        let (key, raw_body, attrs_json, semantic_hash, is_empty, ir_bytes, rel_path) = row?;
-        if source_format == SourceFormat::Fluent {
-            let msg: Option<MessageEntry> = ir_bytes
-                .as_deref()
-                .and_then(|b| postcard::from_bytes(b).ok());
-            let raw_attrs: IndexMap<String, String> =
-                serde_json::from_str(&attrs_json).unwrap_or_default();
-            let has_value = msg
-                .as_ref()
-                .map(|m| m.value.is_some())
-                .unwrap_or(!raw_body.trim().is_empty());
-            if has_value || raw_attrs.is_empty() {
-                out.insert(
-                    key.clone(),
-                    FlatDiffTargetEntry {
-                        raw_body,
-                        semantic_hash,
-                        is_empty,
-                        rel_path: rel_path.clone(),
-                    },
-                );
-            }
-            for (attr_name, attr_raw) in raw_attrs {
-                let attr_pat = msg.as_ref().and_then(|m| m.attributes.get(&attr_name));
-                let (attr_hash, _, attr_empty) = compute_entry_metrics(attr_pat, &attr_raw);
-                out.insert(
-                    format!("{key}.{attr_name}"),
-                    FlatDiffTargetEntry {
-                        raw_body: attr_raw,
-                        semantic_hash: attr_hash,
-                        is_empty: attr_empty,
-                        rel_path: rel_path.clone(),
-                    },
-                );
-            }
-        } else {
-            out.insert(
-                key,
-                FlatDiffTargetEntry {
-                    raw_body,
-                    semantic_hash,
-                    is_empty,
-                    rel_path,
-                },
-            );
-        }
+        let (key, raw_body, semantic_hash, is_empty, rel_path) = row?;
+        out.insert(
+            key,
+            FlatDiffTargetEntry {
+                raw_body,
+                semantic_hash,
+                is_empty,
+                rel_path,
+            },
+        );
     }
     Ok(out)
-}
-
-fn normalize_fluent_attr_upserts(
-    conn: &Connection,
-    project: &ProjectRecord,
-    locale: &str,
-    updates: &[EntryUpsert],
-) -> Result<Vec<EntryUpsert>, PolyglotError> {
-    if project.source_format != SourceFormat::Fluent {
-        return Ok(updates.to_vec());
-    }
-    let mut merged: IndexMap<String, EntryUpsert> = IndexMap::new();
-    for u in updates {
-        if u.attributes.is_empty()
-            && let Some((msg_id, attr_name)) = u.key.rsplit_once('.')
-        {
-            let entry = if let Some(existing) = merged.get_mut(msg_id) {
-                existing
-            } else {
-                let existing_sql: Option<(String, String, Option<String>)> = conn
-                    .query_row(
-                        "SELECT raw_body, attributes_json, comment FROM entries
-                         WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message' AND entry_key = ?3",
-                        params![project.id, locale, msg_id],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                    )
-                    .optional()?;
-                let (body, attrs, comment) = match existing_sql {
-                    Some((b, aj, c)) => (
-                        b,
-                        serde_json::from_str::<IndexMap<String, String>>(&aj).unwrap_or_default(),
-                        c,
-                    ),
-                    None => (String::new(), IndexMap::new(), None),
-                };
-                merged.entry(msg_id.to_string()).or_insert(EntryUpsert {
-                    key: msg_id.to_string(),
-                    body,
-                    attributes: attrs,
-                    comment: u.comment.clone().or(comment),
-                    file: u.file.clone(),
-                })
-            };
-            entry
-                .attributes
-                .insert(attr_name.to_string(), u.body.clone());
-            if entry.file.is_none() {
-                entry.file = u.file.clone();
-            }
-        } else {
-            merged.insert(u.key.clone(), u.clone());
-        }
-    }
-    Ok(merged.into_values().collect())
 }
 
 fn resolve_target_rel_path(
@@ -1312,11 +1172,6 @@ fn format_single_entry_for_parse(format: SourceFormat, u: &EntryUpsert) -> Strin
         out.push_str(&u.body);
         out.push('\n');
     }
-    if format == SourceFormat::Fluent {
-        for (k, v) in &u.attributes {
-            out.push_str(&format!("    .{k} = {v}\n"));
-        }
-    }
     out
 }
 
@@ -1327,7 +1182,7 @@ fn collect_source_protected_entries(
     protected: &ProtectedTermMatcher,
 ) -> Result<HashMap<String, SourceProtectedEntry>, PolyglotError> {
     let mut stmt = conn.prepare(
-        "SELECT entry_key, raw_body, attributes_json, ir_postcard
+        "SELECT entry_key, raw_body, ir_postcard
          FROM entries
          WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message'",
     )?;
@@ -1335,16 +1190,14 @@ fn collect_source_protected_entries(
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, Option<Vec<u8>>>(3)?,
+            row.get::<_, Option<Vec<u8>>>(2)?,
         ))
     })?;
 
     let mut map = HashMap::new();
     for row in rows {
-        let (key, raw_body, attrs_json, ir_bytes) = row?;
-        let Some(entry) =
-            extract_source_protected_entry(raw_body, &attrs_json, ir_bytes.as_deref(), protected)
+        let (key, raw_body, ir_bytes) = row?;
+        let Some(entry) = extract_source_protected_entry(raw_body, ir_bytes.as_deref(), protected)
         else {
             continue;
         };
@@ -1355,37 +1208,17 @@ fn collect_source_protected_entries(
 
 fn extract_source_protected_entry(
     raw_body: String,
-    attrs_json: &str,
     ir_bytes: Option<&[u8]>,
     protected: &ProtectedTermMatcher,
 ) -> Option<SourceProtectedEntry> {
     let msg: MessageEntry = ir_bytes.and_then(|b| postcard::from_bytes(b).ok())?;
-    let value_hash = msg.value.as_ref().and_then(|val| {
-        let text = exact_plain_text(val)?;
-        protected.is_exact_match(&text).then(|| hash_pattern(val))
-    });
-
-    let raw_attrs: IndexMap<String, String> = serde_json::from_str(attrs_json).unwrap_or_default();
-    let mut protected_attrs = HashMap::new();
-    for (attr_name, attr_pat) in &msg.attributes {
-        let Some(text) = exact_plain_text(attr_pat) else {
-            continue;
-        };
-        if protected.is_exact_match(&text)
-            && let Some(raw_val) = raw_attrs.get(attr_name)
-        {
-            protected_attrs.insert(attr_name.clone(), (raw_val.clone(), hash_pattern(attr_pat)));
-        }
-    }
-
-    if value_hash.is_none() && protected_attrs.is_empty() {
-        return None;
-    }
+    let val = msg.value.as_ref()?;
+    let text = exact_plain_text(val)?;
+    let value_hash = protected.is_exact_match(&text).then(|| hash_pattern(val))?;
 
     Some(SourceProtectedEntry {
         raw_body,
         value_hash,
-        protected_attrs,
     })
 }
 
@@ -1415,7 +1248,7 @@ fn build_enforce_updates_for_locale(
     affected_keys: &mut HashSet<String>,
 ) -> Result<(Vec<EntryUpsert>, usize), PolyglotError> {
     let mut stmt = conn.prepare(
-        "SELECT e.entry_key, e.raw_body, e.attributes_json, e.ir_postcard, sf.rel_path
+        "SELECT e.entry_key, e.ir_postcard, sf.rel_path
          FROM entries e
          LEFT JOIN source_files sf ON sf.id = e.file_id
          WHERE e.project_id = ?1 AND e.locale = ?2 AND e.entry_kind = 'message'",
@@ -1423,10 +1256,8 @@ fn build_enforce_updates_for_locale(
     let rows = stmt.query_map(params![project_id, locale], |row| {
         Ok(TargetEntryRow {
             key: row.get(0)?,
-            raw_body: row.get(1)?,
-            attributes_json: row.get(2)?,
-            ir_postcard: row.get(3)?,
-            rel_path: row.get(4)?,
+            ir_postcard: row.get(1)?,
+            rel_path: row.get(2)?,
         })
     })?;
 
@@ -1455,50 +1286,21 @@ fn build_enforce_entry_upsert(
         .as_deref()
         .and_then(|b| postcard::from_bytes(b).ok());
 
-    let mut new_body = target.raw_body.clone();
-    let mut new_attrs: IndexMap<String, String> =
-        serde_json::from_str(&target.attributes_json).unwrap_or_default();
-    let mut reverted = 0usize;
-
-    if let Some(src_hash) = src.value_hash
-        && let Some(trg_val) = trg_msg.as_ref().and_then(|m| m.value.as_ref())
-        && (is_pattern_effectively_empty(trg_val) || hash_pattern(trg_val) != src_hash)
-    {
-        new_body = src.raw_body.clone();
-        reverted += 1;
-        affected_keys.insert(target.key.clone());
-    }
-
-    for (attr_name, (src_attr_raw, src_attr_hash)) in &src.protected_attrs {
-        if !new_attrs.contains_key(attr_name) {
-            continue;
-        }
-        let needs_revert = trg_msg
-            .as_ref()
-            .and_then(|m| m.attributes.get(attr_name))
-            .is_none_or(|pat| {
-                is_pattern_effectively_empty(pat) || hash_pattern(pat) != *src_attr_hash
-            });
-        if needs_revert {
-            new_attrs.insert(attr_name.clone(), src_attr_raw.clone());
-            reverted += 1;
-            affected_keys.insert(format!("{}.{attr_name}", target.key));
-        }
-    }
-
-    if reverted == 0 {
+    let trg_val = trg_msg.as_ref().and_then(|m| m.value.as_ref())?;
+    if !is_pattern_effectively_empty(trg_val) && hash_pattern(trg_val) == src.value_hash {
         return None;
     }
 
+    affected_keys.insert(target.key.clone());
     Some((
         EntryUpsert {
             key: target.key.clone(),
-            body: new_body,
-            attributes: new_attrs,
+            body: src.raw_body.clone(),
+            attributes: IndexMap::new(),
             comment: None,
             file: target.rel_path.clone(),
         },
-        reverted,
+        1,
     ))
 }
 
@@ -1561,9 +1363,8 @@ fn collect_target_sync_entries(
     locale: &str,
 ) -> Result<Vec<TargetSyncEntry>, PolyglotError> {
     let mut stmt = conn.prepare(
-        "SELECT e.id, e.entry_key, e.raw_body, e.attributes_json, e.file_id, sf.rel_path, e.ir_postcard
+        "SELECT e.id, e.entry_key, e.raw_body, e.attributes_json, e.file_id, e.ir_postcard
          FROM entries e
-         LEFT JOIN source_files sf ON sf.id = e.file_id
          WHERE e.project_id = ?1 AND e.locale = ?2 AND e.entry_kind = 'message'
          ORDER BY e.id ASC",
     )?;
@@ -1574,24 +1375,21 @@ fn collect_target_sync_entries(
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
             row.get::<_, i64>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, Option<Vec<u8>>>(6)?,
+            row.get::<_, Option<Vec<u8>>>(5)?,
         ))
     })?;
 
     let mut out = Vec::new();
     for row in rows {
-        let (id, key, raw_body, attrs_json, file_id, rel_path, ir_bytes) = row?;
+        let (id, key, raw_body, attrs_json, file_id, ir_bytes) = row?;
         let attributes: IndexMap<String, String> =
             serde_json::from_str(&attrs_json).unwrap_or_default();
         let has_value = entry_has_value(ir_bytes.as_deref(), &raw_body);
         out.push(TargetSyncEntry {
             id,
             key,
-            raw_body,
             attributes,
             file_id,
-            rel_path,
             has_value,
         });
     }
@@ -1612,15 +1410,7 @@ fn plan_locale_key_sync(
     let mut deleted_keys = 0usize;
 
     for src in source_entries {
-        if let Some(trg) = target_map.get(src.key.as_str()) {
-            if let Some((upsert, added, deleted)) =
-                sync_existing_entry_attributes(src, trg, include_missing)
-            {
-                upserts.push(upsert);
-                added_keys += added;
-                deleted_keys += deleted;
-            }
-        } else if include_missing {
+        if !target_map.contains_key(src.key.as_str()) && include_missing {
             added_keys += usize::from(src.has_value) + src.attributes.len();
             upserts.push(EntryUpsert {
                 key: src.key.clone(),
@@ -1646,44 +1436,6 @@ fn plan_locale_key_sync(
         added_keys,
         deleted_keys,
     }
-}
-
-fn sync_existing_entry_attributes(
-    src: &SourceSyncEntry,
-    trg: &TargetSyncEntry,
-    include_missing: bool,
-) -> Option<(EntryUpsert, usize, usize)> {
-    let mut new_attrs = trg.attributes.clone();
-    let mut added = 0usize;
-
-    if include_missing {
-        for (attr_name, src_attr_val) in &src.attributes {
-            if !new_attrs.contains_key(attr_name) {
-                new_attrs.insert(attr_name.clone(), src_attr_val.clone());
-                added += 1;
-            }
-        }
-    }
-
-    let before_len = new_attrs.len();
-    new_attrs.retain(|attr_name, _| src.attributes.contains_key(attr_name));
-    let deleted = before_len - new_attrs.len();
-
-    if added == 0 && deleted == 0 {
-        return None;
-    }
-
-    Some((
-        EntryUpsert {
-            key: trg.key.clone(),
-            body: trg.raw_body.clone(),
-            attributes: new_attrs,
-            comment: None,
-            file: trg.rel_path.clone(),
-        },
-        added,
-        deleted,
-    ))
 }
 
 fn delete_locale_messages(

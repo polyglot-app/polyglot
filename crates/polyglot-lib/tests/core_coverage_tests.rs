@@ -281,7 +281,7 @@ fn locales_validation_and_matching() {
 
 #[test]
 fn resolver_handles_attrs_cycles_and_unresolved_refs() {
-    let mut resource = LocaleResource::new(lang("en"), SourceFormat::Fluent);
+    let mut resource = LocaleResource::new(lang("en"), SourceFormat::IcuV2);
 
     let mut target_msg = msg_entry("greet", Some(text_pat("Hello")));
     target_msg
@@ -468,11 +468,7 @@ async fn lock_acquire_contention_async_and_errors() {
 // ============================================================================
 
 #[test]
-fn parser_fluent_edge_cases_and_bundle_validation() {
-    let parser = parser_for(SourceFormat::Fluent);
-    assert_eq!(parser.format(), SourceFormat::Fluent);
-    assert_eq!(parser.extensions(), &["ftl"]);
-
+fn parser_fluent_edge_cases() {
     let src = "\
 ### Resource comment
 
@@ -485,24 +481,53 @@ nested-select = { { $n ->
     [one] a
    *[other] b
 } }
+dup = First
+dup = Second
 -brand = Polyglot
--brand = DuplicateBrand
+    .short = PG
 ";
-    let parsed = parser.parse_file(src, Path::new("en.ftl"), "en");
+    let parsed = polyglot_lib::parser::parse_ftl(src, Path::new("en.ftl"), "en");
     assert!(parsed.messages.contains_key("num-lit"));
     assert!(parsed.messages.contains_key("nested-placeable"));
     assert!(parsed.messages.contains_key("nested-select"));
+    assert_eq!(parsed.duplicate_messages.len(), 1);
+    assert!(parsed.terms["brand"].attributes.contains_key("short"));
 
-    // Validate duplicate term via validate_locale (not in duplicate_keys)
-    let mut res = LocaleResource::new(lang("en"), SourceFormat::Fluent);
-    res.raw_sources
-        .push((PathBuf::from("en.ftl"), src.to_string()));
-    let diags = parser.validate_locale(&lang("en"), &res);
+    // Syntax error recovery and junk entries
+    let broken = "valid = Hello\ninvalid key = oops\nbroken = { $unclosed\nstill-valid = World\n";
+    let parsed_broken = polyglot_lib::parser::parse_ftl(broken, Path::new("broken.ftl"), "en");
+    assert!(parsed_broken.messages.contains_key("valid"));
     assert!(
-        diags
+        parsed_broken
+            .diagnostics
             .iter()
-            .any(|d| d.code == WarningCode::BundleValidation)
+            .any(|d| d.code == WarningCode::SyntaxError)
     );
+
+    // Rich FTL expressions: term attr, message attr, function with named & positional args, string literal
+    let rich = "\
+-brand = Polyglot
+    .short = PG
+base = Base
+    .label = Label
+ref-term-attr = { -brand.short ->
+    [PG] { -brand(case: \"nominative\", count: 2) }
+   *[other] { -brand }
+}
+ref-msg-attr = { base.label }
+fn-args = { NUMBER($n, \"lit\", minimumFractionDigits: 2) }
+str-lit = { \"hello\" }
+sel-num = { 1 ->
+    [1] One
+   *[other] Other
+}
+";
+    let parsed_rich = polyglot_lib::parser::parse_ftl(rich, Path::new("rich.ftl"), "en");
+    assert!(parsed_rich.messages.contains_key("ref-term-attr"));
+    assert!(parsed_rich.messages.contains_key("ref-msg-attr"));
+    assert!(parsed_rich.messages.contains_key("fn-args"));
+    assert!(parsed_rich.messages.contains_key("str-lit"));
+    assert!(parsed_rich.messages.contains_key("sel-num"));
 }
 
 // ============================================================================
@@ -536,56 +561,6 @@ keep = Hello
     assert_eq!(zero, 0);
     assert_eq!(unchanged, mf2);
 
-    // Fluent message edge cases: multiline comments, string escapes in brace delta, blank line in block
-    let ftl = "\
-## Group
-# c1
-# c2
-quoted = { \"escaped \\\" { }\" }
-
-    continued line
-
-unparseable line without equals
-keep = Value
-";
-    let (ftl_out, ftl_cnt) = delete_message_from_source(ftl, "quoted", SourceFormat::Fluent);
-    assert_eq!(ftl_cnt, 1);
-    assert!(!ftl_out.contains("continued line"));
-    assert!(ftl_out.contains("keep = Value"));
-
-    let (_, zero_ftl) = delete_message_from_source(ftl, "missing", SourceFormat::Fluent);
-    assert_eq!(zero_ftl, 0);
-
-    // Fluent attribute deletion: single attr-only message deletes whole block; multi-attr keeps parent
-    let ftl_attrs = "\
-# attr doc 1
-# attr doc 2
-only-attr =
-    .label = { $x ->
-        [one] One
-       *[other] Many
-    }
-
-bad line
-multi =
-    .first = First
-
-    .bad! = Invalid
-    .second = Second
-";
-    let (del_whole, c1) =
-        delete_message_from_source(ftl_attrs, "only-attr.label", SourceFormat::Fluent);
-    assert_eq!(c1, 1);
-    assert!(!del_whole.contains("only-attr"));
-
-    let (del_one, c2) = delete_message_from_source(ftl_attrs, "multi.first", SourceFormat::Fluent);
-    assert_eq!(c2, 1);
-    assert!(del_one.contains(".second = Second"));
-    assert!(!del_one.contains(".first = First"));
-
-    let (_, c3) = delete_message_from_source(ftl_attrs, "multi.missing", SourceFormat::Fluent);
-    assert_eq!(c3, 0);
-
     // delete_message_from_project_files
     let dir = TempDir::new().unwrap();
     let f1 = dir.path().join("a.mf2");
@@ -615,10 +590,6 @@ fn parser_format_edge_cases_and_project_files() {
     assert_eq!(
         format_source_str("   \n\n", SourceFormat::IcuV2).unwrap(),
         ""
-    );
-    assert_eq!(
-        format_source_str("hello = Hi  \n\n\n", SourceFormat::Fluent).unwrap(),
-        "hello = Hi\n"
     );
 
     // Exercise all comment transition flush paths and empty comment lines.
@@ -775,7 +746,6 @@ c =
 #[tokio::test]
 async fn config_formats_drafts_and_workspaces() {
     assert!(!SourceFormat::IcuV2.display_name().is_empty());
-    assert!(!SourceFormat::Fluent.display_name().is_empty());
 
     for &fmt in TargetFormat::ALL {
         assert!(!fmt.display_name().is_empty());
@@ -1142,7 +1112,7 @@ fn status_edge_cases_hashing_and_previews() {
 #[test]
 fn preview_variable_inference_and_rendering() {
     // Build a resource with rich patterns covering all AST nodes and variable name heuristics.
-    let mut en = LocaleResource::new(lang("en"), SourceFormat::Fluent);
+    let mut en = LocaleResource::new(lang("en"), SourceFormat::IcuV2);
     let mut sub = msg_entry(
         "sub",
         Some(Pattern {
@@ -1403,7 +1373,7 @@ fn preview_variable_inference_and_rendering() {
     assert_eq!(inferred[2].default_value, "3");
 
     // build_message_preview with empty target pattern -> Untranslated
-    let mut es = LocaleResource::new(lang("es"), SourceFormat::Fluent);
+    let mut es = LocaleResource::new(lang("es"), SourceFormat::IcuV2);
     es.messages.insert(
         "complex".to_string(),
         msg_entry("complex", Some(text_pat("   "))),
@@ -1412,7 +1382,7 @@ fn preview_variable_inference_and_rendering() {
     locales.insert(lang("en"), en);
     locales.insert(lang("es"), es);
     let catalog = ProjectCatalog {
-        source_format: SourceFormat::Fluent,
+        source_format: SourceFormat::IcuV2,
         source_locale: lang("en"),
         locales,
         diagnostics: Vec::new(),
@@ -1422,7 +1392,7 @@ fn preview_variable_inference_and_rendering() {
     assert_eq!(snap.render_all(&snap.default_values()).len(), 2);
 
     // Exercise fallback to `first()` in Select & MultiSelect and 0-arg inline FunctionCall.
-    let mut fallbacks = LocaleResource::new(lang("en"), SourceFormat::Fluent);
+    let mut fallbacks = LocaleResource::new(lang("en"), SourceFormat::IcuV2);
     fallbacks.messages.insert(
         "fb".to_string(),
         msg_entry(
@@ -1465,14 +1435,11 @@ fn preview_variable_inference_and_rendering() {
 async fn compiler_scaffold_discover_compile_write_and_seed() {
     let dir = TempDir::new().unwrap();
 
-    // 1. Scaffold both MF2 and Fluent projects, including project_name = None and overwrite = true.
+    // 1. Scaffold MF2 project, including project_name = None and overwrite = true.
     let mf2_dir = dir.path().join("mf2_proj");
     let cfg_path = scaffold_sample_project(&mf2_dir, None, SourceFormat::IcuV2, false).unwrap();
     assert!(cfg_path.exists());
     scaffold_sample_project(&mf2_dir, Some("Demo"), SourceFormat::IcuV2, true).unwrap();
-
-    let ftl_dir = dir.path().join("ftl_proj");
-    scaffold_sample_project(&ftl_dir, Some("FtlDemo"), SourceFormat::Fluent, false).unwrap();
 
     // 2. Async load + compile (sync, async, protected, target filter ok & err).
     let cfg = PolyglotConfig::load(&cfg_path).unwrap();
@@ -1550,20 +1517,17 @@ async fn compiler_scaffold_discover_compile_write_and_seed() {
     bad_glob_cfg.project.include = vec!["[unclosed".to_string()];
     assert!(discover_source_files(&mf2_dir, &bad_glob_cfg).is_err());
 
-    // 5. build_catalog_from_sources with an extra locale not in config (terms + duplicate keys).
-    let ftl_cfg = PolyglotConfig::default_sample_with_format("ExtraLoc", SourceFormat::Fluent);
+    // 5. build_catalog_from_sources with an extra locale not in config (duplicate keys).
+    let extra_cfg = PolyglotConfig::default_sample_with_format("ExtraLoc", SourceFormat::IcuV2);
     let mut raw = BTreeMap::new();
     raw.insert(
         "fr".to_string(),
         vec![
-            (
-                PathBuf::from("fr1.ftl"),
-                "-brand = Polyglot\na = Un\na = UnBis\n".to_string(),
-            ),
-            (PathBuf::from("fr2.ftl"), "a = Deux\n".to_string()),
+            (PathBuf::from("fr1.mf2"), "a = Un\na = UnBis\n".to_string()),
+            (PathBuf::from("fr2.mf2"), "a = Deux\n".to_string()),
         ],
     );
-    let extra_cat = build_catalog_from_sources(&ftl_cfg, &raw).unwrap();
+    let extra_cat = build_catalog_from_sources(&extra_cfg, &raw).unwrap();
     assert!(extra_cat.locales.contains_key(&lang("fr")));
     assert!(!extra_cat.locales[&lang("fr")].duplicate_keys.is_empty());
 
@@ -1669,22 +1633,11 @@ fn preview_raw_value_and_inline_parse() {
         parse_single_message_for_preview(SourceFormat::IcuV2, "fr", "greet", "{{{ broken").is_err()
     );
 
-    // Valid Fluent message value & attribute value parsing.
-    let res_ftl = parse_single_message_for_preview(
-        SourceFormat::Fluent,
-        "en",
-        "dialog.title",
-        "Settings for { $name }",
-    )
-    .expect("valid ftl attr value");
-    assert_eq!(
-        render_message_key(&res_ftl, "dialog.title", &vals).as_deref(),
-        Some("Settings for Alex")
-    );
-    let res_ftl_multi =
-        parse_single_message_for_preview(SourceFormat::Fluent, "en", "multi", "Line one\nLine two")
-            .expect("valid ftl multiline");
-    assert!(render_message_key(&res_ftl_multi, "multi", &vals).is_some());
+    // Valid MF2 multiline value parsing.
+    let res_mf2_multi =
+        parse_single_message_for_preview(SourceFormat::IcuV2, "en", "multi", "Line one\nLine two")
+            .expect("valid mf2 multiline");
+    assert!(render_message_key(&res_mf2_multi, "multi", &vals).is_some());
 
     // build_message_preview extracts value-only raw_value from disk files (without `key =`).
     let dir = tempfile::tempdir().expect("tempdir");

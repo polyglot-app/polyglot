@@ -1,0 +1,20 @@
+### Compiler Warnings Fixture (Spanish)
+
+pronoun_greeting =
+    .input {$gender :string}
+    .match $gender
+    female {{Ella actualizó el archivo.}}
+    male   {{Él actualizó el archivo.}}
+    *      {{Actualizaron el archivo.}}
+
+cart_items =
+    .input {$count :number}
+    .match $count
+    0   {{Tu carrito está vacío.}}
+    one {{Tienes 1 artículo.}}
+    *   {{Tienes {$count} artículos.}}
+
+price_tag = Total: {$amount :number style=currency currency=USD}
+bidi_label = Usuario: ⁨{$username}⁩
+user-name = Nombre visible
+user_name = Nombre de cuenta

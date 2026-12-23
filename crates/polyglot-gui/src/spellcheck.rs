@@ -25,7 +25,6 @@ pub fn mask_message_syntax(text: &str, format: SourceFormat) -> String {
     let mut bytes = text.as_bytes().to_vec();
     match format {
         SourceFormat::IcuV2 => mask_mf2_syntax(&mut bytes),
-        SourceFormat::Fluent => mask_fluent_syntax(&mut bytes),
     }
     mask_common_inline_tokens(&mut bytes);
     String::from_utf8(bytes).unwrap_or_else(|_| text.to_string())
@@ -200,54 +199,6 @@ fn mask_mf2_line(buf: &mut [u8], line_start: usize, line_end: usize) {
     }
 }
 
-fn mask_fluent_syntax(buf: &mut [u8]) {
-    let mut i = 0;
-    while i < buf.len() {
-        if buf[i] != b'{' {
-            i += 1;
-            continue;
-        }
-        let Some(close) = find_matching_brace(buf, i) else {
-            mask_slice(buf, i, buf.len());
-            break;
-        };
-        if let Some(arrow_rel) = find_top_level_arrow(&buf[i + 1..close]) {
-            let arrow_end = i + 1 + arrow_rel + 2;
-            mask_slice(buf, i, arrow_end);
-            buf[close] = b' ';
-            mask_fluent_select_body(buf, arrow_end, close);
-        } else {
-            mask_slice(buf, i, close + 1);
-        }
-        i = close + 1;
-    }
-}
-
-fn mask_fluent_select_body(buf: &mut [u8], start: usize, end: usize) {
-    let mut i = start;
-    while i < end {
-        if buf[i] == b'*' && i + 1 < end && buf[i + 1] == b'[' {
-            if let Some(rel) = buf[i + 1..end].iter().position(|&b| b == b']') {
-                mask_slice(buf, i, i + 1 + rel + 1);
-                i = i + 1 + rel + 1;
-                continue;
-            }
-        } else if buf[i] == b'[' {
-            if let Some(rel) = buf[i..end].iter().position(|&b| b == b']') {
-                mask_slice(buf, i, i + rel + 1);
-                i = i + rel + 1;
-                continue;
-            }
-        } else if buf[i] == b'{' {
-            let close = find_matching_brace(&buf[..end], i).unwrap_or(end.saturating_sub(1));
-            mask_slice(buf, i, (close + 1).min(end));
-            i = close + 1;
-            continue;
-        }
-        i += 1;
-    }
-}
-
 fn mask_brace_spans(buf: &mut [u8], start: usize, end: usize) {
     let mut i = start;
     while i < end {
@@ -272,21 +223,6 @@ fn find_matching_brace(buf: &[u8], open_ix: usize) -> Option<usize> {
                 return Some(idx);
             }
         }
-    }
-    None
-}
-
-fn find_top_level_arrow(slice: &[u8]) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut i = 0;
-    while i + 1 < slice.len() {
-        match slice[i] {
-            b'{' => depth += 1,
-            b'}' => depth = depth.saturating_sub(1),
-            b'-' if depth == 0 && slice[i + 1] == b'>' => return Some(i),
-            _ => {}
-        }
-        i += 1;
     }
     None
 }

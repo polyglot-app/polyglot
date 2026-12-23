@@ -32,25 +32,6 @@ fn mf2_syntax_masking_preserves_byte_length_and_masks_variables_selectors_and_ta
 }
 
 #[test]
-fn fluent_syntax_masking_preserves_variant_prose_and_masks_placeables_and_selectors() {
-    let text = "{ $count ->\n    [one] You have { $count } item from { -brand-name }.\n   *[other] You have { NUMBER($count) } items in <b>studio</b>.\n}";
-    let masked = mask_message_syntax(text, SourceFormat::Fluent);
-
-    assert_eq!(masked.len(), text.len());
-    assert!(!masked.contains("$count"));
-    assert!(!masked.contains("[one]"));
-    assert!(!masked.contains("*[other]"));
-    assert!(!masked.contains("-brand-name"));
-    assert!(!masked.contains("NUMBER"));
-    assert!(!masked.contains("<b>"));
-    assert!(!masked.contains("</b>"));
-
-    let idx = text.find("You have").unwrap_or(0);
-    assert_eq!(&masked[idx..idx + "You have".len()], "You have");
-    assert!(masked.contains("items"));
-}
-
-#[test]
 fn filter_ignored_ranges_skips_protected_terms_and_learned_words() {
     let text = "Welcome to Polyglot Studio with Automerge CRDT and customword plus wrld.";
     let protected = vec![

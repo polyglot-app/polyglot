@@ -40,10 +40,6 @@ pub mod prompts {
         env!("OUT_DIR"),
         "/i18n/prompts/en/prompts/guide-mf2.md"
     ));
-    pub const GUIDE_FLUENT: &str = include_str!(concat!(
-        env!("OUT_DIR"),
-        "/i18n/prompts/en/prompts/guide-fluent.md"
-    ));
     pub const GLOSSARY_INVARIANTS: &str = include_str!(concat!(
         env!("OUT_DIR"),
         "/i18n/prompts/en/prompts/glossary-invariants.md"
@@ -133,7 +129,6 @@ pub fn target_format_label(format: TargetFormat) -> String {
 pub fn source_format_label(format: SourceFormat) -> String {
     let key = match format {
         SourceFormat::IcuV2 => keys::SOURCE_FORMAT_ICU_V2,
-        SourceFormat::Fluent => keys::SOURCE_FORMAT_FLUENT,
     };
     t(key)
 }

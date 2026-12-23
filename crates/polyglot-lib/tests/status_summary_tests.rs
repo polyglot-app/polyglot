@@ -206,20 +206,20 @@ dup_key = Clé
 }
 
 #[test]
-fn status_summary_detects_fluent_intra_file_duplicates_and_attributes() {
-    let mut cfg = PolyglotConfig::default_sample_with_format("StatusFtl", SourceFormat::Fluent);
+fn status_summary_detects_mf2_intra_file_duplicates_and_dotted_keys() {
+    let mut cfg = PolyglotConfig::default_sample_with_format("StatusMf2", SourceFormat::IcuV2);
     cfg.project.locales = vec!["en".to_string(), "de".to_string()];
     cfg.targets.clear();
 
-    let en_ftl = "\
+    let en_mf2 = "\
 settings = Settings
-    .tooltip = Open settings
+settings.tooltip = Open settings
 title = First Title
 title = Duplicate Title
 ";
-    let de_ftl = "\
+    let de_mf2 = "\
 settings = Einstellungen
-    .tooltip = Open settings
+settings.tooltip = Open settings
 title = Titel
 orphan = Nur auf Deutsch
 ";
@@ -227,11 +227,11 @@ orphan = Nur auf Deutsch
     let mut raw = BTreeMap::new();
     raw.insert(
         "en".to_string(),
-        vec![(PathBuf::from("locales/en/ui.ftl"), en_ftl.to_string())],
+        vec![(PathBuf::from("locales/en/ui.mf2"), en_mf2.to_string())],
     );
     raw.insert(
         "de".to_string(),
-        vec![(PathBuf::from("locales/de/ui.ftl"), de_ftl.to_string())],
+        vec![(PathBuf::from("locales/de/ui.mf2"), de_mf2.to_string())],
     );
 
     let catalog = build_catalog_from_sources(&cfg, &raw).unwrap();
@@ -245,7 +245,7 @@ orphan = Nur auf Deutsch
     assert_eq!(status.duplicates[0].first_span.line, Some(3));
     assert_eq!(status.duplicates[0].duplicate_span.line, Some(4));
 
-    // Fluent attribute `settings.tooltip` has identical English text in `de` -> Untranslated!
+    // Dotted key `settings.tooltip` has identical English text in `de` -> Untranslated!
     assert_eq!(status.total_untranslated, 1);
     let tooltip = status
         .items

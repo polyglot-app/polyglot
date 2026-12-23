@@ -117,7 +117,8 @@ fn static_codec_fixtures_cover_all_importable_targets_and_import_to_mf2_and_flue
             })
             .collect();
 
-        for output_format in [SourceFormat::IcuV2, SourceFormat::Fluent] {
+        let output_format = SourceFormat::IcuV2;
+        {
             let result = import_sources(&ImportOptions {
                 project_name: format!("Fixture-{dir_name}"),
                 source_locale: "en".to_string(),

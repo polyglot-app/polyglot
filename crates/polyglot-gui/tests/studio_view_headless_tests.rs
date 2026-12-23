@@ -144,17 +144,17 @@ fn create_ftl_project(root: &Path, name: &str, broken_syntax: bool) -> PathBuf {
     std::fs::create_dir_all(&en_dir).expect("create en dir");
     std::fs::create_dir_all(&de_dir).expect("create de dir");
 
-    let en_ftl = if broken_syntax {
-        "welcome = Welcome\nbroken_msg = { $unterminated\n"
+    let en_mf2 = if broken_syntax {
+        "welcome = Welcome\nbroken_msg = {{$unterminated\n"
     } else {
         "welcome = Welcome to Polyglot\ncheckout = Proceed to Checkout\n"
     };
-    std::fs::write(en_dir.join("app.ftl"), en_ftl).expect("write en/app.ftl");
+    std::fs::write(en_dir.join("app.mf2"), en_mf2).expect("write en/app.mf2");
     std::fs::write(
-        de_dir.join("app.ftl"),
+        de_dir.join("app.mf2"),
         "welcome = Willkommen bei Polyglot\ncheckout = Zur Kasse\n",
     )
-    .expect("write de/app.ftl");
+    .expect("write de/app.mf2");
 
     let config_path = root.join("polyglot.toml");
     std::fs::write(
@@ -164,7 +164,7 @@ fn create_ftl_project(root: &Path, name: &str, broken_syntax: bool) -> PathBuf {
 
 [project]
 name = "{name}"
-source_format = "fluent"
+source_format = "icu_v2"
 source_locale = "en"
 locales = ["en", "de"]
 source_dir = "locales"
@@ -177,7 +177,7 @@ output = "build/i18next"
 "#
         ),
     )
-    .expect("write ftl polyglot.toml");
+    .expect("write mf2 polyglot.toml");
     config_path
 }
 

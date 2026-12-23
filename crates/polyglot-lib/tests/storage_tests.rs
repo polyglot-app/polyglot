@@ -213,13 +213,13 @@ fn unified_fts5_fuzzy_search_across_messages_comments_and_annotations() -> TestR
 #[test]
 fn fluent_round_trip_preserves_terms_and_attributes() -> TestResult {
     let dir = TempDir::new()?;
-    let project_dir = dir.path().join("ftl_proj");
+    let project_dir = dir.path().join("mf2_proj");
     std::fs::create_dir_all(project_dir.join("locales/en"))?;
     let config = PolyglotConfig {
         version: 1,
         project: ProjectConfig {
-            name: "Fluent App".to_string(),
-            source_format: SourceFormat::Fluent,
+            name: "MF2 App".to_string(),
+            source_format: SourceFormat::IcuV2,
             source_locale: "en".to_string(),
             locales: vec!["en".to_string()],
             source_dir: PathBuf::from("locales"),
@@ -231,22 +231,21 @@ fn fluent_round_trip_preserves_terms_and_attributes() -> TestResult {
     };
     std::fs::write(project_dir.join("polyglot.toml"), config.to_toml_string()?)?;
     std::fs::write(
-        project_dir.join("locales/en/main.ftl"),
-        "-brand = Polyglot\n\n# Login heading\nlogin-button = Sign in\n    .aria-label = Sign in to { -brand }\n",
+        project_dir.join("locales/en/main.mf2"),
+        "# Login heading\nlogin-button = Sign in\nlogin-button.aria-label = Sign in to Polyglot\n",
     )?;
 
     let mut store = TranslationStore::open_in_memory()?;
     store.init_project_from_disk(&project_dir, &config)?;
 
     // Delete on-disk file and materialize it back from SQLite
-    std::fs::remove_file(project_dir.join("locales/en/main.ftl"))?;
+    std::fs::remove_file(project_dir.join("locales/en/main.mf2"))?;
     let mat = store.materialize_project_to_disk(&project_dir, &config, None)?;
     assert_eq!(mat.files_written.len(), 1);
 
-    let regenerated = std::fs::read_to_string(project_dir.join("locales/en/main.ftl"))?;
-    assert!(regenerated.contains("-brand = Polyglot"));
+    let regenerated = std::fs::read_to_string(project_dir.join("locales/en/main.mf2"))?;
     assert!(regenerated.contains("login-button = Sign in"));
-    assert!(regenerated.contains(".aria-label = Sign in to { -brand }"));
+    assert!(regenerated.contains("login-button.aria-label = Sign in to Polyglot"));
     Ok(())
 }
 
@@ -1357,35 +1356,35 @@ fn semantic_diff_handles_fluent_attrs_canonical_locales_flat_files_and_limit_zer
     let db_path = root.join("polyglot.db");
 
     // 1. Fluent project with attribute-only message, mixed value+attr message and pt-BR locale.
-    let ftl_root = root.join("ftl_proj");
-    std::fs::create_dir_all(ftl_root.join("locales/en"))?;
-    std::fs::create_dir_all(ftl_root.join("locales/pt-BR"))?;
-    let ftl_toml = r#"version = 1
+    let mf2_root = root.join("mf2_proj");
+    std::fs::create_dir_all(mf2_root.join("locales/en"))?;
+    std::fs::create_dir_all(mf2_root.join("locales/pt-BR"))?;
+    let mf2_toml = r#"version = 1
 
 [project]
-name = "Ftl Diff Demo"
-source_format = "fluent"
+name = "MF2 Diff Demo"
+source_format = "icu_v2"
 source_locale = "en"
 locales = ["en", "pt-br"]
 source_dir = "locales"
 "#;
-    std::fs::write(ftl_root.join("polyglot.toml"), ftl_toml)?;
+    std::fs::write(mf2_root.join("polyglot.toml"), mf2_toml)?;
     std::fs::write(
-        ftl_root.join("locales/en/ui.ftl"),
-        "login =\n    .placeholder = Email\n    .aria-label = Sign in\nbtn = Submit\n    .title = Send form\n",
+        mf2_root.join("locales/en/ui.mf2"),
+        "login.placeholder = Email\nlogin.aria-label = Sign in\nbtn = Submit\nbtn.title = Send form\n",
     )?;
     // `login.placeholder` is translated, `login.aria-label` is missing;
     // `btn` is translated, `btn.title` is untranslated (same as English).
     std::fs::write(
-        ftl_root.join("locales/pt-BR/ui.ftl"),
-        "login =\n    .placeholder = E-mail\nbtn = Enviar\n    .title = Send form\n",
+        mf2_root.join("locales/pt-BR/ui.mf2"),
+        "login.placeholder = E-mail\nbtn = Enviar\nbtn.title = Send form\n",
     )?;
 
-    let ftl_cfg = PolyglotConfig::load(&ftl_root.join("polyglot.toml"))?;
+    let mf2_cfg = PolyglotConfig::load(&mf2_root.join("polyglot.toml"))?;
     let mut store = TranslationStore::open_at(&db_path)?;
-    let sync = store.sync_project_from_disk_fresh(&ftl_root, &ftl_cfg)?;
+    let sync = store.sync_project_from_disk_fresh(&mf2_root, &mf2_cfg)?;
 
-    // Passing lowercase "pt-br" canonicalizes to "pt-BR" and finds flattened attributes.
+    // Passing lowercase "pt-br" canonicalizes to "pt-BR" and finds dotted keys.
     let diff = store.compute_semantic_diff(sync.project_id, "pt-br", None, 20, 0)?;
     assert_eq!(diff.target_locale, "pt-BR");
     assert_eq!(diff.total_source_keys, 4); // login.placeholder, login.aria-label, btn, btn.title
@@ -1410,10 +1409,10 @@ source_dir = "locales"
     assert_eq!(counts_only.total_matching_items, 2);
     assert!(counts_only.items.is_empty());
 
-    // Upserting flattened `btn.title` preserves `btn`'s value and updates only `.title`.
+    // Upserting dotted `btn.title` preserves `btn` and updates `btn.title`.
     store.upsert_entries(
-        &ftl_root,
-        &ftl_cfg,
+        &mf2_root,
+        &mf2_cfg,
         "pt-br",
         &[EntryUpsert {
             key: "btn.title".to_string(),
@@ -1426,10 +1425,10 @@ source_dir = "locales"
         Some("test"),
         Some("Translate btn.title"),
     )?;
-    let pt_disk = std::fs::read_to_string(ftl_root.join("locales/pt-BR/ui.ftl"))?;
+    let pt_disk = std::fs::read_to_string(mf2_root.join("locales/pt-BR/ui.mf2"))?;
     assert!(pt_disk.contains("btn = Enviar"), "got: {pt_disk}");
     assert!(
-        pt_disk.contains(".title = Enviar formulário"),
+        pt_disk.contains("btn.title = Enviar formulário"),
         "got: {pt_disk}"
     );
     let diff_after = store.compute_semantic_diff(sync.project_id, "pt-BR", None, 20, 0)?;

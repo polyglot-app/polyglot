@@ -2,7 +2,7 @@ version = 1
 
 [project]
 name = "DiagnosticsGroupingDemo"
-source_format = "fluent"
+source_format = "icu_v2"
 source_locale = "en"
 locales = ["en", "fr", "de", "es", "ja"]
 source_dir = "locales"

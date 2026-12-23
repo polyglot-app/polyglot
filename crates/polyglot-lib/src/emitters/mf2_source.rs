@@ -1,11 +1,10 @@
 //! Serializes [`LocaleResource`] and [`ProjectCatalog`] IR into Polyglot's native
-//! ICU MessageFormat 2 (`.mf2`) or Project Fluent (`.ftl`) source files, preserving
-//! resource comments and per-message translator comments.
+//! ICU MessageFormat 2 (`.mf2`) source files, preserving resource comments and per-message
+//! translator comments.
 
 use crate::config::{AndroidPluralStyle, SourceFormat, TargetConfig, TargetFormat};
 use crate::diagnostics::CompilerDiagnostic;
 use crate::emitters::common::{CompiledFile, FlattenedEntry, resolve_locale_entries};
-use crate::emitters::fluent::serialize_locale_ftl;
 use crate::emitters::icu::format_icu_v2_pattern;
 use crate::ir::{LocaleResource, ProjectCatalog};
 use indexmap::IndexMap;
@@ -134,7 +133,7 @@ pub fn sanitize_mf2_key(raw: &str) -> String {
     }
 }
 
-/// Serializes a single [`LocaleResource`] into either `.mf2` or `.ftl` source text.
+/// Serializes a single [`LocaleResource`] into source text for `format`.
 pub fn serialize_locale_source(
     resource: &LocaleResource,
     format: SourceFormat,
@@ -143,16 +142,6 @@ pub fn serialize_locale_source(
 ) -> String {
     match format {
         SourceFormat::IcuV2 => serialize_locale_mf2(resource, include_comments, diagnostics),
-        SourceFormat::Fluent => {
-            let target = TargetConfig {
-                id: "fluent_source".to_string(),
-                format: TargetFormat::Fluent,
-                output: PathBuf::from("locales"),
-                plural_style: AndroidPluralStyle::default(),
-                include_comments,
-            };
-            serialize_locale_ftl(resource, &target, true, diagnostics)
-        }
     }
 }
 

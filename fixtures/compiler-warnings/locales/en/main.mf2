@@ -1,0 +1,31 @@
+### Compiler Warnings Fixture (English)
+### Exercises compiler warnings across Android XML, i18next and Rust keys targets.
+
+# W007: Non-plural selector
+pronoun_greeting =
+    .input {$gender :string}
+    .match $gender
+    female {{She updated the file.}}
+    male   {{He updated the file.}}
+    *      {{They updated the file.}}
+
+# W008: Exact numeric variant key
+cart_items =
+    .input {$count :number}
+    .match $count
+    0   {{Your cart is empty.}}
+    one {{You have 1 item.}}
+    *   {{You have {$count} items.}}
+
+# W010: Function call with formatting options
+price_tag = Total: {$amount :number style=currency currency=USD}
+
+# W011: Explicit Unicode BiDi isolation marks
+bidi_label = User: ⁨{$username}⁩
+
+# W014: Colliding normalized Rust identifiers (includes related span)
+user-name = Display Name
+user_name = Account Handle
+
+# W013: Missing in Spanish locale (includes related span pointing here)
+only_in_english = This message has not been translated into Spanish yet.

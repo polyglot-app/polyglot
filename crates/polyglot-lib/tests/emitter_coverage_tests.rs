@@ -88,7 +88,7 @@ fn make_catalog(locales: Vec<(&str, LocaleResource)>) -> ProjectCatalog {
         map.insert(lang(code), res);
     }
     ProjectCatalog {
-        source_format: SourceFormat::Fluent,
+        source_format: SourceFormat::IcuV2,
         source_locale: lang("en"),
         locales: map,
         diagnostics: Vec::new(),
@@ -96,7 +96,7 @@ fn make_catalog(locales: Vec<(&str, LocaleResource)>) -> ProjectCatalog {
 }
 
 fn empty_locale(code: &str) -> LocaleResource {
-    LocaleResource::new(lang(code), SourceFormat::Fluent)
+    LocaleResource::new(lang(code), SourceFormat::IcuV2)
 }
 
 fn fn_call(
@@ -1494,7 +1494,7 @@ fn fluent_and_rust_keys_cover_mf2_lossy_and_collisions() {
 
     // Empty catalog (no source locale) for emit_rust_keys
     let empty_cat = ProjectCatalog {
-        source_format: SourceFormat::Fluent,
+        source_format: SourceFormat::IcuV2,
         source_locale: lang("en"),
         locales: IndexMap::new(),
         diagnostics: Vec::new(),
@@ -1572,7 +1572,7 @@ fn common_helpers_cover_direct_edge_cases() {
 
     // warn_missing_locale_messages returns early when source_locale absent
     let empty_cat = ProjectCatalog {
-        source_format: SourceFormat::Fluent,
+        source_format: SourceFormat::IcuV2,
         source_locale: lang("en"),
         locales: IndexMap::new(),
         diagnostics: Vec::new(),
@@ -1918,7 +1918,7 @@ fn gettext_covers_pot_po_edge_cases_and_fallbacks() {
 
     // Empty catalog (no source locale) for emit_gettext_pot
     let empty_cat = ProjectCatalog {
-        source_format: SourceFormat::Fluent,
+        source_format: SourceFormat::IcuV2,
         source_locale: lang("en"),
         locales: IndexMap::new(),
         diagnostics: Vec::new(),
@@ -1964,8 +1964,6 @@ fn mf2_source_covers_comments_leading_dot_empty_and_emit_catalog() {
     let catalog = make_catalog(vec![("en", en)]);
     let (by_loc_mf2, _) = emit_source_catalog(&catalog, SourceFormat::IcuV2, "main", true);
     assert!(by_loc_mf2.contains_key(&lang("en")));
-    let (by_loc_ftl, _) = emit_source_catalog(&catalog, SourceFormat::Fluent, "main", false);
-    assert!(by_loc_ftl.contains_key(&lang("en")));
 }
 
 #[test]

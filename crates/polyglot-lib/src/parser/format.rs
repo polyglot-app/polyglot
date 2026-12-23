@@ -1,5 +1,4 @@
-//! Format-native whitespace and layout normalizers for `.ftl` (Fluent) and `.mf2` (ICU MF2)
-//! localization source files.
+//! Format-native whitespace and layout normalizer for `.mf2` (ICU MF2) localization source files.
 
 use crate::compiler::discover_source_files;
 use crate::config::{PolyglotConfig, SourceFormat};
@@ -22,23 +21,8 @@ pub struct FormatFilesReport {
 /// Returns `Err` if the file contains syntax errors so callers never overwrite broken files.
 pub fn format_source_str(source: &str, format: SourceFormat) -> Result<String, String> {
     match format {
-        SourceFormat::Fluent => format_fluent_source(source),
         SourceFormat::IcuV2 => format_mf2_source(source),
     }
-}
-
-/// Formats a Project Fluent (`.ftl`) document using `fluent-syntax`'s canonical serializer.
-pub fn format_fluent_source(source: &str) -> Result<String, String> {
-    let normalized = normalize_line_endings(source);
-    let resource = fluent_syntax::parser::parse(normalized.as_str()).map_err(|(_, errs)| {
-        format!(
-            "Fluent syntax error ({} error{})",
-            errs.len(),
-            if errs.len() == 1 { "" } else { "s" }
-        )
-    })?;
-    let serialized = fluent_syntax::serializer::serialize(&resource);
-    Ok(trim_trailing_whitespace_and_eof(&serialized))
 }
 
 /// Formats a Polyglot `.mf2` resource file at the container level, preserving `###`, `##` and `#`

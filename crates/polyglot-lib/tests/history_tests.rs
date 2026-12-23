@@ -216,96 +216,77 @@ fn locale_history_tracks_messages_comments_resource_comments_deletions_and_rever
 }
 
 #[test]
-fn locale_history_tracks_fluent_attributes_and_terms_and_reverts_both() {
+fn locale_history_revert_error_paths() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
-    let cfg = make_config(SourceFormat::Fluent, &["en"]);
+    let cfg = make_config(SourceFormat::IcuV2, &["en"]);
 
-    let ftl_path = root.join("locales/en/app.ftl");
-    std::fs::create_dir_all(ftl_path.parent().unwrap()).unwrap();
-    std::fs::write(
-        &ftl_path,
-        "# Brand term\n-brand = Polyglot\n\nsave = Save\n    .tooltip = Save file\n",
-    )
-    .unwrap();
+    let mf2_path = root.join("locales/en/app.mf2");
+    std::fs::create_dir_all(mf2_path.parent().unwrap()).unwrap();
+    std::fs::write(&mf2_path, "save = Save\n").unwrap();
 
     let mut store = TranslationStore::open_in_memory().unwrap();
     let sync1 = store.sync_project_from_disk(root, &cfg).unwrap();
 
-    // Modify term, modify attribute and remove comment on disk.
-    std::fs::write(
-        &ftl_path,
-        "-brand = Polyglot Studio\n\nsave = Save\n    .tooltip = Save changes now\n    .aria = Save button\n",
-    )
-    .unwrap();
-    store.sync_project_from_disk(root, &cfg).unwrap();
-
     let items = store
         .list_locale_history_items(sync1.project_id, "en", 50)
         .unwrap();
-
-    let attr_init = items
+    let msg_init = items
         .iter()
-        .find(|i| {
-            i.entry_key == "save"
-                && i.attribute_name.as_deref() == Some("tooltip")
-                && i.kind == HistoryItemKind::Attribute
-                && i.action == HistoryChangeAction::Added
-        })
-        .expect("initial tooltip attr");
-    let term_init = items
-        .iter()
-        .find(|i| {
-            i.entry_key == "brand"
-                && i.kind == HistoryItemKind::Term
-                && i.action == HistoryChangeAction::Added
-        })
-        .expect("initial brand term");
+        .find(|i| i.entry_key == "save")
+        .expect("initial save message");
 
-    // Revert Fluent attribute `.tooltip` to "Save file".
-    store
-        .revert_locale_history_item(
-            root,
-            &cfg,
-            "en",
-            "save",
-            Some("tooltip"),
-            HistoryItemKind::Attribute,
-            &attr_init.change_hash_hex,
-            false,
-        )
+    // Add a comment, then remove it, then revert comment back.
+    std::fs::write(&mf2_path, "# Save button\nsave = Save\n").unwrap();
+    store.sync_project_from_disk(root, &cfg).unwrap();
+    std::fs::write(&mf2_path, "save = Save\n").unwrap();
+    store.sync_project_from_disk(root, &cfg).unwrap();
+
+    let all_items = store
+        .list_locale_history_items(sync1.project_id, "en", 50)
         .unwrap();
-    let after_attr = std::fs::read_to_string(&ftl_path).unwrap();
-    assert!(after_attr.contains(".tooltip = Save file"));
+    assert!(all_items.iter().any(|i| {
+        i.entry_key == "save"
+            && i.kind == HistoryItemKind::Comment
+            && i.action == HistoryChangeAction::Added
+    }));
+    assert!(all_items.iter().any(|i| {
+        i.entry_key == "save"
+            && i.kind == HistoryItemKind::Comment
+            && i.action == HistoryChangeAction::Deleted
+    }));
 
-    // Revert Fluent term `-brand` to "Polyglot" (restoring its comment too).
-    store
-        .revert_locale_history_item(
-            root,
-            &cfg,
-            "en",
-            "brand",
-            None,
-            HistoryItemKind::Term,
-            &term_init.change_hash_hex,
-            false,
-        )
-        .unwrap();
-    let after_term = std::fs::read_to_string(&ftl_path).unwrap();
-    assert!(after_term.contains("-brand = Polyglot\n"));
-    assert!(after_term.contains("# Brand term"));
-
-    // Error paths: invalid kind, invalid hex, missing hash.
+    // Error paths: invalid kinds (GlossaryTerm, Term, Attribute), invalid hex, nonexistent message.
+    for kind in [
+        HistoryItemKind::GlossaryTerm,
+        HistoryItemKind::Term,
+        HistoryItemKind::Attribute,
+    ] {
+        assert!(
+            store
+                .revert_locale_history_item(
+                    root,
+                    &cfg,
+                    "en",
+                    "save",
+                    None,
+                    kind,
+                    &msg_init.change_hash_hex,
+                    false,
+                )
+                .is_err()
+        );
+    }
     assert!(
         store
             .revert_locale_history_item(
                 root,
                 &cfg,
                 "en",
-                "save",
+                "missing-key",
                 None,
-                HistoryItemKind::GlossaryTerm,
-                &term_init.change_hash_hex,
+                HistoryItemKind::Message,
+                &msg_init.change_hash_hex,
                 false,
             )
             .is_err()
@@ -323,6 +304,170 @@ fn locale_history_tracks_fluent_attributes_and_terms_and_reverts_both() {
                 false,
             )
             .is_err()
+    );
+    assert!(
+        store
+            .list_locale_history_page(sync1.project_id, "de", None, 10, false)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(
+        store
+            .list_glossary_history_page("no-such-glossary", None, 10, false)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(
+        store
+            .list_glossary_history_items("no-such-glossary", 10)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Reverting a glossary term to a revision where it did not exist deletes the term.
+    let g = store
+        .create_glossary(
+            "RevertDelete",
+            GlossaryKind::Terminology,
+            "en",
+            None,
+            false,
+            Some(sync1.project_id),
+        )
+        .unwrap();
+    store
+        .upsert_glossary_terms(
+            &g.id,
+            &[GlossaryTermUpsert {
+                term: "First".to_string(),
+                ..Default::default()
+            }],
+            Some("Alice"),
+        )
+        .unwrap();
+    let g_hist1 = store.list_glossary_history_items(&g.id, 10).unwrap();
+    let rev1_hash = g_hist1[0].change_hash_hex.clone();
+
+    store
+        .upsert_glossary_terms(
+            &g.id,
+            &[GlossaryTermUpsert {
+                term: "Second".to_string(),
+                ..Default::default()
+            }],
+            Some("Alice"),
+        )
+        .unwrap();
+    let g_hist2 = store.list_glossary_history_items(&g.id, 10).unwrap();
+    let second_id = g_hist2
+        .iter()
+        .find(|i| i.term_label == "Second")
+        .expect("second term")
+        .term_id
+        .clone();
+    assert!(
+        store
+            .list_glossary_history_items(&g.id, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .list_glossary_history_page(&g.id, None, 0, false)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+
+    store
+        .revert_glossary_history_item(&g.id, &second_id, &rev1_hash, false)
+        .unwrap();
+    let remaining_terms = store.list_glossary_terms(&g.id, None).unwrap();
+    assert_eq!(remaining_terms.len(), 1);
+    assert_eq!(remaining_terms[0].term, "First");
+
+    // Timestamp formatting (valid & out-of-range fallback) and reverting a comment back to added.
+    assert!(polyglot_lib::format_history_timestamp(1_700_000_000_000).contains("2023-"));
+    assert_eq!(
+        polyglot_lib::format_history_timestamp(i64::MAX),
+        i64::MAX.to_string()
+    );
+    assert!(
+        store
+            .revert_glossary_history_item(&g.id, &second_id, "not-hex", false)
+            .is_err()
+    );
+    assert!(
+        store
+            .revert_glossary_history_item(&g.id, &second_id, "zzzz", false)
+            .is_err()
+    );
+    // Cover format_glossary_term_summary (definition, replacement, notes) and translation deletion.
+    let mut tr = IndexMap::new();
+    tr.insert("fr".to_string(), "Deux".to_string());
+    store
+        .upsert_glossary_terms(
+            &g.id,
+            &[GlossaryTermUpsert {
+                term: "First".to_string(),
+                definition: Some("A definition".to_string()),
+                replacement: Some("Preferred".to_string()),
+                notes: Some("Usage note".to_string()),
+                translations: tr,
+                ..Default::default()
+            }],
+            Some("Alice"),
+        )
+        .unwrap();
+    store
+        .upsert_glossary_terms(
+            &g.id,
+            &[GlossaryTermUpsert {
+                term: "First".to_string(),
+                definition: Some("A definition".to_string()),
+                replacement: Some("Preferred".to_string()),
+                notes: Some("Usage note".to_string()),
+                translations: IndexMap::new(),
+                ..Default::default()
+            }],
+            Some("Alice"),
+        )
+        .unwrap();
+    let g_hist_del = store.list_glossary_history_items(&g.id, 10).unwrap();
+    let del_item = g_hist_del
+        .iter()
+        .find(|i| i.term_label == "Second" && i.action == HistoryChangeAction::Deleted)
+        .expect("deleted second term");
+    store
+        .revert_glossary_history_item(&g.id, &second_id, &del_item.change_hash_hex, true)
+        .unwrap();
+    assert_eq!(store.list_glossary_terms(&g.id, None).unwrap().len(), 2);
+    let comment_added = all_items
+        .iter()
+        .find(|i| {
+            i.entry_key == "save"
+                && i.kind == HistoryItemKind::Comment
+                && i.action == HistoryChangeAction::Added
+        })
+        .expect("comment added");
+    store
+        .revert_locale_history_item(
+            root,
+            &cfg,
+            "en",
+            "save",
+            None,
+            HistoryItemKind::Comment,
+            &comment_added.change_hash_hex,
+            false,
+        )
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(&mf2_path)
+            .unwrap()
+            .contains("# Save button")
     );
 }
 

@@ -229,7 +229,7 @@ fn annotations_lifecycle_and_filters() {
 
 #[test]
 fn locale_doc_direct_operations_and_error_paths() {
-    let mut doc = LocaleDoc::new(SourceFormat::Fluent).expect("new doc");
+    let mut doc = LocaleDoc::new(SourceFormat::IcuV2).expect("new doc");
     // Initial commit with no changes returns None.
     let _ = doc.commit_incremental(None).expect("initial commit");
     assert!(doc.commit_incremental(None).expect("noop commit").is_none());
@@ -393,21 +393,20 @@ fn search_doc_type_roundtrip_and_full_search_enrichment() {
 
     let tmp = TempDir::new().expect("temp dir");
     write_file(
-        &tmp.path().join("locales/en/app.ftl"),
+        &tmp.path().join("locales/en/app.mf2"),
         concat!(
             "### Resource Header Banner\n\n",
             "# Translator note line one\n",
             "# Translator note line two\n",
             "welcome = Welcome aboard\n",
-            "    .tooltip = Hover tip text\n\n",
-            "-brand = PolyglotEngine\n",
+            "welcome.tooltip = Hover tip text\n",
         ),
     );
     write_file(
-        &tmp.path().join("locales/fr/app.ftl"),
+        &tmp.path().join("locales/fr/app.mf2"),
         "welcome = Bienvenue\n",
     );
-    let cfg = make_config("search-demo", SourceFormat::Fluent, &["en", "fr"]);
+    let cfg = make_config("search-demo", SourceFormat::IcuV2, &["en", "fr"]);
 
     let mut store = TranslationStore::open_in_memory().expect("open");
     let sync = store
@@ -418,7 +417,7 @@ fn search_doc_type_roundtrip_and_full_search_enrichment() {
     store
         .add_annotation(
             sync.project_id,
-            SourceFormat::Fluent,
+            SourceFormat::IcuV2,
             "en",
             None,
             "welcome",
@@ -430,7 +429,7 @@ fn search_doc_type_roundtrip_and_full_search_enrichment() {
     store
         .add_annotation(
             sync.project_id,
-            SourceFormat::Fluent,
+            SourceFormat::IcuV2,
             "en",
             Some("fr"),
             "welcome",
@@ -442,7 +441,7 @@ fn search_doc_type_roundtrip_and_full_search_enrichment() {
     store
         .add_annotation(
             sync.project_id,
-            SourceFormat::Fluent,
+            SourceFormat::IcuV2,
             "en",
             Some("fr"),
             "nonexistent_key",
@@ -498,31 +497,19 @@ fn search_doc_type_roundtrip_and_full_search_enrichment() {
         "SQL LIKE wildcards '%_' must be escaped literally and not match arbitrary entries"
     );
 
-    // Trigram searches across every doc type to enrich file_path and line.
-    let term_hits = store
-        .search_project(
-            sync.project_id,
-            "PolyglotEngine",
-            Some("en"),
-            Some(SearchDocType::Term),
-            10,
-        )
-        .expect("term search");
-    assert_eq!(term_hits.len(), 1);
-    assert!(term_hits[0].file_path.is_some());
-    assert!(term_hits[0].line.is_some());
-
-    let attr_hits = store
+    // Trigram searches across doc types to enrich file_path and line.
+    let msg_hits = store
         .search_project(
             sync.project_id,
             "Hover tip",
             Some("en"),
-            Some(SearchDocType::Attribute),
+            Some(SearchDocType::Message),
             10,
         )
-        .expect("attr search");
-    assert_eq!(attr_hits.len(), 1);
-    assert!(attr_hits[0].file_path.is_some());
+        .expect("message search");
+    assert_eq!(msg_hits.len(), 1);
+    assert!(msg_hits[0].file_path.is_some());
+    assert!(msg_hits[0].line.is_some());
 
     let comment_hits = store
         .search_project(
@@ -1503,36 +1490,36 @@ fn tm_upsert_entries_flat_multiline_comments_and_source_locale() {
 fn tm_enforce_protected_sync_target_keys_and_remove_stale() {
     let tmp = TempDir::new().expect("temp dir");
     write_file(
-        &tmp.path().join("locales/en/ui.ftl"),
+        &tmp.path().join("locales/en/ui.mf2"),
         concat!(
             "app-name = Polyglot\n",
             "btn = Save\n",
-            "    .brand = Polyglot\n",
-            "    .tip = Save file\n",
+            "btn.brand = Polyglot\n",
+            "btn.tip = Save file\n",
             "only-en = Only English\n",
         ),
     );
     write_file(
-        &tmp.path().join("locales/fr/ui.ftl"),
+        &tmp.path().join("locales/fr/ui.mf2"),
         concat!(
             "app-name = Polyglotte\n",
             "btn = Enregistrer\n",
-            "    .brand = Polyglotte\n",
-            "    .extra = Extra attr\n",
+            "btn.brand = Polyglotte\n",
+            "btn.extra = Extra key\n",
             "stale-key = Obsolete\n",
         ),
     );
     write_file(
-        &tmp.path().join("locales/de/ui.ftl"),
+        &tmp.path().join("locales/de/ui.mf2"),
         concat!(
             "app-name = Polyglot\n",
             "btn = Speichern\n",
-            "    .brand = Polyglot\n",
-            "    .tip = Datei speichern\n",
+            "btn.brand = Polyglot\n",
+            "btn.tip = Datei speichern\n",
             "only-en = Nur Englisch\n",
         ),
     );
-    let cfg = make_config("enforce-demo", SourceFormat::Fluent, &["en", "fr", "de"]);
+    let cfg = make_config("enforce-demo", SourceFormat::IcuV2, &["en", "fr", "de"]);
 
     let mut store = TranslationStore::open_in_memory().expect("open");
     let sync = store
@@ -1597,12 +1584,12 @@ fn tm_enforce_protected_sync_target_keys_and_remove_stale() {
 
     // 7. Add a target-only key in `de` and run sync_target_keys (delete-only path, no upserts).
     write_file(
-        &tmp.path().join("locales/de/ui.ftl"),
+        &tmp.path().join("locales/de/ui.mf2"),
         concat!(
             "app-name = Polyglot\n",
             "btn = Speichern\n",
-            "    .brand = Polyglot\n",
-            "    .tip = Datei speichern\n",
+            "btn.brand = Polyglot\n",
+            "btn.tip = Datei speichern\n",
             "only-en = Nur Englisch\n",
             "extra-de = Weg\n",
         ),
@@ -1619,13 +1606,13 @@ fn tm_enforce_protected_sync_target_keys_and_remove_stale() {
 // ===========================================================================
 
 #[test]
-fn sync_fluent_terms_multiline_deletions_status_history_and_compaction() {
+fn sync_mf2_multiline_deletions_status_history_and_compaction() {
     let tmp = TempDir::new().expect("temp dir");
     let db_path = tmp.path().join("store.db");
     let proj_root = tmp.path().join("proj");
 
     write_file(
-        &proj_root.join("locales/en.ftl"),
+        &proj_root.join("locales/en.mf2"),
         concat!(
             "### Resource header\n",
             "###\n",
@@ -1636,21 +1623,16 @@ fn sync_fluent_terms_multiline_deletions_status_history_and_compaction() {
             "multi =\n",
             "    Line one\n",
             "    Line two\n",
-            "    .attr-multi =\n",
-            "        Attr line 1\n",
-            "        Attr line 2\n",
-            "attr-only =\n",
-            "    .only = Only attr\n",
-            "-brand = Polyglot\n",
-            "    .short = PG\n",
+            "extra = Extra value\n",
+            "brand = Polyglot\n",
         ),
     );
     write_file(
-        &proj_root.join("locales/fr.ftl"),
+        &proj_root.join("locales/fr.mf2"),
         "multi = Un\n\
-         -brand = Polyglot\n",
+         brand = Polyglot\n",
     );
-    let cfg = make_config("sync-full", SourceFormat::Fluent, &["en", "fr"]);
+    let cfg = make_config("sync-full", SourceFormat::IcuV2, &["en", "fr"]);
 
     let mut store = TranslationStore::open_at(&db_path).expect("open_at");
 
@@ -1671,7 +1653,7 @@ fn sync_fluent_terms_multiline_deletions_status_history_and_compaction() {
         .load_catalog_from_store(&proj_root, &cfg)
         .expect("load catalog");
     let en_id: unic_langid::LanguageIdentifier = "en".parse().expect("en");
-    assert!(catalog.locales[&en_id].terms.contains_key("brand"));
+    assert!(catalog.locales[&en_id].messages.contains_key("brand"));
 
     // db_project_status on file-backed DB.
     let status = store
@@ -1680,19 +1662,19 @@ fn sync_fluent_terms_multiline_deletions_status_history_and_compaction() {
     assert!(status.db_path.contains("store.db"));
     assert_eq!(status.locales.len(), 2);
 
-    // Force re-materialization by removing fr.ftl first so render_source_file writes everything.
-    fs::remove_file(proj_root.join("locales/en.ftl")).expect("rm en.ftl");
+    // Force re-materialization by removing en.mf2 first so render_source_file writes everything.
+    fs::remove_file(proj_root.join("locales/en.mf2")).expect("rm en.mf2");
     let mat = store
         .materialize_project_to_disk(&proj_root, &cfg, Some("en"))
         .expect("materialize en");
     assert_eq!(mat.files_written.len(), 1);
-    let rendered = fs::read_to_string(proj_root.join("locales/en.ftl")).expect("read en.ftl");
+    let rendered = fs::read_to_string(proj_root.join("locales/en.mf2")).expect("read en.mf2");
     assert!(rendered.contains("###\n"));
     assert!(rendered.contains("#\n"));
-    assert!(rendered.contains(".attr-multi =\n"));
+    assert!(rendered.contains("multi =\n"));
 
-    // Delete a message and a term from en.ftl and re-sync -> triggers doc & SQL deletions.
-    write_file(&proj_root.join("locales/en.ftl"), "multi = Single line\n");
+    // Delete messages from en.mf2 and re-sync -> triggers doc & SQL deletions.
+    write_file(&proj_root.join("locales/en.mf2"), "multi = Single line\n");
     let resync = store
         .sync_project_from_disk(&proj_root, &cfg)
         .expect("resync deletions");
@@ -1709,7 +1691,7 @@ fn sync_fluent_terms_multiline_deletions_status_history_and_compaction() {
         store
             .add_annotation(
                 report.project_id,
-                SourceFormat::Fluent,
+                SourceFormat::IcuV2,
                 "en",
                 Some("en"),
                 "multi",
@@ -1729,20 +1711,18 @@ fn sync_deleted_source_file_and_delete_workspace_data() {
     let p2_root = ws_root.join("p2");
     let external_root = tmp.path().join("external");
 
-    write_file(&p1_root.join("locales/en/a.ftl"), "a = Alpha\n-t = Term\n");
-    write_file(&p1_root.join("locales/en/b.ftl"), "b = Beta\n");
-    write_file(&p1_root.join("locales/fr/a.ftl"), "a = Alfa\n");
+    write_file(&p1_root.join("locales/en/a.mf2"), "a = Alpha\nt = Term\n");
+    write_file(&p1_root.join("locales/en/b.mf2"), "b = Beta\n");
+    write_file(&p1_root.join("locales/fr/a.mf2"), "a = Alfa\n");
     write_file(&p2_root.join("locales/en/a.mf2"), "x = X\n");
     write_file(&external_root.join("locales/en/a.mf2"), "e = Ext\n");
 
-    let cfg_ftl = make_config("p1", SourceFormat::Fluent, &["en", "fr"]);
+    let cfg_p1 = make_config("p1", SourceFormat::IcuV2, &["en", "fr"]);
     let cfg_mf2 = make_config("p2", SourceFormat::IcuV2, &["en"]);
     let cfg_ext = make_config("ext", SourceFormat::IcuV2, &["en"]);
 
     let mut store = TranslationStore::open_in_memory().expect("open");
-    let s1 = store
-        .sync_project_from_disk(&p1_root, &cfg_ftl)
-        .expect("s1");
+    let s1 = store.sync_project_from_disk(&p1_root, &cfg_p1).expect("s1");
     let _s2 = store
         .sync_project_from_disk(&p2_root, &cfg_mf2)
         .expect("s2");
@@ -1750,10 +1730,10 @@ fn sync_deleted_source_file_and_delete_workspace_data() {
         .sync_project_from_disk(&external_root, &cfg_ext)
         .expect("s_ext");
 
-    // Delete `locales/en/a.ftl` on disk and re-sync -> exercises remove_deleted_file_entries.
-    fs::remove_file(p1_root.join("locales/en/a.ftl")).expect("remove a.ftl");
+    // Delete `locales/en/a.mf2` on disk and re-sync -> exercises remove_deleted_file_entries.
+    fs::remove_file(p1_root.join("locales/en/a.mf2")).expect("remove a.mf2");
     let del_sync = store
-        .sync_project_from_disk(&p1_root, &cfg_ftl)
+        .sync_project_from_disk(&p1_root, &cfg_p1)
         .expect("sync after file removal");
     assert_eq!(del_sync.locales_updated, 1);
 
@@ -2048,23 +2028,23 @@ fn sync_and_glossary_stat_fast_path_and_io_error_branches() {
     assert!(store.materialize_glossary(&g_err.id).is_err());
     fs::remove_dir_all(&g_err_path).expect("rmdir g_err_path");
 
-    // Fluent syntax edge cases: line without `=`, empty key, 2-space continuation, syntax diagnostic.
-    let ftl_root = tmp.path().join("ftl_edges");
+    // MF2 syntax edge cases: line without `=`, empty key, 2-space continuation, syntax diagnostic.
+    let mf2_root = tmp.path().join("mf2_edges");
     write_file(
-        &ftl_root.join("locales/en/edge.ftl"),
+        &mf2_root.join("locales/en/edge.mf2"),
         concat!(
             "line_without_equals\n",
             " = empty_key\n",
             "two-space =\n",
             "  Two space continuation\n",
-            "broken = { $unclosed\n",
+            "broken = {$unclosed\n",
         ),
     );
-    let cfg_ftl = make_config("ftl-edges", SourceFormat::Fluent, &["en"]);
-    let ftl_sync = store
-        .sync_project_from_disk(&ftl_root, &cfg_ftl)
-        .expect("sync ftl edges");
-    assert_eq!(ftl_sync.files_checked, 1);
+    let cfg_mf2_edges = make_config("mf2-edges", SourceFormat::IcuV2, &["en"]);
+    let mf2_sync = store
+        .sync_project_from_disk(&mf2_root, &cfg_mf2_edges)
+        .expect("sync mf2 edges");
+    assert_eq!(mf2_sync.files_checked, 1);
 }
 
 #[cfg(unix)]

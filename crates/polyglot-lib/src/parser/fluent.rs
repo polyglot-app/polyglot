@@ -1,43 +1,15 @@
-use crate::config::SourceFormat;
 use crate::diagnostics::{CompilerDiagnostic, Severity, WarningCode};
 use crate::ir::{
-    InlineExpr, LocaleResource, MessageEntry, Pattern, PatternElement, SelectVariant, SpanInfo,
-    TermEntry, VariantKey,
+    InlineExpr, MessageEntry, Pattern, PatternElement, SelectVariant, SpanInfo, TermEntry,
+    VariantKey,
 };
-use crate::parser::{ParsedSourceFile, SourceParser, byte_offset_to_line_col};
-use fluent_bundle::{FluentBundle, FluentResource};
+use crate::parser::{ParsedSourceFile, byte_offset_to_line_col};
 use fluent_syntax::ast;
 use fluent_syntax::parser;
 use indexmap::IndexMap;
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
-use unic_langid::LanguageIdentifier;
-
-/// Frontend parser for Project Fluent (`.ftl`) source files.
-pub struct FluentSourceParser;
-
-impl SourceParser for FluentSourceParser {
-    fn format(&self) -> SourceFormat {
-        SourceFormat::Fluent
-    }
-
-    fn extensions(&self) -> &'static [&'static str] {
-        &["ftl"]
-    }
-
-    fn parse_file(&self, source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
-        parse_ftl(source, file, locale)
-    }
-
-    fn validate_locale(
-        &self,
-        locale: &LanguageIdentifier,
-        resource: &LocaleResource,
-    ) -> Vec<CompilerDiagnostic> {
-        validate_locale_bundle(locale, resource)
-    }
-}
 
 /// Parses an `.ftl` file using `fluent_syntax::parser::parse` and lowers into Polyglot IR.
 pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
@@ -178,79 +150,6 @@ pub fn parse_ftl(source: &str, file: &Path, locale: &str) -> ParsedSourceFile {
         duplicate_messages,
         diagnostics,
     }
-}
-
-/// Validates aggregated locale `.ftl` sources against `fluent_bundle` to catch runtime conflicts
-/// (such as duplicate term IDs or non-message bundle errors). Duplicate message IDs are already
-/// recorded with exact spans and emitted as errors during catalog assembly.
-pub fn validate_locale_bundle(
-    locale: &LanguageIdentifier,
-    resource: &LocaleResource,
-) -> Vec<CompilerDiagnostic> {
-    let mut diagnostics = Vec::new();
-    let mut bundle = FluentBundle::new(vec![locale.clone()]);
-    let recorded_dup_keys: HashSet<&str> = resource
-        .duplicate_keys
-        .iter()
-        .map(|d| d.key.as_str())
-        .collect();
-
-    for (path, raw) in &resource.raw_sources {
-        let fluent_res = match FluentResource::try_new(raw.clone()) {
-            Ok(res) => res,
-            Err((res, _errs)) => res,
-        };
-        if let Err(errors) = bundle.add_resource(fluent_res) {
-            for err in errors {
-                let is_recorded_msg_override = matches!(
-                    &err,
-                    fluent_bundle::FluentError::Overriding { kind, id }
-                        if format!("{kind:?}") == "Message"
-                            && recorded_dup_keys.contains(id.as_str())
-                );
-                if is_recorded_msg_override {
-                    continue;
-                }
-                diagnostics.push(build_bundle_error_diagnostic(
-                    &err, locale, path, raw, resource,
-                ));
-            }
-        }
-    }
-
-    diagnostics
-}
-
-fn build_bundle_error_diagnostic(
-    err: &fluent_bundle::FluentError,
-    locale: &LanguageIdentifier,
-    path: &Path,
-    raw: &str,
-    resource: &LocaleResource,
-) -> CompilerDiagnostic {
-    let fluent_bundle::FluentError::Overriding { id, .. } = err else {
-        return CompilerDiagnostic::error(
-            WarningCode::BundleValidation,
-            format!("Fluent bundle error: {err:?}"),
-        )
-        .with_locale(locale.to_string())
-        .with_location(Some(path.to_path_buf()), None, None);
-    };
-    let (line, col, byte_range) = find_entry_location(raw, &format!("-{id}"), 0);
-    let mut diag = CompilerDiagnostic::error(
-        WarningCode::BundleValidation,
-        format!("Fluent duplicate entry '{id}' in locale '{locale}': {err:?}"),
-    )
-    .with_message_id(id.clone())
-    .with_locale(locale.to_string())
-    .with_location(Some(path.to_path_buf()), Some(line), Some(col));
-    if let Some(range) = byte_range {
-        diag = diag.with_byte_range(range);
-    }
-    if let Some(existing) = resource.terms.get(id.as_str()) {
-        diag = diag.with_related("first defined here", existing.span.clone());
-    }
-    diag
 }
 
 fn lower_pattern(pattern: ast::Pattern<&str>) -> Pattern {

@@ -926,26 +926,6 @@ pub fn scaffold_sample_project(
              \x20   one {{{$count :number} elemento}}\n\
              \x20   *   {{{$count :number} elementos}}\n",
         ),
-        SourceFormat::Fluent => (
-            "ftl",
-            "### Sample Localization\n\n\
-             -brand = Polyglot\n\n\
-             # Welcome message\n\
-             welcome = Welcome to { -brand }, { $user }!\n\
-             \x20   .subtitle = Edit any .ftl file to see live compilation.\n\n\
-             items = { $count ->\n\
-             \x20   [one] { NUMBER($count) } item\n\
-             \x20  *[other] { NUMBER($count) } items\n\
-             }\n",
-            "### Localización de ejemplo\n\n\
-             -brand = Polyglot\n\n\
-             welcome = ¡Bienvenido a { -brand }, { $user }!\n\
-             \x20   .subtitle = Edita cualquier archivo .ftl para ver la compilación en vivo.\n\n\
-             items = { $count ->\n\
-             \x20   [one] { NUMBER($count) } elemento\n\
-             \x20  *[other] { NUMBER($count) } elementos\n\
-             }\n",
-        ),
     };
 
     let en_file = en_dir.join(format!("main.{ext}"));

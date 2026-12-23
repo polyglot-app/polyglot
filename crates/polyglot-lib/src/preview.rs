@@ -443,19 +443,6 @@ pub fn next_message_key(catalog: &ProjectCatalog, current_key: &str) -> Option<S
 fn build_synthetic_single_entry(format: SourceFormat, key: &str, value: &str) -> String {
     let mut out = String::new();
     match format {
-        SourceFormat::Fluent => {
-            if let Some((msg_id, attr_name)) = key.rsplit_once('.') {
-                out.push_str(msg_id);
-                out.push_str(" =\n    .");
-                out.push_str(attr_name);
-                out.push_str(" =");
-                append_indented_value(&mut out, value, "        ");
-            } else {
-                out.push_str(key);
-                out.push_str(" =");
-                append_indented_value(&mut out, value, "    ");
-            }
-        }
         SourceFormat::IcuV2 => {
             out.push_str(key);
             out.push_str(" =");

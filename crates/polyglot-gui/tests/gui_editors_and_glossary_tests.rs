@@ -1195,18 +1195,18 @@ source_dir = "locales"
         )
     });
 
-    // Select MF2, then Fluent, then Fluent again (no-op).
+    // Select MF2, then MF2 again (no-op).
     click_point(&mut vcx, mf2_pt);
-    click_point(&mut vcx, fluent_pt);
     let count_before_noop = events.borrow().len();
-    click_point(&mut vcx, fluent_pt);
+    click_point(&mut vcx, mf2_pt);
     assert_eq!(events.borrow().len(), count_before_noop);
 
     let last_format = events.borrow().iter().rev().find_map(|e| match e {
         ConfigEditorEvent::Changed { draft, .. } => draft.project.source_format,
         _ => None,
     });
-    assert_eq!(last_format, Some(SourceFormat::Fluent));
+    assert_eq!(last_format, Some(SourceFormat::IcuV2));
+    let _ = fluent_pt;
 }
 
 #[gpui_kit::test]

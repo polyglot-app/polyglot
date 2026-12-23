@@ -65,15 +65,12 @@ impl<'a> CliContext<'a> {
 pub enum CliSourceFormat {
     /// ICU MessageFormat v2 (`.mf2`).
     IcuV2,
-    /// Project Fluent (`.ftl`).
-    Fluent,
 }
 
 impl From<CliSourceFormat> for SourceFormat {
     fn from(value: CliSourceFormat) -> Self {
         match value {
             CliSourceFormat::IcuV2 => SourceFormat::IcuV2,
-            CliSourceFormat::Fluent => SourceFormat::Fluent,
         }
     }
 }
@@ -120,7 +117,7 @@ pub enum Commands {
         /// Optional project display name.
         #[arg(long, help = t(keys::CLI_INIT_NAME_HELP))]
         name: Option<String>,
-        /// Source catalog format (`icu-v2` or `fluent`).
+        /// Source catalog format (`icu-v2`).
         #[arg(
             long,
             value_enum,
@@ -193,7 +190,7 @@ pub enum Commands {
         /// Optional explicit source locale BCP 47 tag.
         #[arg(long, help = t(keys::CLI_IMPORT_SOURCE_LOCALE_HELP))]
         source_locale: Option<String>,
-        /// Source format to emit (`icu-v2` or `fluent`).
+        /// Source format to emit (`icu-v2`).
         #[arg(
             long,
             value_enum,

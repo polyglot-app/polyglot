@@ -1,0 +1,15 @@
+### German translations
+
+cart-items =
+    .input {$count :number}
+    .match $count
+    0   {{Ihr Warenkorb ist leer}}
+    one {{{$count} Artikel im Warenkorb}}
+    *   {{{$count} Artikel im Warenkorb}}
+
+order-total = Gesamt: {$amount :number style=currency currency=EUR}
+
+checkout-gift-wrap = Kostenlose Geschenkverpackung beilegen.
+
+user-name = Benutzername
+user_name = Kontoname

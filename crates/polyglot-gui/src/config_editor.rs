@@ -998,16 +998,6 @@ impl Render for ConfigEditorView {
                                                 t(keys::TOOLTIP_CONFIG_FORMAT_MF2),
                                                 readonly,
                                                 cx,
-                                            ))
-                                            .child(self.render_format_card(
-                                                "cfg-fmt-fluent",
-                                                "config.project.format.fluent",
-                                                SourceFormat::Fluent,
-                                                selected_format == Some(SourceFormat::Fluent),
-                                                t(keys::CONFIG_EDITOR_FIELD_FORMAT_FTL_DESC),
-                                                t(keys::TOOLTIP_CONFIG_FORMAT_FLUENT),
-                                                readonly,
-                                                cx,
                                             )),
                                     )
                                     .when(selected_format.is_none(), |col| {

@@ -1,0 +1,16 @@
+### Spanish translations
+
+cart-items =
+    .input {$count :number}
+    .match $count
+    0   {{Tu carrito está vacío}}
+    one {{{$count} artículo en tu carrito}}
+    *   {{{$count} artículos en tu carrito}}
+
+order-total = Total: {$amount :number style=currency currency=EUR}
+
+checkout-express-shipping = Llega mañana si haces el pedido antes del mediodía.
+checkout-gift-wrap = Incluir envoltorio de regalo gratuito.
+
+user-name = Nombre de usuario
+user_name = Identificador de cuenta

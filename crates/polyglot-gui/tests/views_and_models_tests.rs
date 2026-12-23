@@ -988,7 +988,7 @@ mod workspace_model_tests {
         let tmp1 = TempTestDir::new("proj1");
         let tmp2 = TempTestDir::new("proj2");
         let cfg1 = create_sample_project_with_format(&tmp1.0, SourceFormat::IcuV2).unwrap();
-        let cfg2 = create_sample_project_with_format(&tmp2.0, SourceFormat::Fluent).unwrap();
+        let cfg2 = create_sample_project_with_format(&tmp2.0, SourceFormat::IcuV2).unwrap();
 
         let mut model = WorkspaceModel::new();
         let ix1 = model.open_project(&cfg1).unwrap();
@@ -1168,8 +1168,8 @@ mod workspace_model_tests {
 
     #[test]
     fn creates_renames_and_deletes_locale_files_with_format_extension() {
-        // Test both MF2 (.mf2) and Fluent (.ftl) projects
-        for (format, expected_ext) in [(SourceFormat::IcuV2, "mf2"), (SourceFormat::Fluent, "ftl")]
+        // Test MF2 (.mf2) projects
+        let (format, expected_ext) = (SourceFormat::IcuV2, "mf2");
         {
             let tmp = TempTestDir::new(&format!("file-ops-{expected_ext}"));
             let cfg_path = create_sample_project_with_format(&tmp.0, format).unwrap();
@@ -1550,7 +1550,7 @@ output = "dist/android"
             web_dir.join("polyglot.toml"),
             r#"[project]
 name = "Web Portal"
-source_format = "fluent"
+source_format = "icu_v2"
 source_dir = "locales"
 source_locale = "en"
 locales = ["en"]
@@ -1607,7 +1607,7 @@ members = ["app", "web"]
         assert_eq!(web_info.name, "Web Portal");
         assert_eq!(
             web_info.source_format,
-            source_format_label(polyglot_lib::SourceFormat::Fluent)
+            source_format_label(polyglot_lib::SourceFormat::IcuV2)
         );
         assert_eq!(web_info.source_language, "English (en)");
         assert!(web_info.target_languages.is_empty());

@@ -6,9 +6,7 @@ use crate::compiler::{discover_plain_text_files, discover_source_files};
 use crate::config::{PlainTextFormat, PolyglotConfig, SourceFormat, parse_langid};
 use crate::diagnostics::CompilerDiagnostic;
 use crate::error::PolyglotError;
-use crate::ir::{
-    LocaleDocument, LocaleResource, MessageEntry, Pattern, ProjectCatalog, SpanInfo, TermEntry,
-};
+use crate::ir::{LocaleDocument, LocaleResource, MessageEntry, Pattern, ProjectCatalog, SpanInfo};
 use crate::parser::parser_for;
 use crate::status::{hash_pattern, preview_pattern};
 use crate::storage::automerge_doc::{
@@ -1247,11 +1245,6 @@ fn parse_disk_file(format: SourceFormat, locale: &str, file: &PendingDiskFile) -
             .get(&id)
             .map(|r| r.body.clone())
             .unwrap_or_else(|| fallback_pattern_text(msg.value.as_ref()));
-        let attrs = raw_map
-            .messages
-            .get(&id)
-            .map(|r| r.attributes.clone())
-            .unwrap_or_else(|| fallback_attrs_text(&msg.attributes));
         let (semantic_hash, preview, is_empty) =
             compute_entry_metrics(msg.value.as_ref(), &raw_body);
         let ir_postcard = postcard::to_allocvec(&msg).ok();
@@ -1261,43 +1254,13 @@ fn parse_disk_file(format: SourceFormat, locale: &str, file: &PendingDiskFile) -
             kind: "message",
             key: id,
             raw_body,
-            attributes: attrs,
+            attributes: IndexMap::new(),
             comment: msg.comment,
             semantic_hash,
             preview,
             is_empty,
             ir_postcard,
             diagnostics,
-        });
-    }
-
-    for (id, term) in parsed.terms {
-        entry_order.push(format!("-{id}"));
-        let raw_body = raw_map
-            .terms
-            .get(&id)
-            .map(|r| r.body.clone())
-            .unwrap_or_else(|| fallback_pattern_text(Some(&term.value)));
-        let attrs = raw_map
-            .terms
-            .get(&id)
-            .map(|r| r.attributes.clone())
-            .unwrap_or_else(|| fallback_attrs_text(&term.attributes));
-        let (semantic_hash, preview, is_empty) =
-            compute_entry_metrics(Some(&term.value), &raw_body);
-        let ir_postcard = postcard::to_allocvec(&term).ok();
-
-        entries.push(ParsedEntryRecord {
-            kind: "term",
-            key: id,
-            raw_body,
-            attributes: attrs,
-            comment: term.comment,
-            semantic_hash,
-            preview,
-            is_empty,
-            ir_postcard,
-            diagnostics: Vec::new(),
         });
     }
 
@@ -1332,13 +1295,6 @@ fn fallback_pattern_text(value: Option<&Pattern>) -> String {
     value.map(|p| preview_pattern(p, 4096)).unwrap_or_default()
 }
 
-fn fallback_attrs_text(attrs: &IndexMap<String, Pattern>) -> IndexMap<String, String> {
-    attrs
-        .iter()
-        .map(|(k, v)| (k.clone(), preview_pattern(v, 4096)))
-        .collect()
-}
-
 #[derive(Default)]
 pub(crate) struct RawEntrySlice {
     pub(crate) body: String,
@@ -1348,15 +1304,13 @@ pub(crate) struct RawEntrySlice {
 #[derive(Default)]
 pub(crate) struct RawFileSlices {
     pub(crate) messages: IndexMap<String, RawEntrySlice>,
-    pub(crate) terms: IndexMap<String, RawEntrySlice>,
 }
 
-/// Extracts raw native entry bodies directly from `.mf2` or `.ftl` source text so Automerge
+/// Extracts raw native entry bodies directly from `.mf2` source text so Automerge
 /// preserves exact native syntax (including `.local` / `.input` and formatting).
 pub(crate) fn extract_raw_bodies(format: SourceFormat, source: &str) -> RawFileSlices {
     match format {
         SourceFormat::IcuV2 => extract_raw_mf2_bodies(source),
-        SourceFormat::Fluent => extract_raw_ftl_bodies(source),
     }
 }
 
@@ -1406,86 +1360,6 @@ fn extract_raw_mf2_bodies(source: &str) -> RawFileSlices {
                 attributes: IndexMap::new(),
             },
         );
-    }
-    out
-}
-
-fn extract_raw_ftl_bodies(source: &str) -> RawFileSlices {
-    let mut out = RawFileSlices::default();
-    let lines: Vec<&str> = source.lines().collect();
-    let mut ix = 0usize;
-
-    while ix < lines.len() {
-        let line = lines[ix];
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || line.starts_with(char::is_whitespace) {
-            ix += 1;
-            continue;
-        }
-        let Some((lhs, rhs)) = line.split_once('=') else {
-            ix += 1;
-            continue;
-        };
-        let raw_id = lhs.trim();
-        if raw_id.is_empty() {
-            ix += 1;
-            continue;
-        }
-        let (is_term, id) = match raw_id.strip_prefix('-') {
-            Some(tid) => (true, tid.to_string()),
-            None => (false, raw_id.to_string()),
-        };
-
-        let mut slice = RawEntrySlice::default();
-        let mut val_lines = Vec::new();
-        let first_rhs = rhs.trim();
-        if !first_rhs.is_empty() {
-            val_lines.push(first_rhs.to_string());
-        }
-        ix += 1;
-        let mut current_attr: Option<(String, Vec<String>)> = None;
-
-        while ix < lines.len() {
-            let cont = lines[ix];
-            if !cont.starts_with(' ') && !cont.starts_with('\t') {
-                break;
-            }
-            let cont_trimmed = cont.trim();
-            if let Some(rest) = cont_trimmed.strip_prefix('.')
-                && let Some((a_name, a_rhs)) = rest.split_once('=')
-            {
-                if let Some((prev_name, prev_lines)) = current_attr.take() {
-                    slice.attributes.insert(prev_name, prev_lines.join("\n"));
-                }
-                let mut a_lines = Vec::new();
-                let ar = a_rhs.trim();
-                if !ar.is_empty() {
-                    a_lines.push(ar.to_string());
-                }
-                current_attr = Some((a_name.trim().to_string(), a_lines));
-            } else {
-                let stripped = cont
-                    .strip_prefix("    ")
-                    .unwrap_or_else(|| cont.trim_start());
-                if let Some((_, ref mut a_lines)) = current_attr {
-                    a_lines.push(stripped.to_string());
-                } else {
-                    val_lines.push(stripped.to_string());
-                }
-            }
-            ix += 1;
-        }
-
-        if let Some((prev_name, prev_lines)) = current_attr.take() {
-            slice.attributes.insert(prev_name, prev_lines.join("\n"));
-        }
-        slice.body = val_lines.join("\n");
-
-        if is_term {
-            out.terms.insert(id, slice);
-        } else {
-            out.messages.insert(id, slice);
-        }
     }
     out
 }
@@ -1565,21 +1439,10 @@ fn apply_file_entries_to_doc(
         .filter(|e| e.kind == "message")
         .map(|e| e.key.as_str())
         .collect();
-    let new_term_keys: HashSet<&str> = bundle
-        .entries
-        .iter()
-        .filter(|e| e.kind == "term")
-        .map(|e| e.key.as_str())
-        .collect();
 
     for (existing_key, val) in doc.read_messages()? {
         if val.file == rel_path && !new_msg_keys.contains(existing_key.as_str()) {
             doc.delete_message(&existing_key)?;
-        }
-    }
-    for (existing_key, val) in doc.read_terms()? {
-        if val.file == rel_path && !new_term_keys.contains(existing_key.as_str()) {
-            doc.delete_term(&existing_key)?;
         }
     }
 
@@ -1590,11 +1453,7 @@ fn apply_file_entries_to_doc(
             attributes: entry.attributes.clone(),
             comment: entry.comment.clone(),
         };
-        if entry.kind == "term" {
-            doc.upsert_term(&entry.key, &doc_val)?;
-        } else {
-            doc.upsert_message(&entry.key, &doc_val)?;
-        }
+        doc.upsert_message(&entry.key, &doc_val)?;
     }
     Ok(())
 }
@@ -1605,23 +1464,14 @@ fn remove_deleted_file_entries(
     project_id: i64,
     file_id: i64,
 ) -> Result<(), PolyglotError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, entry_kind, entry_key FROM entries WHERE project_id = ?1 AND file_id = ?2",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT id, entry_key FROM entries WHERE project_id = ?1 AND file_id = ?2")?;
     let rows = stmt.query_map(params![project_id, file_id], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-        ))
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
     })?;
     for row in rows {
-        let (entry_id, kind, key) = row?;
-        if kind == "term" {
-            doc.delete_term(&key)?;
-        } else {
-            doc.delete_message(&key)?;
-        }
+        let (entry_id, key) = row?;
+        doc.delete_message(&key)?;
         delete_entry_search_docs(conn, project_id, entry_id)?;
     }
     conn.execute("DELETE FROM entries WHERE file_id = ?1", params![file_id])?;
@@ -1755,18 +1605,6 @@ fn index_entry_for_search(
         delete_search_doc(conn, project_id, SearchDocType::Comment, &comment_ref)?;
     }
 
-    for (attr_name, attr_val) in &entry.attributes {
-        let flat_key = format!("{}.{attr_name}", entry.key);
-        upsert_search_doc(
-            conn,
-            project_id,
-            locale,
-            SearchDocType::Attribute,
-            &flat_key,
-            &format!("attr:{entry_id}:{attr_name}"),
-            attr_val,
-        )?;
-    }
     Ok(())
 }
 
@@ -1906,71 +1744,33 @@ fn load_locale_entry_hashes(
     conn: &Connection,
     project_id: i64,
     locale: &str,
-    source_format: SourceFormat,
+    _source_format: SourceFormat,
 ) -> Result<HashMap<String, EntryHashRow>, PolyglotError> {
     let mut stmt = conn.prepare(
-        "SELECT entry_key, raw_body, attributes_json, semantic_hash, is_empty, ir_postcard, last_change_hash
+        "SELECT entry_key, raw_body, semantic_hash, is_empty, last_change_hash
          FROM entries WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message'",
     )?;
     let rows = stmt.query_map(params![project_id, locale], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?,
-            row.get::<_, i64>(4)? != 0,
-            row.get::<_, Option<Vec<u8>>>(5)?,
-            row.get::<_, Option<Vec<u8>>>(6)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, i64>(3)? != 0,
+            row.get::<_, Option<Vec<u8>>>(4)?,
         ))
     })?;
     let mut out = HashMap::new();
     for r in rows {
-        let (key, raw_body, attrs_json, semantic_hash, is_empty, ir_bytes, last_change_hash) = r?;
-        if source_format == SourceFormat::Fluent {
-            let msg: Option<MessageEntry> = ir_bytes
-                .as_deref()
-                .and_then(|b| postcard::from_bytes(b).ok());
-            let raw_attrs: IndexMap<String, String> =
-                serde_json::from_str(&attrs_json).unwrap_or_default();
-            let has_value = msg
-                .as_ref()
-                .map(|m| m.value.is_some())
-                .unwrap_or(!raw_body.trim().is_empty());
-            if has_value || raw_attrs.is_empty() {
-                out.insert(
-                    key.clone(),
-                    EntryHashRow {
-                        raw_body,
-                        semantic_hash,
-                        is_empty,
-                        last_change_hash: last_change_hash.clone(),
-                    },
-                );
-            }
-            for (attr_name, attr_raw) in raw_attrs {
-                let attr_pat = msg.as_ref().and_then(|m| m.attributes.get(&attr_name));
-                let (attr_hash, _, attr_empty) = compute_entry_metrics(attr_pat, &attr_raw);
-                out.insert(
-                    format!("{key}.{attr_name}"),
-                    EntryHashRow {
-                        raw_body: attr_raw,
-                        semantic_hash: attr_hash,
-                        is_empty: attr_empty,
-                        last_change_hash: last_change_hash.clone(),
-                    },
-                );
-            }
-        } else {
-            out.insert(
-                key,
-                EntryHashRow {
-                    raw_body,
-                    semantic_hash,
-                    is_empty,
-                    last_change_hash,
-                },
-            );
-        }
+        let (key, raw_body, semantic_hash, is_empty, last_change_hash) = r?;
+        out.insert(
+            key,
+            EntryHashRow {
+                raw_body,
+                semantic_hash,
+                is_empty,
+                last_change_hash,
+            },
+        );
     }
     Ok(out)
 }
@@ -2070,7 +1870,7 @@ fn hydrate_locale_resource(
     })?;
 
     for row in rows {
-        let (kind, key, file_id, ir_bytes, diags_json) = row?;
+        let (_kind, key, file_id, ir_bytes, diags_json) = row?;
         if let Ok(entry_diags) = serde_json::from_str::<Vec<CompilerDiagnostic>>(&diags_json) {
             diagnostics.extend(entry_diags);
         }
@@ -2078,14 +1878,7 @@ fn hydrate_locale_resource(
             continue;
         };
         let fallback_file = file_id.and_then(|fid| file_paths.get(&fid).cloned());
-        if kind == "term" {
-            if let Ok(mut term) = postcard::from_bytes::<TermEntry>(&bytes) {
-                if term.span.file.is_none() {
-                    term.span.file = fallback_file;
-                }
-                resource.terms.insert(key, term);
-            }
-        } else if let Ok(mut msg) = postcard::from_bytes::<MessageEntry>(&bytes) {
+        if let Ok(mut msg) = postcard::from_bytes::<MessageEntry>(&bytes) {
             if msg.span.file.is_none() {
                 msg.span.file = fallback_file;
             }
@@ -2203,8 +1996,7 @@ fn render_source_file(
             .comment
             .as_deref()
             .is_some_and(|c| !c.trim().is_empty());
-        let is_multiline = entry.body.contains('\n')
-            || (project.source_format == SourceFormat::Fluent && !entry.attributes.is_empty());
+        let is_multiline = entry.body.contains('\n');
         if ix > 0 && (has_comment || is_multiline || prev_was_multiline) {
             out.push('\n');
         }
@@ -2238,7 +2030,7 @@ fn write_rendered_entry(
     format: SourceFormat,
     order_key: &str,
     body: &str,
-    attrs: &IndexMap<String, String>,
+    _attrs: &IndexMap<String, String>,
 ) {
     if body.contains('\n') {
         out.push_str(order_key);
@@ -2252,28 +2044,12 @@ fn write_rendered_entry(
         out.push_str(order_key);
         match format {
             SourceFormat::IcuV2 => out.push_str(" = {{}}\n"),
-            SourceFormat::Fluent => out.push_str(" =\n"),
         }
     } else {
         out.push_str(order_key);
         out.push_str(" = ");
         out.push_str(body);
         out.push('\n');
-    }
-
-    if format == SourceFormat::Fluent {
-        for (attr_name, attr_body) in attrs {
-            if attr_body.contains('\n') {
-                out.push_str(&format!("    .{attr_name} =\n"));
-                for line in attr_body.lines() {
-                    out.push_str("        ");
-                    out.push_str(line);
-                    out.push('\n');
-                }
-            } else {
-                out.push_str(&format!("    .{attr_name} = {attr_body}\n"));
-            }
-        }
     }
 }
 

@@ -838,8 +838,6 @@ fn import_wizard_covers_errors_review_controls_configure_output_and_switches(
     );
 
     vcx.update(|window, cx| {
-        window.click("import-format-ftl-btn", cx);
-        window.render_frame(cx);
         window.click("import-format-mf2-btn", cx);
         window.render_frame(cx);
 
@@ -1732,7 +1730,7 @@ fn project_summary_covers_workspace_overview_and_empty_workspace(cx: &mut TestAp
             project_ix: 1,
             project_name: "App Beta".to_string(),
             project_root: app_b.clone(),
-            source_format: SourceFormat::Fluent,
+            source_format: SourceFormat::IcuV2,
             source_locale: "en".to_string(),
             target_count: 1,
             compile_status: CompileStatus::Warnings(1),

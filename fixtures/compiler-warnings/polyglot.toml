@@ -2,7 +2,7 @@ version = 1
 
 [project]
 name = "CompilerWarningsDemo"
-source_format = "fluent"
+source_format = "icu_v2"
 source_locale = "en"
 locales = ["en", "es"]
 source_dir = "locales"

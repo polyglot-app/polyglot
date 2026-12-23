@@ -5,7 +5,7 @@ cli-about = Kompilator lokalisasi untuk ICU MessageFormat v2 & Fluent yang menar
 cli-init-about = Siapkan polyglot.toml baru dan file lokalisasi awal
 cli-init-path-help = Direktori yang akan diinisialisasi (default ke direktori saat ini)
 cli-init-name-help = Nama proyek
-cli-init-source-format-help = Format katalog sumber (icu-v2 secara default, atau fluent)
+cli-init-source-format-help = Format katalog sumber (icu-v2)
 cli-init-force-help = Timpa polyglot.toml yang sudah ada jika ada
 cli-build-about = Kompilasi file sumber ke format target yang dikonfigurasi
 cli-build-config-help = Jalur ke polyglot.toml atau direktori proyek
@@ -25,7 +25,6 @@ cli-watch-strict-help = Gagalkan build ulang jika ada peringatan kompilator
 
 # Label Format Sumber & Target
 source-format-icu-v2 = ICU MessageFormat v2 (.mf2)
-source-format-fluent = Project Fluent (.ftl)
 target-format-fluent = Fluent (.ftl)
 target-format-rust-keys = Kunci Rust (.rs)
 target-format-apple-xcstrings = Katalog String Apple (.xcstrings)
@@ -137,7 +136,7 @@ cli-import-about = Impor file lokalisasi dari format yang didukung ke proyek Pol
 cli-import-source-help = Direktori sumber yang berisi file lokalisasi untuk dipindai dan diimpor
 cli-import-output-help = Direktori tujuan untuk proyek Polyglot baru
 cli-import-source-locale-help = Tag BCP 47 bahasa sumber (terdeteksi otomatis jika dihilangkan)
-cli-import-source-format-help = Format sumber keluaran (icu-v2 atau fluent)
+cli-import-source-format-help = Format sumber keluaran (icu-v2)
 cli-import-name-help = Nama proyek (default ke nama direktori tujuan)
 cli-import-no-comments-help = Hilangkan komentar penerjemah dari file sumber yang dihasilkan
 cli-import-no-targets-help = Jangan konfigurasikan target build secara otomatis untuk format yang diimpor

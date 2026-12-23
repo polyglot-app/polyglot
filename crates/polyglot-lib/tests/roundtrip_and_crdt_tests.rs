@@ -15,7 +15,7 @@ use polyglot_lib::storage::{
 };
 use polyglot_lib::{
     build_catalog_from_sources, compile_catalog, compute_project_status,
-    delete_message_from_source, format_fluent_source, format_mf2_source, hash_pattern,
+    delete_message_from_source, format_mf2_source, hash_pattern,
 };
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
@@ -211,44 +211,20 @@ fn mf2_crlf_and_lf_produce_identical_ir_hashes_status_and_outputs() {
 }
 
 #[test]
-fn fluent_crlf_and_lf_produce_identical_ir_and_clean_format_delete() {
-    let ftl_cfg = make_config(SourceFormat::Fluent, Vec::new());
-    let mut ftl_lf = BTreeMap::new();
-    ftl_lf.insert(
-        "en".to_string(),
-        vec![(PathBuf::from("en/app.ftl"), sample_ftl_lf().to_string())],
+fn parse_ftl_crlf_and_lf_produce_identical_ir() {
+    let lf = polyglot_lib::parser::parse_ftl(sample_ftl_lf(), &PathBuf::from("en/app.ftl"), "en");
+    let crlf = polyglot_lib::parser::parse_ftl(
+        &sample_ftl_lf().replace('\n', "\r\n"),
+        &PathBuf::from("en/app.ftl"),
+        "en",
     );
-    let mut ftl_crlf = BTreeMap::new();
-    ftl_crlf.insert(
-        "en".to_string(),
-        vec![(
-            PathBuf::from("en/app.ftl"),
-            sample_ftl_lf().replace('\n', "\r\n"),
-        )],
-    );
-    let ftl_cat_lf = build_catalog_from_sources(&ftl_cfg, &ftl_lf).expect("parse LF ftl");
-    let ftl_cat_crlf = build_catalog_from_sources(&ftl_cfg, &ftl_crlf).expect("parse CRLF ftl");
-    let en_lf = &ftl_cat_lf.locales[&lang("en")];
-    let en_crlf = &ftl_cat_crlf.locales[&lang("en")];
-    assert_eq!(en_lf.messages.len(), en_crlf.messages.len());
-    for (id, msg_lf) in &en_lf.messages {
-        let msg_crlf = &en_crlf.messages[id];
+    assert_eq!(lf.messages.len(), crlf.messages.len());
+    for (id, msg_lf) in &lf.messages {
+        let msg_crlf = &crlf.messages[id];
         assert_eq!(msg_lf.value, msg_crlf.value);
         assert_eq!(msg_lf.attributes, msg_crlf.attributes);
         assert_eq!(msg_lf.comment, msg_crlf.comment);
     }
-
-    let fmt_ftl = format_fluent_source(&sample_ftl_lf().replace('\n', "\r\n")).expect("format ftl");
-    assert!(!fmt_ftl.contains('\r'));
-
-    let (del_ftl, removed_ftl) = delete_message_from_source(
-        &sample_ftl_lf().replace('\n', "\r\n"),
-        "items",
-        SourceFormat::Fluent,
-    );
-    assert_eq!(removed_ftl, 1);
-    assert!(!del_ftl.contains("items ="));
-    assert!(del_ftl.contains("greeting = Hello"));
 }
 
 fn find_message<'a>(
@@ -557,62 +533,6 @@ fn automerge_glossary_doc_concurrent_edits_converge_commutatively() {
     let (_, heads_ab) = merged_ab.save_snapshot();
     let (_, heads_ba) = merged_ba.save_snapshot();
     assert_eq!(heads_ab, heads_ba);
-}
-
-#[test]
-fn fluent_multiline_crlf_vs_lf_produces_identical_ir_hash_and_untranslated_status() {
-    let cfg = PolyglotConfig {
-        version: 1,
-        project: ProjectConfig {
-            name: "ftl-multiline-eol".to_string(),
-            source_format: SourceFormat::Fluent,
-            source_locale: "en".to_string(),
-            locales: vec!["en".to_string(), "fr".to_string()],
-            source_dir: PathBuf::from("locales"),
-            glossaries_dir: None,
-            include: Vec::new(),
-            strict: false,
-        },
-        targets: Vec::new(),
-    };
-
-    let lf_src = "multi =\n    Line one\n    Line two\n    Line three\n";
-    let crlf_src = lf_src.replace('\n', "\r\n");
-
-    let mut raw = BTreeMap::new();
-    raw.insert(
-        "en".to_string(),
-        vec![(PathBuf::from("en/app.ftl"), lf_src.to_string())],
-    );
-    raw.insert(
-        "fr".to_string(),
-        vec![(PathBuf::from("fr/app.ftl"), crlf_src)],
-    );
-
-    let catalog = build_catalog_from_sources(&cfg, &raw).expect("parse multiline ftl");
-    let en_val = catalog.locales[&lang("en")].messages["multi"]
-        .value
-        .as_ref()
-        .expect("en value");
-    let fr_val = catalog.locales[&lang("fr")].messages["multi"]
-        .value
-        .as_ref()
-        .expect("fr value");
-
-    assert_eq!(en_val, fr_val);
-    assert_eq!(hash_pattern(en_val), hash_pattern(fr_val));
-
-    let status = compute_project_status(&catalog);
-    let fr_summary = status
-        .locales
-        .iter()
-        .find(|l| l.locale == "fr")
-        .expect("fr summary");
-    assert_eq!(
-        fr_summary.untranslated_count, 1,
-        "identical multiline .ftl with CRLF must be Untranslated, not Translated"
-    );
-    assert_eq!(fr_summary.translated_count, 0);
 }
 
 #[test]

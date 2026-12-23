@@ -1510,7 +1510,7 @@ fn duplicate_analysis_import_sources_and_write_project_errors() {
             locale_override: Some("en".to_string()),
         },
     ];
-    let analysis = analyze_import_duplicates(&dup_selections, "en", SourceFormat::Fluent).unwrap();
+    let analysis = analyze_import_duplicates(&dup_selections, "en", SourceFormat::IcuV2).unwrap();
     assert!(!analysis.is_empty());
     assert_eq!(analysis.conflicting_count(), 1);
 
@@ -1518,7 +1518,7 @@ fn duplicate_analysis_import_sources_and_write_project_errors() {
     let res_keep = import_sources(&ImportOptions {
         project_name: "   ".to_string(),
         source_locale: "en".to_string(),
-        output_format: SourceFormat::Fluent,
+        output_format: SourceFormat::IcuV2,
         include_comments: true,
         add_imported_targets: true,
         selected_files: dup_selections.clone(),
@@ -1537,7 +1537,7 @@ fn duplicate_analysis_import_sources_and_write_project_errors() {
     let res_fallback = import_sources(&ImportOptions {
         project_name: "Test".to_string(),
         source_locale: "en".to_string(),
-        output_format: SourceFormat::Fluent,
+        output_format: SourceFormat::IcuV2,
         include_comments: true,
         add_imported_targets: false,
         selected_files: dup_selections.clone(),
@@ -1555,11 +1555,11 @@ fn duplicate_analysis_import_sources_and_write_project_errors() {
         "fallback KeepStem should keep exactly one deduplicated 'shared' entry"
     );
 
-    // import_sources with PrefixWithStem + Fluent (hits '-', non-alnum, digit-leading, collision _2)
+    // import_sources with PrefixWithStem (hits '.', non-alnum, digit-leading, collision _2)
     let res_prefix = import_sources(&ImportOptions {
         project_name: "Prefixed".to_string(),
         source_locale: "en".to_string(),
-        output_format: SourceFormat::Fluent,
+        output_format: SourceFormat::IcuV2,
         include_comments: true,
         add_imported_targets: false,
         selected_files: dup_selections,

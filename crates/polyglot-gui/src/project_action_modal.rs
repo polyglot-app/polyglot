@@ -142,12 +142,8 @@ impl SelectItem for SourceFileTypeOption {
 
 /// Builds the ordered file-type dropdown options for creating a new source file
 /// (project structured format first, followed by plain-text document formats).
-pub fn new_source_file_type_options(default_ext: &str) -> Vec<SourceFileTypeOption> {
-    let (primary_ext, primary_label) = if default_ext.eq_ignore_ascii_case("ftl") {
-        ("ftl", source_format_label(SourceFormat::Fluent))
-    } else {
-        ("mf2", source_format_label(SourceFormat::IcuV2))
-    };
+pub fn new_source_file_type_options(_default_ext: &str) -> Vec<SourceFileTypeOption> {
+    let (primary_ext, primary_label) = ("mf2", source_format_label(SourceFormat::IcuV2));
     let mut opts = Vec::with_capacity(1 + PlainTextFormat::ALL.len());
     opts.push(SourceFileTypeOption {
         ext: primary_ext,

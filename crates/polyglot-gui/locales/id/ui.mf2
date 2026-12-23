@@ -210,7 +210,6 @@ target-format-nette-neon = Nette NEON (.neon)
 
 # Nama Tampilan Format Sumber
 source-format-icu-v2 = ICU MessageFormat v2 (.mf2)
-source-format-fluent = Project Fluent (.ftl)
 
 # Dialog Buka Proyek & Proyek Baru
 dialog-open-error-title = Tidak Dapat Membuka Proyek
@@ -248,7 +247,6 @@ config-editor-field-name = Nama Proyek
 config-editor-field-name-placeholder = Masukkan nama proyek…
 config-editor-field-format = Format Sumber
 config-editor-field-format-mf2-desc = Unicode ICU MessageFormat 2 (.mf2)
-config-editor-field-format-ftl-desc = Mozilla Project Fluent (.ftl)
 config-editor-field-format-unselected = Pilih format sumber untuk proyek ini
 config-editor-field-source-locale = Bahasa Sumber (BCP 47)
 config-editor-field-source-locale-placeholder = Pilih bahasa sumber…
@@ -543,7 +541,6 @@ tooltip-settings-ai-key-remove = Hapus kunci API {$provider} dari keyring OS And
 tooltip-config-switch-toml = Beralih ke mode TOML mentah untuk memperbaiki kesalahan sintaks
 tooltip-config-project-name = Nama tampilan untuk proyek lokalisasi ini
 tooltip-config-format-mf2 = Gunakan file sumber Unicode ICU MessageFormat 2 (.mf2)
-tooltip-config-format-fluent = Gunakan file sumber Mozilla Project Fluent (.ftl)
 tooltip-config-source-locale = Pilih bahasa sumber utama (BCP 47)
 tooltip-config-remove-locale = Hapus {$locale} dari bahasa target yang dikonfigurasi
 tooltip-config-add-locale = Tambahkan bahasa target ke polyglot.toml

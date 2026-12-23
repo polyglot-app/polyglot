@@ -2653,41 +2653,12 @@ fn persist_message_editor_edits(
             .find(|c| c.eq_ignore_ascii_case(raw_locale))
             .map(String::as_str)
             .unwrap_or(raw_locale.as_str());
-        let upsert = if config.project.source_format == polyglot_lib::SourceFormat::Fluent
-            && let Some((msg_id, attr_name)) = key.rsplit_once('.')
-        {
-            let mut body = String::new();
-            let mut attrs = std::collections::BTreeMap::new();
-            if let Ok(cat) = polyglot_lib::load_catalog(project_root, config)
-                && let Some((_, res)) = cat
-                    .locales
-                    .iter()
-                    .find(|(loc, _)| loc.to_string().eq_ignore_ascii_case(locale))
-                && let Some(msg) = res.messages.get(msg_id)
-            {
-                if let Some(val) = &msg.value {
-                    body = polyglot_lib::preview_pattern(val, 4096);
-                }
-                for (k, v) in &msg.attributes {
-                    attrs.insert(k.clone(), polyglot_lib::preview_pattern(v, 4096));
-                }
-            }
-            attrs.insert(attr_name.to_string(), raw_value.to_string());
-            polyglot_lib::EntryUpsert {
-                key: msg_id.to_string(),
-                body,
-                attributes: attrs.into_iter().collect(),
-                comment: None,
-                file: None,
-            }
-        } else {
-            polyglot_lib::EntryUpsert {
-                key: key.to_string(),
-                body: raw_value.to_string(),
-                attributes: Default::default(),
-                comment: None,
-                file: None,
-            }
+        let upsert = polyglot_lib::EntryUpsert {
+            key: key.to_string(),
+            body: raw_value.to_string(),
+            attributes: Default::default(),
+            comment: None,
+            file: None,
         };
 
         let written = store.upsert_entries(

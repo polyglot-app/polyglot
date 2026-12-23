@@ -15,7 +15,7 @@ fn sample_catalog_and_config(
     targets: Vec<TargetConfig>,
 ) -> (PolyglotConfig, polyglot_lib::ProjectCatalog) {
     let mut cfg =
-        PolyglotConfig::default_sample_with_format("PolyglotFixture", SourceFormat::Fluent);
+        PolyglotConfig::default_sample_with_format("PolyglotFixture", SourceFormat::IcuV2);
     cfg.project.locales = vec!["en".to_string(), "es".to_string()];
     cfg.targets = targets;
 
@@ -69,22 +69,39 @@ liked = { $gender ->
 special-chars = Es "@citado" el { DATETIME($date) }.
 "#;
 
-    let mut raw = BTreeMap::new();
-    raw.insert(
-        "en".to_string(),
-        vec![(PathBuf::from("locales/en/main.ftl"), en_ftl.to_string())],
-    );
-    raw.insert(
-        "es".to_string(),
-        vec![(PathBuf::from("locales/es/main.ftl"), es_ftl.to_string())],
+    let en_lang: unic_langid::LanguageIdentifier = "en".parse().unwrap();
+    let es_lang: unic_langid::LanguageIdentifier = "es".parse().unwrap();
+    let en_parsed =
+        polyglot_lib::parser::parse_ftl(en_ftl, &PathBuf::from("locales/en/main.ftl"), "en");
+    let es_parsed =
+        polyglot_lib::parser::parse_ftl(es_ftl, &PathBuf::from("locales/es/main.ftl"), "es");
+    assert!(
+        en_parsed.diagnostics.is_empty() && es_parsed.diagnostics.is_empty(),
+        "unexpected parse diagnostics: {:?} {:?}",
+        en_parsed.diagnostics,
+        es_parsed.diagnostics
     );
 
-    let catalog = build_catalog_from_sources(&cfg, &raw).unwrap();
-    assert!(
-        catalog.diagnostics.is_empty(),
-        "unexpected parse diagnostics: {:#?}",
-        catalog.diagnostics
-    );
+    let mut en_res = polyglot_lib::LocaleResource::new(en_lang.clone(), SourceFormat::IcuV2);
+    en_res.messages = en_parsed.messages;
+    en_res.terms = en_parsed.terms;
+    en_res.resource_comments = en_parsed.resource_comments;
+
+    let mut es_res = polyglot_lib::LocaleResource::new(es_lang.clone(), SourceFormat::IcuV2);
+    es_res.messages = es_parsed.messages;
+    es_res.terms = es_parsed.terms;
+    es_res.resource_comments = es_parsed.resource_comments;
+
+    let mut locales = indexmap::IndexMap::new();
+    locales.insert(en_lang.clone(), en_res);
+    locales.insert(es_lang, es_res);
+
+    let catalog = polyglot_lib::ProjectCatalog {
+        source_format: SourceFormat::IcuV2,
+        source_locale: en_lang,
+        locales,
+        diagnostics: Vec::new(),
+    };
     (cfg, catalog)
 }
 
@@ -2374,15 +2391,15 @@ fn emits_valid_java_properties_with_comments_escaping_and_icu_plurals() {
     );
 
     // Verify escaping of special characters (newlines and backslashes)
-    let mut esc_cfg = PolyglotConfig::default_sample_with_format("JavaEsc", SourceFormat::Fluent);
+    let mut esc_cfg = PolyglotConfig::default_sample_with_format("JavaEsc", SourceFormat::IcuV2);
     esc_cfg.project.locales = vec!["en".to_string()];
     esc_cfg.targets = vec![target("java_properties", TargetFormat::JavaProperties)];
     let mut esc_raw = BTreeMap::new();
     esc_raw.insert(
         "en".to_string(),
         vec![(
-            PathBuf::from("locales/en.ftl"),
-            "# Multi-line note\nplugin-banner =\n    Line 1\n    Line 2\\end\n".to_string(),
+            PathBuf::from("locales/en.mf2"),
+            "# Multi-line note\nplugin-banner =\n    Line 1\n    Line 2\\\\end\n".to_string(),
         )],
     );
     let esc_cat = build_catalog_from_sources(&esc_cfg, &esc_raw).unwrap();

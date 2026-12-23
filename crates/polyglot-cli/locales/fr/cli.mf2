@@ -5,7 +5,7 @@ cli-about = Compilateur de localisation pour ICU MessageFormat v2 et Fluent, cib
 cli-init-about = Crée un nouveau polyglot.toml et des fichiers de localisation de départ
 cli-init-path-help = Répertoire à initialiser (par défaut, le répertoire courant)
 cli-init-name-help = Nom du projet
-cli-init-source-format-help = Format du catalogue source (icu-v2 par défaut, ou fluent)
+cli-init-source-format-help = Format du catalogue source (icu-v2)
 cli-init-force-help = Écraser le polyglot.toml existant s'il est présent
 cli-build-about = Compile les fichiers source dans les formats cibles configurés
 cli-build-config-help = Chemin vers polyglot.toml ou vers le répertoire du projet
@@ -25,7 +25,6 @@ cli-watch-strict-help = Fait échouer la recompilation si un avertissement du co
 
 # Libellés des formats source et cibles
 source-format-icu-v2 = ICU MessageFormat v2 (.mf2)
-source-format-fluent = Project Fluent (.ftl)
 target-format-fluent = Fluent (.ftl)
 target-format-rust-keys = Clés Rust (.rs)
 target-format-apple-xcstrings = Catalogue de chaînes Apple (.xcstrings)
@@ -144,7 +143,7 @@ cli-import-about = Importer des fichiers de localisation de formats pris en char
 cli-import-source-help = Répertoire source contenant les fichiers de localisation à analyser et à importer
 cli-import-output-help = Répertoire de destination du nouveau projet Polyglot
 cli-import-source-locale-help = Étiquette BCP 47 de la langue source (détectée automatiquement si elle est omise)
-cli-import-source-format-help = Format source de sortie (icu-v2 ou fluent)
+cli-import-source-format-help = Format source de sortie (icu-v2)
 cli-import-name-help = Nom du projet (par défaut, le nom du répertoire de destination)
 cli-import-no-comments-help = Omettre les commentaires de traduction dans les fichiers source générés
 cli-import-no-targets-help = Ne pas configurer automatiquement de cibles de compilation pour les formats importés

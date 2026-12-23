@@ -6,7 +6,6 @@ use crate::error::PolyglotError;
 use crate::storage::automerge_doc::{EntryDocValue, FileDocMeta, LocaleDoc, bytes_to_hex};
 use crate::storage::glossary::{GlossaryTermUpsert, load_glossary_doc};
 use crate::storage::glossary_doc::GlossaryTermSnapshot;
-use crate::storage::search::{SearchDocType, delete_search_doc, upsert_search_doc};
 use crate::storage::sync::{load_or_create_locale_doc, persist_locale_doc_commit};
 use crate::storage::tm::{EntryUpsert, TranslationOrigin};
 use crate::storage::{TranslationStore, now_epoch_ms};
@@ -167,7 +166,6 @@ pub struct GlossaryHistoryPage {
 #[derive(Clone, Copy)]
 enum LocaleTouchedSection {
     Message,
-    Term,
     File,
 }
 
@@ -545,28 +543,14 @@ impl TranslationStore {
         let short_hash = &target_change_hash_hex[..target_change_hash_hex.len().min(7)];
 
         match kind {
-            HistoryItemKind::Message | HistoryItemKind::Attribute | HistoryItemKind::Comment => {
-                self.revert_message_field(
-                    project_root,
-                    config,
-                    locale,
-                    entry_key,
-                    attribute_name,
-                    kind,
-                    &live_doc,
-                    &hist_doc,
-                    short_hash,
-                )
-            }
-            HistoryItemKind::Term => self.revert_term_entry(
+            HistoryItemKind::Message | HistoryItemKind::Comment => self.revert_message_field(
                 project_root,
                 config,
-                project.id,
-                doc_id,
-                change_count,
                 locale,
                 entry_key,
-                &mut live_doc,
+                attribute_name,
+                kind,
+                &live_doc,
                 &hist_doc,
                 short_hash,
             ),
@@ -582,11 +566,12 @@ impl TranslationStore {
                 &hist_doc,
                 short_hash,
             ),
-            HistoryItemKind::GlossaryTerm | HistoryItemKind::GlossaryTranslation => {
-                Err(PolyglotError::Storage(
-                    "use revert_glossary_history_item for glossary history entries".into(),
-                ))
-            }
+            HistoryItemKind::Attribute
+            | HistoryItemKind::Term
+            | HistoryItemKind::GlossaryTerm
+            | HistoryItemKind::GlossaryTranslation => Err(PolyglotError::Storage(
+                "use revert_glossary_history_item for glossary history entries".into(),
+            )),
         }
     }
 
@@ -691,16 +676,6 @@ impl TranslationStore {
             HistoryItemKind::Message => {
                 next.body = hist_entry.body.clone();
             }
-            HistoryItemKind::Attribute => {
-                let attr = attribute_name.ok_or_else(|| {
-                    PolyglotError::Storage("attribute_name required to revert attribute".into())
-                })?;
-                if let Some(val) = hist_entry.attributes.get(attr) {
-                    next.attributes.insert(attr.to_string(), val.clone());
-                } else {
-                    next.attributes.shift_remove(attr);
-                }
-            }
             HistoryItemKind::Comment => {
                 next.comment = hist_entry.comment.clone();
             }
@@ -715,11 +690,11 @@ impl TranslationStore {
             comment: Some(next.comment.unwrap_or_default()),
             file: Some(next.file),
         };
-        let label = match (kind, attribute_name) {
-            (HistoryItemKind::Attribute, Some(a)) => format!("{entry_key}.{a}"),
-            (HistoryItemKind::Comment, _) => format!("{entry_key} comment"),
+        let label = match kind {
+            HistoryItemKind::Comment => format!("{entry_key} comment"),
             _ => entry_key.to_string(),
         };
+        let _ = attribute_name;
         let msg = format!("Revert {label} to {short_hash}");
         let written = self.upsert_entries(
             project_root,
@@ -735,88 +710,6 @@ impl TranslationStore {
         Ok(RevertResult {
             change_hash_hex: hash_hex,
             materialized_paths: written,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn revert_term_entry(
-        &mut self,
-        project_root: &Path,
-        config: &PolyglotConfig,
-        project_id: i64,
-        doc_id: i64,
-        change_count: i64,
-        locale: &str,
-        term_key: &str,
-        live_doc: &mut LocaleDoc,
-        hist_doc: &LocaleDoc,
-        short_hash: &str,
-    ) -> Result<RevertResult, PolyglotError> {
-        let hist_terms = hist_doc.read_terms()?;
-        let Some(hist_term) = hist_terms.get(term_key) else {
-            return Err(PolyglotError::Storage(format!(
-                "term '-{term_key}' did not exist at revision {short_hash}"
-            )));
-        };
-        live_doc.upsert_term(term_key, hist_term)?;
-        let msg = format!("Revert -{term_key} to {short_hash}");
-        let label = self.local_person.display_name.clone();
-        let pid = self.local_person.id.clone();
-        let change_hash = persist_locale_doc_commit(
-            &self.conn,
-            doc_id,
-            live_doc,
-            change_count,
-            Some(&pid),
-            Some(&label),
-            Some(&msg),
-        )?;
-
-        let attrs_json = serde_json::to_string(&hist_term.attributes)?;
-        let now = now_epoch_ms();
-        self.conn.execute(
-            "UPDATE entries SET raw_body = ?1, attributes_json = ?2, comment = ?3,
-                last_change_hash = COALESCE(?4, last_change_hash), updated_at = ?5
-             WHERE project_id = ?6 AND locale = ?7 AND entry_kind = 'term' AND entry_key = ?8",
-            params![
-                hist_term.body,
-                attrs_json,
-                hist_term.comment,
-                change_hash.as_deref(),
-                now,
-                project_id,
-                locale,
-                term_key
-            ],
-        )?;
-        upsert_search_doc(
-            &self.conn,
-            project_id,
-            locale,
-            SearchDocType::Term,
-            term_key,
-            &hist_term.body,
-            &hist_term.body,
-        )?;
-        if let Some(ref c) = hist_term.comment {
-            upsert_search_doc(
-                &self.conn,
-                project_id,
-                locale,
-                SearchDocType::Comment,
-                term_key,
-                c,
-                c,
-            )?;
-        } else {
-            let source_ref = format!("{locale}:term:{term_key}");
-            delete_search_doc(&self.conn, project_id, SearchDocType::Comment, &source_ref)?;
-        }
-
-        let mat = self.materialize_project_to_disk(project_root, config, Some(locale))?;
-        Ok(RevertResult {
-            change_hash_hex: change_hash.as_deref().map(bytes_to_hex),
-            materialized_paths: mat.files_written,
         })
     }
 
@@ -983,7 +876,7 @@ fn extract_locale_commit_slice(
     page_size: usize,
     out: &mut Vec<LocaleHistoryItem>,
 ) -> Result<Option<HistoryPageCursor>, PolyglotError> {
-    let total_keys = touched.messages.len() + touched.terms.len() + touched.files.len();
+    let total_keys = touched.messages.len() + touched.files.len();
     if key_offset >= total_keys {
         return Ok(None);
     }
@@ -995,16 +888,6 @@ fn extract_locale_commit_slice(
     };
     let curr_msgs = if !touched.messages.is_empty() {
         full_doc.section_map_at("messages", after)?
-    } else {
-        None
-    };
-    let prev_terms = if !touched.terms.is_empty() {
-        full_doc.section_map_at("terms", before)?
-    } else {
-        None
-    };
-    let curr_terms = if !touched.terms.is_empty() {
-        full_doc.section_map_at("terms", after)?
     } else {
         None
     };
@@ -1028,12 +911,6 @@ fn extract_locale_commit_slice(
     );
     ordered_keys.extend(
         touched
-            .terms
-            .iter()
-            .map(|k| (LocaleTouchedSection::Term, k.as_str())),
-    );
-    ordered_keys.extend(
-        touched
             .files
             .iter()
             .map(|k| (LocaleTouchedSection::File, k.as_str())),
@@ -1049,19 +926,6 @@ fn extract_locale_commit_slice(
                     prev.as_ref(),
                     curr.as_ref(),
                     HistoryItemKind::Message,
-                    meta,
-                    locale,
-                    out,
-                );
-            }
-            LocaleTouchedSection::Term => {
-                let prev = full_doc.read_entry_in_section_at(prev_terms.as_ref(), key, before)?;
-                let curr = full_doc.read_entry_in_section_at(curr_terms.as_ref(), key, after)?;
-                diff_single_entry(
-                    key,
-                    prev.as_ref(),
-                    curr.as_ref(),
-                    HistoryItemKind::Term,
                     meta,
                     locale,
                     out,
@@ -1198,19 +1062,6 @@ fn push_added_entry(
         None,
         Some(entry.body.clone()),
     ));
-    for (attr, val) in &entry.attributes {
-        out.push(make_locale_item(
-            meta,
-            locale,
-            &entry.file,
-            key,
-            Some(attr.clone()),
-            HistoryItemKind::Attribute,
-            HistoryChangeAction::Added,
-            None,
-            Some(val.clone()),
-        ));
-    }
     if let Some(ref c) = entry.comment {
         out.push(make_locale_item(
             meta,
@@ -1247,48 +1098,6 @@ fn push_modified_entry(
             Some(prev.body.clone()),
             Some(curr.body.clone()),
         ));
-    }
-    for (attr, val) in &curr.attributes {
-        match prev.attributes.get(attr) {
-            None => out.push(make_locale_item(
-                meta,
-                locale,
-                &curr.file,
-                key,
-                Some(attr.clone()),
-                HistoryItemKind::Attribute,
-                HistoryChangeAction::Added,
-                None,
-                Some(val.clone()),
-            )),
-            Some(old_val) if old_val != val => out.push(make_locale_item(
-                meta,
-                locale,
-                &curr.file,
-                key,
-                Some(attr.clone()),
-                HistoryItemKind::Attribute,
-                HistoryChangeAction::Modified,
-                Some(old_val.clone()),
-                Some(val.clone()),
-            )),
-            _ => {}
-        }
-    }
-    for (attr, old_val) in &prev.attributes {
-        if !curr.attributes.contains_key(attr) {
-            out.push(make_locale_item(
-                meta,
-                locale,
-                &curr.file,
-                key,
-                Some(attr.clone()),
-                HistoryItemKind::Attribute,
-                HistoryChangeAction::Deleted,
-                Some(old_val.clone()),
-                None,
-            ));
-        }
     }
     if prev.comment != curr.comment {
         let action = match (&prev.comment, &curr.comment) {

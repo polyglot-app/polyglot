@@ -1354,14 +1354,9 @@ impl ImportWizardModal {
 
     fn render_format_selector(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mf2_label = source_format_label(SourceFormat::IcuV2);
-        let ftl_label = source_format_label(SourceFormat::Fluent);
         let mf2_tip = tf(
             keys::TOOLTIP_IMPORT_FORMAT_OPTION,
             &[("format", mf2_label.as_str().into())],
-        );
-        let ftl_tip = tf(
-            keys::TOOLTIP_IMPORT_FORMAT_OPTION,
-            &[("format", ftl_label.as_str().into())],
         );
 
         let mf2_btn = Button::new("import-format-mf2-btn")
@@ -1371,14 +1366,6 @@ impl ImportWizardModal {
             .label(mf2_label)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.set_output_format(SourceFormat::IcuV2, cx);
-            }));
-        let ftl_btn = Button::new("import-format-ftl-btn")
-            .accessibility_id("import-wizard.format.fluent")
-            .accessibility_label(ftl_label.clone())
-            .small()
-            .label(ftl_label)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.set_output_format(SourceFormat::Fluent, cx);
             }));
 
         v_flex()
@@ -1390,28 +1377,15 @@ impl ImportWizardModal {
                     .text_color(cx.theme().foreground)
                     .child(t(keys::IMPORT_WIZARD_OUTPUT_FORMAT_LABEL)),
             )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(with_tooltip(
-                        "import-format-mf2-tip",
-                        mf2_tip,
-                        if self.output_format == SourceFormat::IcuV2 {
-                            mf2_btn.primary()
-                        } else {
-                            mf2_btn.outline()
-                        },
-                    ))
-                    .child(with_tooltip(
-                        "import-format-ftl-tip",
-                        ftl_tip,
-                        if self.output_format == SourceFormat::Fluent {
-                            ftl_btn.primary()
-                        } else {
-                            ftl_btn.outline()
-                        },
-                    )),
-            )
+            .child(h_flex().gap_2().child(with_tooltip(
+                "import-format-mf2-tip",
+                mf2_tip,
+                if self.output_format == SourceFormat::IcuV2 {
+                    mf2_btn.primary()
+                } else {
+                    mf2_btn.outline()
+                },
+            )))
     }
 
     fn render_option_switches(&self, cx: &mut Context<Self>) -> impl IntoElement {

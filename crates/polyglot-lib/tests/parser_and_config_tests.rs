@@ -65,7 +65,7 @@ output = "b.tsv"
 
 #[test]
 fn parser_recovers_from_syntax_errors_with_line_and_column() {
-    let mut cfg = PolyglotConfig::default_sample_with_format("SyntaxTest", SourceFormat::Fluent);
+    let mut cfg = PolyglotConfig::default_sample_with_format("SyntaxTest", SourceFormat::IcuV2);
     cfg.project.locales = vec!["en".to_string()];
     cfg.targets.clear();
 
@@ -73,8 +73,8 @@ fn parser_recovers_from_syntax_errors_with_line_and_column() {
     raw.insert(
         "en".to_string(),
         vec![(
-            PathBuf::from("locales/en/main.ftl"),
-            "valid = Hello\ninvalid key = oops\nstill-valid = World\n".to_string(),
+            PathBuf::from("locales/en/main.mf2"),
+            "valid = Hello\nbroken = {$unclosed\nstill-valid = World\n".to_string(),
         )],
     );
 
@@ -93,8 +93,8 @@ fn parser_recovers_from_syntax_errors_with_line_and_column() {
 }
 
 #[test]
-fn resolver_detects_cycles_and_strips_bidi_isolation_with_warnings() {
-    let mut cfg = PolyglotConfig::default_sample_with_format("CycleAndBidi", SourceFormat::Fluent);
+fn resolver_strips_bidi_isolation_with_warnings() {
+    let mut cfg = PolyglotConfig::default_sample_with_format("BidiCheck", SourceFormat::IcuV2);
     cfg.project.locales = vec!["en".to_string()];
     cfg.targets = vec![TargetConfig {
         id: "icu1".to_string(),
@@ -104,21 +104,17 @@ fn resolver_detects_cycles_and_strips_bidi_isolation_with_warnings() {
         include_comments: false,
     }];
 
-    let ftl = "loop-a = { loop-b }\nloop-b = { loop-a }\nbidi = Hello \u{2068}{ $name }\u{2069}!\n";
+    let mf2 = "bidi = Hello \u{2068}{$name}\u{2069}!\n";
     let mut raw = BTreeMap::new();
     raw.insert(
         "en".to_string(),
-        vec![(PathBuf::from("locales/en/main.ftl"), ftl.to_string())],
+        vec![(PathBuf::from("locales/en/main.mf2"), mf2.to_string())],
     );
 
     let catalog = build_catalog_from_sources(&cfg, &raw).unwrap();
     let report = compile_catalog(&cfg, &catalog, None).unwrap();
     let diags = &report.targets[0].diagnostics;
 
-    assert!(
-        diags.iter().any(|d| d.code == WarningCode::CyclicReference),
-        "expected CyclicReference warning, got: {diags:#?}"
-    );
     assert!(
         diags
             .iter()
@@ -133,7 +129,7 @@ fn resolver_detects_cycles_and_strips_bidi_isolation_with_warnings() {
 
 #[test]
 fn bundle_validation_errors_on_duplicate_ids_across_files() {
-    let mut cfg = PolyglotConfig::default_sample_with_format("DupIds", SourceFormat::Fluent);
+    let mut cfg = PolyglotConfig::default_sample_with_format("DupIds", SourceFormat::IcuV2);
     cfg.project.locales = vec!["en".to_string()];
     cfg.targets.clear();
 
@@ -141,8 +137,8 @@ fn bundle_validation_errors_on_duplicate_ids_across_files() {
     raw.insert(
         "en".to_string(),
         vec![
-            (PathBuf::from("a.ftl"), "hello = First\n".to_string()),
-            (PathBuf::from("b.ftl"), "hello = Second\n".to_string()),
+            (PathBuf::from("a.mf2"), "hello = First\n".to_string()),
+            (PathBuf::from("b.mf2"), "hello = Second\n".to_string()),
         ],
     );
 
@@ -156,7 +152,7 @@ fn bundle_validation_errors_on_duplicate_ids_across_files() {
     assert_eq!(dup_diag.message_id.as_deref(), Some("hello"));
     assert_eq!(
         dup_diag.file.as_deref(),
-        Some(std::path::Path::new("b.ftl"))
+        Some(std::path::Path::new("b.mf2"))
     );
 }
 

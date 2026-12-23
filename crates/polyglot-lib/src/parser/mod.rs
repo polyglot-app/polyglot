@@ -1,25 +1,22 @@
-//! Source file parsers, formatters and deletion helpers for Fluent and ICU MessageFormat 2.
+//! Source file parsers, formatters and deletion helpers for ICU MessageFormat 2
+//! (plus `.ftl` parsing used by the Fluent importer).
 
 /// Helpers for deleting message definitions from source files.
 pub mod delete;
-/// Project Fluent (`.ftl`) source parser.
+/// Project Fluent (`.ftl`) parser used by the Fluent importer.
 pub mod fluent;
-/// Canonical source formatters for `.mf2` and `.ftl` files.
+/// Canonical source formatter for `.mf2` files.
 pub mod format;
 /// ICU MessageFormat 2 (`.mf2`) source parser.
 pub mod icu_mf2;
 
 pub use delete::{delete_message_from_project_files, delete_message_from_source};
 pub use fluent::parse_ftl;
-pub use format::{
-    FormatFilesReport, format_fluent_source, format_mf2_source, format_project_files,
-    format_source_str,
-};
+pub use format::{FormatFilesReport, format_mf2_source, format_project_files, format_source_str};
 
 use crate::config::SourceFormat;
 use crate::diagnostics::CompilerDiagnostic;
 use crate::ir::{LocaleResource, MessageEntry, SpanInfo, TermEntry};
-use fluent::FluentSourceParser;
 use icu_mf2::IcuMf2SourceParser;
 use indexmap::IndexMap;
 use std::path::Path;
@@ -60,7 +57,6 @@ pub trait SourceParser: Send + Sync {
 pub fn parser_for(format: SourceFormat) -> Box<dyn SourceParser> {
     match format {
         SourceFormat::IcuV2 => Box::new(IcuMf2SourceParser),
-        SourceFormat::Fluent => Box::new(FluentSourceParser),
     }
 }
 

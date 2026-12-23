@@ -23,10 +23,10 @@ All workspace dependencies have been reviewed, initialized, and locked in `Cargo
 
 ## Workspace Architecture & Rules
 
-- `crates/polyglot-lib`: Core Fluent parser (`fluent-syntax`), IR, compiler warnings/diagnostics, TOML config (`polyglot.toml`), and target format emitters. Must remain independent of `clap` and `gpui-kit`.
+- `crates/polyglot-lib`: Core ICU MessageFormat v2 parser (`mf2-syntax` / `mf2-model`), Fluent `.ftl` importer (`fluent-syntax`), IR, compiler warnings/diagnostics, TOML config (`polyglot.toml`), and target format emitters. Must remain independent of `clap` and `gpui-kit`.
 - `crates/polyglot-cli`: Command-line interface using `clap` and `tokio`.
 - `crates/polyglot-gui`: Cross-platform desktop GUI using Longbridge `gpui-kit`.
-- **Source of Truth**: Project Fluent (`.ftl`) is always the source of truth. Emit explicit compiler warnings whenever a Fluent feature is unsupported or lossily represented in a target format.
+- **Source of Truth**: ICU MessageFormat v2 (`.mf2`) is always the source of truth. Emit explicit compiler warnings whenever an MF2 feature is unsupported or lossily represented in a target format.
 - **Fixture Output Directory**: All fixtures under `fixtures/` MUST use `build/` (e.g. `output = "build/android"`) for compiled target outputs so they are ignored by `.gitignore` (`/fixtures/**/build/`). Do NOT use `dist/` or other output directory names in fixture `polyglot.toml` files.
 - **Version Source of Truth**: `[workspace.package].version` in the root `Cargo.toml` is the single source of truth for Polyglot's release version across Rust crates, packaging scripts, the website and CI workflows. Do NOT reintroduce separate version manifest files; read the workspace version via `scripts/workspace-version.sh` (or `just version`) or directly from root `Cargo.toml`.
 - **Native File Dialogs**: Do NOT customize native file/folder dialog button labels (always leave `PathPromptOptions::prompt` as `None` so the OS uses its standard default button label).

@@ -42,7 +42,6 @@ pub fn count(id: &str, n: usize) -> String {
 pub fn source_format_label(format: SourceFormat) -> String {
     let key = match format {
         SourceFormat::IcuV2 => keys::SOURCE_FORMAT_ICU_V2,
-        SourceFormat::Fluent => keys::SOURCE_FORMAT_FLUENT,
     };
     t(key)
 }

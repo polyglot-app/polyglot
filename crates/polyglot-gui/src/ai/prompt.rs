@@ -71,27 +71,16 @@ fn workspace_system_prompt(ws: &WorkspacePromptContext) -> String {
         .projects
         .iter()
         .any(|p| p.source_format == SourceFormat::IcuV2);
-    let has_fluent = ws
-        .projects
-        .iter()
-        .any(|p| p.source_format == SourceFormat::Fluent);
 
     let mut guides = String::new();
     if has_mf2 {
         guides.push_str(crate::i18n::prompts::GUIDE_MF2.trim_end());
-    }
-    if has_fluent {
-        if !guides.is_empty() {
-            guides.push_str("\n\n");
-        }
-        guides.push_str(crate::i18n::prompts::GUIDE_FLUENT.trim_end());
     }
 
     let mut project_lines = String::new();
     for proj in &ws.projects {
         let fmt_name = match proj.source_format {
             SourceFormat::IcuV2 => "ICU MF2 (.mf2)",
-            SourceFormat::Fluent => "Fluent (.ftl)",
         };
         let locales = if proj.locales.is_empty() {
             proj.source_locale.clone()
@@ -169,12 +158,10 @@ pub fn system_prompt(ctx: Option<&ProjectContext>) -> String {
 
     let format_name = match ctx.source_format {
         SourceFormat::IcuV2 => "ICU MessageFormat 2 (.mf2)",
-        SourceFormat::Fluent => "Project Fluent (.ftl)",
     };
 
     let format_guide = match ctx.source_format {
         SourceFormat::IcuV2 => crate::i18n::prompts::GUIDE_MF2.trim_end(),
-        SourceFormat::Fluent => crate::i18n::prompts::GUIDE_FLUENT.trim_end(),
     };
 
     let locales_str = if ctx.locales.is_empty() {

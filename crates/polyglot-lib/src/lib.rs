@@ -71,7 +71,7 @@ pub use locales::{
 pub use lock::ProjectBuildLock;
 pub use parser::{
     FormatFilesReport, delete_message_from_project_files, delete_message_from_source,
-    format_fluent_source, format_mf2_source, format_project_files, format_source_str,
+    format_mf2_source, format_project_files, format_source_str,
 };
 pub use preview::{
     MessagePreviewSnapshot, MessageVariableSpec, PreviewLocaleEntry, PreviewLocaleStatus,

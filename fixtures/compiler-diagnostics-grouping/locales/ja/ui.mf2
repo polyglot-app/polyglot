@@ -1,0 +1,12 @@
+### Japanese translations
+
+cart-items =
+    .input {$count :number}
+    .match $count
+    0 {{カートは空です}}
+    * {{カートに {$count} 件の商品があります}}
+
+order-total = 合計: {$amount :number style=currency currency=JPY}
+
+user-name = ユーザー名
+user_name = アカウントID

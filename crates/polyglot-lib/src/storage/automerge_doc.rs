@@ -915,15 +915,11 @@ fn read_string_list_at(
 pub(crate) fn source_format_tag(format: SourceFormat) -> &'static str {
     match format {
         SourceFormat::IcuV2 => "icu_v2",
-        SourceFormat::Fluent => "fluent",
     }
 }
 
-pub(crate) fn parse_source_format_tag(tag: &str) -> SourceFormat {
-    match tag {
-        "fluent" => SourceFormat::Fluent,
-        _ => SourceFormat::IcuV2,
-    }
+pub(crate) fn parse_source_format_tag(_tag: &str) -> SourceFormat {
+    SourceFormat::IcuV2
 }
 
 pub(crate) fn encode_heads(heads: &[ChangeHash]) -> Vec<u8> {

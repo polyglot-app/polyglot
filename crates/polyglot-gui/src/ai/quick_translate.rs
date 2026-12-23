@@ -149,10 +149,6 @@ fn build_quick_translate_prompts(req: &QuickTranslateRequest) -> (String, String
             "ICU MessageFormat 2 (.mf2)",
             "Preserve all MF2 syntax verbatim: placeholders like {$name}, functions like :number/:datetime, .input/.local/.match directives, selector keys and markup tags.",
         ),
-        SourceFormat::Fluent => (
-            "Project Fluent (.ftl)",
-            "Preserve all Fluent syntax verbatim: placeables like { $name }, terms like { -brand }, function calls, selectors and variant keys.",
-        ),
     };
 
     let protected_rule = if req.protected_terms.is_empty() {

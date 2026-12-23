@@ -1325,7 +1325,6 @@ fn prefix_key_across_stems(
 fn format_prefixed_key(stem: &str, key: &str, output_format: SourceFormat) -> String {
     let sep = match output_format {
         SourceFormat::IcuV2 => '.',
-        SourceFormat::Fluent => '-',
     };
     let clean_stem: String = stem
         .chars()

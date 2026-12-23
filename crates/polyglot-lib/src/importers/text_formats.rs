@@ -15,8 +15,7 @@ use crate::importers::common::{
 };
 use crate::importers::json_formats::parse_vue_pattern;
 use crate::ir::{InlineExpr, LocaleResource, Pattern, PatternElement, SelectVariant, VariantKey};
-use crate::parser::SourceParser as _;
-use crate::parser::fluent::FluentSourceParser;
+use crate::parser::parse_ftl;
 use indexmap::IndexMap;
 use std::path::Path;
 use unic_langid::LanguageIdentifier;
@@ -639,7 +638,7 @@ fn parse_dtd_entity(body: &str) -> Option<(String, String)> {
     Some((key.to_string(), unescaped))
 }
 
-/// Imports a Project Fluent (`.ftl`) file via the existing `FluentSourceParser`.
+/// Imports a Project Fluent (`.ftl`) file via `parse_ftl`.
 pub fn import_fluent_ftl(
     path: &Path,
     content: &str,
@@ -650,7 +649,7 @@ pub fn import_fluent_ftl(
     let Some(res) = get_or_create_locale(locales, locale_tag, source_format) else {
         return Ok(());
     };
-    let parsed = FluentSourceParser.parse_file(content, path, locale_tag);
+    let parsed = parse_ftl(content, path, locale_tag);
     for rc in parsed.resource_comments {
         if let Some(c) = clean_comment(Some(rc)) {
             res.resource_comments.push(c);

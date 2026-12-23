@@ -729,7 +729,6 @@ mod workspace_model_tests {
             assert!(!output_group_name(fmt).is_empty());
         }
         assert_eq!(source_file_extension(SourceFormat::IcuV2), "mf2");
-        assert_eq!(source_file_extension(SourceFormat::Fluent), "ftl");
     }
 
     #[test]
@@ -2481,12 +2480,12 @@ mod ai_providers_keystore_agent_prompt_tests {
 
         let proj_ctx = ProjectContext {
             project_name: "Demo".into(),
-            source_format: SourceFormat::Fluent,
+            source_format: SourceFormat::IcuV2,
             source_locale: "en".into(),
             locales: vec![],
             source_dir: "locales".into(),
             targets: vec![],
-            active_file: Some("locales/en/ui.ftl".into()),
+            active_file: Some("locales/en/ui.mf2".into()),
             active_locale: None,
             glossary_summary: GlossaryPromptSummary {
                 protected_terms: vec!["Polyglot".into()],
@@ -2524,7 +2523,6 @@ mod ai_providers_keystore_agent_prompt_tests {
                 projects: vec![mf2_ctx, proj_ctx],
             })));
         assert!(ws_prompt.contains("ICU MessageFormat 2"));
-        assert!(ws_prompt.contains("Project Fluent"));
 
         let unknown_tag_prompt = build_auto_translate_project_prompt("Demo", "en", "zz-ZZ");
         assert!(unknown_tag_prompt.contains("`zz-ZZ`"));

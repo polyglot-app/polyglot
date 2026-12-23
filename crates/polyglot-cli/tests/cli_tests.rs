@@ -150,7 +150,8 @@ async fn cli_init_fluent_and_strict_term_warning() {
     let dir = tmp.path();
     let dir_s = dir.to_str().unwrap();
 
-    let out = run_cli(
+    // `fluent` is no longer accepted as a source format
+    let bad = run_cli(
         &[
             "init",
             dir_s,
@@ -162,18 +163,32 @@ async fn cli_init_fluent_and_strict_term_warning() {
         None,
     )
     .await;
+    bad.assert_err();
+
+    let out = run_cli(
+        &[
+            "init",
+            dir_s,
+            "--name",
+            "StrictApp",
+            "--source-format",
+            "icu-v2",
+        ],
+        None,
+    )
+    .await;
     out.assert_ok();
-    assert!(out.stdout.contains("Project Fluent"));
-    assert!(dir.join("locales/en/main.ftl").exists());
-    assert!(dir.join("locales/es/main.ftl").exists());
+    assert!(out.stdout.contains("ICU MessageFormat v2"));
+    assert!(dir.join("locales/en/main.mf2").exists());
+    assert!(dir.join("locales/es/main.mf2").exists());
 
     let out = run_cli(&["build", "--config", dir_s, "--strict"], None).await;
     out.assert_err();
-    assert!(out.stderr.contains("warning[W001]"));
+    assert!(out.stderr.contains("warning[W"));
 }
 
 #[tokio::test]
-async fn cli_build_fails_on_fluent_syntax_error() {
+async fn cli_build_fails_on_mf2_syntax_error() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path();
     fs::create_dir_all(dir.join("locales/en")).unwrap();
@@ -186,7 +201,7 @@ name = "Broken"
 source_locale = "en"
 locales = ["en"]
 source_dir = "locales"
-source_format = "fluent"
+source_format = "icu_v2"
 
 [[targets]]
 id = "csv"
@@ -195,7 +210,7 @@ output = "build/strings.csv"
 "#,
     )
     .unwrap();
-    fs::write(dir.join("locales/en/main.ftl"), "broken = {\n").unwrap();
+    fs::write(dir.join("locales/en/main.mf2"), "broken = {{{\n").unwrap();
 
     let out = run_cli(&["build", "--config", dir.to_str().unwrap()], None).await;
     out.assert_err();
@@ -283,16 +298,16 @@ async fn cli_import_mixed_codec_fixture_and_error_paths() {
     .await;
     err_dup.assert_err();
 
-    // --force + fluent + keep + --no-comments + --no-targets
-    let ftl_out = tmp.path().join("imported-ftl");
+    // --force + icu-v2 + keep + --no-comments + --no-targets
+    let keep_out = tmp.path().join("imported-keep");
     let out = run_cli(
         &[
             "import",
             fixture.to_str().unwrap(),
             "--output",
-            ftl_out.to_str().unwrap(),
+            keep_out.to_str().unwrap(),
             "--source-format",
-            "fluent",
+            "icu-v2",
             "--on-duplicate",
             "keep",
             "--no-comments",
@@ -303,8 +318,8 @@ async fn cli_import_mixed_codec_fixture_and_error_paths() {
     )
     .await;
     out.assert_ok();
-    assert!(out.stdout.contains("Project Fluent"));
-    assert!(ftl_out.join("polyglot.toml").exists());
+    assert!(out.stdout.contains("ICU MessageFormat v2"));
+    assert!(keep_out.join("polyglot.toml").exists());
 }
 
 #[tokio::test]
@@ -833,7 +848,7 @@ async fn cli_renders_pretty_snippets_and_diagnostics_render_edge_cases() {
     )
     .await;
     out.assert_ok();
-    assert!(out.stderr.contains("warning[W001]"));
+    assert!(out.stderr.contains("warning[W011]"));
     assert!(out.stderr.contains("warning[W014]"));
     assert!(out.stderr.contains("defined in source locale 'en' here"));
 
@@ -1189,10 +1204,8 @@ fn i18n_generated_fluent_and_all_format_labels() {
     assert_eq!(count(keys::COUNT_WARNINGS, 0), "0 warnings");
     assert_eq!(count(keys::COUNT_WARNINGS, 1), "1 warning");
 
-    // Cover every SourceFormat and TargetFormat label arm
-    for sf in [SourceFormat::IcuV2, SourceFormat::Fluent] {
-        assert!(!source_format_label(sf).is_empty());
-    }
+    // Cover SourceFormat and TargetFormat label arms
+    assert!(!source_format_label(SourceFormat::IcuV2).is_empty());
     let all_targets = [
         TargetFormat::Fluent,
         TargetFormat::RustKeys,

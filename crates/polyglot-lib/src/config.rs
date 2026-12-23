@@ -27,8 +27,6 @@ pub enum SourceFormat {
     /// ICU MessageFormat v2 (`.mf2`).
     #[default]
     IcuV2,
-    /// Project Fluent (`.ftl`).
-    Fluent,
 }
 
 impl SourceFormat {
@@ -36,7 +34,6 @@ impl SourceFormat {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::IcuV2 => "ICU MessageFormat v2 (.mf2)",
-            Self::Fluent => "Fluent (.ftl)",
         }
     }
 
@@ -44,7 +41,6 @@ impl SourceFormat {
     pub fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::IcuV2 => &["mf2"],
-            Self::Fluent => &["ftl"],
         }
     }
 
@@ -52,7 +48,6 @@ impl SourceFormat {
     pub fn default_include(self) -> Vec<String> {
         match self {
             Self::IcuV2 => vec!["**/*.mf2".to_string()],
-            Self::Fluent => vec!["**/*.ftl".to_string()],
         }
     }
 }
@@ -610,7 +605,7 @@ impl PolyglotConfig {
         project_name: impl Into<String>,
         source_format: SourceFormat,
     ) -> Self {
-        let mut targets = vec![
+        let targets = vec![
             TargetConfig {
                 id: "apple".to_string(),
                 format: TargetFormat::AppleXcstrings,
@@ -653,16 +648,14 @@ impl PolyglotConfig {
                 plural_style: AndroidPluralStyle::default(),
                 include_comments: true,
             },
-        ];
-        if source_format != SourceFormat::Fluent {
-            targets.push(TargetConfig {
+            TargetConfig {
                 id: "fluent".to_string(),
                 format: TargetFormat::Fluent,
                 output: PathBuf::from("build/fluent"),
                 plural_style: AndroidPluralStyle::default(),
                 include_comments: true,
-            });
-        }
+            },
+        ];
 
         Self {
             version: 1,
@@ -829,13 +822,14 @@ impl PolyglotConfigDraft {
         }
     }
 
-    /// Creates an unconfigured starter draft with no assumed source language, format, or targets.
+    /// Creates an unconfigured starter draft with the default source format and no assumed
+    /// source language or targets.
     pub fn new_blank(project_name: impl Into<String>) -> Self {
         Self {
             version: 1,
             project: ProjectConfigDraft {
                 name: project_name.into(),
-                source_format: None,
+                source_format: Some(SourceFormat::default()),
                 source_locale: None,
                 locales: Vec::new(),
                 source_dir: default_source_dir(),
