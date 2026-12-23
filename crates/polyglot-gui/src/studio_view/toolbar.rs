@@ -285,6 +285,7 @@ impl PolyglotStudio {
 
                                 h_flex()
                                     .id(("project-tab", ix))
+                                    .test_support()
                                     .accessibility_id(format!("toolbar.project-tab.{ix}"))
                                     .aria_label(tab_tip.clone())
                                     .tooltip(text_tooltip(tab_tip))

@@ -1640,16 +1640,16 @@ fn clicking_project_tab_stops_mouse_down_propagation_and_switches_tab(cx: &mut T
 
     vcx.update(|_, cx| {
         assert_eq!(studio.read(cx).open_project_count(), 2);
-        assert_eq!(studio.read(cx).active_project_index(), Some(0));
+        assert_eq!(studio.read(cx).active_project_index(), Some(1));
     });
 
-    let tab1_center = vcx
+    let tab0_center = vcx
         .update(|window, _| {
             window
-                .try_find(("project-tab", 1usize))
+                .try_find(("project-tab", 0usize))
                 .map(|el| el.bounds().center())
         })
-        .expect("second project tab should be rendered");
+        .expect("first project tab should be rendered");
 
     // Dispatch MouseDown directly so we can assert `propagate == false` (required on Windows
     // so `WM_NCLBUTTONDOWN(HTCAPTION)` inside TitleBar does not swallow `WM_NCLBUTTONUP`).
@@ -1657,7 +1657,7 @@ fn clicking_project_tab_stops_mouse_down_propagation_and_switches_tab(cx: &mut T
         window.dispatch_event(
             gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
                 button: gpui_kit::MouseButton::Left,
-                position: tab1_center,
+                position: tab0_center,
                 modifiers: Modifiers::default(),
                 click_count: 1,
                 first_mouse: false,
@@ -1678,7 +1678,7 @@ fn clicking_project_tab_stops_mouse_down_propagation_and_switches_tab(cx: &mut T
         window.dispatch_event(
             gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
                 button: gpui_kit::MouseButton::Left,
-                position: tab1_center,
+                position: tab0_center,
                 modifiers: Modifiers::default(),
                 click_count: 1,
             }),
@@ -1688,6 +1688,6 @@ fn clicking_project_tab_stops_mouse_down_propagation_and_switches_tab(cx: &mut T
     render_and_settle(&mut vcx);
 
     vcx.update(|_, cx| {
-        assert_eq!(studio.read(cx).active_project_index(), Some(1));
+        assert_eq!(studio.read(cx).active_project_index(), Some(0));
     });
 }
