@@ -170,11 +170,22 @@ fn build_http_client(timeout: Duration) -> Result<reqwest::Client> {
         .context("failed to initialize HTTP client")
 }
 
+/// Appends a timestamp-based `r=<nanos>` query parameter to bypass CDN/edge caching.
+pub fn cache_busted_url(url: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let sep = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{sep}r={nanos}")
+}
+
 /// Issues a lightweight `HEAD` request to determine the exact download size in bytes for `spec`.
 pub async fn probe_sandbox_size_for(spec: &SandboxSpec) -> Option<u64> {
     let client = build_http_client(Duration::from_secs(6)).ok()?;
     for url in sandbox_download_urls_for(spec) {
-        let Ok(resp) = client.head(&url).send().await else {
+        let req_url = cache_busted_url(&url);
+        let Ok(resp) = client.head(&req_url).send().await else {
             continue;
         };
         if !resp.status().is_success() {
@@ -198,8 +209,9 @@ async fn download_from_url(
     url: &str,
     tx: &mpsc::UnboundedSender<SandboxProgress>,
 ) -> Result<Vec<u8>> {
+    let req_url = cache_busted_url(url);
     let mut response = client
-        .get(url)
+        .get(&req_url)
         .send()
         .await
         .with_context(|| format!("failed to request {url}"))?;
@@ -239,8 +251,9 @@ pub fn extract_zip_bytes(
 }
 
 async fn download_text_from_url(client: &reqwest::Client, url: &str) -> Result<String> {
+    let req_url = cache_busted_url(url);
     let response = client
-        .get(url)
+        .get(&req_url)
         .send()
         .await
         .with_context(|| format!("failed to request {url}"))?;

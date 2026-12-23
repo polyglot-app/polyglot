@@ -1567,9 +1567,10 @@ mod highlighter_tests {
 mod sandbox_tests {
     use crate::test_helpers::TempDir;
     use polyglot_gui::sandbox::{
-        FALLBACK_SANDBOX_SIZE_BYTES, SANDBOXES, SandboxProgress, default_sandbox,
-        extract_zip_bytes, format_download_size, is_in_sandbox, sandbox_dir, sandbox_download_urls,
-        sandbox_download_urls_for, sandbox_exists, sandbox_project_dir, sandbox_project_exists,
+        FALLBACK_SANDBOX_SIZE_BYTES, SANDBOXES, SandboxProgress, cache_busted_url,
+        default_sandbox, extract_zip_bytes, format_download_size, is_in_sandbox, sandbox_dir,
+        sandbox_download_urls, sandbox_download_urls_for, sandbox_exists, sandbox_project_dir,
+        sandbox_project_exists,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1641,6 +1642,11 @@ mod sandbox_tests {
             urls[0],
             "https://downloads.polyglotstudio.app/sandbox/todo-sandbox.zip"
         );
+        let busted = cache_busted_url(&urls[0]);
+        assert!(busted.starts_with(&format!("{}?r=", urls[0])));
+        assert!(busted.split("?r=").nth(1).unwrap().chars().all(|c| c.is_ascii_digit()));
+        let busted_existing = cache_busted_url("https://example.com/a.zip?foo=1");
+        assert!(busted_existing.starts_with("https://example.com/a.zip?foo=1&r="));
 
         let sb = sandbox_dir().unwrap_or_else(|e| panic!("sandbox_dir: {e}"));
         assert_eq!(SANDBOXES.len(), 2);
