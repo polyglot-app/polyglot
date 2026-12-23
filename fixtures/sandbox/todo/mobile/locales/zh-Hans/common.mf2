@@ -1,0 +1,46 @@
+### Taskflow Mobile App — Common UI Strings (Simplified Chinese)
+
+# App Identity & Navigation
+app_name = Taskflow
+nav_inbox = 收集箱
+nav_today = 今天
+nav_upcoming = 即将到来
+nav_projects = 项目
+nav_settings = 设置
+
+# Common Actions
+action_save = 保存
+action_cancel = 取消
+action_delete = 删除
+action_done = 完成
+action_edit = 编辑
+action_add = 添加
+action_share = 分享
+action_search = 搜索
+action_retry = 重试
+action_undo = 撤销
+action_close = 关闭
+action_confirm = 确认
+action_duplicate = 复制
+action_move = 移动
+action_archive = 归档
+
+# Relative Dates & Time
+date_today = 今天
+date_tomorrow = 明天
+date_yesterday = 昨天
+date_next_week = 下周
+date_overdue = 已逾期
+date_no_due_date = 无截止日期
+date_due_at = {$time} 截止
+
+# Status & Errors
+status_loading = 加载中...
+status_saving = 保存中...
+status_offline_banner = 当前处于离线状态，恢复联网后将自动同步更改。
+error_generic = 出了点问题，请重试。
+error_network = 无法连接到 Taskflow 服务器，请检查网络连接。
+error_session_expired = 登录状态已过期，请重新登录以继续同步。
+toast_saved = 更改已保存
+toast_copied = 已复制到剪贴板
+toast_sync_complete = 所有任务均为最新状态

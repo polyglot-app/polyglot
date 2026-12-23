@@ -1,0 +1,94 @@
+### Taskflow Mobile App — Tasks & Lists (Indonesian)
+
+# Headers & Empty States
+tasks_title_inbox = Kotak Masuk
+tasks_title_today = Hari Ini
+tasks_title_upcoming = Mendatang
+tasks_empty_inbox_title = Kotak masuk Anda kosong
+tasks_empty_inbox_body = Catat ide cepat, keperluan, atau pengingat di sini lalu atur nanti.
+tasks_empty_today_title = Semua tugas hari ini selesai
+tasks_empty_today_body = Nikmati waktu luang Anda atau rencanakan kegiatan untuk besok.
+tasks_empty_search_title = Tidak ada tugas yang cocok
+tasks_empty_search_body = Tidak ada tugas yang cocok dengan "{$query}". Coba kata kunci lain atau hapus filter.
+
+# Task Counts (Plurals)
+tasks_remaining_count =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} tugas tersisa}}
+
+tasks_overdue_count =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} tugas terlambat}}
+
+tasks_completed_count =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} tugas selesai}}
+
+tasks_subtasks_remaining =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} subtugas tersisa}}
+
+tasks_selected_count =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} tugas dipilih}}
+
+tasks_search_results_count =
+    .input {$count :number}
+    .match $count
+    * {{{$count :number} hasil untuk "{$query}"}}
+
+# Task Creation & Editing
+task_new_title = Tugas Baru
+task_edit_title = Edit Tugas
+task_title_placeholder = Apa yang perlu dilakukan?
+task_notes_placeholder = Tambahkan catatan, tautan, atau detail...
+task_field_due_date = Tenggat waktu
+task_field_reminder = Pengingat
+task_field_priority = Prioritas
+task_field_project = Proyek
+task_field_tags = Tag
+task_field_repeat = Ulangi
+task_field_subtasks = Subtugas
+task_add_subtask_placeholder = Tambah subtugas...
+task_validation_title_required = Masukkan judul tugas sebelum menyimpan.
+
+# Priority Levels
+priority_none = Tidak ada
+priority_low = Rendah
+priority_medium = Sedang
+priority_high = Tinggi
+priority_urgent = Mendesak
+
+# Repeat Schedules
+repeat_never = Tidak pernah
+repeat_daily = Setiap hari
+repeat_weekdays = Hari kerja
+repeat_weekly = Setiap minggu
+repeat_monthly = Setiap bulan
+repeat_yearly = Setiap tahun
+
+# Filters & Sorting
+filter_all = Semua
+filter_active = Aktif
+filter_completed = Selesai
+filter_high_priority = Prioritas tinggi
+sort_due_date = Urutkan menurut tenggat
+sort_priority = Urutkan menurut prioritas
+sort_title = Urutkan menurut abjad
+sort_manual = Urutan manual
+
+# Confirmations & Feedback
+task_completed_toast = "{$title}" selesai
+task_deleted_toast = "{$title}" dihapus
+task_delete_confirm_title = Hapus tugas?
+task_delete_confirm_body = "{$title}" beserta semua subtugasnya akan dihapus secara permanen.
+tasks_clear_completed_title = Hapus tugas yang selesai?
+tasks_clear_completed_body =
+    .input {$count :number}
+    .match $count
+    * {{Hapus {$count :number} tugas yang sudah selesai dari daftar ini?}}

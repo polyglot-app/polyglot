@@ -1,0 +1,53 @@
+### Taskflow Mobile App — Settings & Account (Spanish)
+
+# Section Headers
+settings_title = Ajustes
+settings_section_account = Cuenta
+settings_section_notifications = Notificaciones
+settings_section_appearance = Apariencia
+settings_section_sync = Sincronización y copias
+settings_section_about = Acerca de
+
+# Account
+settings_account_signed_in_as = Sesión iniciada como {$email}
+settings_account_plan_free = Plan gratuito
+settings_account_plan_pro = Taskflow Pro
+settings_account_manage_subscription = Gestionar suscripción
+settings_account_sign_out = Cerrar sesión
+settings_account_sign_out_confirm_title = ¿Cerrar sesión en Taskflow?
+settings_account_sign_out_confirm_body = Las tareas locales aún no sincronizadas permanecerán en este dispositivo.
+settings_account_delete = Eliminar cuenta
+settings_account_delete_confirm_title = ¿Eliminar tu cuenta de forma permanente?
+settings_account_delete_confirm_body = Todas las tareas, proyectos y listas compartidas se eliminarán y no se podrán recuperar.
+
+# Notifications & Reminders
+settings_notifications_enable = Notificaciones push
+settings_notifications_daily_digest = Resumen diario matutino
+settings_notifications_digest_time = Hora del resumen
+settings_notifications_due_reminders = Recordatorios de vencimiento
+settings_notifications_quiet_hours = Horas de silencio
+settings_notifications_quiet_hours_desc = Silenciar alertas no urgentes de {$start} a {$end}
+
+# Appearance & Preferences
+settings_appearance_theme = Tema
+settings_theme_system = Igual que el sistema
+settings_theme_light = Claro
+settings_theme_dark = Oscuro
+settings_appearance_language = Idioma
+settings_appearance_start_of_week = Inicio de la semana
+settings_weekday_sunday = Domingo
+settings_weekday_monday = Lunes
+settings_appearance_badge_count = Insignia en el icono
+settings_appearance_badge_desc = Mostrar el recuento de tareas vencidas y de hoy en el icono de la app
+
+# Sync & Backup
+settings_sync_now = Sincronizar ahora
+settings_sync_last_synced = Última sincronización: {$time}
+settings_sync_export = Exportar tareas
+settings_sync_import = Importar copia de seguridad
+
+# About
+settings_about_version = Versión {$version}
+settings_about_help = Centro de ayuda
+settings_about_privacy = Política de privacidad
+settings_about_terms = Condiciones del servicio

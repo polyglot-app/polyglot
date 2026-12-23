@@ -1,0 +1,8 @@
+version = 1
+
+[workspace]
+name = "Taskflow"
+members = [
+    "mobile",
+    "website",
+]

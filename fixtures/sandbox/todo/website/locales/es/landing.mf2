@@ -1,0 +1,37 @@
+### Taskflow Website — Landing Page (Spanish)
+
+# Hero Section
+hero.badge = Ya disponible en iOS, Android y la web
+hero.title = Organiza tu día sin distracciones
+hero.subtitle = Taskflow combina captura rápida, recordatorios inteligentes y sincronización fluida entre dispositivos para que siempre sepas qué toca después.
+hero.primaryCta = Empieza gratis
+hero.secondaryCta = Ver demo de 2 minutos
+hero.socialProof =
+    .input {$count :number}
+    .match $count
+    one {{Con la confianza de {$count :number} equipo en todo el mundo}}
+    *   {{Con la confianza de {$count :number} equipos en todo el mundo}}
+
+# Feature Highlights
+features.heading = Todo lo que necesitas para mantener el ritmo
+features.subheading = Diseñado para ofrecer velocidad en el móvil y claridad en el escritorio.
+features.captureTitle = Captura instantánea
+features.captureBody = Añade tareas en segundos con fechas límite, prioridades y etiquetas reutilizables.
+features.syncTitle = Sincronización sin conexión
+features.syncBody = Marca tareas durante un vuelo o trayecto. Todo se actualiza automáticamente al recuperar la conexión.
+features.remindersTitle = Recordatorios cuidadosos
+features.remindersBody = Configura horarios flexibles, resúmenes matutinos y horas de silencio que respetan tu concentración.
+features.projectsTitle = Proyectos compartidos
+features.projectsBody = Organiza las tareas del hogar o coordina lanzamientos con listas compartidas en tiempo real.
+
+# Testimonials
+testimonials.heading = Elegido por creadores y equipos
+testimonials.quoteOne = «Taskflow reemplazó tres aplicaciones distintas para mí. Mi resumen matutino mantiene cada entrega bajo control.»
+testimonials.authorOne = Maya Lin, Diseñadora de producto
+testimonials.quoteTwo = «La sincronización sin conexión es impecable. Planifico toda mi semana en el tren y al llegar al escritorio todo está listo.»
+testimonials.authorTwo = Carlos Méndez, Ingeniero principal
+
+# Bottom CTA
+bottomCta.heading = ¿Listo para días más tranquilos y productivos?
+bottomCta.subheading = Crea una cuenta gratuita en menos de un minuto. Sin tarjeta de crédito.
+bottomCta.button = Consigue Taskflow gratis

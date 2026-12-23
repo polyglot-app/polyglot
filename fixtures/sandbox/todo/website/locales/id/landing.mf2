@@ -1,0 +1,36 @@
+### Taskflow Website — Landing Page (Indonesian)
+
+# Hero Section
+hero.badge = Kini tersedia di iOS, Android, dan web
+hero.title = Atur hari Anda tanpa kerumitan
+hero.subtitle = Taskflow memadukan pencatatan cepat, pengingat cerdas, dan sinkronisasi lintas perangkat yang mulus agar Anda selalu tahu prioritas berikutnya.
+hero.primaryCta = Mulai gratis
+hero.secondaryCta = Tonton demo 2 menit
+hero.socialProof =
+    .input {$count :number}
+    .match $count
+    * {{Dipercaya oleh {$count :number} tim di seluruh dunia}}
+
+# Feature Highlights
+features.heading = Semua yang Anda butuhkan untuk tetap fokus
+features.subheading = Dirancang agar cepat di ponsel dan jelas di desktop.
+features.captureTitle = Pencatatan instan
+features.captureBody = Tambahkan tugas dalam hitungan detik lengkap dengan tenggat, prioritas, dan tag yang dapat digunakan kembali.
+features.syncTitle = Sinkronisasi offline-first
+features.syncBody = Centang tugas saat di pesawat atau perjalanan. Semuanya tersinkronisasi otomatis saat Anda kembali online.
+features.remindersTitle = Pengingat yang bijak
+features.remindersBody = Atur jadwal fleksibel, ringkasan pagi, dan jam tenang yang menghargai fokus Anda.
+features.projectsTitle = Proyek bersama
+features.projectsBody = Rencanakan keperluan rumah tangga atau koordinasikan peluncuran produk dengan daftar bersama secara real-time.
+
+# Testimonials
+testimonials.heading = Disukai oleh kreator dan tim
+testimonials.quoteOne = "Taskflow menggantikan tiga aplikasi terpisah bagi saya. Ringkasan pagi saya menjaga setiap tenggat tetap terkendali."
+testimonials.authorOne = Maya Lin, Desainer Produk
+testimonials.quoteTwo = "Sinkronisasi offline-nya sangat andal. Saya merencanakan seluruh minggu di kereta dan semuanya sudah siap di meja kerja."
+testimonials.authorTwo = Carlos Mendez, Staff Engineer
+
+# Bottom CTA
+bottomCta.heading = Siap menjalani hari yang lebih tenang dan fokus?
+bottomCta.subheading = Buat akun gratis dalam kurang dari satu menit. Tanpa kartu kredit.
+bottomCta.button = Dapatkan Taskflow gratis

@@ -1,0 +1,40 @@
+### Taskflow Website — Common Navigation & Footer (Indonesian)
+
+# Header Navigation
+nav.features = Fitur
+nav.pricing = Harga
+nav.download = Unduh
+nav.changelog = Catatan Rilis
+nav.blog = Blog
+nav.signIn = Masuk
+nav.getStarted = Mulai gratis
+nav.languageLabel = Bahasa
+
+# Footer
+footer.tagline = Tetap fokus, selesaikan tepat waktu, dan nikmati hari yang lebih tenang.
+footer.productHeading = Produk
+footer.resourcesHeading = Sumber Daya
+footer.companyHeading = Perusahaan
+footer.legalHeading = Legal
+footer.linkIos = Taskflow untuk iOS
+footer.linkAndroid = Taskflow untuk Android
+footer.linkWeb = Aplikasi web
+footer.linkHelp = Pusat Bantuan
+footer.linkTemplates = Templat
+footer.linkStatus = Status sistem
+footer.linkAbout = Tentang kami
+footer.linkCareers = Karier
+footer.linkContact = Kontak
+footer.linkPrivacy = Kebijakan Privasi
+footer.linkTerms = Ketentuan Layanan
+footer.linkSecurity = Keamanan
+footer.copyright = © {$year} Taskflow Inc. Seluruh hak cipta dilindungi.
+
+# Common CTAs & Status
+cta.downloadIos = Unduh di App Store
+cta.downloadAndroid = Dapatkan di Google Play
+cta.tryWeb = Buka aplikasi web
+cta.learnMore = Pelajari lebih lanjut
+status.notFoundTitle = Halaman tidak ditemukan
+status.notFoundBody = Halaman yang Anda cari mungkin telah dipindahkan atau dihapus.
+status.backHome = Kembali ke beranda

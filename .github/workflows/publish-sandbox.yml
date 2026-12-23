@@ -36,34 +36,44 @@ jobs:
       - name: Install wrangler CLI
         run: npm install -g wrangler
 
-      - name: Package sandbox archive via polyglot-action
+      - name: Package Polyglot sandbox archive via polyglot-action
         uses: polyglot-app/polyglot-action@v1
         with:
           command: archive export
           working-directory: "."
           output: dist/sandbox/polyglot-sandbox.zip
 
-      - name: Generate SHA-256 checksum
+      - name: Package Todo sandbox archive via polyglot-action
+        uses: polyglot-app/polyglot-action@v1
+        with:
+          command: archive export
+          working-directory: "fixtures/sandbox/todo"
+          output: dist/sandbox/todo-sandbox.zip
+
+      - name: Generate SHA-256 checksums
         working-directory: dist/sandbox
         run: |
-          sha256sum "polyglot-sandbox.zip" > "polyglot-sandbox.zip.sha256"
+          for filename in polyglot-sandbox.zip todo-sandbox.zip; do
+            sha256sum "${filename}" > "${filename}.sha256"
+          done
           ls -lh
 
-      - name: Upload sandbox archive to Cloudflare R2
+      - name: Upload sandbox archives to Cloudflare R2
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           BUCKET: ${{ inputs.bucket }}
         run: |
-          filename="polyglot-sandbox.zip"
-          wrangler r2 object put "${BUCKET}/sandbox/${filename}" \
-            --file "dist/sandbox/${filename}" \
-            --content-type "application/zip" \
-            --cache-control "public, max-age=300, must-revalidate" \
-            --remote
-          wrangler r2 object put "${BUCKET}/sandbox/${filename}.sha256" \
-            --file "dist/sandbox/${filename}.sha256" \
-            --content-type "text/plain; charset=utf-8" \
-            --cache-control "public, max-age=300, must-revalidate" \
-            --remote
-          echo "Uploaded https://downloads.polyglotstudio.app/sandbox/${filename}"
+          for filename in polyglot-sandbox.zip todo-sandbox.zip; do
+            wrangler r2 object put "${BUCKET}/sandbox/${filename}" \
+              --file "dist/sandbox/${filename}" \
+              --content-type "application/zip" \
+              --cache-control "public, max-age=300, must-revalidate" \
+              --remote
+            wrangler r2 object put "${BUCKET}/sandbox/${filename}.sha256" \
+              --file "dist/sandbox/${filename}.sha256" \
+              --content-type "text/plain; charset=utf-8" \
+              --cache-control "public, max-age=300, must-revalidate" \
+              --remote
+            echo "Uploaded https://downloads.polyglotstudio.app/sandbox/${filename}"
+          done

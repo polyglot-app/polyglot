@@ -1,0 +1,47 @@
+### Taskflow Website — Pricing Page (English)
+
+# Header & Billing Toggle
+pricing.heading = Simple, transparent pricing
+pricing.subheading = Start free and upgrade when you need unlimited projects, smart reminders, or team workspaces.
+pricing.billingMonthly = Monthly
+pricing.billingAnnual = Annual
+pricing.annualSavings = Save {$percent}%
+pricing.perMonth = {$price} / month
+pricing.perSeatMonth = {$price} / member / month
+
+# Free Plan
+pricing.free.name = Free
+pricing.free.description = For individuals organizing daily personal tasks.
+pricing.free.price = $0
+pricing.free.cta = Get started
+pricing.free.featureProjects =
+    .input {$count :number}
+    .match $count
+    one {{Up to {$count :number} active project}}
+    *   {{Up to {$count :number} active projects}}
+pricing.free.featureSync = Sync across iOS, Android, and web
+pricing.free.featureReminders = Standard due date reminders
+
+# Pro Plan
+pricing.pro.name = Pro
+pricing.pro.badge = Most popular
+pricing.pro.description = For power users who want unlimited projects and custom reminders.
+pricing.pro.cta = Start 14-day free trial
+pricing.pro.featureProjects = Unlimited projects and subtasks
+pricing.pro.featureReminders = Recurring schedules, quiet hours, and daily digest
+pricing.pro.featureBackups = Automatic encrypted backups
+
+# Team Plan
+pricing.team.name = Team
+pricing.team.description = For small teams sharing roadmaps, sprints, and recurring checklists.
+pricing.team.cta = Contact sales
+pricing.team.featureEverythingPro = Everything in Pro
+pricing.team.featureShared = Shared workspaces with role permissions
+pricing.team.featureSso = SAML SSO and priority support
+
+# Pricing FAQ
+pricing.faqHeading = Frequently asked questions
+pricing.faqTrialQ = Can I try Taskflow Pro before paying?
+pricing.faqTrialA = Yes. Every new Pro subscription includes a 14-day free trial with full access to all features.
+pricing.faqCancelQ = Can I cancel or switch plans at any time?
+pricing.faqCancelA = You can upgrade, downgrade, or cancel anytime from your account settings. Your tasks always remain exportable.

@@ -1,0 +1,40 @@
+### Taskflow Website — Common Navigation & Footer (Simplified Chinese)
+
+# Header Navigation
+nav.features = 功能
+nav.pricing = 定价
+nav.download = 下载
+nav.changelog = 更新日志
+nav.blog = 博客
+nav.signIn = 登录
+nav.getStarted = 免费开始
+nav.languageLabel = 语言
+
+# Footer
+footer.tagline = 保持专注，按时交付，享受更从容的每一天。
+footer.productHeading = 产品
+footer.resourcesHeading = 资源
+footer.companyHeading = 公司
+footer.legalHeading = 法律信息
+footer.linkIos = Taskflow iOS 版
+footer.linkAndroid = Taskflow Android 版
+footer.linkWeb = 网页版应用
+footer.linkHelp = 帮助中心
+footer.linkTemplates = 模板库
+footer.linkStatus = 系统状态
+footer.linkAbout = 关于我们
+footer.linkCareers = 加入我们
+footer.linkContact = 联系我们
+footer.linkPrivacy = 隐私政策
+footer.linkTerms = 服务条款
+footer.linkSecurity = 安全说明
+footer.copyright = © {$year} Taskflow Inc. 保留所有权利。
+
+# Common CTAs & Status
+cta.downloadIos = 在 App Store 下载
+cta.downloadAndroid = 在 Google Play 获取
+cta.tryWeb = 打开网页版
+cta.learnMore = 了解更多
+status.notFoundTitle = 页面未找到
+status.notFoundBody = 你访问的页面可能已被移动或删除。
+status.backHome = 返回首页

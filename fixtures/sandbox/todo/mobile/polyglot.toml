@@ -1,0 +1,28 @@
+version = 1
+
+[project]
+name = "Mobile App"
+source_format = "icu_v2"
+source_locale = "en"
+locales = [
+    "en",
+    "es",
+    "id",
+    "zh-Hans",
+    "ja",
+]
+source_dir = "locales"
+strict = false
+
+[[targets]]
+id = "apple"
+format = "apple_xcstrings"
+output = "build/apple/Localizable.xcstrings"
+include_comments = true
+
+[[targets]]
+id = "android"
+format = "android_xml"
+output = "build/android/res"
+plural_style = "plurals_xml"
+include_comments = true

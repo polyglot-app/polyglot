@@ -1,0 +1,53 @@
+### Taskflow Mobile App — Settings & Account (Simplified Chinese)
+
+# Section Headers
+settings_title = 设置
+settings_section_account = 账号
+settings_section_notifications = 通知
+settings_section_appearance = 外观
+settings_section_sync = 同步与备份
+settings_section_about = 关于
+
+# Account
+settings_account_signed_in_as = 已登录：{$email}
+settings_account_plan_free = 免费版
+settings_account_plan_pro = Taskflow Pro
+settings_account_manage_subscription = 管理订阅
+settings_account_sign_out = 退出登录
+settings_account_sign_out_confirm_title = 退出 Taskflow？
+settings_account_sign_out_confirm_body = 尚未同步的本地任务将保留在此设备上。
+settings_account_delete = 删除账号
+settings_account_delete_confirm_title = 永久删除你的账号？
+settings_account_delete_confirm_body = 所有任务、项目和共享列表都将被删除且无法恢复。
+
+# Notifications & Reminders
+settings_notifications_enable = 推送通知
+settings_notifications_daily_digest = 每日晨间摘要
+settings_notifications_digest_time = 摘要时间
+settings_notifications_due_reminders = 截止日期提醒
+settings_notifications_quiet_hours = 勿扰时段
+settings_notifications_quiet_hours_desc = 在 {$start} 至 {$end} 期间静音非紧急提醒
+
+# Appearance & Preferences
+settings_appearance_theme = 主题
+settings_theme_system = 跟随系统
+settings_theme_light = 浅色
+settings_theme_dark = 深色
+settings_appearance_language = 语言
+settings_appearance_start_of_week = 每周起始日
+settings_weekday_sunday = 周日
+settings_weekday_monday = 周一
+settings_appearance_badge_count = 应用图标角标
+settings_appearance_badge_desc = 在应用图标上显示逾期和今日任务数量
+
+# Sync & Backup
+settings_sync_now = 立即同步
+settings_sync_last_synced = 上次同步：{$time}
+settings_sync_export = 导出任务
+settings_sync_import = 导入备份
+
+# About
+settings_about_version = 版本 {$version}
+settings_about_help = 帮助中心
+settings_about_privacy = 隐私政策
+settings_about_terms = 服务条款

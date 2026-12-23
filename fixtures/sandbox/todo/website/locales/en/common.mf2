@@ -1,0 +1,40 @@
+### Taskflow Website — Common Navigation & Footer (English)
+
+# Header Navigation
+nav.features = Features
+nav.pricing = Pricing
+nav.download = Download
+nav.changelog = Changelog
+nav.blog = Blog
+nav.signIn = Sign in
+nav.getStarted = Get started free
+nav.languageLabel = Language
+
+# Footer
+footer.tagline = Stay focused, ship on time, and enjoy calmer days.
+footer.productHeading = Product
+footer.resourcesHeading = Resources
+footer.companyHeading = Company
+footer.legalHeading = Legal
+footer.linkIos = Taskflow for iOS
+footer.linkAndroid = Taskflow for Android
+footer.linkWeb = Web app
+footer.linkHelp = Help Center
+footer.linkTemplates = Templates
+footer.linkStatus = System status
+footer.linkAbout = About us
+footer.linkCareers = Careers
+footer.linkContact = Contact
+footer.linkPrivacy = Privacy Policy
+footer.linkTerms = Terms of Service
+footer.linkSecurity = Security
+footer.copyright = © {$year} Taskflow Inc. All rights reserved.
+
+# Common CTAs & Status
+cta.downloadIos = Download on the App Store
+cta.downloadAndroid = Get it on Google Play
+cta.tryWeb = Open web app
+cta.learnMore = Learn more
+status.notFoundTitle = Page not found
+status.notFoundBody = The page you are looking for may have been moved or deleted.
+status.backHome = Back to home

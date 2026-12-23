@@ -1,0 +1,37 @@
+### Taskflow Website — Landing Page (English)
+
+# Hero Section
+hero.badge = Now available on iOS, Android, and the web
+hero.title = Organize your day without the clutter
+hero.subtitle = Taskflow brings together quick capture, smart reminders, and effortless cross-device sync so you always know what matters next.
+hero.primaryCta = Start for free
+hero.secondaryCta = Watch 2-minute demo
+hero.socialProof =
+    .input {$count :number}
+    .match $count
+    one {{Trusted by {$count :number} team worldwide}}
+    *   {{Trusted by {$count :number} teams worldwide}}
+
+# Feature Highlights
+features.heading = Everything you need to stay in flow
+features.subheading = Built for speed on mobile and clarity on desktop.
+features.captureTitle = Instant capture
+features.captureBody = Add tasks in seconds with natural due dates, priorities, and reusable tags.
+features.syncTitle = Offline-first sync
+features.syncBody = Check off tasks on a flight or commute. Everything reconciles automatically when you are back online.
+features.remindersTitle = Thoughtful reminders
+features.remindersBody = Set location-friendly schedules, morning digests, and quiet hours that respect your focus.
+features.projectsTitle = Shared projects
+features.projectsBody = Plan household errands or coordinate product launches with real-time shared lists.
+
+# Testimonials
+testimonials.heading = Loved by makers and teams
+testimonials.quoteOne = "Taskflow replaced three separate apps for me. My morning digest keeps every deadline on track."
+testimonials.authorOne = Maya Lin, Product Designer
+testimonials.quoteTwo = "Offline sync is rock solid. I plan my entire week on the train and everything is ready at my desk."
+testimonials.authorTwo = Carlos Mendez, Staff Engineer
+
+# Bottom CTA
+bottomCta.heading = Ready for calmer, more focused days?
+bottomCta.subheading = Create a free account in under a minute. No credit card required.
+bottomCta.button = Get Taskflow free

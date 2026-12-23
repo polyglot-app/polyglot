@@ -1,0 +1,53 @@
+### Taskflow Mobile App — Settings & Account (Japanese)
+
+# Section Headers
+settings_title = 設定
+settings_section_account = アカウント
+settings_section_notifications = 通知
+settings_section_appearance = 外観
+settings_section_sync = 同期とバックアップ
+settings_section_about = このアプリについて
+
+# Account
+settings_account_signed_in_as = {$email} としてサインイン中
+settings_account_plan_free = 無料プラン
+settings_account_plan_pro = Taskflow Pro
+settings_account_manage_subscription = サブスクリプションを管理
+settings_account_sign_out = サインアウト
+settings_account_sign_out_confirm_title = Taskflow からサインアウトしますか？
+settings_account_sign_out_confirm_body = 未同期のローカルタスクはこのデバイスに残ります。
+settings_account_delete = アカウントを削除
+settings_account_delete_confirm_title = アカウントを完全に削除しますか？
+settings_account_delete_confirm_body = すべてのタスク、プロジェクト、共有リストが削除され、復元できません。
+
+# Notifications & Reminders
+settings_notifications_enable = プッシュ通知
+settings_notifications_daily_digest = 毎朝のダイジェスト
+settings_notifications_digest_time = ダイジェスト配信時刻
+settings_notifications_due_reminders = 期限リマインダー
+settings_notifications_quiet_hours = おやすみ時間
+settings_notifications_quiet_hours_desc = {$start} から {$end} まで緊急以外の通知をミュート
+
+# Appearance & Preferences
+settings_appearance_theme = テーマ
+settings_theme_system = システムに合わせる
+settings_theme_light = ライト
+settings_theme_dark = ダーク
+settings_appearance_language = 言語
+settings_appearance_start_of_week = 週の開始日
+settings_weekday_sunday = 日曜日
+settings_weekday_monday = 月曜日
+settings_appearance_badge_count = アプリアイコンのバッジ
+settings_appearance_badge_desc = 期限切れと今日のタスク数をアプリアイコンに表示
+
+# Sync & Backup
+settings_sync_now = 今すぐ同期
+settings_sync_last_synced = 最終同期: {$time}
+settings_sync_export = タスクをエクスポート
+settings_sync_import = バックアップをインポート
+
+# About
+settings_about_version = バージョン {$version}
+settings_about_help = ヘルプセンター
+settings_about_privacy = プライバシーポリシー
+settings_about_terms = 利用規約

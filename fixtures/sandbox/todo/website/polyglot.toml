@@ -1,0 +1,21 @@
+version = 1
+
+[project]
+name = "Website"
+source_format = "icu_v2"
+source_locale = "en"
+locales = [
+    "en",
+    "es",
+    "id",
+    "zh-Hans",
+    "ja",
+]
+source_dir = "locales"
+strict = false
+
+[[targets]]
+id = "next_intl"
+format = "next_intl"
+output = "build/next_intl"
+include_comments = false

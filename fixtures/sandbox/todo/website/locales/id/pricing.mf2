@@ -1,0 +1,46 @@
+### Taskflow Website — Pricing Page (Indonesian)
+
+# Header & Billing Toggle
+pricing.heading = Harga sederhana dan transparan
+pricing.subheading = Mulai gratis dan tingkatkan kapan saja saat Anda membutuhkan proyek tanpa batas, pengingat cerdas, atau ruang kerja tim.
+pricing.billingMonthly = Bulanan
+pricing.billingAnnual = Tahunan
+pricing.annualSavings = Hemat {$percent}%
+pricing.perMonth = {$price} / bulan
+pricing.perSeatMonth = {$price} / anggota / bulan
+
+# Free Plan
+pricing.free.name = Gratis
+pricing.free.description = Untuk individu yang mengatur tugas pribadi sehari-hari.
+pricing.free.price = $0
+pricing.free.cta = Mulai sekarang
+pricing.free.featureProjects =
+    .input {$count :number}
+    .match $count
+    * {{Hingga {$count :number} proyek aktif}}
+pricing.free.featureSync = Sinkronisasi di iOS, Android, dan web
+pricing.free.featureReminders = Pengingat tenggat waktu standar
+
+# Pro Plan
+pricing.pro.name = Pro
+pricing.pro.badge = Paling populer
+pricing.pro.description = Untuk pengguna aktif yang menginginkan proyek tanpa batas dan pengingat khusus.
+pricing.pro.cta = Mulai uji coba gratis 14 hari
+pricing.pro.featureProjects = Proyek dan subtugas tanpa batas
+pricing.pro.featureReminders = Jadwal berulang, jam tenang, dan ringkasan harian
+pricing.pro.featureBackups = Cadangan terenkripsi otomatis
+
+# Team Plan
+pricing.team.name = Tim
+pricing.team.description = Untuk tim kecil yang berbagi peta jalan, sprint, dan daftar periksa berulang.
+pricing.team.cta = Hubungi tim penjualan
+pricing.team.featureEverythingPro = Semua fitur di Pro
+pricing.team.featureShared = Ruang kerja bersama dengan izin peran
+pricing.team.featureSso = SAML SSO dan dukungan prioritas
+
+# Pricing FAQ
+pricing.faqHeading = Pertanyaan yang sering diajukan
+pricing.faqTrialQ = Bisakah saya mencoba Taskflow Pro sebelum membayar?
+pricing.faqTrialA = Ya. Setiap langganan Pro baru mencakup uji coba gratis 14 hari dengan akses penuh ke semua fitur.
+pricing.faqCancelQ = Bisakah saya membatalkan atau mengganti paket kapan saja?
+pricing.faqCancelA = Anda dapat meningkatkan, menurunkan, atau membatalkan paket kapan saja dari pengaturan akun. Tugas Anda selalu dapat diekspor.

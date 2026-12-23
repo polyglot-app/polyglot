@@ -1,0 +1,46 @@
+### Taskflow Mobile App — Common UI Strings (English)
+
+# App Identity & Navigation
+app_name = Taskflow
+nav_inbox = Inbox
+nav_today = Today
+nav_upcoming = Upcoming
+nav_projects = Projects
+nav_settings = Settings
+
+# Common Actions
+action_save = Save
+action_cancel = Cancel
+action_delete = Delete
+action_done = Done
+action_edit = Edit
+action_add = Add
+action_share = Share
+action_search = Search
+action_retry = Retry
+action_undo = Undo
+action_close = Close
+action_confirm = Confirm
+action_duplicate = Duplicate
+action_move = Move
+action_archive = Archive
+
+# Relative Dates & Time
+date_today = Today
+date_tomorrow = Tomorrow
+date_yesterday = Yesterday
+date_next_week = Next week
+date_overdue = Overdue
+date_no_due_date = No due date
+date_due_at = Due {$time}
+
+# Status & Errors
+status_loading = Loading...
+status_saving = Saving...
+status_offline_banner = You are offline. Changes will sync when you reconnect.
+error_generic = Something went wrong. Please try again.
+error_network = Unable to connect to Taskflow servers. Check your internet connection.
+error_session_expired = Your session has expired. Sign in again to continue syncing.
+toast_saved = Changes saved
+toast_copied = Copied to clipboard
+toast_sync_complete = All tasks are up to date

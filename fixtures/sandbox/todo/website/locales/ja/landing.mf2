@@ -1,0 +1,36 @@
+### Taskflow Website — Landing Page (Japanese)
+
+# Hero Section
+hero.badge = iOS、Android、Web で今すぐ利用可能
+hero.title = 煩雑さなく、一日をすっきり整理
+hero.subtitle = Taskflow は素早いタスク登録、スマートなリマインダー、シームレスなクロスデバイス同期を備え、次に大切なことを常に明確にします。
+hero.primaryCta = 無料で始める
+hero.secondaryCta = 2 分間のデモを見る
+hero.socialProof =
+    .input {$count :number}
+    .match $count
+    * {{世界中の {$count :number} チームに信頼されています}}
+
+# Feature Highlights
+features.heading = フロー状態を保つためのすべて
+features.subheading = モバイルでは軽快に、デスクトップでは見やすく設計されています。
+features.captureTitle = 瞬時に記録
+features.captureBody = 期限、優先度、再利用できるタグ付きで、数秒のうちにタスクを追加できます。
+features.syncTitle = オフラインファースト同期
+features.syncBody = フライト中や移動中でもタスクを完了にできます。オンラインに戻ると自動的にすべて同期されます。
+features.remindersTitle = 配慮の行き届いたリマインダー
+features.remindersBody = 集中を妨げない柔軟なスケジュール、朝のダイジェスト、おやすみ時間を設定できます。
+features.projectsTitle = 共有プロジェクト
+features.projectsBody = リアルタイムの共有リストで、家庭の予定から製品リリースまでスムーズに連携できます。
+
+# Testimonials
+testimonials.heading = クリエイターやチームに愛用されています
+testimonials.quoteOne = 「Taskflow のおかげで 3 つのアプリを 1 つにまとめられました。毎朝のダイジェストで締切を逃さなくなりました。」
+testimonials.authorOne = Maya Lin、プロダクトデザイナー
+testimonials.quoteTwo = 「オフライン同期がとても安定しています。電車の中で 1 週間の予定を立てれば、デスクに着く頃にはすべて準備完了です。」
+testimonials.authorTwo = Carlos Mendez、スタッフエンジニア
+
+# Bottom CTA
+bottomCta.heading = より穏やかで集中できる毎日を始めませんか？
+bottomCta.subheading = 1 分足らずで無料アカウントを作成できます。クレジットカードは不要です。
+bottomCta.button = Taskflow を無料で入手

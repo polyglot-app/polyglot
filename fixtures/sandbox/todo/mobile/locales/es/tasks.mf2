@@ -1,0 +1,101 @@
+### Taskflow Mobile App — Tasks & Lists (Spanish)
+
+# Headers & Empty States
+tasks_title_inbox = Bandeja de entrada
+tasks_title_today = Hoy
+tasks_title_upcoming = Próximas
+tasks_empty_inbox_title = Tu bandeja de entrada está vacía
+tasks_empty_inbox_body = Anota ideas rápidas, recados o recordatorios aquí y organízalos más tarde.
+tasks_empty_today_title = Todo al día por hoy
+tasks_empty_today_body = Disfruta de tu tiempo libre o planifica el día de mañana.
+tasks_empty_search_title = No hay tareas coincidentes
+tasks_empty_search_body = Ninguna tarea coincide con «{$query}». Prueba con otra palabra clave o borra los filtros.
+
+# Task Counts (Plurals)
+tasks_remaining_count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} tarea pendiente}}
+    *   {{{$count :number} tareas pendientes}}
+
+tasks_overdue_count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} tarea vencida}}
+    *   {{{$count :number} tareas vencidas}}
+
+tasks_completed_count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} tarea completada}}
+    *   {{{$count :number} tareas completadas}}
+
+tasks_subtasks_remaining =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} subtarea pendiente}}
+    *   {{{$count :number} subtareas pendientes}}
+
+tasks_selected_count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} tarea seleccionada}}
+    *   {{{$count :number} tareas seleccionadas}}
+
+tasks_search_results_count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} resultado para «{$query}»}}
+    *   {{{$count :number} resultados para «{$query}»}}
+
+# Task Creation & Editing
+task_new_title = Nueva tarea
+task_edit_title = Editar tarea
+task_title_placeholder = ¿Qué necesitas hacer?
+task_notes_placeholder = Añade notas, enlaces o detalles...
+task_field_due_date = Fecha límite
+task_field_reminder = Recordatorio
+task_field_priority = Prioridad
+task_field_project = Proyecto
+task_field_tags = Etiquetas
+task_field_repeat = Repetir
+task_field_subtasks = Subtareas
+task_add_subtask_placeholder = Añadir una subtarea...
+task_validation_title_required = Escribe un título para la tarea antes de guardar.
+
+# Priority Levels
+priority_none = Ninguna
+priority_low = Baja
+priority_medium = Media
+priority_high = Alta
+priority_urgent = Urgente
+
+# Repeat Schedules
+repeat_never = Nunca
+repeat_daily = Todos los días
+repeat_weekdays = Días laborables
+repeat_weekly = Cada semana
+repeat_monthly = Cada mes
+repeat_yearly = Cada año
+
+# Filters & Sorting
+filter_all = Todas
+filter_active = Activas
+filter_completed = Completadas
+filter_high_priority = Prioridad alta
+sort_due_date = Ordenar por fecha límite
+sort_priority = Ordenar por prioridad
+sort_title = Ordenar alfabéticamente
+sort_manual = Orden manual
+
+# Confirmations & Feedback
+task_completed_toast = «{$title}» completada
+task_deleted_toast = «{$title}» eliminada
+task_delete_confirm_title = ¿Eliminar tarea?
+task_delete_confirm_body = «{$title}» y todas sus subtareas se eliminarán de forma permanente.
+tasks_clear_completed_title = ¿Borrar tareas completadas?
+tasks_clear_completed_body =
+    .input {$count :number}
+    .match $count
+    one {{¿Eliminar {$count :number} tarea completada de esta lista?}}
+    *   {{¿Eliminar {$count :number} tareas completadas de esta lista?}}

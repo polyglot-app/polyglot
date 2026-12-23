@@ -1,0 +1,46 @@
+### Taskflow Mobile App — Common UI Strings (Indonesian)
+
+# App Identity & Navigation
+app_name = Taskflow
+nav_inbox = Kotak Masuk
+nav_today = Hari Ini
+nav_upcoming = Mendatang
+nav_projects = Proyek
+nav_settings = Pengaturan
+
+# Common Actions
+action_save = Simpan
+action_cancel = Batal
+action_delete = Hapus
+action_done = Selesai
+action_edit = Edit
+action_add = Tambah
+action_share = Bagikan
+action_search = Cari
+action_retry = Coba Lagi
+action_undo = Urungkan
+action_close = Tutup
+action_confirm = Konfirmasi
+action_duplicate = Duplikat
+action_move = Pindahkan
+action_archive = Arsipkan
+
+# Relative Dates & Time
+date_today = Hari ini
+date_tomorrow = Besok
+date_yesterday = Kemarin
+date_next_week = Minggu depan
+date_overdue = Terlambat
+date_no_due_date = Tanpa tenggat
+date_due_at = Tenggat {$time}
+
+# Status & Errors
+status_loading = Memuat...
+status_saving = Menyimpan...
+status_offline_banner = Anda sedang offline. Perubahan akan disinkronkan saat terhubung kembali.
+error_generic = Terjadi kesalahan. Silakan coba lagi.
+error_network = Tidak dapat terhubung ke server Taskflow. Periksa koneksi internet Anda.
+error_session_expired = Sesi Anda telah berakhir. Masuk kembali untuk melanjutkan sinkronisasi.
+toast_saved = Perubahan disimpan
+toast_copied = Disalin ke papan klip
+toast_sync_complete = Semua tugas sudah terbaru

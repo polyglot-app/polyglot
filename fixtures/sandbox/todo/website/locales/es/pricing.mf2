@@ -1,0 +1,47 @@
+### Taskflow Website — Pricing Page (Spanish)
+
+# Header & Billing Toggle
+pricing.heading = Precios claros y transparentes
+pricing.subheading = Empieza gratis y mejora tu plan cuando necesites proyectos ilimitados, recordatorios avanzados o espacios de equipo.
+pricing.billingMonthly = Mensual
+pricing.billingAnnual = Anual
+pricing.annualSavings = Ahorra un {$percent} %
+pricing.perMonth = {$price} / mes
+pricing.perSeatMonth = {$price} / miembro / mes
+
+# Free Plan
+pricing.free.name = Gratis
+pricing.free.description = Para personas que organizan sus tareas diarias.
+pricing.free.price = 0 $
+pricing.free.cta = Empezar
+pricing.free.featureProjects =
+    .input {$count :number}
+    .match $count
+    one {{Hasta {$count :number} proyecto activo}}
+    *   {{Hasta {$count :number} proyectos activos}}
+pricing.free.featureSync = Sincronización en iOS, Android y web
+pricing.free.featureReminders = Recordatorios estándar de vencimiento
+
+# Pro Plan
+pricing.pro.name = Pro
+pricing.pro.badge = Más popular
+pricing.pro.description = Para usuarios avanzados que buscan proyectos ilimitados y recordatorios a medida.
+pricing.pro.cta = Probar 14 días gratis
+pricing.pro.featureProjects = Proyectos y subtareas ilimitados
+pricing.pro.featureReminders = Repeticiones, horas de silencio y resumen diario
+pricing.pro.featureBackups = Copias de seguridad cifradas automáticas
+
+# Team Plan
+pricing.team.name = Equipo
+pricing.team.description = Para equipos pequeños que comparten hojas de ruta, sprints y listas recurrentes.
+pricing.team.cta = Contactar con ventas
+pricing.team.featureEverythingPro = Todo lo incluido en Pro
+pricing.team.featureShared = Espacios compartidos con permisos por rol
+pricing.team.featureSso = Inicio de sesión único SAML y soporte prioritario
+
+# Pricing FAQ
+pricing.faqHeading = Preguntas frecuentes
+pricing.faqTrialQ = ¿Puedo probar Taskflow Pro antes de pagar?
+pricing.faqTrialA = Sí. Cada nueva suscripción Pro incluye una prueba gratuita de 14 días con acceso completo a todas las funciones.
+pricing.faqCancelQ = ¿Puedo cancelar o cambiar de plan en cualquier momento?
+pricing.faqCancelA = Puedes mejorar, reducir o cancelar tu plan en cualquier momento desde los ajustes de tu cuenta. Tus tareas siempre se pueden exportar.

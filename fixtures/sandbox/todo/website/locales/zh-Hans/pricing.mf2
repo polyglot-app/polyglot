@@ -1,0 +1,46 @@
+### Taskflow Website — Pricing Page (Simplified Chinese)
+
+# Header & Billing Toggle
+pricing.heading = 简单透明的定价方案
+pricing.subheading = 免费起步，当你需要无限项目、智能提醒或团队工作区时再按需升级。
+pricing.billingMonthly = 按月付费
+pricing.billingAnnual = 按年付费
+pricing.annualSavings = 省 {$percent}%
+pricing.perMonth = {$price} / 月
+pricing.perSeatMonth = {$price} / 成员 / 月
+
+# Free Plan
+pricing.free.name = 免费版
+pricing.free.description = 适合管理日常个人待办的个人用户。
+pricing.free.price = $0
+pricing.free.cta = 开始使用
+pricing.free.featureProjects =
+    .input {$count :number}
+    .match $count
+    * {{最多 {$count :number} 个活跃项目}}
+pricing.free.featureSync = 支持 iOS、Android 和网页端同步
+pricing.free.featureReminders = 标准截止日期提醒
+
+# Pro Plan
+pricing.pro.name = 专业版
+pricing.pro.badge = 最受欢迎
+pricing.pro.description = 适合需要无限项目与自定义提醒的进阶用户。
+pricing.pro.cta = 开启 14 天免费试用
+pricing.pro.featureProjects = 无限项目与子任务
+pricing.pro.featureReminders = 重复日程、勿扰时段与每日摘要
+pricing.pro.featureBackups = 自动加密备份
+
+# Team Plan
+pricing.team.name = 团队版
+pricing.team.description = 适合共享路线图、迭代计划与周期检查清单的小型团队。
+pricing.team.cta = 联系销售团队
+pricing.team.featureEverythingPro = 包含专业版全部功能
+pricing.team.featureShared = 支持角色权限的共享工作区
+pricing.team.featureSso = SAML 单点登录与优先支持
+
+# Pricing FAQ
+pricing.faqHeading = 常见问题
+pricing.faqTrialQ = 付费前可以先试用 Taskflow 专业版吗？
+pricing.faqTrialA = 可以。每个新专业版订阅都包含 14 天免费试用，可完整体验全部功能。
+pricing.faqCancelQ = 可以随时取消或切换方案吗？
+pricing.faqCancelA = 你可以随时在账号设置中升级、降级或取消订阅，你的任务数据始终支持导出。

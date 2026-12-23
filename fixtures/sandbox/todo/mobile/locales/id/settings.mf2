@@ -1,0 +1,53 @@
+### Taskflow Mobile App — Settings & Account (Indonesian)
+
+# Section Headers
+settings_title = Pengaturan
+settings_section_account = Akun
+settings_section_notifications = Notifikasi
+settings_section_appearance = Tampilan
+settings_section_sync = Sinkronisasi & Cadangan
+settings_section_about = Tentang
+
+# Account
+settings_account_signed_in_as = Masuk sebagai {$email}
+settings_account_plan_free = Paket Gratis
+settings_account_plan_pro = Taskflow Pro
+settings_account_manage_subscription = Kelola langganan
+settings_account_sign_out = Keluar
+settings_account_sign_out_confirm_title = Keluar dari Taskflow?
+settings_account_sign_out_confirm_body = Tugas lokal yang belum disinkronkan akan tetap tersimpan di perangkat ini.
+settings_account_delete = Hapus akun
+settings_account_delete_confirm_title = Hapus akun Anda secara permanen?
+settings_account_delete_confirm_body = Semua tugas, proyek, dan daftar bersama akan dihapus dan tidak dapat dipulihkan.
+
+# Notifications & Reminders
+settings_notifications_enable = Notifikasi push
+settings_notifications_daily_digest = Ringkasan pagi harian
+settings_notifications_digest_time = Waktu ringkasan
+settings_notifications_due_reminders = Pengingat tenggat waktu
+settings_notifications_quiet_hours = Jam tenang
+settings_notifications_quiet_hours_desc = Bisukan peringatan tidak mendesak dari {$start} hingga {$end}
+
+# Appearance & Preferences
+settings_appearance_theme = Tema
+settings_theme_system = Ikuti sistem
+settings_theme_light = Terang
+settings_theme_dark = Gelap
+settings_appearance_language = Bahasa
+settings_appearance_start_of_week = Awal minggu
+settings_weekday_sunday = Minggu
+settings_weekday_monday = Senin
+settings_appearance_badge_count = Lencana ikon aplikasi
+settings_appearance_badge_desc = Tampilkan jumlah tugas terlambat dan hari ini di ikon aplikasi
+
+# Sync & Backup
+settings_sync_now = Sinkronkan sekarang
+settings_sync_last_synced = Terakhir disinkronkan {$time}
+settings_sync_export = Ekspor tugas
+settings_sync_import = Impor cadangan
+
+# About
+settings_about_version = Versi {$version}
+settings_about_help = Pusat Bantuan
+settings_about_privacy = Kebijakan Privasi
+settings_about_terms = Ketentuan Layanan

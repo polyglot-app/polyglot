@@ -1,0 +1,101 @@
+### Taskflow Mobile App — Tasks & Lists (English)
+
+# Headers & Empty States
+tasks_title_inbox = Inbox
+tasks_title_today = Today
+tasks_title_upcoming = Upcoming
+tasks_empty_inbox_title = Your inbox is clear
+tasks_empty_inbox_body = Capture quick ideas, errands, or reminders here and organize them later.
+tasks_empty_today_title = All caught up for today
+tasks_empty_today_body = Enjoy your free time or plan ahead for tomorrow.
+tasks_empty_search_title = No matching tasks
+tasks_empty_search_body = No tasks matched "{$query}". Try a different keyword or clear your filters.
+
+# Task Counts (Plurals)
+tasks_remaining_count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} task remaining}}
+    *   {{{$count :number} tasks remaining}}
+
+tasks_overdue_count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} overdue task}}
+    *   {{{$count :number} overdue tasks}}
+
+tasks_completed_count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} completed task}}
+    *   {{{$count :number} completed tasks}}
+
+tasks_subtasks_remaining =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} subtask left}}
+    *   {{{$count :number} subtasks left}}
+
+tasks_selected_count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} task selected}}
+    *   {{{$count :number} tasks selected}}
+
+tasks_search_results_count =
+    .input {$count :number}
+    .match $count
+    one {{{$count :number} result for "{$query}"}}
+    *   {{{$count :number} results for "{$query}"}}
+
+# Task Creation & Editing
+task_new_title = New Task
+task_edit_title = Edit Task
+task_title_placeholder = What needs to be done?
+task_notes_placeholder = Add notes, links, or details...
+task_field_due_date = Due date
+task_field_reminder = Reminder
+task_field_priority = Priority
+task_field_project = Project
+task_field_tags = Tags
+task_field_repeat = Repeat
+task_field_subtasks = Subtasks
+task_add_subtask_placeholder = Add a subtask...
+task_validation_title_required = Enter a task title before saving.
+
+# Priority Levels
+priority_none = None
+priority_low = Low
+priority_medium = Medium
+priority_high = High
+priority_urgent = Urgent
+
+# Repeat Schedules
+repeat_never = Never
+repeat_daily = Every day
+repeat_weekdays = Weekdays
+repeat_weekly = Every week
+repeat_monthly = Every month
+repeat_yearly = Every year
+
+# Filters & Sorting
+filter_all = All
+filter_active = Active
+filter_completed = Completed
+filter_high_priority = High priority
+sort_due_date = Sort by due date
+sort_priority = Sort by priority
+sort_title = Sort alphabetically
+sort_manual = Manual order
+
+# Confirmations & Feedback
+task_completed_toast = Completed "{$title}"
+task_deleted_toast = Deleted "{$title}"
+task_delete_confirm_title = Delete task?
+task_delete_confirm_body = "{$title}" and all of its subtasks will be permanently removed.
+tasks_clear_completed_title = Clear completed tasks?
+tasks_clear_completed_body =
+    .input {$count :number}
+    .match $count
+    one {{Remove {$count :number} completed task from this list?}}
+    *   {{Remove {$count :number} completed tasks from this list?}}

@@ -1,0 +1,53 @@
+### Taskflow Mobile App — Settings & Account (English)
+
+# Section Headers
+settings_title = Settings
+settings_section_account = Account
+settings_section_notifications = Notifications
+settings_section_appearance = Appearance
+settings_section_sync = Sync & Backup
+settings_section_about = About
+
+# Account
+settings_account_signed_in_as = Signed in as {$email}
+settings_account_plan_free = Free Plan
+settings_account_plan_pro = Taskflow Pro
+settings_account_manage_subscription = Manage subscription
+settings_account_sign_out = Sign out
+settings_account_sign_out_confirm_title = Sign out of Taskflow?
+settings_account_sign_out_confirm_body = Local tasks that have not synced yet will stay on this device.
+settings_account_delete = Delete account
+settings_account_delete_confirm_title = Permanently delete your account?
+settings_account_delete_confirm_body = All tasks, projects, and shared lists will be deleted and cannot be recovered.
+
+# Notifications & Reminders
+settings_notifications_enable = Push notifications
+settings_notifications_daily_digest = Daily morning summary
+settings_notifications_digest_time = Summary time
+settings_notifications_due_reminders = Due date reminders
+settings_notifications_quiet_hours = Quiet hours
+settings_notifications_quiet_hours_desc = Mute non-urgent alerts from {$start} to {$end}
+
+# Appearance & Preferences
+settings_appearance_theme = Theme
+settings_theme_system = Match system
+settings_theme_light = Light
+settings_theme_dark = Dark
+settings_appearance_language = Language
+settings_appearance_start_of_week = Start of week
+settings_weekday_sunday = Sunday
+settings_weekday_monday = Monday
+settings_appearance_badge_count = App icon badge
+settings_appearance_badge_desc = Show overdue and today's task count on the app icon
+
+# Sync & Backup
+settings_sync_now = Sync now
+settings_sync_last_synced = Last synced {$time}
+settings_sync_export = Export tasks
+settings_sync_import = Import backup
+
+# About
+settings_about_version = Version {$version}
+settings_about_help = Help Center
+settings_about_privacy = Privacy Policy
+settings_about_terms = Terms of Service

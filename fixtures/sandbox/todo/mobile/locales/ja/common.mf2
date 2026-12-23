@@ -1,0 +1,46 @@
+### Taskflow Mobile App — Common UI Strings (Japanese)
+
+# App Identity & Navigation
+app_name = Taskflow
+nav_inbox = インボックス
+nav_today = 今日
+nav_upcoming = 近日予定
+nav_projects = プロジェクト
+nav_settings = 設定
+
+# Common Actions
+action_save = 保存
+action_cancel = キャンセル
+action_delete = 削除
+action_done = 完了
+action_edit = 編集
+action_add = 追加
+action_share = 共有
+action_search = 検索
+action_retry = 再試行
+action_undo = 元に戻す
+action_close = 閉じる
+action_confirm = 確認
+action_duplicate = 複製
+action_move = 移動
+action_archive = アーカイブ
+
+# Relative Dates & Time
+date_today = 今日
+date_tomorrow = 明日
+date_yesterday = 昨日
+date_next_week = 来週
+date_overdue = 期限切れ
+date_no_due_date = 期限なし
+date_due_at = {$time} まで
+
+# Status & Errors
+status_loading = 読み込み中...
+status_saving = 保存中...
+status_offline_banner = オフラインです。再接続すると変更が自動的に同期されます。
+error_generic = 問題が発生しました。もう一度お試しください。
+error_network = Taskflow サーバーに接続できません。インターネット接続を確認してください。
+error_session_expired = セッションの有効期限が切れました。同期を続けるには再度サインインしてください。
+toast_saved = 変更を保存しました
+toast_copied = クリップボードにコピーしました
+toast_sync_complete = すべてのタスクが最新の状態です

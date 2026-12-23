@@ -1,0 +1,40 @@
+### Taskflow Website — Common Navigation & Footer (Spanish)
+
+# Header Navigation
+nav.features = Funciones
+nav.pricing = Precios
+nav.download = Descargar
+nav.changelog = Novedades
+nav.blog = Blog
+nav.signIn = Iniciar sesión
+nav.getStarted = Empieza gratis
+nav.languageLabel = Idioma
+
+# Footer
+footer.tagline = Mantén el foco, cumple tus plazos y disfruta de días más tranquilos.
+footer.productHeading = Producto
+footer.resourcesHeading = Recursos
+footer.companyHeading = Empresa
+footer.legalHeading = Legal
+footer.linkIos = Taskflow para iOS
+footer.linkAndroid = Taskflow para Android
+footer.linkWeb = Aplicación web
+footer.linkHelp = Centro de ayuda
+footer.linkTemplates = Plantillas
+footer.linkStatus = Estado del sistema
+footer.linkAbout = Sobre nosotros
+footer.linkCareers = Empleo
+footer.linkContact = Contacto
+footer.linkPrivacy = Política de privacidad
+footer.linkTerms = Condiciones del servicio
+footer.linkSecurity = Seguridad
+footer.copyright = © {$year} Taskflow Inc. Todos los derechos reservados.
+
+# Common CTAs & Status
+cta.downloadIos = Descargar en el App Store
+cta.downloadAndroid = Disponible en Google Play
+cta.tryWeb = Abrir aplicación web
+cta.learnMore = Más información
+status.notFoundTitle = Página no encontrada
+status.notFoundBody = Es posible que la página que buscas se haya movido o eliminado.
+status.backHome = Volver al inicio

@@ -1,0 +1,36 @@
+### Taskflow Website — Landing Page (Simplified Chinese)
+
+# Hero Section
+hero.badge = 现已登陆 iOS、Android 和网页端
+hero.title = 清爽规划你的每一天
+hero.subtitle = Taskflow 融合快速记录、智能提醒与无缝跨设备同步，让你时刻清楚下一步最重要的事。
+hero.primaryCta = 免费开始使用
+hero.secondaryCta = 观看 2 分钟演示
+hero.socialProof =
+    .input {$count :number}
+    .match $count
+    * {{深受全球 {$count :number} 支团队信赖}}
+
+# Feature Highlights
+features.heading = 保持专注所需的一切工具
+features.subheading = 移动端敏捷顺手，桌面端清晰高效。
+features.captureTitle = 瞬间记录
+features.captureBody = 几秒内即可添加任务，轻松设置截止日期、优先级与可复用标签。
+features.syncTitle = 离线优先同步
+features.syncBody = 在航班或通勤途中随时勾选任务，恢复联网后一切自动合并同步。
+features.remindersTitle = 贴心提醒
+features.remindersBody = 设置灵活提醒、每日晨间摘要与勿扰时段，守护你的专注时间。
+features.projectsTitle = 共享项目
+features.projectsBody = 通过实时共享列表，轻松安排家庭事务或协作推进产品发布。
+
+# Testimonials
+testimonials.heading = 深受创作者与团队喜爱
+testimonials.quoteOne = “Taskflow 替我取代了三款独立应用。每日晨间摘要让每个截止日期都井井有条。”
+testimonials.authorOne = Maya Lin，产品设计师
+testimonials.quoteTwo = “离线同步非常可靠。我在火车上就能规划好一整周的工作，回到工位一切已准备就绪。”
+testimonials.authorTwo = Carlos Mendez，资深工程师
+
+# Bottom CTA
+bottomCta.heading = 准备好迎接更从容、更专注的日子了吗？
+bottomCta.subheading = 不到一分钟即可创建免费账号，无需信用卡。
+bottomCta.button = 免费获取 Taskflow

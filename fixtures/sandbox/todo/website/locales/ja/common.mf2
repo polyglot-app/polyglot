@@ -1,0 +1,40 @@
+### Taskflow Website — Common Navigation & Footer (Japanese)
+
+# Header Navigation
+nav.features = 機能
+nav.pricing = 料金
+nav.download = ダウンロード
+nav.changelog = 更新履歴
+nav.blog = ブログ
+nav.signIn = サインイン
+nav.getStarted = 無料で始める
+nav.languageLabel = 言語
+
+# Footer
+footer.tagline = 集中を保ち、期限を守り、穏やかな毎日を。
+footer.productHeading = 製品
+footer.resourcesHeading = リソース
+footer.companyHeading = 会社情報
+footer.legalHeading = 法的情報
+footer.linkIos = iOS 版 Taskflow
+footer.linkAndroid = Android 版 Taskflow
+footer.linkWeb = Web アプリ
+footer.linkHelp = ヘルプセンター
+footer.linkTemplates = テンプレート
+footer.linkStatus = システムステータス
+footer.linkAbout = 会社概要
+footer.linkCareers = 採用情報
+footer.linkContact = お問い合わせ
+footer.linkPrivacy = プライバシーポリシー
+footer.linkTerms = 利用規約
+footer.linkSecurity = セキュリティ
+footer.copyright = © {$year} Taskflow Inc. All rights reserved.
+
+# Common CTAs & Status
+cta.downloadIos = App Store からダウンロード
+cta.downloadAndroid = Google Play で手に入れよう
+cta.tryWeb = Web アプリを開く
+cta.learnMore = 詳しく見る
+status.notFoundTitle = ページが見つかりません
+status.notFoundBody = お探しのページは移動または削除された可能性があります。
+status.backHome = ホームに戻る

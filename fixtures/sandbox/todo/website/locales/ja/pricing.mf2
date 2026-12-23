@@ -1,0 +1,46 @@
+### Taskflow Website — Pricing Page (Japanese)
+
+# Header & Billing Toggle
+pricing.heading = シンプルで分かりやすい料金プラン
+pricing.subheading = まずは無料で始めて、無制限のプロジェクト、スマートリマインダー、チームワークスペースが必要になったときにアップグレードできます。
+pricing.billingMonthly = 月払い
+pricing.billingAnnual = 年払い
+pricing.annualSavings = {$percent}% お得
+pricing.perMonth = {$price} / 月
+pricing.perSeatMonth = {$price} / メンバー / 月
+
+# Free Plan
+pricing.free.name = 無料プラン
+pricing.free.description = 日々の個人タスクを整理したい方向け。
+pricing.free.price = $0
+pricing.free.cta = 始める
+pricing.free.featureProjects =
+    .input {$count :number}
+    .match $count
+    * {{アクティブなプロジェクト最大 {$count :number} 件}}
+pricing.free.featureSync = iOS、Android、Web 間で同期
+pricing.free.featureReminders = 標準の期限リマインダー
+
+# Pro Plan
+pricing.pro.name = Pro
+pricing.pro.badge = 一番人気
+pricing.pro.description = 無制限のプロジェクトとカスタムリマインダーを活用したいパワーユーザー向け。
+pricing.pro.cta = 14 日間の無料トライアルを開始
+pricing.pro.featureProjects = 無制限のプロジェクトとサブタスク
+pricing.pro.featureReminders = 繰り返しスケジュール、おやすみ時間、毎朝のダイジェスト
+pricing.pro.featureBackups = 自動暗号化バックアップ
+
+# Team Plan
+pricing.team.name = Team
+pricing.team.description = ロードマップ、スプリント、定期チェックリストを共有する小規模チーム向け。
+pricing.team.cta = 営業担当に問い合わせる
+pricing.team.featureEverythingPro = Pro のすべての機能
+pricing.team.featureShared = ロール権限付きの共有ワークスペース
+pricing.team.featureSso = SAML SSO と優先サポート
+
+# Pricing FAQ
+pricing.faqHeading = よくある質問
+pricing.faqTrialQ = 支払う前に Taskflow Pro を試せますか？
+pricing.faqTrialA = はい。新規の Pro サブスクリプションには、すべての機能を試せる 14 日間の無料トライアルが含まれています。
+pricing.faqCancelQ = いつでもキャンセルやプラン変更ができますか？
+pricing.faqCancelA = アカウント設定からいつでもアップグレード、ダウングレード、キャンセルが可能です。タスクはいつでもエクスポートできます。
