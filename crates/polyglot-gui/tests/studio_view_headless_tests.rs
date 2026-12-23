@@ -1626,3 +1626,67 @@ fn nested_source_folders_and_plain_text_files_workflow(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert!(view.read_with(cx, |s, _| s.is_project_action_modal_open()));
 }
+
+#[gpui_kit::test]
+fn clicking_project_tab_stops_mouse_down_propagation_and_switches_tab(cx: &mut TestAppContext) {
+    let dir = TempTestDir::new("tab-click-windows-titlebar");
+    let proj_a = create_mf2_project(&dir.path().join("alpha"), "Alpha", false);
+    let proj_b = create_mf2_project(&dir.path().join("beta"), "Beta", false);
+
+    let (handle, studio) = open_studio_with_settings(cx, GuiSettings::default(), vec![proj_a, proj_b]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    render_and_settle(&mut vcx);
+
+    vcx.update(|_, cx| {
+        assert_eq!(studio.read(cx).open_project_count(), 2);
+        assert_eq!(studio.read(cx).active_project_index(), Some(0));
+    });
+
+    let tab1_center = vcx
+        .update(|window, _| {
+            window
+                .try_find(("project-tab", 1usize))
+                .map(|el| el.bounds().center())
+        })
+        .expect("second project tab should be rendered");
+
+    // Dispatch MouseDown directly so we can assert `propagate == false` (required on Windows
+    // so `WM_NCLBUTTONDOWN(HTCAPTION)` inside TitleBar does not swallow `WM_NCLBUTTONUP`).
+    let down_result = vcx.update(|window, cx| {
+        window.dispatch_event(
+            gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: tab1_center,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        )
+    });
+    assert!(
+        !down_result.propagate,
+        "project tab MouseDown must stop propagation inside TitleBar"
+    );
+    assert!(
+        down_result.default_prevented,
+        "project tab MouseDown must prevent default TitleBar window drag"
+    );
+
+    vcx.update(|window, cx| {
+        window.dispatch_event(
+            gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: tab1_center,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+    });
+    render_and_settle(&mut vcx);
+
+    vcx.update(|_, cx| {
+        assert_eq!(studio.read(cx).active_project_index(), Some(1));
+    });
+}

@@ -722,6 +722,11 @@ impl PolyglotStudio {
         self.model.projects.len()
     }
 
+    /// Returns the index of the currently active project tab, if any.
+    pub fn active_project_index(&self) -> Option<usize> {
+        self.model.active_project_ix
+    }
+
     /// Returns whether the command palette modal is currently open.
     pub fn is_command_palette_open(&self) -> bool {
         self.command_palette_open

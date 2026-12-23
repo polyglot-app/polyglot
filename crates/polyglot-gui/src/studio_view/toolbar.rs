@@ -162,35 +162,46 @@ impl PolyglotStudio {
                                 .items_center()
                                 .gap_1p5()
                                 .when(has_diagnostics, |el| {
-                                    el.cursor_pointer().hover(|s| s.opacity(0.85)).on_click(
-                                        cx.listener(|this, _, _, cx| {
+                                    el.cursor_pointer()
+                                        .hover(|s| s.opacity(0.85))
+                                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
                                             this.set_diagnostics_visible(true, cx);
-                                        }),
-                                    )
+                                        }))
                                 })
                                 .child(status_icon)
                                 .child(status_tag),
                         )
                         .child(self.render_toolbar_search_input(cx))
-                        .child(with_tooltip(
-                            "toolbar-history-tip",
-                            t(keys::TOOLTIP_TOOLBAR_HISTORY),
-                            Button::new("toolbar-toggle-history")
-                                .accessibility_id("toolbar.toggle-history")
-                                .accessibility_label(t(keys::TOOLTIP_TOOLBAR_HISTORY))
-                                .xsmall()
-                                .icon(IconName::Undo2)
-                                .map(|b| {
-                                    if self.show_history {
-                                        b.primary()
-                                    } else {
-                                        b.ghost()
-                                    }
+                        .child(
+                            div()
+                                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
                                 })
-                                .on_click(cx.listener(|this, _ev, _window, cx| {
-                                    this.set_history_visible(!this.show_history, cx);
-                                })),
-                        )),
+                                .child(with_tooltip(
+                                    "toolbar-history-tip",
+                                    t(keys::TOOLTIP_TOOLBAR_HISTORY),
+                                    Button::new("toolbar-toggle-history")
+                                        .accessibility_id("toolbar.toggle-history")
+                                        .accessibility_label(t(keys::TOOLTIP_TOOLBAR_HISTORY))
+                                        .xsmall()
+                                        .icon(IconName::Undo2)
+                                        .map(|b| {
+                                            if self.show_history {
+                                                b.primary()
+                                            } else {
+                                                b.ghost()
+                                            }
+                                        })
+                                        .on_click(cx.listener(|this, _ev, _window, cx| {
+                                            this.set_history_visible(!this.show_history, cx);
+                                        })),
+                                )),
+                        ),
                 ),
         )
     }
@@ -294,6 +305,13 @@ impl PolyglotStudio {
                                                 .text_color(cx.theme().tab_active_foreground)
                                         })
                                     })
+                                    // Stop propagation on MouseDown so Windows' TitleBar
+                                    // HTCAPTION drag loop does not swallow MouseUp before
+                                    // `on_click` fires.
+                                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    })
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.switch_project_tab(ix, window, cx);
                                     }))
@@ -364,6 +382,10 @@ impl PolyglotStudio {
                         .border_l_1()
                         .border_r_1()
                         .border_color(cx.theme().border)
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
                         .child(with_tooltip(
                             "overflow-project-tabs-tip",
                             t(keys::TOOLTIP_TOOLBAR_OVERFLOW_PROJECTS),
