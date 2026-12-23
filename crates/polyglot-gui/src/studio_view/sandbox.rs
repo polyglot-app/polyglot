@@ -320,6 +320,10 @@ impl PolyglotStudio {
 
         h_flex()
             .id(("empty-sandbox-row", ix))
+            .accessibility_id(format!("editor.empty.sandbox.{}", spec.id))
+            .aria_label(open_tip.clone())
+            .tooltip(text_tooltip(open_tip.clone()))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
             .w_full()
             .items_center()
             .justify_between()
@@ -327,7 +331,11 @@ impl PolyglotStudio {
             .px_2()
             .py_1p5()
             .rounded(cx.theme().radius)
+            .cursor_pointer()
             .hover(|s| s.bg(cx.theme().accent))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_or_download_sandbox_spec(spec, false, window, cx);
+            }))
             .child(
                 h_flex()
                     .flex_1()
@@ -362,9 +370,7 @@ impl PolyglotStudio {
                             ),
                     ),
             )
-            .child(with_tooltip(
-                ("empty-sandbox-open-tip", ix),
-                open_tip.clone(),
+            .child(
                 Button::new(("empty-sandbox-open-btn", ix))
                     .accessibility_id(format!("editor.empty.sandbox.{}.open", spec.id))
                     .accessibility_label(open_tip)
@@ -372,9 +378,10 @@ impl PolyglotStudio {
                     .secondary()
                     .label(open_label)
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
                         this.open_or_download_sandbox_spec(spec, false, window, cx);
                     })),
-            ))
+            )
             .into_any_element()
     }
 
