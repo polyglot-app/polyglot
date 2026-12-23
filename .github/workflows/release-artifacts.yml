@@ -138,17 +138,32 @@ jobs:
   linux:
     name: Linux (GUI & CLI binaries + .tar.gz + .rpm + .pkg.tar.zst + .deb)
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CLI_TARGET: x86_64-unknown-linux-musl
+      MAX_GLIBC_VERSION: "2.35"
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Install GPUI Linux system libraries & zstd
+      - name: Install base tools, GPUI Linux libraries, musl-tools & packaging tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential binutils file xz-utils \
+            desktop-file-utils musl-tools rpm zstd pkg-config \
             libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libvulkan-dev libasound2-dev \
-            libfontconfig1-dev libssl-dev zstd pkg-config
+            libfontconfig1-dev libssl-dev
+
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-ubuntu2204
 
       - name: Install cargo-generate-rpm & cargo-packager
         uses: taiki-e/install-action@v2
