@@ -219,8 +219,7 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         assert!(window.find("history.filter.comments").visible());
         assert!(window.find("history.filter.all").visible());
         assert!(window.find("history.filter.edited-only").visible());
-        assert!(window.find("history-locale-en").visible());
-        assert!(window.find("history-locale-fr").visible());
+        assert!(window.find("history-locale-select").visible());
 
         // Expand `greeting` group -> reveals indented older version at row 1 (total 3 rows).
         panel.update(cx, |p, cx| p.toggle_group_at_row(0, cx));
@@ -642,9 +641,10 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
     })
     .unwrap();
 
-    // Select `fr` in the History locale switcher, hide & re-show History, and verify `fr` is retained.
+    // Select `fr` in the History locale dropdown, hide & re-show History, and verify `fr` is retained.
     cx.update_window(handle.into(), |_, window, cx| {
-        window.click("history-locale-fr", cx);
+        let panel = studio.read(cx).history_panel();
+        panel.update(cx, |p, cx| p.select_locale("fr", window, cx));
         window.render_frame(cx);
     })
     .unwrap();
@@ -874,7 +874,7 @@ fn studio_open_message_history_filters_switches_locales_and_clears(cx: &mut Test
         assert_eq!(panel.read(cx).visible_row_count(), 2);
 
         // Switch locale to `fr`: pin stays active and shows `welcome`'s single initial Added commit.
-        window.click("history-locale-fr", cx);
+        panel.update(cx, |p, cx| p.select_locale("fr", window, cx));
         window.render_frame(cx);
     })
     .unwrap();
@@ -891,7 +891,7 @@ fn studio_open_message_history_filters_switches_locales_and_clears(cx: &mut Test
         assert_eq!(panel.read(cx).visible_row_count(), 1);
 
         // Switch back to `en` (hits cache) and then clear the search box to return to full history.
-        window.click("history-locale-en", cx);
+        panel.update(cx, |p, cx| p.select_locale("en", window, cx));
         window.render_frame(cx);
     })
     .unwrap();

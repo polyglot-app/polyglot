@@ -39,14 +39,14 @@ pub enum ConfigEditorEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct LocaleOption {
+pub(crate) struct LocaleOption {
     tag: SharedString,
     english_name: SharedString,
     native_name: SharedString,
 }
 
 impl LocaleOption {
-    fn from_tag(tag: &str) -> Self {
+    pub(crate) fn from_tag(tag: &str) -> Self {
         if let Some(info) = find_supported_locale(tag) {
             Self {
                 tag: SharedString::from(info.tag),

@@ -1,12 +1,15 @@
 //! Right-hand History & Time Travel sidebar operating at the locale or glossary level.
 
+use crate::config_editor::LocaleOption;
 use crate::i18n::{keys, t};
 use crate::with_tooltip;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -310,6 +313,8 @@ pub struct HistoryPanelView {
     scope: HistoryScope,
     filter: HistoryFilter,
     edited_only: bool,
+    locale_select: Entity<SelectState<SearchableVec<LocaleOption>>>,
+    synced_locale_select: Option<(String, Vec<String>)>,
     search_input: Entity<InputState>,
     search_query: String,
     pinned_entry_key: Option<String>,
@@ -334,6 +339,31 @@ impl EventEmitter<HistoryPanelEvent> for HistoryPanelView {}
 impl HistoryPanelView {
     /// Creates an empty [`HistoryPanelView`] ready to be mounted in the right-hand split.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let locale_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(Vec::<LocaleOption>::new()),
+                None,
+                window,
+                cx,
+            )
+            .searchable(true)
+        });
+        let locale_sub = cx.subscribe(
+            &locale_select,
+            |this, _select, event: &SelectEvent<SearchableVec<LocaleOption>>, cx| {
+                if let SelectEvent::Confirm(Some(tag)) = event {
+                    let tag_str = tag.to_string();
+                    let current = match &this.scope {
+                        HistoryScope::Locale { locale, .. }
+                        | HistoryScope::Workspace { locale, .. } => Some(locale.as_str()),
+                        _ => None,
+                    };
+                    if current != Some(tag_str.as_str()) {
+                        cx.emit(HistoryPanelEvent::SelectLocale(tag_str));
+                    }
+                }
+            },
+        );
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t(keys::HISTORY_SEARCH_PLACEHOLDER))
@@ -357,6 +387,8 @@ impl HistoryPanelView {
             scope: HistoryScope::None,
             filter: HistoryFilter::Messages,
             edited_only: true,
+            locale_select,
+            synced_locale_select: None,
             search_input,
             search_query: String::new(),
             pinned_entry_key: None,
@@ -373,7 +405,7 @@ impl HistoryPanelView {
             has_more: false,
             readonly: false,
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
-            _subscriptions: vec![sub],
+            _subscriptions: vec![locale_sub, sub],
         }
     }
 
@@ -830,6 +862,15 @@ impl HistoryPanelView {
         cx.notify();
     }
 
+    /// Selects a locale in the dropdown and emits [`HistoryPanelEvent::SelectLocale`].
+    pub fn select_locale(&mut self, locale: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let val = SharedString::from(locale.to_string());
+        self.locale_select.update(cx, |sel, cx| {
+            sel.set_selected_value(&val, window, cx);
+        });
+        cx.emit(HistoryPanelEvent::SelectLocale(locale.to_string()));
+    }
+
     /// Updates the search query programmatically (useful in tests and keyboard flows).
     pub fn set_search_query(
         &mut self,
@@ -1072,8 +1113,8 @@ impl HistoryPanelView {
             )
     }
 
-    fn render_locale_switcher(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (locale, available_locales) = match &self.scope {
+    fn sync_locale_select_if_needed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let desired = match &self.scope {
             HistoryScope::Locale {
                 locale,
                 available_locales,
@@ -1083,36 +1124,74 @@ impl HistoryPanelView {
                 locale,
                 available_locales,
                 ..
-            } => (locale, available_locales),
+            } => Some((locale.clone(), available_locales.clone())),
+            _ => None,
+        };
+        if self.synced_locale_select == desired {
+            return;
+        }
+        self.synced_locale_select = desired.clone();
+        match desired {
+            Some((locale, available_locales)) => {
+                let options: Vec<LocaleOption> = available_locales
+                    .iter()
+                    .map(|tag| LocaleOption::from_tag(tag))
+                    .collect();
+                let selected = SharedString::from(locale);
+                self.locale_select.update(cx, |sel, cx| {
+                    sel.set_items(SearchableVec::new(options), window, cx);
+                    sel.set_selected_value(&selected, window, cx);
+                });
+            }
+            None => {
+                self.locale_select.update(cx, |sel, cx| {
+                    sel.set_items(SearchableVec::new(Vec::new()), window, cx);
+                    sel.set_selected_index(None, window, cx);
+                });
+            }
+        }
+    }
+
+    fn render_locale_switcher(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let available_locales = match &self.scope {
+            HistoryScope::Locale {
+                available_locales, ..
+            }
+            | HistoryScope::Workspace {
+                available_locales, ..
+            } => available_locales,
             _ => return None,
         };
         if available_locales.len() <= 1 {
             return None;
         }
-        let mut row = h_flex()
-            .w_full()
-            .px_3()
-            .py_1p5()
-            .gap_1()
-            .flex_wrap()
-            .border_b_1()
-            .border_color(cx.theme().border);
-
-        for loc in available_locales {
-            let is_active = loc == locale;
-            let loc_clone = loc.clone();
-            let btn = Button::new(SharedString::from(format!("history-locale-{loc}")))
-                .accessibility_id(format!("history.locale.{loc}"))
-                .accessibility_label(format!("{}: {loc}", t(keys::TOOLTIP_HISTORY_LOCALE_SELECT)))
-                .xsmall()
-                .label(loc.clone())
-                .map(|b| if is_active { b.primary() } else { b.ghost() })
-                .on_click(cx.listener(move |_this, _ev, _window, cx| {
-                    cx.emit(HistoryPanelEvent::SelectLocale(loc_clone.clone()));
-                }));
-            row = row.child(btn);
-        }
-        Some(row.into_any_element())
+        Some(
+            div()
+                .w_full()
+                .px_3()
+                .py_1p5()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .id("history-locale-select")
+                        .test_support()
+                        .accessibility_id("history.locale-select")
+                        .child(with_tooltip(
+                            "history-locale-select-tip",
+                            t(keys::TOOLTIP_HISTORY_LOCALE_SELECT),
+                            Select::new(&self.locale_select)
+                                .accessibility_label(t(keys::TOOLTIP_HISTORY_LOCALE_SELECT))
+                                .xsmall()
+                                .search_placeholder(t(
+                                    keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE_SEARCH,
+                                ))
+                                .menu_max_h(px(260.))
+                                .w_full(),
+                        )),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_filter_and_search(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1499,6 +1578,7 @@ fn format_locale_entry_key(item: &LocaleHistoryItem) -> String {
 
 impl Render for HistoryPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_locale_select_if_needed(window, cx);
         if self.pending_sync_search_input {
             self.pending_sync_search_input = false;
             let val = self.search_query.clone();
