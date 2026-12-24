@@ -8,7 +8,7 @@ menu-hide-app = Masquer Polyglot
 menu-hide-others = Masquer les autres
 menu-show-all = Tout afficher
 menu-quit = Quitter Polyglot
-menu-file = File
+menu-file = Fichier
 menu-new-window = Nouvelle fenêtre
 menu-new-project = Nouveau projet…
 menu-open-project = Ouvrir un projet…
@@ -36,7 +36,7 @@ menu-cut = Couper
 menu-copy = Copier
 menu-paste = Coller
 menu-select-all = Tout sélectionner
-menu-project = Project
+menu-project = Projet
 menu-build-all-targets = Compiler toutes les cibles
 menu-next-project-tab = Onglet de projet suivant
 menu-prev-project-tab = Onglet de projet précédent
@@ -53,7 +53,7 @@ menu-view-sidebar = Barre latérale
 menu-view-editor = Éditeur
 menu-view-diagnostics = Diagnostics et avertissements
 menu-view-ai-assistant = Assistant IA
-menu-window = Window
+menu-window = Fenêtre
 menu-minimize = Réduire
 menu-zoom = Zoom
 menu-switch-window = Changer de fenêtre
@@ -83,7 +83,7 @@ status-errors =
 tree-no-project = Aucun projet chargé
 tree-config = Configuration
 tree-locale-source = {$locale} (source)
-tree-output-heading = Targets
+tree-output-heading = Cibles
 output-group-apple = Apple
 output-group-android = Android
 output-group-flutter = Flutter
@@ -280,7 +280,7 @@ config-editor-target-plural-icu = ICU MessageFormat
 config-editor-target-plural-xml = XML Android <plurals>
 
 # Boîte de dialogue Réglages et thèmes
-dialog-settings-title = Settings
+dialog-settings-title = Réglages
 settings-tab-appearance = Apparence
 settings-tab-ai-providers = Fournisseurs d'IA
 settings-appearance-heading = Mode d'apparence
@@ -658,7 +658,7 @@ command-palette-title = Palette de commandes
 command-palette-placeholder = Saisissez une commande pour filtrer…
 command-palette-empty = Aucune commande correspondante
 command-palette-footer-navigate = Naviguer
-command-palette-footer-select = Select
+command-palette-footer-select = Sélectionner
 command-palette-footer-close = Fermer
 command-group-translate = Traduction
 command-group-ai-assistant = Assistant IA
@@ -708,7 +708,7 @@ modal-add-target-title = Ajouter une cible — {$project}
 modal-no-open-projects = Aucun projet n'est actuellement ouvert.
 modal-no-open-projects-hint = Ouvrez ou créez d'abord un projet pour continuer.
 modal-project-not-configured = Configuration requise
-modal-target-already-added = Added
+modal-target-already-added = Ajouté
 tooltip-modal-back = Retour à la sélection du projet
 tooltip-modal-close = Fermer (Échap)
 
@@ -818,8 +818,8 @@ glossary-kind-protected-desc = Noms de marque, noms de produit, acronymes et jet
 glossary-kind-terminology-desc = Traductions multilingues approuvees par langue cible
 glossary-kind-forbidden-desc = Mots ou expressions interdits avec remplacement prefere facultatif
 glossary-scope-label = Portée
-glossary-scope-project = Project
-glossary-scope-workspace = Workspace
+glossary-scope-project = Projet
+glossary-scope-workspace = Espace de travail
 glossary-scope-global = Global
 tooltip-glossary-scope-project = Limiter ce glossaire au projet actif
 tooltip-glossary-scope-workspace = Partager ce glossaire dans tous les projets de cet espace de travail
@@ -870,7 +870,7 @@ glossary-wizard-step-basics = Choisir le type et le nom du glossaire
 glossary-wizard-name-placeholder = Nom du glossaire (ex. Noms de marque)
 glossary-wizard-desc-placeholder = Description (facultatif)
 glossary-wizard-create-btn = Creer le glossaire
-toolbar-search-type-glossary = Glossary
+toolbar-search-type-glossary = Glossaire
 
 # Database Deleted Screen
 dialog-db-deleted-title = Base de données supprimée
@@ -900,78 +900,80 @@ editor-missing-project-body = "{$name}" est introuvable dans {$path}. Le dossier
 editor-missing-project-close-btn = Fermer le projet
 tooltip-editor-missing-project-close = Retirer ce projet introuvable de la fenêtre
 tooltip-tree-project-missing = Le dossier du projet est introuvable sur le disque
-command-enforce-protected-terms = Enforce protected terms
-modal-select-project-enforce-protected = Enforce Protected Terms — Select Scope
-modal-enforce-protected-title = Enforce Protected Terms — {$project}
-modal-enforce-protected-none = Up to date
+command-enforce-protected-terms = Appliquer les termes protégés
+modal-select-project-enforce-protected = Appliquer les termes protégés — Choisir la portée
+modal-enforce-protected-title = Appliquer les termes protégés — {$project}
+modal-enforce-protected-none = À jour
 
 modal-enforce-protected-count =
     .input {$count :number}
     .match $count
-    one {{{$count :number} to revert}}
-    *   {{{$count :number} to revert}}
+    one {{{$count :number} à rétablir}}
+    many {{{$count :number} à rétablir}}
+    *   {{{$count :number} à rétablir}}
 
-modal-enforce-protected-confirm-body = Revert {$translations :number} translated entries across {$messages :number} messages and {$locales :number} locales in "{$project}" back to their protected source text?
-modal-enforce-protected-confirm-note = Only existing exact-match protected entries are updated. Missing keys and existing comments are left untouched.
-modal-enforce-protected-confirm-btn = Enforce Protected Terms
-tooltip-modal-enforce-protected-confirm = Revert translated protected terms back to source text
-notification-enforce-protected-title = Enforce Protected Terms
-notification-enforce-protected-success = Reverted {$translations :number} entries across {$messages :number} messages in {$locales :number} locales.
-notification-enforce-protected-noop = All protected terms are already up to date.
-notification-enforce-protected-failed = Failed to enforce protected terms: {$error}
-command-sync-missing-keys = Sync missing keys
-modal-select-project-sync-keys = Sync Missing Keys — Select Scope
-modal-sync-keys-title = Sync Missing Keys — {$project}
-modal-sync-keys-in-sync = In sync
-modal-sync-keys-missing-tag = +{$count :number} missing
-modal-sync-keys-delete-tag = -{$count :number} to delete
-modal-sync-keys-confirm-add-only = Add {$missing :number} missing keys across {$locales :number} locales in "{$project}" using the source text?
+modal-enforce-protected-confirm-body = Rétablir {$translations :number} entrées traduites sur {$messages :number} messages et {$locales :number} langues dans « {$project} » vers leur texte source protégé ?
+modal-enforce-protected-confirm-note = Seules les entrées protégées existantes à correspondance exacte sont mises à jour. Les clés manquantes et les commentaires existants ne sont pas modifiés.
+modal-enforce-protected-confirm-btn = Appliquer les termes protégés
+tooltip-modal-enforce-protected-confirm = Rétablir les termes protégés traduits vers le texte source
+notification-enforce-protected-title = Appliquer les termes protégés
+notification-enforce-protected-success = {$translations :number} entrées rétablies sur {$messages :number} messages dans {$locales :number} langues.
+notification-enforce-protected-noop = Tous les termes protégés sont déjà à jour.
+notification-enforce-protected-failed = Échec de l'application des termes protégés : {$error}
+command-sync-missing-keys = Synchroniser les clés manquantes
+modal-select-project-sync-keys = Synchroniser les clés manquantes — Choisir la portée
+modal-sync-keys-title = Synchroniser les clés manquantes — {$project}
+modal-sync-keys-in-sync = Synchronisées
+modal-sync-keys-missing-tag = +{$count :number} manquantes
+modal-sync-keys-delete-tag = -{$count :number} à supprimer
+modal-sync-keys-confirm-add-only = Ajouter {$missing :number} clés manquantes dans {$locales :number} langues de « {$project} » en utilisant le texte source ?
 modal-sync-keys-confirm-delete-only = Delete {$extra :number} extraneous keys across {$locales :number} locales in "{$project}" that no longer exist in the source locale?
 modal-sync-keys-confirm-add-and-delete = Add {$missing :number} missing keys and delete {$extra :number} extraneous keys across {$locales :number} locales in "{$project}"?
 modal-sync-keys-delete-warning-title = This will permanently delete {$count :number} extraneous target-only keys
-modal-sync-keys-delete-warning-body = Keys present in target locales that do not exist in the source locale will be removed: {$sample}
-modal-sync-keys-delete-warning-more = {$sample} (+{$more :number} more)
-modal-sync-keys-confirm-note = Missing keys are seeded from the source locale in their matching files. Existing translations are preserved.
-modal-sync-keys-confirm-btn = Sync Keys
-tooltip-modal-sync-keys-confirm = Synchronize target locale keys with the source locale
-notification-sync-keys-title = Sync Missing Keys
-notification-sync-keys-added = Added {$added :number} missing keys across {$locales :number} locales.
+modal-sync-keys-delete-warning-body = Les clés présentes dans les langues cibles qui n'existent pas dans la langue source seront supprimées : {$sample}
+modal-sync-keys-delete-warning-more = {$sample} (+{$more :number} de plus)
+modal-sync-keys-confirm-note = Les clés manquantes sont initialisées depuis la langue source dans leurs fichiers correspondants. Les traductions existantes sont conservées.
+modal-sync-keys-confirm-btn = Synchroniser les clés
+tooltip-modal-sync-keys-confirm = Synchroniser les clés des langues cibles avec la langue source
+notification-sync-keys-title = Synchroniser les clés manquantes
+notification-sync-keys-added = {$added :number} clés manquantes ajoutées dans {$locales :number} langues.
 notification-sync-keys-deleted = Deleted {$deleted :number} extraneous keys across {$locales :number} locales.
 notification-sync-keys-added-and-deleted = Added {$added :number} missing keys and deleted {$deleted :number} extraneous keys across {$locales :number} locales.
-notification-sync-keys-noop = Target locale keys are already in sync with the source locale.
-notification-sync-keys-failed = Failed to sync keys: {$error}
-command-format-files = Format files
-notification-format-files-title = Format Files
+notification-sync-keys-noop = Les clés des langues cibles sont déjà synchronisées avec la langue source.
+notification-sync-keys-failed = Échec de la synchronisation des clés : {$error}
+command-format-files = Formater les fichiers
+notification-format-files-title = Formater les fichiers
 
 notification-format-files-success =
     .input {$count :number}
     .match $count
-    one {{Formatted {$count :number} file.}}
-    *   {{Formatted {$count :number} files.}}
+    one {{{$count :number} fichier formaté.}}
+    many {{{$count :number} fichiers formatés.}}
+    *   {{{$count :number} fichiers formatés.}}
 
-notification-format-files-success-skipped = Formatted {$formatted :number} files ({$skipped :number} skipped due to syntax errors).
-notification-format-files-noop = All files are already formatted.
-notification-format-files-noop-skipped = No files formatted ({$skipped :number} skipped due to syntax errors).
-notification-format-files-failed = Failed to format files: {$error}
-settings-tab-general = General
-settings-general-heading = General
-settings-general-max-tool-rounds = Maximum AI tool calls per turn
-settings-general-max-tool-rounds-desc = Maximum number of tool-call rounds the AI assistant may run in a single turn ({$min}–{$max}).
-tooltip-settings-tab-general = Configure general application and AI assistant behavior
-tooltip-settings-general-max-tool-rounds = Maximum number of tool-call rounds per AI assistant turn ({$min}–{$max})
-command-remove-stale-keys = Remove stale keys
-modal-select-project-remove-stale = Remove Stale Keys — Select Scope
-modal-remove-stale-title = Remove Stale Keys — {$project}
-modal-remove-stale-none = No stale keys
-modal-remove-stale-tag = -{$count :number} stale
-modal-remove-stale-confirm-body = Permanently delete {$stale :number} stale keys across {$locales :number} locales in "{$project}" that do not exist in the source locale?
-modal-remove-stale-confirm-note = Only target-only keys missing from the source locale are removed. Source files and missing keys are left untouched.
-modal-remove-stale-confirm-btn = Remove Stale Keys
-tooltip-modal-remove-stale-confirm = Permanently remove stale keys not present in the source locale
-notification-remove-stale-title = Remove Stale Keys
-notification-remove-stale-success = Removed {$deleted :number} stale keys across {$locales :number} locales.
-notification-remove-stale-noop = No stale keys found to remove.
-notification-remove-stale-failed = Failed to remove stale keys: {$error}
+notification-format-files-success-skipped = {$formatted :number} fichiers formatés ({$skipped :number} ignorés en raison d'erreurs de syntaxe).
+notification-format-files-noop = Tous les fichiers sont déjà formatés.
+notification-format-files-noop-skipped = Aucun fichier formaté ({$skipped :number} ignorés en raison d'erreurs de syntaxe).
+notification-format-files-failed = Échec du formatage des fichiers : {$error}
+settings-tab-general = Général
+settings-general-heading = Général
+settings-general-max-tool-rounds = Nombre maximal d'appels d'outils IA par tour
+settings-general-max-tool-rounds-desc = Nombre maximal de séries d'appels d'outils que l'assistant IA peut exécuter en un seul tour ({$min}–{$max}).
+tooltip-settings-tab-general = Configurer le comportement général de l'application et de l'assistant IA
+tooltip-settings-general-max-tool-rounds = Nombre maximal de séries d'appels d'outils par tour de l'assistant IA ({$min}–{$max})
+command-remove-stale-keys = Supprimer les clés obsolètes
+modal-select-project-remove-stale = Supprimer les clés obsolètes — Choisir la portée
+modal-remove-stale-title = Supprimer les clés obsolètes — {$project}
+modal-remove-stale-none = Aucune clé obsolète
+modal-remove-stale-tag = -{$count :number} obsolètes
+modal-remove-stale-confirm-body = Supprimer définitivement {$stale :number} clés obsolètes dans {$locales :number} langues de « {$project} » qui n'existent pas dans la langue source ?
+modal-remove-stale-confirm-note = Seules les clés présentes uniquement dans les langues cibles et absentes de la langue source sont supprimées. Les fichiers source et les clés manquantes ne sont pas modifiés.
+modal-remove-stale-confirm-btn = Supprimer les clés obsolètes
+tooltip-modal-remove-stale-confirm = Supprimer définitivement les clés obsolètes absentes de la langue source
+notification-remove-stale-title = Supprimer les clés obsolètes
+notification-remove-stale-success = {$deleted :number} clés obsolètes supprimées dans {$locales :number} langues.
+notification-remove-stale-noop = Aucune clé obsolète à supprimer.
+notification-remove-stale-failed = Échec de la suppression des clés obsolètes : {$error}
 command-manage-database = Gérer la base de données
 modal-select-project-manage-database = Gérer la base de données — Choisir la portée
 modal-manage-database-title = Gérer la base de données — {$project}
@@ -1126,6 +1128,7 @@ settings-ai-show-more =
     .match $count
     one {{Afficher {$count} fournisseur supplémentaire}}
     *   {{Afficher {$count} fournisseurs supplémentaires}}
+
 settings-ai-show-less = Afficher moins de fournisseurs
 tooltip-settings-ai-show-more = Afficher tous les fournisseurs IA supplémentaires
 tooltip-settings-ai-show-less = Afficher uniquement les fournisseurs IA mis en avant
@@ -1139,11 +1142,13 @@ settings-ai-local-probe = Tester
 settings-ai-local-probing = Test…
 settings-ai-local-disabled = Désactivé
 settings-ai-local-enabled = Activé
+
 settings-ai-local-models-found =
     .input {$count :number}
     .match $count
     one {{{$count} modèle}}
     *   {{{$count} modèles}}
+
 settings-ai-local-no-models = Aucun modèle
 settings-ai-local-unreachable = Injoignable
 settings-ai-local-invalid-port = Le port doit être un nombre entre 1 et 65535.

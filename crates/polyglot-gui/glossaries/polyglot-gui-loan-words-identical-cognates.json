@@ -1,0 +1,400 @@
+{
+  "schema_version": 1,
+  "id": "db4a4daa-2761-4e02-add0-b84d24126c05",
+  "name": "Polyglot GUI — Loan Words & Identical Cognates",
+  "kind": "terminology",
+  "source_locale": "en",
+  "description": "Genuine loan words and identical cognates that are intentionally identical to the English source text in the target locale (fr, id). Recorded so translators and the AI assistant keep these verbatim and approve them as identical translations instead of forcing a paraphrase.",
+  "terms": [
+    {
+      "term": "Annotation",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (toolbar-search-type-annotation).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Annotation"
+      }
+    },
+    {
+      "term": "Archive",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (menu-archive, modal-archive-*).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Archive"
+      }
+    },
+    {
+      "term": "Default",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word used in Indonesian for placeholder defaults (config-editor-field-include-placeholder).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Default"
+      }
+    },
+    {
+      "term": "Document",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (toolbar-search-type-document, output-group-documents).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Document"
+      }
+    },
+    {
+      "term": "Documents",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (summary-stat-documents, output-group-documents, summary-tab-documents).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Documents"
+      }
+    },
+    {
+      "term": "Edit",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "verb",
+      "definition": "English loan word standard in Indonesian UI (menu-edit, summary-ctx-edit-message). French uses 'Édition'/'Modifier'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Edit"
+      }
+    },
+    {
+      "term": "Editor",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "English loan word standard in Indonesian UI (menu-view-editor).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Editor"
+      }
+    },
+    {
+      "term": "Exact",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "adjective",
+      "definition": "Identical cognate in French (glossary-col-exact).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Exact"
+      }
+    },
+    {
+      "term": "File",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "English loan word standard in Indonesian UI (menu-file, dialog-new-file-*).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "File"
+      }
+    },
+    {
+      "term": "Folder",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "English loan word standard in Indonesian UI (tooltip-tree-source-folder).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Folder"
+      }
+    },
+    {
+      "term": "Format",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French and Indonesian (config-editor-target-format, command-format-files).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Format",
+        "id": "Format"
+      }
+    },
+    {
+      "term": "Global",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "adjective",
+      "definition": "Identical cognate in French and Indonesian (glossary-scope-global).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Global",
+        "id": "Global"
+      }
+    },
+    {
+      "term": "Header",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word used in Indonesian for a file header/section comment (history-kind-resource-comment).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Header"
+      }
+    },
+    {
+      "term": "Host",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word used in Indonesian (settings-ai-local-host).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Host"
+      }
+    },
+    {
+      "term": "Java Properties",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Java .properties format name, identical in both target locales (target-format-java-properties).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Java Properties",
+        "id": "Java Properties"
+      }
+    },
+    {
+      "term": "Keyring",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word used in Indonesian (settings-ai-source-keyring, settings-ai-key-placeholder-saved).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Keyring"
+      }
+    },
+    {
+      "term": "locales",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Locale directory name token; identical French spelling (config-editor-field-source-dir-placeholder).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "locales"
+      }
+    },
+    {
+      "term": "Markdown",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Format name kept verbatim in both locales (lang-markdown, prompts-mode-markdown).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Markdown",
+        "id": "Markdown"
+      }
+    },
+    {
+      "term": "Message",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (history-kind-message).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Message"
+      }
+    },
+    {
+      "term": "Messages",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (summary-stat-messages, history-filter-messages, summary-tab-messages).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Messages"
+      }
+    },
+    {
+      "term": "Port",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French and loan word in Indonesian (settings-ai-local-port).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Port",
+        "id": "Port"
+      }
+    },
+    {
+      "term": "Sandbox",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word used in Indonesian (status-sandbox, editor-empty-sandboxes-heading).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Sandbox"
+      }
+    },
+    {
+      "term": "Services",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (menu-services).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Services"
+      }
+    },
+    {
+      "term": "Source",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (preview-modal-status-source, tree-locale-source). Indonesian uses 'Sumber'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Source"
+      }
+    },
+    {
+      "term": "Streaming",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word used in Indonesian for AI response streaming (ai-chat-streaming-status).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Streaming"
+      }
+    },
+    {
+      "term": "Target",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word used in Indonesian for build targets (tree-output-heading, status-output-summary).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Target"
+      }
+    },
+    {
+      "term": "tok",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": "Abbreviation of tokens, kept verbatim as a unit token in both locales (ai-chat-usage-turn-tokens-*).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "tok",
+        "id": "tok"
+      }
+    },
+    {
+      "term": "tokens",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "LLM token counter loan word kept verbatim in French (ai-chat-usage-summary).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "tokens"
+      }
+    },
+    {
+      "term": "Variables",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (preview-modal-schema-toggle).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Variables"
+      }
+    },
+    {
+      "term": "Version",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (dialog-about-version).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Version"
+      }
+    },
+    {
+      "term": "Visual",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "adjective",
+      "definition": "Loan word used in Indonesian for the visual prompt editor mode (prompts-mode-visual).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Visual"
+      }
+    },
+    {
+      "term": "Zoom",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (menu-zoom).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Zoom"
+      }
+    }
+  ]
+}

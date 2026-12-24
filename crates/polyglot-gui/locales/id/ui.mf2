@@ -36,7 +36,7 @@ menu-cut = Potong
 menu-copy = Salin
 menu-paste = Tempel
 menu-select-all = Pilih Semua
-menu-project = Project
+menu-project = Proyek
 menu-build-all-targets = Build Semua Target
 menu-next-project-tab = Tab Proyek Berikutnya
 menu-prev-project-tab = Tab Proyek Sebelumnya
@@ -53,7 +53,7 @@ menu-view-sidebar = Bilah samping
 menu-view-editor = Editor
 menu-view-diagnostics = Diagnostik & Peringatan
 menu-view-ai-assistant = Asisten AI
-menu-window = Window
+menu-window = Jendela
 menu-minimize = Perkecil
 menu-zoom = Perbesar
 menu-switch-window = Ganti Jendela
@@ -79,7 +79,7 @@ status-errors =
 tree-no-project = Tidak ada proyek yang dimuat
 tree-config = Configuration
 tree-locale-source = {$locale} (sumber)
-tree-output-heading = Targets
+tree-output-heading = Target
 output-group-apple = Apple
 output-group-android = Android
 output-group-flutter = Flutter
@@ -276,13 +276,13 @@ config-editor-target-plural-icu = ICU MessageFormat
 config-editor-target-plural-xml = XML <plurals> Android
 
 # Dialog Pengaturan & Tema
-dialog-settings-title = Settings
+dialog-settings-title = Pengaturan
 settings-tab-appearance = Tampilan
 settings-tab-ai-providers = Penyedia AI
 settings-appearance-heading = Mode Tampilan
 settings-font-size-heading = Ukuran Font Dasar
 settings-font-size-desc = Skalakan teks di seluruh antarmuka (default: {$default} px).
-settings-font-size-reset = Reset
+settings-font-size-reset = Atur Ulang
 settings-palette-heading = Palet Warna
 settings-translate-auto-new-lang = Terjemahkan secara otomatis saat bahasa baru ditambahkan
 settings-translate-auto-new-lang-desc = Setelah membuat bahasa baru dan menyalin file sumber, otomatis minta asisten AI untuk menerjemahkannya.
@@ -606,7 +606,7 @@ preview-modal-schema-kind-number = angka
 preview-modal-schema-hints = Opsi: {$hints}
 preview-modal-var-placeholder = Masukkan nilai untuk {$name}…
 preview-modal-var-aria = Nilai untuk variabel {$name}
-preview-modal-status-source = Source
+preview-modal-status-source = Sumber
 preview-modal-status-translated = Diterjemahkan
 preview-modal-status-untranslated = Belum Diterjemahkan
 preview-modal-status-missing = Hilang
@@ -648,7 +648,7 @@ command-palette-title = Palet Perintah
 command-palette-placeholder = Ketik perintah untuk memfilter…
 command-palette-empty = Tidak ada perintah yang cocok
 command-palette-footer-navigate = Navigasi
-command-palette-footer-select = Select
+command-palette-footer-select = Pilih
 command-palette-footer-close = Tutup
 command-group-translate = Terjemahan
 command-group-ai-assistant = Asisten AI
@@ -698,7 +698,7 @@ modal-add-target-title = Tambah Target — {$project}
 modal-no-open-projects = Tidak ada proyek yang terbuka saat ini.
 modal-no-open-projects-hint = Buka atau buat proyek terlebih dahulu untuk melanjutkan.
 modal-project-not-configured = Perlu penyiapan
-modal-target-already-added = Added
+modal-target-already-added = Ditambahkan
 tooltip-modal-back = Kembali ke pemilihan proyek
 tooltip-modal-close = Tutup (Esc)
 
@@ -824,8 +824,8 @@ glossary-kind-protected-desc = Nama merek, nama produk, akronim dan token teknis
 glossary-kind-terminology-desc = Terjemahan multibahasa yang disetujui per bahasa target
 glossary-kind-forbidden-desc = Kata atau frasa yang dilarang dengan pengganti opsional
 glossary-scope-label = Cakupan
-glossary-scope-project = Project
-glossary-scope-workspace = Workspace
+glossary-scope-project = Proyek
+glossary-scope-workspace = Ruang kerja
 glossary-scope-global = Global
 tooltip-glossary-scope-project = Batasi glosarium ini ke proyek aktif
 tooltip-glossary-scope-workspace = Bagikan glosarium ini ke semua proyek di ruang kerja ini
@@ -866,7 +866,7 @@ glossary-wizard-step-basics = Pilih jenis dan nama glosarium
 glossary-wizard-name-placeholder = Nama glosarium (mis. Nama Merek)
 glossary-wizard-desc-placeholder = Deskripsi (opsional)
 glossary-wizard-create-btn = Buat Glosarium
-toolbar-search-type-glossary = Glossary
+toolbar-search-type-glossary = Glosarium
 
 # Database Deleted Screen
 dialog-db-deleted-title = Database Dihapus
@@ -888,78 +888,76 @@ glossary-edit-exact-match = Cocok tepat
 glossary-edit-translations-label = Terjemahan locale target
 glossary-edit-translation-placeholder = Terjemahan untuk {$locale}
 glossary-edit-no-target-locales = Tidak ada bahasa target yang dikonfigurasi untuk cakupan glosarium ini.
-command-enforce-protected-terms = Enforce protected terms
-modal-select-project-enforce-protected = Enforce Protected Terms — Select Scope
-modal-enforce-protected-title = Enforce Protected Terms — {$project}
-modal-enforce-protected-none = Up to date
+command-enforce-protected-terms = Terapkan istilah terlindungi
+modal-select-project-enforce-protected = Terapkan Istilah Terlindungi — Pilih Cakupan
+modal-enforce-protected-title = Terapkan Istilah Terlindungi — {$project}
+modal-enforce-protected-none = Terbaru
 
 modal-enforce-protected-count =
     .input {$count :number}
     .match $count
-    one {{{$count :number} to revert}}
-    *   {{{$count :number} to revert}}
+    *   {{{$count :number} untuk dikembalikan}}
 
-modal-enforce-protected-confirm-body = Revert {$translations :number} translated entries across {$messages :number} messages and {$locales :number} locales in "{$project}" back to their protected source text?
-modal-enforce-protected-confirm-note = Only existing exact-match protected entries are updated. Missing keys and existing comments are left untouched.
-modal-enforce-protected-confirm-btn = Enforce Protected Terms
-tooltip-modal-enforce-protected-confirm = Revert translated protected terms back to source text
-notification-enforce-protected-title = Enforce Protected Terms
-notification-enforce-protected-success = Reverted {$translations :number} entries across {$messages :number} messages in {$locales :number} locales.
-notification-enforce-protected-noop = All protected terms are already up to date.
-notification-enforce-protected-failed = Failed to enforce protected terms: {$error}
-command-sync-missing-keys = Sync missing keys
-modal-select-project-sync-keys = Sync Missing Keys — Select Scope
-modal-sync-keys-title = Sync Missing Keys — {$project}
-modal-sync-keys-in-sync = In sync
-modal-sync-keys-missing-tag = +{$count :number} missing
-modal-sync-keys-delete-tag = -{$count :number} to delete
-modal-sync-keys-confirm-add-only = Add {$missing :number} missing keys across {$locales :number} locales in "{$project}" using the source text?
+modal-enforce-protected-confirm-body = Kembalikan {$translations :number} entri terjemahan di {$messages :number} pesan dan {$locales :number} locale dalam "{$project}" ke teks sumber terlindungi?
+modal-enforce-protected-confirm-note = Hanya entri terlindungi dengan kecocokan tepat yang sudah ada yang diperbarui. Kunci yang hilang dan komentar yang ada dibiarkan apa adanya.
+modal-enforce-protected-confirm-btn = Terapkan Istilah Terlindungi
+tooltip-modal-enforce-protected-confirm = Kembalikan istilah terlindungi yang diterjemahkan ke teks sumber
+notification-enforce-protected-title = Terapkan Istilah Terlindungi
+notification-enforce-protected-success = Mengembalikan {$translations :number} entri di {$messages :number} pesan dalam {$locales :number} locale.
+notification-enforce-protected-noop = Semua istilah terlindungi sudah terbaru.
+notification-enforce-protected-failed = Gagal menerapkan istilah terlindungi: {$error}
+command-sync-missing-keys = Sinkronkan kunci yang hilang
+modal-select-project-sync-keys = Sinkronkan Kunci yang Hilang — Pilih Cakupan
+modal-sync-keys-title = Sinkronkan Kunci yang Hilang — {$project}
+modal-sync-keys-in-sync = Sinkron
+modal-sync-keys-missing-tag = +{$count :number} hilang
+modal-sync-keys-delete-tag = -{$count :number} akan dihapus
+modal-sync-keys-confirm-add-only = Tambahkan {$missing :number} kunci yang hilang di {$locales :number} locale dalam "{$project}" menggunakan teks sumber?
 modal-sync-keys-confirm-delete-only = Delete {$extra :number} extraneous keys across {$locales :number} locales in "{$project}" that no longer exist in the source locale?
 modal-sync-keys-confirm-add-and-delete = Add {$missing :number} missing keys and delete {$extra :number} extraneous keys across {$locales :number} locales in "{$project}"?
 modal-sync-keys-delete-warning-title = This will permanently delete {$count :number} extraneous target-only keys
-modal-sync-keys-delete-warning-body = Keys present in target locales that do not exist in the source locale will be removed: {$sample}
-modal-sync-keys-delete-warning-more = {$sample} (+{$more :number} more)
-modal-sync-keys-confirm-note = Missing keys are seeded from the source locale in their matching files. Existing translations are preserved.
-modal-sync-keys-confirm-btn = Sync Keys
-tooltip-modal-sync-keys-confirm = Synchronize target locale keys with the source locale
-notification-sync-keys-title = Sync Missing Keys
-notification-sync-keys-added = Added {$added :number} missing keys across {$locales :number} locales.
+modal-sync-keys-delete-warning-body = Kunci yang ada di locale target namun tidak ada di locale sumber akan dihapus: {$sample}
+modal-sync-keys-delete-warning-more = {$sample} (+{$more :number} lainnya)
+modal-sync-keys-confirm-note = Kunci yang hilang diisi dari locale sumber di file yang sesuai. Terjemahan yang sudah ada dipertahankan.
+modal-sync-keys-confirm-btn = Sinkronkan Kunci
+tooltip-modal-sync-keys-confirm = Sinkronkan kunci locale target dengan locale sumber
+notification-sync-keys-title = Sinkronkan Kunci yang Hilang
+notification-sync-keys-added = Menambahkan {$added :number} kunci yang hilang di {$locales :number} locale.
 notification-sync-keys-deleted = Deleted {$deleted :number} extraneous keys across {$locales :number} locales.
 notification-sync-keys-added-and-deleted = Added {$added :number} missing keys and deleted {$deleted :number} extraneous keys across {$locales :number} locales.
-notification-sync-keys-noop = Target locale keys are already in sync with the source locale.
-notification-sync-keys-failed = Failed to sync keys: {$error}
-command-format-files = Format files
-notification-format-files-title = Format Files
+notification-sync-keys-noop = Kunci locale target sudah sinkron dengan locale sumber.
+notification-sync-keys-failed = Gagal menyinkronkan kunci: {$error}
+command-format-files = Format file
+notification-format-files-title = Format File
 
 notification-format-files-success =
     .input {$count :number}
     .match $count
-    one {{Formatted {$count :number} file.}}
-    *   {{Formatted {$count :number} files.}}
+    *   {{Memformat {$count :number} file.}}
 
-notification-format-files-success-skipped = Formatted {$formatted :number} files ({$skipped :number} skipped due to syntax errors).
-notification-format-files-noop = All files are already formatted.
-notification-format-files-noop-skipped = No files formatted ({$skipped :number} skipped due to syntax errors).
-notification-format-files-failed = Failed to format files: {$error}
-settings-tab-general = General
-settings-general-heading = General
-settings-general-max-tool-rounds = Maximum AI tool calls per turn
-settings-general-max-tool-rounds-desc = Maximum number of tool-call rounds the AI assistant may run in a single turn ({$min}–{$max}).
-tooltip-settings-tab-general = Configure general application and AI assistant behavior
-tooltip-settings-general-max-tool-rounds = Maximum number of tool-call rounds per AI assistant turn ({$min}–{$max})
-command-remove-stale-keys = Remove stale keys
-modal-select-project-remove-stale = Remove Stale Keys — Select Scope
-modal-remove-stale-title = Remove Stale Keys — {$project}
-modal-remove-stale-none = No stale keys
-modal-remove-stale-tag = -{$count :number} stale
-modal-remove-stale-confirm-body = Permanently delete {$stale :number} stale keys across {$locales :number} locales in "{$project}" that do not exist in the source locale?
-modal-remove-stale-confirm-note = Only target-only keys missing from the source locale are removed. Source files and missing keys are left untouched.
-modal-remove-stale-confirm-btn = Remove Stale Keys
-tooltip-modal-remove-stale-confirm = Permanently remove stale keys not present in the source locale
-notification-remove-stale-title = Remove Stale Keys
-notification-remove-stale-success = Removed {$deleted :number} stale keys across {$locales :number} locales.
-notification-remove-stale-noop = No stale keys found to remove.
-notification-remove-stale-failed = Failed to remove stale keys: {$error}
+notification-format-files-success-skipped = Memformat {$formatted :number} file ({$skipped :number} dilewati karena kesalahan sintaks).
+notification-format-files-noop = Semua file sudah terformat.
+notification-format-files-noop-skipped = Tidak ada file yang diformat ({$skipped :number} dilewati karena kesalahan sintaks).
+notification-format-files-failed = Gagal memformat file: {$error}
+settings-tab-general = Umum
+settings-general-heading = Umum
+settings-general-max-tool-rounds = Jumlah maksimum pemanggilan alat AI per giliran
+settings-general-max-tool-rounds-desc = Jumlah maksimum putaran pemanggilan alat yang dapat dijalankan asisten AI dalam satu giliran ({$min}–{$max}).
+tooltip-settings-tab-general = Konfigurasikan perilaku umum aplikasi dan asisten AI
+tooltip-settings-general-max-tool-rounds = Jumlah maksimum putaran pemanggilan alat per giliran asisten AI ({$min}–{$max})
+command-remove-stale-keys = Hapus kunci usang
+modal-select-project-remove-stale = Hapus Kunci Usang — Pilih Cakupan
+modal-remove-stale-title = Hapus Kunci Usang — {$project}
+modal-remove-stale-none = Tidak ada kunci usang
+modal-remove-stale-tag = -{$count :number} usang
+modal-remove-stale-confirm-body = Hapus permanen {$stale :number} kunci usang di {$locales :number} locale dalam "{$project}" yang tidak ada di locale sumber?
+modal-remove-stale-confirm-note = Hanya kunci yang hanya ada di target dan hilang dari locale sumber yang dihapus. File sumber dan kunci yang hilang dibiarkan apa adanya.
+modal-remove-stale-confirm-btn = Hapus Kunci Usang
+tooltip-modal-remove-stale-confirm = Hapus permanen kunci usang yang tidak ada di locale sumber
+notification-remove-stale-title = Hapus Kunci Usang
+notification-remove-stale-success = Menghapus {$deleted :number} kunci usang di {$locales :number} locale.
+notification-remove-stale-noop = Tidak ada kunci usang yang ditemukan untuk dihapus.
+notification-remove-stale-failed = Gagal menghapus kunci usang: {$error}
 command-manage-database = Kelola database
 modal-select-project-manage-database = Kelola Database — Pilih Cakupan
 modal-manage-database-title = Kelola Database — {$project}
@@ -1113,6 +1111,7 @@ settings-ai-show-more =
     .input {$count :number}
     .match $count
     *   {{Tampilkan {$count} penyedia lainnya}}
+
 settings-ai-show-less = Tampilkan lebih sedikit penyedia
 tooltip-settings-ai-show-more = Tampilkan semua penyedia AI tambahan
 tooltip-settings-ai-show-less = Tampilkan hanya penyedia AI utama
@@ -1126,10 +1125,12 @@ settings-ai-local-probe = Periksa
 settings-ai-local-probing = Memeriksa…
 settings-ai-local-disabled = Nonaktif
 settings-ai-local-enabled = Aktif
+
 settings-ai-local-models-found =
     .input {$count :number}
     .match $count
     *   {{{$count} model}}
+
 settings-ai-local-no-models = Tidak ada model
 settings-ai-local-unreachable = Tidak terjangkau
 settings-ai-local-invalid-port = Port harus berupa angka antara 1 dan 65535.

@@ -28,7 +28,7 @@ source-format-icu-v2 = ICU MessageFormat v2 (.mf2)
 target-format-fluent = Fluent (.ftl)
 target-format-rust-keys = Kunci Rust (.rs)
 target-format-apple-xcstrings = Katalog String Apple (.xcstrings)
-target-format-apple-strings = Apple Strings (.strings/.stringsdict)
+target-format-apple-strings = String Apple (.strings/.stringsdict)
 target-format-apple-xcloc = Katalog Xcode Apple (.xcloc)
 target-format-apple-plist = Daftar Properti Apple (.plist)
 target-format-android-xml = Android XML (strings.xml)
@@ -161,7 +161,6 @@ cli-glossary-about = Kelola glosarium CAT (Istilah Dilindungi, Terminologi dan I
 cli-glossary-list-about = Daftar glosarium aktif untuk proyek atau ruang kerja
 cli-glossary-import-about = Impor glosarium dari file TBX, CSV, TSV atau JSON
 cli-glossary-export-about = Ekspor glosarium ke TBX, CSV, TSV atau JSON
-
 target-format-documents = Dokumen Teks Biasa (.md/.txt)
 
 # Subperintah arsip
