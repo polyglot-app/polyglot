@@ -1580,7 +1580,10 @@ source_dir = "locales"
         .iter()
         .find(|l| l.locale == "fr")
         .expect("fr preview");
-    assert_eq!(fr_prev.status, polyglot_lib::PreviewLocaleStatus::Translated);
+    assert_eq!(
+        fr_prev.status,
+        polyglot_lib::PreviewLocaleStatus::Translated
+    );
     assert!(fr_prev.is_identical);
 
     // Materialize loan word into Terminology glossary on disk (`glossaries/terminology.json`).
@@ -1605,7 +1608,13 @@ source_dir = "locales"
 
     // Revoking removes both the DB flag and the terminology glossary mapping.
     store.set_entry_approved_identical(&root, &cfg, "fr", "nav-services", false, Some("tester"))?;
-    store.remove_identical_loanword_from_terminology(&root, None, "fr", "Services", Some("tester"))?;
+    store.remove_identical_loanword_from_terminology(
+        &root,
+        None,
+        "fr",
+        "Services",
+        Some("tester"),
+    )?;
     assert!(store.list_approved_identical(&root)?.is_empty());
     assert!(
         !polyglot_lib::load_terminology_identical_from_disk(&root, &cfg, None)?
@@ -1631,7 +1640,10 @@ source_dir = "locales"
         Some("AI approved identical"),
     )?;
     assert_eq!(store.list_approved_identical(&root)?.len(), 1);
-    std::fs::write(root.join("locales/en/ui.mf2"), "nav-services = Cloud Services\n")?;
+    std::fs::write(
+        root.join("locales/en/ui.mf2"),
+        "nav-services = Cloud Services\n",
+    )?;
     store.sync_project_from_disk_fresh(&root, &cfg)?;
     let approved_after_src_edit =
         polyglot_lib::ApprovedIdenticalMatcher::from_map(store.list_approved_identical(&root)?);
@@ -1750,6 +1762,228 @@ source_dir = "locales"
     );
     assert_eq!(status_after.total_stale, 0);
     assert!(status_after.items[0].locales["fr"].state.is_translated());
+
+    Ok(())
+}
+
+#[test]
+fn document_stale_detection_and_mark_up_to_date() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("proj");
+    std::fs::create_dir_all(root.join("locales/en"))?;
+    std::fs::create_dir_all(root.join("locales/fr"))?;
+    std::fs::write(
+        root.join("polyglot.toml"),
+        r#"schema_version = 1
+
+[project]
+name = "Stale Doc Demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+"#,
+    )?;
+    std::fs::write(
+        root.join("locales/en/guide.md"),
+        "# Welcome\nHello world.\n",
+    )?;
+    std::fs::write(
+        root.join("locales/fr/guide.md"),
+        "# Bienvenue\nBonjour le monde.\n",
+    )?;
+
+    let cfg = PolyglotConfig::load(&root.join("polyglot.toml"))?;
+    let db_path = dir.path().join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path)?;
+    store.sync_project_from_disk_fresh(&root, &cfg)?;
+    let project = store
+        .get_project_by_root(&root)?
+        .expect("project registered");
+
+    // Edit source document -> `fr` becomes stale ("Needs update").
+    store.upsert_document_and_materialize(
+        &root,
+        &cfg,
+        "en",
+        "guide.md",
+        "# Welcome\nHello everyone!\n",
+        TranslationOrigin::Human,
+    )?;
+
+    let states = store.load_document_states(project.id)?;
+    let cat =
+        polyglot_lib::load_catalog_for_scope(&root, &cfg, polyglot_lib::CompileScope::Documents)?;
+    let doc_status = polyglot_lib::compute_documents_status_with_states(&cat, &states);
+    let fr_docs = doc_status
+        .locales
+        .iter()
+        .find(|l| l.locale == "fr")
+        .expect("fr document summary");
+    assert_eq!(fr_docs.stale_count, 1);
+    assert_eq!(
+        fr_docs.items[0].state,
+        polyglot_lib::DocumentItemState::Stale
+    );
+
+    // Mark `fr` document as up to date -> clears stale state immediately.
+    store.mark_document_up_to_date(&root, &cfg, "fr", "guide.md")?;
+
+    let states_after = store.load_document_states(project.id)?;
+    let doc_status_after = polyglot_lib::compute_documents_status_with_states(&cat, &states_after);
+    let fr_docs_after = doc_status_after
+        .locales
+        .iter()
+        .find(|l| l.locale == "fr")
+        .expect("fr document summary after");
+    assert_eq!(fr_docs_after.stale_count, 0);
+    assert_eq!(
+        fr_docs_after.items[0].state,
+        polyglot_lib::DocumentItemState::Translated
+    );
+
+    // Error paths for mark_document_up_to_date & mark_entry_up_to_date.
+    assert!(
+        store
+            .mark_document_up_to_date(&root, &cfg, "fr", "")
+            .is_err()
+    );
+    assert!(
+        store
+            .mark_document_up_to_date(&root, &cfg, "fr", "../escape.md")
+            .is_err()
+    );
+    assert!(
+        store
+            .mark_document_up_to_date(&root, &cfg, "en", "guide.md")
+            .is_err()
+    );
+    assert!(
+        store
+            .mark_document_up_to_date(&root, &cfg, "fr", "missing.md")
+            .is_err()
+    );
+    assert!(
+        store
+            .mark_entry_up_to_date(&root, &cfg, "en", "greeting")
+            .is_err()
+    );
+    assert!(
+        store
+            .mark_entry_up_to_date(&root, &cfg, "fr", "nonexistent")
+            .is_err()
+    );
+
+    Ok(())
+}
+
+#[test]
+fn terminology_loanword_workspace_multi_locale_and_edge_cases()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let ws_root = dir.path().join("ws");
+    let proj_root = ws_root.join("app");
+    std::fs::create_dir_all(proj_root.join("locales/en"))?;
+    std::fs::create_dir_all(proj_root.join("locales/fr"))?;
+    std::fs::create_dir_all(proj_root.join("locales/de"))?;
+    std::fs::write(
+        ws_root.join("polyglot.toml"),
+        "schema_version = 1\n\n[workspace]\nname = \"Demo WS\"\nmembers = [\"app\"]\n",
+    )?;
+    std::fs::write(
+        proj_root.join("polyglot.toml"),
+        r#"schema_version = 1
+
+[project]
+name = "App"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr", "de"]
+source_dir = "locales"
+"#,
+    )?;
+    std::fs::write(proj_root.join("locales/en/ui.mf2"), "nav = Services\n")?;
+    std::fs::write(proj_root.join("locales/fr/ui.mf2"), "nav = Services\n")?;
+    std::fs::write(proj_root.join("locales/de/ui.mf2"), "nav = Services\n")?;
+
+    let cfg = PolyglotConfig::load(&proj_root.join("polyglot.toml"))?;
+    let db_path = dir.path().join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path)?;
+    store.sync_project_from_disk_fresh(&proj_root, &cfg)?;
+
+    // Empty term is rejected on record and is a no-op on remove.
+    assert!(
+        store
+            .record_identical_loanword_in_terminology(
+                &proj_root,
+                Some(&ws_root),
+                "en",
+                "fr",
+                "   ",
+                Some("tester"),
+            )
+            .is_err()
+    );
+    store.remove_identical_loanword_from_terminology(
+        &proj_root,
+        Some(&ws_root),
+        "fr",
+        "   ",
+        Some("tester"),
+    )?;
+
+    // Create workspace Terminology glossary and record two locales for the same term.
+    let gid1 = store.record_identical_loanword_in_terminology(
+        &proj_root,
+        Some(&ws_root),
+        "en",
+        "fr",
+        "Services",
+        Some("tester"),
+    )?;
+    let gid2 = store.record_identical_loanword_in_terminology(
+        &proj_root,
+        Some(&ws_root),
+        "en",
+        "de",
+        "Services",
+        Some("tester"),
+    )?;
+    assert_eq!(gid1, gid2);
+
+    let matcher = store.terminology_identical_matcher_for_project(&proj_root)?;
+    assert!(matcher.is_exact_match("fr", "Services"));
+    assert!(matcher.is_exact_match("de", "Services"));
+
+    // Removing a non-existent locale mapping is a no-op; removing `fr` keeps `de`.
+    store.remove_identical_loanword_from_terminology(
+        &proj_root,
+        Some(&ws_root),
+        "es",
+        "Services",
+        Some("tester"),
+    )?;
+    store.remove_identical_loanword_from_terminology(
+        &proj_root,
+        Some(&ws_root),
+        "fr",
+        "Services",
+        Some("tester"),
+    )?;
+    let matcher_after_fr = store.terminology_identical_matcher_for_project(&proj_root)?;
+    assert!(!matcher_after_fr.is_exact_match("fr", "Services"));
+    assert!(matcher_after_fr.is_exact_match("de", "Services"));
+
+    // Removing the last locale (`de`) deletes the term cleanly.
+    store.remove_identical_loanword_from_terminology(
+        &proj_root,
+        Some(&ws_root),
+        "de",
+        "Services",
+        Some("tester"),
+    )?;
+    let matcher_after_de = store.terminology_identical_matcher_for_project(&proj_root)?;
+    assert!(!matcher_after_de.is_exact_match("de", "Services"));
 
     Ok(())
 }

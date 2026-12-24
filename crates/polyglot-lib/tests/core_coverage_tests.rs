@@ -1757,3 +1757,59 @@ source_dir = "locales"
     assert_eq!(u1.len(), 36);
     assert_ne!(u1, u2);
 }
+
+#[test]
+fn terminology_and_protected_matchers_cover_sensitive_insensitive_and_extend() {
+    let mut protected = polyglot_lib::ProtectedTermMatcher::new();
+    assert!(protected.is_empty());
+    protected.insert("Polyglot", true);
+    protected.insert("api", false);
+    assert!(!protected.is_empty());
+    assert_eq!(protected.all_terms().len(), 2);
+    assert!(protected.is_exact_match("Polyglot"));
+    assert!(protected.is_exact_match("API"));
+    assert!(!protected.is_exact_match("   "));
+
+    let mut term_matcher = polyglot_lib::TerminologyIdenticalMatcher::new();
+    assert!(term_matcher.is_empty());
+    assert!(!term_matcher.is_exact_match("fr", "Services"));
+    term_matcher.insert("", "Services", true);
+    term_matcher.insert("fr", "   ", true);
+    assert!(term_matcher.is_empty());
+    term_matcher.insert("FR", "Services", true);
+    term_matcher.insert("fr", "email", false);
+    assert!(!term_matcher.is_empty());
+    assert!(term_matcher.is_exact_match("fr", "Services"));
+    assert!(!term_matcher.is_exact_match("fr", "services"));
+    assert!(term_matcher.is_exact_match("fr", "EMAIL"));
+    assert!(!term_matcher.is_exact_match("fr", "   "));
+    assert!(!term_matcher.is_exact_match("de", "Services"));
+
+    let mut other = polyglot_lib::TerminologyIdenticalMatcher::new();
+    other.insert("de", "Dashboard", true);
+    term_matcher.extend(other);
+    assert!(term_matcher.is_exact_match("de", "Dashboard"));
+}
+
+#[test]
+fn approved_identical_and_stale_matchers_cover_attribute_fallbacks() {
+    let mut approved = polyglot_lib::ApprovedIdenticalMatcher::new();
+    assert!(approved.is_empty());
+    assert!(!approved.matches("fr", "nav-services", 42));
+    approved.insert("FR", "nav-services", 42);
+    assert!(!approved.is_empty());
+    assert!(approved.matches("fr", "nav-services", 42));
+    assert!(approved.matches("fr", "nav-services.label", 42));
+    assert!(!approved.matches("fr", "nav-services", 99));
+    assert!(!approved.matches("de", "nav-services", 42));
+
+    let mut stale = polyglot_lib::StaleEntriesMatcher::new();
+    assert!(stale.is_empty());
+    assert!(!stale.contains("fr", "greeting"));
+    stale.insert("FR", "greeting");
+    assert!(!stale.is_empty());
+    assert!(stale.contains("fr", "greeting"));
+    assert!(stale.contains("fr", "greeting.title"));
+    assert!(!stale.contains("fr", "other"));
+    assert!(!stale.contains("de", "greeting"));
+}

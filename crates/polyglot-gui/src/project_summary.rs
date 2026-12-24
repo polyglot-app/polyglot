@@ -78,6 +78,13 @@ pub enum ProjectSummaryEvent {
         key: String,
         locale: String,
     },
+    /// Mark a stale ("Needs update") target plain-text document as up to date with the current
+    /// source document.
+    MarkDocumentUpToDate {
+        project_ix: Option<usize>,
+        locale: String,
+        rel_path: String,
+    },
     /// Delete a message key (including multiline declarations) across all language files in the
     /// project and re-compile outputs.
     DeleteMessage {
@@ -3098,7 +3105,11 @@ impl ProjectSummaryView {
                                         ));
                                     }
                                     let rel_for_click = doc_rel.clone();
-                                    div()
+                                    let is_stale = item_st.state == DocumentItemState::Stale;
+                                    let summary_view = cx.entity().clone();
+                                    let rel_for_ctx = doc_rel.clone();
+                                    let loc_for_ctx = loc_code.clone();
+                                    let chip = div()
                                         .id(("summary-doc-item-loc", ix * 1024 + loc_ix))
                                         .accessibility_id(format!(
                                             "summary.doc.item.{ix}.locale.{loc_code}"
@@ -3115,7 +3126,15 @@ impl ProjectSummaryView {
                                                 rel_path: rel_for_click.clone(),
                                             });
                                         }))
-                                        .child(status_chip(label, color, cx))
+                                        .child(status_chip(label, color, cx));
+                                    wrap_stale_doc_chip_context_menu(
+                                        chip,
+                                        is_stale,
+                                        summary_view,
+                                        project_ix,
+                                        loc_for_ctx,
+                                        rel_for_ctx,
+                                    )
                                 },
                             ),
                         ))
@@ -4297,6 +4316,52 @@ fn build_summary_locale_chip_context_menu(
                     cx.emit(ProjectSummaryEvent::JumpToSpan {
                         project_ix,
                         span: jump_span.clone(),
+                    });
+                });
+            }),
+    )
+}
+
+fn wrap_stale_doc_chip_context_menu(
+    chip: gpui_kit::Stateful<gpui_kit::Div>,
+    is_stale: bool,
+    summary_view: Entity<ProjectSummaryView>,
+    project_ix: Option<usize>,
+    locale: String,
+    rel_path: String,
+) -> AnyElement {
+    if is_stale {
+        chip.context_menu(move |menu, _window, _cx| {
+            build_summary_doc_locale_chip_context_menu(
+                menu,
+                summary_view.clone(),
+                project_ix,
+                locale.clone(),
+                rel_path.clone(),
+            )
+        })
+        .into_any_element()
+    } else {
+        chip.into_any_element()
+    }
+}
+
+fn build_summary_doc_locale_chip_context_menu(
+    menu: PopupMenu,
+    summary_view: Entity<ProjectSummaryView>,
+    project_ix: Option<usize>,
+    locale: String,
+    rel_path: String,
+) -> PopupMenu {
+    menu.item(
+        PopupMenuItem::new(t(keys::SUMMARY_CTX_MARK_UP_TO_DATE))
+            .icon(IconName::Check)
+            .on_click(move |_, _window, cx| {
+                summary_view.update(cx, |_, cx| {
+                    cx.emit(ProjectSummaryEvent::MarkDocumentUpToDate {
+                        project_ix,
+                        locale: locale.clone(),
+                        rel_path: rel_path.clone(),
                     });
                 });
             }),

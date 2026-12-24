@@ -1199,6 +1199,13 @@ impl PolyglotStudio {
             } => {
                 self.mark_entry_up_to_date(*project_ix, key, locale, window, cx);
             }
+            ProjectSummaryEvent::MarkDocumentUpToDate {
+                project_ix,
+                locale,
+                rel_path,
+            } => {
+                self.mark_document_up_to_date(*project_ix, locale, rel_path, window, cx);
+            }
             ProjectSummaryEvent::DeleteMessage { project_ix, key } => {
                 self.open_delete_message_dialog(*project_ix, key.clone(), window, cx);
             }

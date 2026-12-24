@@ -1452,11 +1452,10 @@ fn new_empty_window_shows_only_launch_screen_and_restores_panels_on_open(cx: &mu
 
     // Clicking the toolbar AI assistant button toggles the AI assistant sidebar.
     let was_ai_visible = vcx.update(|_, cx| studio.read(cx).is_ai_chat_visible());
-    let btn_center = vcx
-        .update(|window, cx| {
-            window.render_frame(cx);
-            window.find("toolbar-toggle-ai-assistant").bounds().center()
-        });
+    let btn_center = vcx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("toolbar-toggle-ai-assistant").bounds().center()
+    });
     vcx.simulate_click(btn_center, Modifiers::default());
     render_and_settle(&mut vcx);
     vcx.update(|_, cx| {
@@ -1852,7 +1851,8 @@ source_dir = "locales"
     let handle = cx.open_window(
         size(px(1440.), px(900.)),
         |window: &mut Window, cx: &mut gpui_kit::Context<Root>| {
-            let view = cx.new(|cx| PolyglotStudio::new_isolated(vec![cfg_path.clone()], window, cx));
+            let view =
+                cx.new(|cx| PolyglotStudio::new_isolated(vec![cfg_path.clone()], window, cx));
             studio = Some(view.clone());
             Root::new(view, window, cx)
         },
@@ -1944,7 +1944,8 @@ source_dir = "locales"
     let handle = cx.open_window(
         size(px(1440.), px(900.)),
         |window: &mut Window, cx: &mut gpui_kit::Context<Root>| {
-            let view = cx.new(|cx| PolyglotStudio::new_isolated(vec![cfg_path.clone()], window, cx));
+            let view =
+                cx.new(|cx| PolyglotStudio::new_isolated(vec![cfg_path.clone()], window, cx));
             studio = Some(view.clone());
             Root::new(view, window, cx)
         },
@@ -1973,8 +1974,15 @@ source_dir = "locales"
     // Step 2: confirmation step shows sync + AI update details.
     let confirm_center = vcx.update(|window, cx| {
         window.render_frame(cx);
-        assert!(window.find("project-action-update-translations-step").visible());
-        window.find("update-translations-confirm-btn").bounds().center()
+        assert!(
+            window
+                .find("project-action-update-translations-step")
+                .visible()
+        );
+        window
+            .find("update-translations-confirm-btn")
+            .bounds()
+            .center()
     });
 
     // Confirming runs deterministic key sync and opens the AI assistant sidebar.

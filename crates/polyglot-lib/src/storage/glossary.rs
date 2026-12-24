@@ -1323,17 +1323,20 @@ impl TranslationStore {
             };
             let mut translations = IndexMap::new();
             let mut removed_any = false;
+            let mut remaining_non_empty = 0usize;
             for (loc, tr) in found.translations {
                 if loc.eq_ignore_ascii_case(target_locale) && tr.translation.trim() == trimmed {
                     removed_any = true;
+                    translations.insert(loc, String::new());
                 } else {
+                    remaining_non_empty += usize::from(!tr.translation.trim().is_empty());
                     translations.insert(loc, tr.translation);
                 }
             }
             if !removed_any {
                 continue;
             }
-            if translations.is_empty() {
+            if remaining_non_empty == 0 {
                 self.delete_glossary_terms(&g.id, &[trimmed.to_string()], author_label)?;
             } else {
                 let upsert = GlossaryTermUpsert {

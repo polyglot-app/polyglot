@@ -959,6 +959,90 @@ impl TranslationStore {
         Ok(out)
     }
 
+    /// Marks a stale target-locale plain-text document as up to date with the current source
+    /// document hash (for minor source edits such as typo or formatting fixes that do not require
+    /// changing the target document).
+    pub fn mark_document_up_to_date(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        rel_path: &str,
+    ) -> Result<(), PolyglotError> {
+        let normalized_rel = rel_path.trim().replace('\\', "/");
+        if normalized_rel.is_empty()
+            || normalized_rel.starts_with('/')
+            || normalized_rel
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            return Err(PolyglotError::Storage(format!(
+                "invalid relative document path: '{rel_path}'"
+            )));
+        }
+        let project = self.sync_project_config(project_root, config)?;
+        let canonical_locale = parse_langid(locale)
+            .map(|l| l.to_string())
+            .unwrap_or_else(|_| locale.trim().to_string());
+        let locale = canonical_locale.as_str();
+        if locale == project.source_locale {
+            return Err(PolyglotError::Storage(format!(
+                "cannot mark source locale '{locale}' document '{normalized_rel}' as up to date"
+            )));
+        }
+        let Some(src_hash) = load_source_document_hash(
+            &self.conn,
+            project.id,
+            &project.source_locale,
+            &normalized_rel,
+            project_root,
+            config,
+        ) else {
+            return Err(PolyglotError::Storage(format!(
+                "source document '{normalized_rel}' not found in locale '{}'",
+                project.source_locale
+            )));
+        };
+
+        let now = now_epoch_ms();
+        if let Some((doc_row_id, mut locale_doc, change_count)) =
+            load_existing_locale_doc(&self.conn, project.id, locale)?
+        {
+            let docs = locale_doc.read_documents()?;
+            if let Some(existing) = docs.get(&normalized_rel) {
+                let updated = DocumentDocValue {
+                    kind: existing.kind.clone(),
+                    is_flat_file: existing.is_flat_file,
+                    content: existing.content.clone(),
+                    source_hash_at_translation: Some(src_hash),
+                    updated_at: Some(now),
+                    origin: existing.origin.clone(),
+                };
+                locale_doc.upsert_document(&normalized_rel, &updated)?;
+                let commit_msg = format!("Mark document {normalized_rel} ({locale}) up to date");
+                persist_locale_doc_commit(
+                    &self.conn,
+                    doc_row_id,
+                    &mut locale_doc,
+                    change_count,
+                    Some(&self.local_person.id),
+                    Some("document-mark-up-to-date"),
+                    Some(&commit_msg),
+                )?;
+            }
+        }
+
+        self.conn.execute(
+            "UPDATE document_state
+             SET state = 'translated',
+                 source_hash_at_translation = ?1,
+                 updated_at = ?2
+             WHERE project_id = ?3 AND locale = ?4 AND rel_path = ?5 AND state = 'stale'",
+            params![src_hash, now, project.id, locale, normalized_rel],
+        )?;
+        Ok(())
+    }
+
     /// Returns database status for a project (entry counts, Automerge change counts and
     /// translated/untranslated/stale/missing counts per locale).
     pub fn db_project_status(
@@ -1454,10 +1538,7 @@ fn apply_file_entries_to_doc(
             body: entry.raw_body.clone(),
             attributes: entry.attributes.clone(),
             comment: entry.comment.clone(),
-            approved_identical_source_hash: existing_approved
-                .get(&entry.key)
-                .copied()
-                .flatten(),
+            approved_identical_source_hash: existing_approved.get(&entry.key).copied().flatten(),
         };
         doc.upsert_message(&entry.key, &doc_val)?;
     }
@@ -1771,7 +1852,14 @@ fn load_locale_entry_hashes(
     })?;
     let mut out = HashMap::new();
     for r in rows {
-        let (key, raw_body, semantic_hash, is_empty, approved_identical_source_hash, last_change_hash) = r?;
+        let (
+            key,
+            raw_body,
+            semantic_hash,
+            is_empty,
+            approved_identical_source_hash,
+            last_change_hash,
+        ) = r?;
         out.insert(
             key,
             EntryHashRow {

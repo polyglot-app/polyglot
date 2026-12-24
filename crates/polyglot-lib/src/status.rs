@@ -119,7 +119,10 @@ impl TerminologyIdenticalMatcher {
             return false;
         }
         let loc = locale.trim().to_ascii_lowercase();
-        if self.exact_sensitive.contains(&(loc.clone(), trimmed.to_string())) {
+        if self
+            .exact_sensitive
+            .contains(&(loc.clone(), trimmed.to_string()))
+        {
             return true;
         }
         !self.exact_insensitive.is_empty()
@@ -149,8 +152,10 @@ impl ApprovedIdenticalMatcher {
 
     /// Registers an approved-identical entry for `(locale, key)` bound to `source_hash`.
     pub fn insert(&mut self, locale: &str, key: &str, source_hash: u64) {
-        self.entries
-            .insert((locale.trim().to_ascii_lowercase(), key.to_string()), source_hash);
+        self.entries.insert(
+            (locale.trim().to_ascii_lowercase(), key.to_string()),
+            source_hash,
+        );
     }
 
     /// Returns `true` if no approved-identical entries have been registered.
@@ -279,7 +284,13 @@ impl LocaleItemState {
 
     /// Returns `true` if this state is an approved-identical [`LocaleItemState::Translated`].
     pub fn is_identical(&self) -> bool {
-        matches!(self, Self::Translated { identical: true, .. })
+        matches!(
+            self,
+            Self::Translated {
+                identical: true,
+                ..
+            }
+        )
     }
 
     /// Returns `true` if this state is [`LocaleItemState::Protected`].
@@ -354,10 +365,7 @@ impl MessageStatusEntry {
 
     /// Returns the number of target locales where this key is marked stale (needs update).
     pub fn stale_count(&self) -> usize {
-        self.locales
-            .values()
-            .filter(|s| s.state.is_stale())
-            .count()
+        self.locales.values().filter(|s| s.state.is_stale()).count()
     }
 
     /// Returns the number of target locales where this key is marked protected.

@@ -432,12 +432,7 @@ impl PolyglotStudio {
                 let sync_ok = outcome.is_ok();
                 studio.finish_sync_missing_keys(outcome, false, window, cx);
                 if sync_ok {
-                    studio.start_update_translations_ai_turn(
-                        project_ix,
-                        workspace_ix,
-                        window,
-                        cx,
-                    );
+                    studio.start_update_translations_ai_turn(project_ix, workspace_ix, window, cx);
                 }
             });
         })

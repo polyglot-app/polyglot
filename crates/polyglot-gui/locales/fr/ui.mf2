@@ -1178,13 +1178,13 @@ tooltip-summary-tab-documents = Afficher les statistiques et l'état des documen
 
 # Identical cognate in French.
 summary-stat-documents = Documents
-summary-stat-stale = Obsolètes
+summary-stat-stale = À mettre à jour
 tooltip-summary-stat-documents = Nombre total de documents texte brut source dans ce périmètre
 tooltip-summary-stat-stale = Documents dont le fichier source a changé depuis la dernière traduction
-summary-filter-stale = Obsolètes
+summary-filter-stale = À mettre à jour
 tooltip-summary-filter-stale = Afficher les documents dont la source a changé depuis la traduction
-summary-locale-stale = {$count :number} obsolètes
-summary-badge-stale = {$locale} · obsolète
+summary-locale-stale = {$count :number} à mettre à jour
+summary-badge-stale = {$locale} · à mettre à jour
 summary-badge-extra = {$locale} · en trop
 summary-documents-heading = Documents ({$shown :number} sur {$total :number})
 summary-documents-empty = Aucun document ne correspond aux filtres actuels.

@@ -1911,15 +1911,10 @@ impl ProjectActionModal {
             .p_4()
             .gap_3()
             .when(has_sync_work, |col| {
-                col.child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().foreground)
-                        .child(tf(
-                            keys::MODAL_UPDATE_TRANSLATIONS_SYNC_AND_AI_BODY,
-                            &[("project", proj.display_name.as_str().into())],
-                        )),
-                )
+                col.child(div().text_sm().text_color(cx.theme().foreground).child(tf(
+                    keys::MODAL_UPDATE_TRANSLATIONS_SYNC_AND_AI_BODY,
+                    &[("project", proj.display_name.as_str().into())],
+                )))
             })
             .child(
                 div()

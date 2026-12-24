@@ -251,6 +251,59 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    pub(super) fn mark_document_up_to_date(
+        &mut self,
+        project_ix: Option<usize>,
+        locale: &str,
+        rel_path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_ix) else {
+            return;
+        };
+        let root_dir = proj.root_dir.clone();
+        let config_path = proj.config_path.clone();
+        let config = proj.config.clone();
+
+        let Ok(mut store) = self.open_translation_store() else {
+            return;
+        };
+        if let Err(err) = store.mark_document_up_to_date(&root_dir, &config, locale, rel_path) {
+            warn!(
+                error = %err,
+                rel_path = rel_path,
+                locale = locale,
+                "failed to mark stale document up to date"
+            );
+            return;
+        }
+        if let Ok(Some(project)) = store.get_project_by_root(&root_dir)
+            && let Ok(states) = store.load_document_states(project.id)
+            && let Ok(cat) = polyglot_lib::load_catalog_for_scope(
+                &root_dir,
+                &config,
+                polyglot_lib::CompileScope::Documents,
+            )
+        {
+            let fresh_docs = polyglot_lib::compute_documents_status_with_states(&cat, &states);
+            let cache_key = canonical_config_key(&config_path);
+            if let Some(cached) = self.model.status_cache.get_mut(&cache_key) {
+                cached.documents = fresh_docs.clone();
+            }
+            if let Some(p) = self.model.projects.get_mut(target_ix)
+                && let Some(summary) = p.status_summary.as_mut()
+            {
+                summary.documents = fresh_docs;
+            }
+        }
+        self.sync_project_summary_view(false, window, cx);
+        cx.notify();
+    }
+
     #[doc(hidden)]
     pub fn mark_entry_up_to_date_for_test(
         &mut self,

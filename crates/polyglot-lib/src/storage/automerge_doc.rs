@@ -603,8 +603,12 @@ impl LocaleDoc {
         let body = read_text_at(&self.doc, &entry_id, "body", heads)?.unwrap_or_default();
         let comment = read_text_at(&self.doc, &entry_id, "comment", heads)?;
         let attributes = read_attributes_at(&self.doc, &entry_id, heads)?;
-        let approved_identical_source_hash =
-            read_i64_at(&self.doc, &entry_id, "approved_identical_source_hash", heads);
+        let approved_identical_source_hash = read_i64_at(
+            &self.doc,
+            &entry_id,
+            "approved_identical_source_hash",
+            heads,
+        );
         Ok(Some(EntryDocValue {
             file,
             body,

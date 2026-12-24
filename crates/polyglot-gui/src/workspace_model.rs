@@ -4,8 +4,8 @@ use polyglot_lib::{
     BuildReport, CompileScope, CompiledFile, CompilerDiagnostic, PlainTextFormat, PolyglotConfig,
     PolyglotConfigDraft, PolyglotManifest, ProjectBuildLock, ProjectConfig, ProjectStatusSummary,
     SourceFormat, TargetCompileResult, TargetFormat, TranslationStore,
-    compile_project_for_scope_with_matchers_async, discover_plain_text_files, discover_source_files,
-    resolve_config_path, scaffold_empty_project, scaffold_sample_project,
+    compile_project_for_scope_with_matchers_async, discover_plain_text_files,
+    discover_source_files, resolve_config_path, scaffold_empty_project, scaffold_sample_project,
     write_build_outputs_async,
 };
 use serde::{Deserialize, Serialize};
