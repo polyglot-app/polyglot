@@ -77,6 +77,26 @@
       "translations": {}
     },
     {
+      "term": ".NET / WPF",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: output-group-dotnet",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": ".NET RESX (.resx)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-dotnet-resx",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": ".php",
       "case_sensitive": true,
       "exact_match": true,
@@ -307,6 +327,36 @@
       "translations": {}
     },
     {
+      "term": "Android XML (strings.xml)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-android-xml",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Angular",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: output-group-angular",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Angular Translate JSON (.json)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-angular-translate-json",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "API",
       "case_sensitive": true,
       "exact_match": true,
@@ -343,6 +393,16 @@
       "part_of_speech": null,
       "definition": "ProperNoun (9x in source)",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Ayu",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: palette-ayu",
       "replacement": null,
       "translations": {}
     },
@@ -407,6 +467,16 @@
       "translations": {}
     },
     {
+      "term": "CSV (.csv)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-csv",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "DB",
       "case_sensitive": true,
       "exact_match": true,
@@ -447,12 +517,32 @@
       "translations": {}
     },
     {
+      "term": "Everforest",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: palette-everforest",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "Fluent",
       "case_sensitive": true,
       "exact_match": true,
       "part_of_speech": null,
       "definition": "Project Fluent localization format name. Keep verbatim; do not translate as the adjective 'fluent'.",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Fluent (.ftl)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-fluent",
       "replacement": null,
       "translations": {}
     },
@@ -467,12 +557,32 @@
       "translations": {}
     },
     {
+      "term": "Flutter ARB (.arb)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-flutter-arb",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "gettext",
       "case_sensitive": false,
       "exact_match": true,
       "part_of_speech": null,
       "definition": "GNU gettext tool/format name; case-insensitive so both 'gettext' and 'Gettext' stay verbatim.",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Gettext PO",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: lang-gettext-po",
       "replacement": null,
       "translations": {}
     },
@@ -497,12 +607,52 @@
       "translations": {}
     },
     {
+      "term": "GNU gettext (.po)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-gettext-po",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "Go",
       "case_sensitive": true,
       "exact_match": true,
       "part_of_speech": null,
       "definition": "Go programming-language name (Go go-i18n). Exact-word, case-sensitive so ordinary uses of 'go' are unaffected.",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Go go-i18n (.json)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-go-i18n-json",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Go go-i18n (.toml)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-go-i18n-toml",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Gruvbox",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: palette-gruvbox",
       "replacement": null,
       "translations": {}
     },
@@ -537,12 +687,72 @@
       "translations": {}
     },
     {
+      "term": "i18next (.json)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-i18next",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "ICU",
       "case_sensitive": true,
       "exact_match": true,
       "part_of_speech": null,
       "definition": "International Components for Unicode; format/standard acronym.",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "ICU MessageFormat",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: config-editor-target-plural-icu",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "ICU MessageFormat v1",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-icu-v1",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "ICU MessageFormat v2",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-icu-v2",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "ICU MessageFormat v2 (.mf2)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: source-format-icu-v2",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "ICU MF2",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: lang-icu-mf2",
       "replacement": null,
       "translations": {}
     },
@@ -567,6 +777,16 @@
       "translations": {}
     },
     {
+      "term": "Java Properties (.properties)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-java-properties",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "JSON",
       "case_sensitive": true,
       "exact_match": true,
@@ -587,12 +807,32 @@
       "translations": {}
     },
     {
+      "term": "Kotlin / Compose",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: output-group-kotlin",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "Laravel",
       "case_sensitive": true,
       "exact_match": false,
       "part_of_speech": null,
       "definition": "Laravel framework brand (Laravel JSON).",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Laravel JSON (.json)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-laravel-json",
       "replacement": null,
       "translations": {}
     },
@@ -657,6 +897,16 @@
       "translations": {}
     },
     {
+      "term": "Mozilla DTD (.dtd)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-mozilla-dtd",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "NEON",
       "case_sensitive": true,
       "exact_match": true,
@@ -677,12 +927,42 @@
       "translations": {}
     },
     {
+      "term": "Nette NEON (.neon)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-nette-neon",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "next-intl",
       "case_sensitive": true,
       "exact_match": false,
       "part_of_speech": null,
       "definition": "next-intl library brand, including the hyphen.",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "next-intl (.json)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-next-intl",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Nord",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: palette-nord",
       "replacement": null,
       "translations": {}
     },
@@ -723,6 +1003,16 @@
       "part_of_speech": null,
       "definition": "Product/application name (Polyglot GUI). Never translate, transliterate or inflect, even in possessives.",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Polyglot app",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: sandbox-polyglot-app-title",
       "replacement": null,
       "translations": {}
     },
@@ -777,12 +1067,32 @@
       "translations": {}
     },
     {
+      "term": "React",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: output-group-react",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "React Intl",
       "case_sensitive": true,
       "exact_match": false,
       "part_of_speech": null,
       "definition": "React Intl library brand.",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "React Intl JSON (.json)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-react-intl-json",
       "replacement": null,
       "translations": {}
     },
@@ -807,6 +1117,16 @@
       "translations": {}
     },
     {
+      "term": "Rosé Pine",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: palette-rose-pine",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "Ruby",
       "case_sensitive": true,
       "exact_match": false,
@@ -817,12 +1137,32 @@
       "translations": {}
     },
     {
+      "term": "Ruby i18n (.yml)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-ruby-i18n",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "Rust",
       "case_sensitive": true,
       "exact_match": true,
       "part_of_speech": null,
       "definition": "Rust programming-language name (Rust Keys).",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Solarized",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: palette-solarized",
       "replacement": null,
       "translations": {}
     },
@@ -847,12 +1187,32 @@
       "translations": {}
     },
     {
+      "term": "Todo",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: sandbox-todo-title",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "TOML",
       "case_sensitive": true,
       "exact_match": true,
       "part_of_speech": null,
       "definition": "TOML file format acronym.",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "TOML (.toml)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-toml",
       "replacement": null,
       "translations": {}
     },
@@ -867,6 +1227,26 @@
       "translations": {}
     },
     {
+      "term": "TSV (.tsv)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-tsv",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Unicode ICU MessageFormat 2 (.mf2)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: config-editor-field-format-mf2-desc",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "Vue",
       "case_sensitive": true,
       "exact_match": true,
@@ -877,12 +1257,62 @@
       "translations": {}
     },
     {
+      "term": "Vue I18n (.json)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-vue-i18n-json",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Vue I18n (.yaml)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-vue-i18n-yaml",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "Windows",
       "case_sensitive": true,
       "exact_match": false,
       "part_of_speech": null,
       "definition": "Microsoft platform brand. Do not confuse with the common noun 'window'.",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Windows RC (.rc)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-windows-rc",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Windows RESJSON (.resjson)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-windows-resjson",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "Windows RESW (.resw)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-windows-resw",
       "replacement": null,
       "translations": {}
     },
@@ -903,6 +1333,16 @@
       "part_of_speech": null,
       "definition": "Windows Presentation Foundation acronym (WPF XAML).",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "WPF XAML (.xaml)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-wpf-xaml",
       "replacement": null,
       "translations": {}
     },
@@ -937,6 +1377,46 @@
       "translations": {}
     },
     {
+      "term": "XLIFF 1.2 (.xlf)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-xliff-v1",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "XLIFF 2.0 (.xlf)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-xliff-v2",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "XLIFF 2.1 (.xlf)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-xliff-v21",
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "XLIFF 2.2 (.xlf)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-xliff-v22",
+      "replacement": null,
+      "translations": {}
+    },
+    {
       "term": "XML",
       "case_sensitive": true,
       "exact_match": true,
@@ -953,6 +1433,16 @@
       "part_of_speech": null,
       "definition": "YAML file format acronym.",
       "notes": null,
+      "replacement": null,
+      "translations": {}
+    },
+    {
+      "term": "YAML (.yaml/.yml)",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": null,
+      "definition": null,
+      "notes": "Source message: target-format-yaml",
       "replacement": null,
       "translations": {}
     }

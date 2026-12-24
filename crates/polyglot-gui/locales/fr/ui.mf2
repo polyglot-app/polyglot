@@ -3,6 +3,8 @@
 # Menu de l'application (natif)
 menu-app-name = Polyglot
 menu-settings = Réglages…
+
+# Identical cognate in French.
 menu-services = Services
 menu-hide-app = Masquer Polyglot
 menu-hide-others = Masquer les autres
@@ -13,6 +15,8 @@ menu-new-window = Nouvelle fenêtre
 menu-new-project = Nouveau projet…
 menu-open-project = Ouvrir un projet…
 menu-import-project = Importer des traductions…
+
+# Identical cognate in French.
 menu-archive = Archive
 menu-export-archive = Exporter…
 menu-import-archive = Importer…
@@ -55,6 +59,8 @@ menu-view-diagnostics = Diagnostics et avertissements
 menu-view-ai-assistant = Assistant IA
 menu-window = Fenêtre
 menu-minimize = Réduire
+
+# Identical cognate in French.
 menu-zoom = Zoom
 menu-switch-window = Changer de fenêtre
 
@@ -82,6 +88,8 @@ status-errors =
 # Arborescence du projet et des sorties (barre latérale)
 tree-no-project = Aucun projet chargé
 tree-config = Configuration
+
+# "source" is identical in French; only the locale variable differs per runtime.
 tree-locale-source = {$locale} (source)
 tree-output-heading = Cibles
 output-group-apple = Apple
@@ -114,7 +122,7 @@ output-group-react = React
 output-group-angular = Angular
 output-group-nette = Nette
 
-# Onglets, éditeur, état vide et barre d'état
+# Placeholder-only string, identical in French.
 tab-project-label = {$name} ({$locale})
 editor-placeholder-open = // Ouvrez un dossier de projet contenant polyglot.toml pour commencer.
 editor-placeholder-output = // La sortie compilée s'affichera ici.
@@ -164,6 +172,8 @@ lang-gettext-po = Gettext PO
 lang-csv = CSV
 lang-tsv = TSV
 lang-rust = Rust
+
+# Format name kept verbatim.
 lang-java-properties = Java Properties
 lang-yaml = YAML
 lang-php = PHP
@@ -262,6 +272,8 @@ config-editor-field-locales = Langues cibles
 config-editor-field-locales-empty = Aucune langue cible supplémentaire configurée pour l'instant.
 config-editor-field-add-locale-placeholder = Ajouter une langue cible…
 config-editor-field-source-dir = Répertoire source
+
+# Literal directory name token, identical spelling in French.
 config-editor-field-source-dir-placeholder = locales
 config-editor-field-include = Modèles glob à inclure (facultatif)
 config-editor-field-include-placeholder = Par défaut : {$default}
@@ -271,6 +283,8 @@ config-editor-section-targets = Cibles de compilation
 config-editor-add-target-btn = Ajouter une cible
 config-editor-targets-empty = Aucune cible de sortie configurée pour l'instant. Cliquez sur Ajouter une cible pour ajouter des sorties Apple, Android, Flutter, Fluent, ICU, CSV ou Gettext.
 config-editor-target-id = ID de la cible
+
+# Identical cognate in French.
 config-editor-target-format = Format
 config-editor-target-format-search = Rechercher des formats cibles…
 config-editor-target-output = Chemin de sortie
@@ -298,6 +312,8 @@ settings-ai-key-placeholder-env = Héritée de l'environnement — collez pour r
 settings-ai-key-save = Enregistrer
 settings-ai-key-remove = Supprimer
 settings-ai-source-keyring = Trousseau
+
+# Abbreviation of « environnement », spelled identically in French.
 settings-ai-source-env = Env
 settings-ai-source-none = Non définie
 settings-ai-save-error = Échec de la mise à jour du trousseau du système : {$error}
@@ -310,8 +326,14 @@ theme-system-desc = Suivre automatiquement l'apparence de macOS / du système.
 theme-light-desc = Toujours utiliser le thème clair.
 theme-dark-desc = Toujours utiliser le thème sombre.
 palette-polyglot = Polyglot
+
+# Theme name, kept verbatim.
 palette-tokyo-night = Tokyo Night
+
+# Theme name, kept verbatim.
 palette-catppuccin = Catppuccin
+
+# Theme name, kept verbatim.
 palette-one = One
 palette-github = GitHub
 palette-solarized = Solarized
@@ -324,6 +346,8 @@ palette-everforest = Everforest
 # Panneau Diagnostics et avertissements
 diagnostics-heading = DIAGNOSTICS ET AVERTISSEMENTS
 diagnostics-empty = Aucun avertissement ni erreur.
+
+# "locales" is the correct French plural too.
 diagnostics-group-locales-count = {$count} locales
 diagnostics-missing-in-locales = le message « {$key} » est manquant dans {$count} locales ({$locales})
 diagnostics-omitted-comments-group = des commentaires de traduction sont omis dans {$count} locales ({$locales})
@@ -407,6 +431,8 @@ tree-add-target-search-placeholder = Filtrer les cibles…
 tree-add-target-search-empty = Aucune cible correspondante.
 dialog-new-file-title = Nouveau fichier dans {$locale}
 dialog-new-file-label = Nom du fichier
+
+# File-name pattern, kept verbatim.
 dialog-new-file-placeholder = messages.{$ext}
 dialog-new-file-hint = Utilise l'extension .{$ext} pour le format source de ce projet.
 dialog-new-file-btn = Créer
@@ -453,7 +479,11 @@ summary-workspace-projects-count =
 
 summary-workspace-no-messages = Aucun message source trouvé dans cet espace de travail.
 summary-loading = Calcul de l'état du projet…
+
+# "source" is identical in French.
 summary-source-locale-badge = {$locale} (source)
+
+# Identical cognate in French.
 summary-stat-messages = Messages
 summary-stat-coverage = Couverture
 summary-stat-missing = Clés manquantes
@@ -482,6 +512,8 @@ summary-items-heading = Messages source
 summary-items-count = {$shown} sur {$total}
 summary-items-empty = Aucun message source trouvé dans {$locale}.
 summary-items-no-match = Aucun message ne correspond au filtre actuel.
+
+# Placeholder plus check mark, identical in French.
 summary-badge-translated = {$locale} ✓
 summary-badge-untranslated = {$locale} · Non traduit
 summary-badge-protected = {$locale} · Protégé
@@ -609,6 +641,8 @@ tooltip-summary-preview-message = Prévisualiser {$key} dans toutes les langues
 
 # Fenêtre modale d'aperçu des messages
 preview-modal-title = Éditeur de message
+
+# Identical cognate in French.
 preview-modal-schema-toggle = Variables
 preview-modal-schema-empty = Ce message ne contient aucune variable.
 preview-modal-schema-reset = Réinitialiser les valeurs par défaut
@@ -616,6 +650,8 @@ preview-modal-schema-kind-number = nombre
 preview-modal-schema-hints = Options : {$hints}
 preview-modal-var-placeholder = Saisissez une valeur pour {$name}…
 preview-modal-var-aria = Valeur de la variable {$name}
+
+# Identical cognate in French.
 preview-modal-status-source = Source
 preview-modal-status-translated = Traduit
 preview-modal-status-untranslated = Non traduit
@@ -732,6 +768,7 @@ notification-build-projects =
     many {{{$count :number} de projets}}
     *   {{{$count :number} projets}}
 
+# Placeholder-only string with separators, identical in French.
 notification-build-summary = {$projects} · {$errors} · {$warnings} · {$duration}
 notification-target-added-title = Cible ajoutée
 notification-target-added-body = {$target} ajoutée à {$project}.
@@ -797,6 +834,8 @@ tooltip-tree-config-error = Le fichier de configuration contient des erreurs de 
 # Boite de dialogue A propos
 menu-about = À propos de Polyglot
 dialog-about-title = À propos de Polyglot
+
+# Identical cognate in French.
 dialog-about-version = Version {$version}
 dialog-about-build-debug = Version de débogage
 dialog-about-build-release = Version finale
@@ -811,6 +850,8 @@ toolbar-search-clear-tooltip = Effacer la recherche
 toolbar-search-no-results = Aucun message ou commentaire correspondant
 toolbar-search-no-projects = Ouvrez un projet pour rechercher des traductions
 toolbar-search-type-comment = Commentaire
+
+# Identical cognate in French.
 toolbar-search-type-annotation = Annotation
 toolbar-search-type-term = Terme
 toolbar-search-type-resource-comment = Commentaire de fichier
@@ -826,6 +867,8 @@ glossary-kind-forbidden-desc = Mots ou expressions interdits avec remplacement p
 glossary-scope-label = Portée
 glossary-scope-project = Projet
 glossary-scope-workspace = Espace de travail
+
+# Identical cognate in French.
 glossary-scope-global = Global
 tooltip-glossary-scope-project = Limiter ce glossaire au projet actif
 tooltip-glossary-scope-workspace = Partager ce glossaire dans tous les projets de cet espace de travail
@@ -868,6 +911,8 @@ glossary-replacement-placeholder = Remplacement prefere (facultatif)
 glossary-empty-terms = Aucun terme dans ce glossaire pour le moment. Ajoutez un terme ci-dessus ou demandez à l'assistant IA de le remplir.
 glossary-col-term = Terme
 glossary-col-case = Casse
+
+# Identical cognate in French.
 glossary-col-exact = Exact
 glossary-col-details = Définition / Notes
 glossary-col-replacement = Remplacement
@@ -891,8 +936,14 @@ tooltip-toolbar-db-sync-progress = Indexation de "{$project}" dans la base de do
 editor-missing-project-heading = Le projet est introuvable
 notification-already-open-other-window = Ce projet ou cet espace de travail est déjà ouvert dans une autre fenêtre. Passage à cette fenêtre.
 ai-chat-project-locked-other-window = Un autre assistant IA est en train de modifier ce projet dans une autre fenêtre. Attendez qu'il ait terminé avant de démarrer un nouveau tour.
+
+# "tokens" is the established French loan word for LLM tokens.
 ai-chat-usage-summary = ↑ {$input}  ↓ {$output} · {$total} tokens
+
+# Unit token "tok" kept verbatim in French.
 ai-chat-usage-turn-tokens-duration = {$total} tok · {$duration}
+
+# Unit token "tok" kept verbatim in French.
 ai-chat-usage-turn-tokens-only = {$total} tok
 ai-chat-usage-cached = {$count} en cache
 ai-chat-usage-reasoning = {$count} de raisonnement
@@ -1000,6 +1051,8 @@ command-toggle-history = Afficher ou masquer le panneau Historique
 tooltip-toolbar-ai-assistant = Afficher ou masquer la barre latérale de l'assistant IA
 history-panel-title = Historique
 tooltip-history-close = Fermer la barre latérale d'historique
+
+# Identical cognate in French.
 history-filter-messages = Messages
 history-filter-comments = Commentaires
 history-filter-all = Tout
@@ -1015,6 +1068,8 @@ history-empty-no-matches = Aucun élément ne correspond au filtre actuel.
 history-action-added = Ajouté
 history-action-modified = Modifié
 history-action-deleted = Supprimé
+
+# Identical cognate in French.
 history-kind-message = Message
 history-kind-attribute = Attribut
 history-kind-term = Terme
@@ -1032,7 +1087,7 @@ tooltip-history-locale-select = Changer la langue de l'historique
 history-loading = Chargement de l'historique…
 history-loading-more = Chargement supplémentaire…
 
-# AI Prompts Editor
+# Format name kept verbatim.
 lang-markdown = Markdown
 command-edit-ai-prompts = Personnaliser les prompts IA
 tooltip-ai-edit-prompts = Personnaliser le prompt système et les prompts rapides de l'IA
@@ -1045,6 +1100,8 @@ prompts-editor-title = Prompts IA
 prompts-tab-system = Prompt système
 prompts-tab-quick = Prompts rapides
 prompts-mode-visual = Visuel
+
+# Format name kept verbatim.
 prompts-mode-markdown = Markdown
 tooltip-prompts-tab-system = Modifier les instructions du prompt système global (prompts/system.md)
 tooltip-prompts-tab-quick = Modifier les boutons de prompts rapides (prompts/quick-prompts.md)
@@ -1088,7 +1145,11 @@ notification-prompts-io-error = Échec de la mise à jour du fichier de prompts 
 
 # Plain-Text Documents & Nested Folders
 target-format-documents = Documents texte brut (.md/.txt)
+
+# Identical cognate in French.
 output-group-documents = Documents
+
+# Identical cognate in French.
 toolbar-search-type-document = Document
 tree-ctx-new-folder = Nouveau dossier…
 tree-ctx-rename-folder = Renommer le dossier…
@@ -1107,11 +1168,15 @@ modal-new-folder-title = Nouveau dossier — {$project}
 command-build-messages = Compiler les messages
 command-build-documents = Compiler les documents
 
-# Onglet Documents du résumé
+# "Messages" is identical in French; plural formatting handled by the number function.
 summary-tab-messages = Messages ({$count :number})
+
+# "Documents" is identical in French; plural formatting handled by the number function.
 summary-tab-documents = Documents ({$count :number})
 tooltip-summary-tab-messages = Afficher les statistiques et l'état des messages structurés
 tooltip-summary-tab-documents = Afficher les statistiques et l'état des documents texte brut localisés
+
+# Identical cognate in French.
 summary-stat-documents = Documents
 summary-stat-stale = Obsolètes
 tooltip-summary-stat-documents = Nombre total de documents texte brut source dans ce périmètre
@@ -1142,6 +1207,8 @@ settings-ai-local-heading = Modèles locaux
 settings-ai-local-desc = Connectez-vous à la demande à des serveurs d'inférence locaux ou réseau. Configurez l'hôte et le port, puis cliquez sur Tester pour détecter les modèles.
 settings-ai-local-enable = Activer
 settings-ai-local-host = Hôte
+
+# Identical cognate in French.
 settings-ai-local-port = Port
 settings-ai-local-host-placeholder = localhost ou 192.168.x.x
 settings-ai-local-probe = Tester

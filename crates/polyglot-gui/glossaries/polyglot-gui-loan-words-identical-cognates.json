@@ -31,6 +31,19 @@
       }
     },
     {
+      "term": "Catppuccin",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Colour theme (palette) name, kept verbatim in both target locales (palette-catppuccin).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Catppuccin",
+        "id": "Catppuccin"
+      }
+    },
+    {
       "term": "Default",
       "case_sensitive": true,
       "exact_match": true,
@@ -88,6 +101,19 @@
       "replacement": null,
       "translations": {
         "id": "Editor"
+      }
+    },
+    {
+      "term": "Env",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Abbreviation of 'environment' used as the credential-source label next to 'Keyring'; spelled identically in French and Indonesian (settings-ai-source-env).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Env",
+        "id": "Env"
       }
     },
     {
@@ -251,6 +277,19 @@
       }
     },
     {
+      "term": "One",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Colour theme (palette) name ('One' dark), kept verbatim in both target locales (palette-one). Exact-match only, so ordinary uses of the English word 'one' are unaffected.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "One",
+        "id": "One"
+      }
+    },
+    {
       "term": "Port",
       "case_sensitive": true,
       "exact_match": true,
@@ -346,6 +385,19 @@
       "replacement": null,
       "translations": {
         "fr": "tokens"
+      }
+    },
+    {
+      "term": "Tokyo Night",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Colour theme (palette) name, kept verbatim in both target locales (palette-tokyo-night).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Tokyo Night",
+        "id": "Tokyo Night"
       }
     },
     {

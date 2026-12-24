@@ -105,6 +105,7 @@ count-warnings =
     one {{{$count :number} avertissement}}
     *   {{{$count :number} avertissements}}
 
+# French "message"/"messages" are identical cognates; CLDR one/other categories map to the same forms, so the plural message is character-for-character identical to the source.
 count-messages =
     .input {$count :number}
     .match $count
@@ -130,6 +131,8 @@ inspect-config = Config :  {$path}
 inspect-locales-heading = Locales :
 inspect-locale-summary = - {$locale} : {$messages}, {$terms}, {$files}
 inspect-targets-heading = Cibles :
+
+# Placeholder-only line with technical punctuation; no translatable prose, identical in French.
 inspect-target-summary = - {$id} [{$format}] -> {$output}
 
 # Sortie de la commande watch

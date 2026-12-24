@@ -1,0 +1,205 @@
+{
+  "schema_version": 1,
+  "id": "e07f6657-c383-4a9b-8f5c-b456f15eadab",
+  "name": "Polyglot CLI — Loan Words & Identical Cognates",
+  "kind": "terminology",
+  "source_locale": "en",
+  "description": "Genuine loan words and identical cognates that are intentionally identical to the English source text in the target locale (fr, id) of Polyglot CLI. Recorded so translators and the AI assistant keep them verbatim and approve them as identical translations instead of forcing a paraphrase.",
+  "terms": [
+    {
+      "term": "build",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word standard in Indonesian UI for the compile step (cli-build-strict-help, build-failed-strict).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "build"
+      }
+    },
+    {
+      "term": "Config",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical short form in French (inspect-config). Indonesian uses 'Konfigurasi'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Config"
+      }
+    },
+    {
+      "term": "diagnostics",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (cli-build-dry-run-help).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "diagnostics"
+      }
+    },
+    {
+      "term": "file",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word standard in Indonesian UI (count-files, count-generated-files). French uses 'fichier'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "file"
+      }
+    },
+    {
+      "term": "format",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French and loan word in Indonesian (inspect-project, source/target format labels).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "format",
+        "id": "format"
+      }
+    },
+    {
+      "term": "Locale",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word standard in Indonesian UI (inspect-locales-heading). French uses 'Locale(s)' as well.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Locale",
+        "id": "Locale"
+      }
+    },
+    {
+      "term": "locale",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word standard in Indonesian UI for a BCP 47 locale tag (cli-inspect-about, cli-db-locale-help).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "locale"
+      }
+    },
+    {
+      "term": "Locales",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical spelling in French (inspect-locales-heading). Indonesian uses 'Locale'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "Locales"
+      }
+    },
+    {
+      "term": "locales",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical spelling in French (inspect-locales-heading, plural of 'locale').",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "locales"
+      }
+    },
+    {
+      "term": "message",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (count-messages). Indonesian uses 'pesan'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "message"
+      }
+    },
+    {
+      "term": "messages",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (count-messages). Indonesian uses 'pesan'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "messages"
+      }
+    },
+    {
+      "term": "source",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Identical cognate in French (inspect-project). Indonesian uses 'sumber'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "source"
+      }
+    },
+    {
+      "term": "strict",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "adjective",
+      "definition": "Identical cognate in French ('mode strict', build-failed-strict). Indonesian uses 'ketat'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "strict"
+      }
+    },
+    {
+      "term": "Target",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word standard in Indonesian UI (inspect-targets-heading). French uses 'Cible'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "Target"
+      }
+    },
+    {
+      "term": "target",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "noun",
+      "definition": "Loan word standard in Indonesian UI for build targets (count-targets, cli-build-target-help). French uses 'cible'.",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "id": "target"
+      }
+    },
+    {
+      "term": "ZIP",
+      "case_sensitive": true,
+      "exact_match": true,
+      "part_of_speech": "proper noun",
+      "definition": "Archive format acronym kept verbatim in both locales (cli-archive-about, cli-archive-export-about).",
+      "notes": null,
+      "replacement": null,
+      "translations": {
+        "fr": "ZIP",
+        "id": "ZIP"
+      }
+    }
+  ]
+}

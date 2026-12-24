@@ -121,8 +121,12 @@ build-waiting-lock = Menunggu kunci build pada {$project}…
 inspect-project = Proyek: {$name} (format: {$format}, sumber: {$source})
 inspect-config = Konfigurasi: {$path}
 inspect-locales-heading = Locale:
+
+# Placeholder-only line; Indonesian keeps the same punctuation and no space before the colon, so the text is identical to the source.
 inspect-locale-summary = - {$locale}: {$messages}, {$terms}, {$files}
 inspect-targets-heading = Target:
+
+# Placeholder-only line with technical punctuation; no translatable prose, identical in Indonesian.
 inspect-target-summary = - {$id} [{$format}] -> {$output}
 
 # Keluaran Perintah Watch

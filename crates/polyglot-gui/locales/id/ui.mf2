@@ -8,6 +8,8 @@ menu-hide-app = Sembunyikan Polyglot
 menu-hide-others = Sembunyikan Lainnya
 menu-show-all = Tampilkan Semua
 menu-quit = Keluar dari Polyglot
+
+# Established English loan word in Indonesian UI.
 menu-file = File
 menu-new-window = Jendela Baru
 menu-new-project = Proyek Baru…
@@ -29,6 +31,8 @@ menu-no-recent-projects = Tidak Ada Proyek Terbaru
 menu-clear-recents = Bersihkan Daftar Terbaru
 menu-close-project-tab = Tutup Tab Proyek
 menu-close-window = Tutup Jendela
+
+# Established English loan word in Indonesian UI.
 menu-edit = Edit
 menu-undo = Urungkan
 menu-redo = Ulangi
@@ -50,6 +54,8 @@ menu-remove-stale-keys = Hapus Kunci Usang…
 menu-view = Tampilan
 menu-view-command-palette = Palet Perintah…
 menu-view-sidebar = Bilah samping
+
+# Established English loan word in Indonesian UI.
 menu-view-editor = Editor
 menu-view-diagnostics = Diagnostik & Peringatan
 menu-view-ai-assistant = Asisten AI
@@ -110,7 +116,7 @@ output-group-react = React
 output-group-angular = Angular
 output-group-nette = Nette
 
-# Tab, Editor, Keadaan Kosong & Bilah Status
+# Placeholder-only string, identical in Indonesian.
 tab-project-label = {$name} ({$locale})
 editor-placeholder-open = // Buka folder proyek yang berisi polyglot.toml untuk memulai.
 editor-placeholder-output = // Keluaran yang dikompilasi akan muncul di sini.
@@ -160,6 +166,8 @@ lang-gettext-po = Gettext PO
 lang-csv = CSV
 lang-tsv = TSV
 lang-rust = Rust
+
+# Format name kept verbatim.
 lang-java-properties = Java Properties
 lang-yaml = YAML
 lang-php = PHP
@@ -258,8 +266,12 @@ config-editor-field-locales = Bahasa Target
 config-editor-field-locales-empty = Belum ada bahasa target tambahan yang dikonfigurasi.
 config-editor-field-add-locale-placeholder = Tambah bahasa target…
 config-editor-field-source-dir = Direktori Sumber
+
+# Literal directory name token, kept verbatim.
 config-editor-field-source-dir-placeholder = locales
 config-editor-field-include = Glob Include (opsional)
+
+# "Default" is the standard Indonesian loan word for a placeholder default.
 config-editor-field-include-placeholder = Default: {$default}
 config-editor-field-strict = Mode Ketat
 config-editor-field-strict-desc = Perlakukan peringatan kompilator sebagai kesalahan build
@@ -267,6 +279,8 @@ config-editor-section-targets = Target Build
 config-editor-add-target-btn = Tambah Target
 config-editor-targets-empty = Belum ada target keluaran yang dikonfigurasi. Klik Tambah Target untuk menambahkan keluaran Apple, Android, Flutter, Fluent, ICU, CSV, atau Gettext.
 config-editor-target-id = ID Target
+
+# Identical in Indonesian.
 config-editor-target-format = Format
 config-editor-target-format-search = Cari format target…
 config-editor-target-output = Jalur Keluaran
@@ -293,7 +307,11 @@ settings-ai-key-placeholder-saved = Tersimpan di keyring OS — tempel untuk men
 settings-ai-key-placeholder-env = Diwarisi dari lingkungan — tempel untuk menimpa
 settings-ai-key-save = Simpan
 settings-ai-key-remove = Hapus
+
+# Loan word used in Indonesian UI.
 settings-ai-source-keyring = Keyring
+
+# Loan abbreviation of "environment" used in Indonesian UI.
 settings-ai-source-env = Env
 settings-ai-source-none = Belum diatur
 settings-ai-save-error = Gagal memperbarui keyring OS: {$error}
@@ -306,8 +324,14 @@ theme-system-desc = Ikuti tampilan macOS / OS secara otomatis.
 theme-light-desc = Selalu gunakan tema warna terang.
 theme-dark-desc = Selalu gunakan tema warna gelap.
 palette-polyglot = Polyglot
+
+# Theme name, kept verbatim.
 palette-tokyo-night = Tokyo Night
+
+# Theme name, kept verbatim.
 palette-catppuccin = Catppuccin
+
+# Theme name, kept verbatim.
 palette-one = One
 palette-github = GitHub
 palette-solarized = Solarized
@@ -348,6 +372,8 @@ ai-chat-models-error = Tidak dapat menampilkan daftar model ({$error})
 ai-chat-models-empty = Tidak ada model yang dikembalikan
 ai-chat-send-btn = Kirim
 ai-chat-stop-btn = Hentikan
+
+# Loan word used in Indonesian for AI response streaming.
 ai-chat-streaming-status = Streaming…
 ai-chat-stopped-note = Dihentikan oleh pengguna.
 ai-chat-error = Kesalahan: {$error}
@@ -399,6 +425,8 @@ tree-add-target-search-placeholder = Filter target…
 tree-add-target-search-empty = Tidak ada target yang cocok.
 dialog-new-file-title = File Baru di {$locale}
 dialog-new-file-label = Nama File
+
+# File-name pattern, kept verbatim.
 dialog-new-file-placeholder = messages.{$ext}
 dialog-new-file-hint = Menggunakan ekstensi .{$ext} untuk format sumber proyek ini.
 dialog-new-file-btn = Buat
@@ -472,6 +500,8 @@ summary-items-heading = Pesan Sumber
 summary-items-count = {$shown} dari {$total}
 summary-items-empty = Tidak ada pesan sumber yang ditemukan di {$locale}.
 summary-items-no-match = Tidak ada pesan yang cocok dengan filter saat ini.
+
+# Placeholder plus check mark, identical in Indonesian.
 summary-badge-translated = {$locale} ✓
 summary-badge-untranslated = {$locale} · Belum diterjemahkan
 summary-badge-protected = {$locale} · Dilindungi
@@ -616,6 +646,8 @@ preview-modal-locales-empty = Tidak ada bahasa yang tersedia.
 tooltip-preview-schema-toggle = Tampilkan atau sembunyikan nilai variabel untuk menguji pesan ini
 tooltip-preview-schema-reset = Atur ulang semua nilai variabel ke default
 tooltip-preview-var-input = Coba nilai berbeda untuk {$name}
+
+# Established English loan word in Indonesian UI.
 summary-ctx-edit-message = Edit
 summary-ctx-go-to-message = Buka pesan
 summary-ctx-do-not-translate = Jangan terjemahkan
@@ -720,6 +752,7 @@ notification-build-projects =
     .match $count
     * {{{$count :number} proyek}}
 
+# Placeholder-only string with separators, identical in Indonesian.
 notification-build-summary = {$projects} · {$errors} · {$warnings} · {$duration}
 notification-target-added-title = Target Ditambahkan
 notification-target-added-body = Menambahkan {$target} ke {$project}.
@@ -783,7 +816,11 @@ tooltip-empty-import = Impor lokalisasi yang sudah ada dari Apple, Android, Flut
 notification-already-open-other-window = Proyek atau ruang kerja ini sudah terbuka di jendela lain. Beralih ke jendela tersebut.
 ai-chat-project-locked-other-window = Asisten AI lain sedang mengubah proyek ini di jendela lain. Tunggu hingga selesai sebelum memulai giliran baru.
 ai-chat-usage-summary = ↑ {$input}  ↓ {$output} · {$total} token
+
+# Unit token "tok" kept verbatim.
 ai-chat-usage-turn-tokens-duration = {$total} tok · {$duration}
+
+# Unit token "tok" kept verbatim.
 ai-chat-usage-turn-tokens-only = {$total} tok
 ai-chat-usage-cached = {$count} di-cache
 ai-chat-usage-reasoning = {$count} penalaran
@@ -832,6 +869,8 @@ glossary-kind-forbidden-desc = Kata atau frasa yang dilarang dengan pengganti op
 glossary-scope-label = Cakupan
 glossary-scope-project = Proyek
 glossary-scope-workspace = Ruang kerja
+
+# Identical in Indonesian.
 glossary-scope-global = Global
 tooltip-glossary-scope-project = Batasi glosarium ini ke proyek aktif
 tooltip-glossary-scope-workspace = Bagikan glosarium ini ke semua proyek di ruang kerja ini
@@ -975,6 +1014,8 @@ notification-manage-database-title = Kelola Database
 notification-manage-database-success = Data database untuk "{$project}" telah dihapus.
 notification-manage-database-noop = Tidak ada data database yang ditemukan untuk "{$project}".
 notification-manage-database-failed = Gagal menghapus data database: {$error}
+
+# Loan word used in Indonesian UI.
 status-sandbox = Sandbox
 tooltip-toolbar-sandbox = Berjalan di ruang kerja sandbox lokal Polyglot. Bereksperimenlah dengan bebas — Anda dapat meresetnya kapan saja dari Palet Perintah.
 
@@ -1003,6 +1044,8 @@ history-kind-message = Pesan
 history-kind-attribute = Atribut
 history-kind-term = Istilah
 history-kind-comment = Komentar
+
+# Loan word used in Indonesian for a file header comment.
 history-kind-resource-comment = Header
 history-kind-glossary-term = Istilah
 history-kind-glossary-translation = Terjemahan
@@ -1016,7 +1059,7 @@ tooltip-history-locale-select = Ganti bahasa riwayat
 history-loading = Memuat riwayat…
 history-loading-more = Memuat lainnya…
 
-# AI Prompts Editor
+# Format name kept verbatim.
 lang-markdown = Markdown
 command-edit-ai-prompts = Sesuaikan Prompt AI
 tooltip-ai-edit-prompts = Sesuaikan prompt sistem dan prompt cepat AI
@@ -1028,7 +1071,11 @@ tooltip-settings-ai-open-prompts = Buka editor Prompt AI di panel tengah
 prompts-editor-title = Prompt AI
 prompts-tab-system = Prompt Sistem
 prompts-tab-quick = Prompt Cepat
+
+# Loan word used in Indonesian for the visual prompt editor mode.
 prompts-mode-visual = Visual
+
+# Format name kept verbatim.
 prompts-mode-markdown = Markdown
 tooltip-prompts-tab-system = Edit instruksi prompt sistem global (prompts/system.md)
 tooltip-prompts-tab-quick = Edit tombol prompt cepat (prompts/quick-prompts.md)
@@ -1077,6 +1124,8 @@ toolbar-search-type-document = Dokumen
 tree-ctx-new-folder = Folder Baru…
 tree-ctx-rename-folder = Ubah Nama Folder…
 tree-ctx-delete-folder = Hapus Folder…
+
+# "Folder" is the standard Indonesian loan word; only the variable differs per runtime.
 tooltip-tree-source-folder = Folder {$name}
 dialog-new-file-type-label = Jenis file
 dialog-new-folder-title = Folder Baru di {$locale}
@@ -1124,7 +1173,11 @@ tooltip-settings-ai-show-less = Tampilkan hanya penyedia AI utama
 settings-ai-local-heading = Model Lokal
 settings-ai-local-desc = Hubungkan ke server inferensi lokal atau jaringan sesuai permintaan. Atur host dan port, lalu klik Periksa untuk menemukan model.
 settings-ai-local-enable = Aktifkan
+
+# Loan word used in Indonesian UI.
 settings-ai-local-host = Host
+
+# Loan word used in Indonesian UI.
 settings-ai-local-port = Port
 settings-ai-local-host-placeholder = localhost atau 192.168.x.x
 settings-ai-local-probe = Periksa
