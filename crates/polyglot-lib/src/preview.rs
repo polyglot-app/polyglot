@@ -40,8 +40,11 @@ pub struct MessageVariableSpec {
 pub enum PreviewLocaleStatus {
     /// Entry belongs to the project's source locale.
     Source,
-    /// Target locale has a non-empty translation that differs from the source.
+    /// Target locale has a non-empty translation that differs from the source (or an approved
+    /// identical loan word / cognate).
     Translated,
+    /// Source value exactly matches an active Protected Term and the target keeps it verbatim.
+    Protected,
     /// Target locale was translated previously, but the source message changed since then.
     Stale,
     /// Target locale entry is empty or identical to the source.
@@ -77,6 +80,8 @@ pub struct MessagePreviewSnapshot {
     pub source_format: SourceFormat,
     /// BCP 47 tag of the project's source locale.
     pub source_locale: String,
+    /// `true` when the source message's literal text exactly matches an active Protected Term.
+    pub is_protected: bool,
     /// Discovered message variables with inferred kinds and defaults.
     pub variables: Vec<MessageVariableSpec>,
     /// Per-locale preview entries with the source locale first.
@@ -149,18 +154,20 @@ pub fn build_message_preview(
     build_message_preview_with_matchers(
         catalog,
         key,
+        &crate::status::ProtectedTermMatcher::default(),
         &crate::status::TerminologyIdenticalMatcher::default(),
         &crate::status::ApprovedIdenticalMatcher::default(),
         &crate::status::StaleEntriesMatcher::default(),
     )
 }
 
-/// Builds a [`MessagePreviewSnapshot`] for `key` using per-locale Terminology loan-word,
-/// per-entry approved-identical and stale matchers so accepted identical targets show as
-/// `Translated` (`is_identical = true`) and stale targets show as `Stale` (needs update).
+/// Builds a [`MessagePreviewSnapshot`] for `key` using Protected Term, per-locale Terminology
+/// loan-word, per-entry approved-identical and stale matchers so statuses match
+/// [`crate::status::compute_project_status_with_matchers`] exactly.
 pub fn build_message_preview_with_matchers(
     catalog: &ProjectCatalog,
     key: &str,
+    protected: &crate::status::ProtectedTermMatcher,
     terminology_identical: &crate::status::TerminologyIdenticalMatcher,
     approved_identical: &crate::status::ApprovedIdenticalMatcher,
     stale_entries: &crate::status::StaleEntriesMatcher,
@@ -169,6 +176,9 @@ pub fn build_message_preview_with_matchers(
     let source_pattern = find_pattern_by_key(source_res, key)?;
     let source_hash = crate::status::hash_pattern(source_pattern);
     let source_exact_text = crate::status::exact_plain_text(source_pattern);
+    let is_protected = source_exact_text
+        .as_deref()
+        .is_some_and(|t| protected.is_exact_match(t));
     let variables = inspect_pattern_variables(source_pattern, source_res);
 
     let mut locales = Vec::with_capacity(catalog.locales.len());
@@ -193,23 +203,19 @@ pub fn build_message_preview_with_matchers(
                     PatternElement::Text(t) => t.trim().is_empty(),
                     _ => false,
                 });
-                if is_empty {
-                    (PreviewLocaleStatus::Untranslated, false)
-                } else if crate::status::hash_pattern(pat) == source_hash {
-                    let accepted = approved_identical.matches(&loc_str, key, source_hash)
-                        || source_exact_text
-                            .as_deref()
-                            .is_some_and(|t| terminology_identical.is_exact_match(&loc_str, t));
-                    if accepted {
-                        (PreviewLocaleStatus::Translated, true)
-                    } else {
-                        (PreviewLocaleStatus::Untranslated, false)
-                    }
-                } else if stale_entries.contains(&loc_str, key) {
-                    (PreviewLocaleStatus::Stale, false)
-                } else {
-                    (PreviewLocaleStatus::Translated, false)
-                }
+                let matches_source = crate::status::hash_pattern(pat) == source_hash;
+                let is_approved_identical = approved_identical.matches(&loc_str, key, source_hash)
+                    || source_exact_text
+                        .as_deref()
+                        .is_some_and(|t| terminology_identical.is_exact_match(&loc_str, t));
+                let is_stale = stale_entries.contains(&loc_str, key);
+                crate::status::classify_target_status(
+                    is_empty,
+                    matches_source,
+                    is_protected,
+                    is_approved_identical,
+                    is_stale,
+                )
             }
         };
         let raw_value = if status == PreviewLocaleStatus::Missing {
@@ -231,6 +237,7 @@ pub fn build_message_preview_with_matchers(
         key: key.to_string(),
         source_format: catalog.source_format,
         source_locale: catalog.source_locale.to_string(),
+        is_protected,
         variables,
         locales,
     })

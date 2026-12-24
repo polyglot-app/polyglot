@@ -974,6 +974,38 @@ fn flatten_locale_items(resource: &LocaleResource) -> IndexMap<String, Flattened
     items
 }
 
+/// Canonical target-locale classification shared by [`compute_project_status_with_matchers`]
+/// and [`crate::preview::build_message_preview_with_matchers`] so Summary and Message Editor
+/// statuses never drift.
+///
+/// Returns `(status, is_approved_identical)`.
+pub(crate) fn classify_target_status(
+    is_empty: bool,
+    matches_source: bool,
+    is_protected: bool,
+    is_approved_identical: bool,
+    is_stale: bool,
+) -> (crate::preview::PreviewLocaleStatus, bool) {
+    use crate::preview::PreviewLocaleStatus;
+    if is_empty {
+        return (PreviewLocaleStatus::Untranslated, false);
+    }
+    if matches_source {
+        return if is_protected {
+            (PreviewLocaleStatus::Protected, false)
+        } else if is_approved_identical {
+            (PreviewLocaleStatus::Translated, true)
+        } else {
+            (PreviewLocaleStatus::Untranslated, false)
+        };
+    }
+    if is_stale {
+        (PreviewLocaleStatus::Stale, false)
+    } else {
+        (PreviewLocaleStatus::Translated, false)
+    }
+}
+
 fn classify_target_item(
     src_item: &FlattenedSourceItem,
     trg_item: Option<&FlattenedSourceItem>,
@@ -984,41 +1016,33 @@ fn classify_target_item(
     let Some(trg_item) = trg_item else {
         return LocaleItemState::Missing;
     };
-    if trg_item.is_empty {
-        return LocaleItemState::Untranslated {
+    let (status, identical) = classify_target_status(
+        trg_item.is_empty,
+        trg_item.hash == src_item.hash,
+        is_protected,
+        is_approved_identical,
+        is_stale,
+    );
+    match status {
+        crate::preview::PreviewLocaleStatus::Translated => LocaleItemState::Translated {
             hash: trg_item.hash,
             span: trg_item.span.clone(),
-        };
-    }
-    if trg_item.hash == src_item.hash {
-        return if is_protected {
-            LocaleItemState::Protected {
-                hash: trg_item.hash,
-                span: trg_item.span.clone(),
-            }
-        } else if is_approved_identical {
-            LocaleItemState::Translated {
-                hash: trg_item.hash,
-                span: trg_item.span.clone(),
-                identical: true,
-            }
-        } else {
-            LocaleItemState::Untranslated {
-                hash: trg_item.hash,
-                span: trg_item.span.clone(),
-            }
-        };
-    }
-    if is_stale {
-        return LocaleItemState::Stale {
+            identical,
+        },
+        crate::preview::PreviewLocaleStatus::Protected => LocaleItemState::Protected {
             hash: trg_item.hash,
             span: trg_item.span.clone(),
-        };
-    }
-    LocaleItemState::Translated {
-        hash: trg_item.hash,
-        span: trg_item.span.clone(),
-        identical: false,
+        },
+        crate::preview::PreviewLocaleStatus::Stale => LocaleItemState::Stale {
+            hash: trg_item.hash,
+            span: trg_item.span.clone(),
+        },
+        crate::preview::PreviewLocaleStatus::Untranslated
+        | crate::preview::PreviewLocaleStatus::Source => LocaleItemState::Untranslated {
+            hash: trg_item.hash,
+            span: trg_item.span.clone(),
+        },
+        crate::preview::PreviewLocaleStatus::Missing => LocaleItemState::Missing,
     }
 }
 

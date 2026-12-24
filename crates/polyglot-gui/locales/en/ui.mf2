@@ -619,6 +619,7 @@ preview-modal-var-placeholder = Enter value for {$name}…
 preview-modal-var-aria = Value for variable {$name}
 preview-modal-status-source = Source
 preview-modal-status-translated = Translated
+preview-modal-status-protected = Protected
 preview-modal-status-untranslated = Untranslated
 preview-modal-status-missing = Missing
 preview-modal-missing-text = No translation in this language

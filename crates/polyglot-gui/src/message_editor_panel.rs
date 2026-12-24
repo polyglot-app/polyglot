@@ -2,7 +2,7 @@
 //! with interactive variable experimentation.
 
 use crate::i18n::{keys, t, tf};
-use crate::{text_tooltip, with_tooltip};
+use crate::{MessageStatusBadge, status_chip, text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -1025,6 +1025,7 @@ impl MessageEditorPanel {
             .and_then(|e| find_pattern_by_key(&e.resource, &key))
             .map(hash_pattern);
 
+        let is_protected = snapshot.is_protected;
         let Some(entry) = snapshot.locales.iter_mut().find(|e| e.locale == locale) else {
             return false;
         };
@@ -1038,8 +1039,15 @@ impl MessageEditorPanel {
             }
             let edited_is_source = entry.is_source;
             if !entry.is_source {
-                entry.status =
-                    classify_edited_preview_status(&entry.resource, &key, &next, source_hash);
+                entry.status = classify_edited_preview_status(
+                    &entry.resource,
+                    &key,
+                    &next,
+                    source_hash,
+                    is_protected,
+                    entry.is_identical,
+                    false,
+                );
             }
             if edited_is_source {
                 reclassify_target_statuses(snapshot);
@@ -2022,6 +2030,7 @@ fn build_target_locale_row_context_menu(
 
 fn reclassify_target_statuses(snapshot: &mut MessagePreviewSnapshot) {
     let key = snapshot.key.clone();
+    let is_protected = snapshot.is_protected;
     let source_hash = snapshot
         .locales
         .iter()
@@ -2033,7 +2042,15 @@ fn reclassify_target_statuses(snapshot: &mut MessagePreviewSnapshot) {
             continue;
         }
         let raw = entry.raw_value.as_deref().unwrap_or("");
-        entry.status = classify_edited_preview_status(&entry.resource, &key, raw, source_hash);
+        entry.status = classify_edited_preview_status(
+            &entry.resource,
+            &key,
+            raw,
+            source_hash,
+            is_protected,
+            entry.is_identical,
+            entry.status == PreviewLocaleStatus::Stale,
+        );
     }
 }
 
@@ -2042,13 +2059,28 @@ fn classify_edited_preview_status(
     key: &str,
     raw_value: &str,
     source_hash: Option<u64>,
+    is_protected: bool,
+    is_approved_identical: bool,
+    was_stale: bool,
 ) -> PreviewLocaleStatus {
     let Some(pat) = find_pattern_by_key(resource, key) else {
         return PreviewLocaleStatus::Missing;
     };
     let h = hash_pattern(pat);
-    if raw_value.trim().is_empty() || source_hash == Some(h) {
-        PreviewLocaleStatus::Untranslated
+    if raw_value.trim().is_empty() {
+        return PreviewLocaleStatus::Untranslated;
+    }
+    if source_hash == Some(h) {
+        return if is_protected {
+            PreviewLocaleStatus::Protected
+        } else if is_approved_identical {
+            PreviewLocaleStatus::Translated
+        } else {
+            PreviewLocaleStatus::Untranslated
+        };
+    }
+    if was_stale {
+        PreviewLocaleStatus::Stale
     } else {
         PreviewLocaleStatus::Translated
     }
@@ -2237,34 +2269,7 @@ impl MessageEditorPanel {
 }
 
 fn status_badge_style(status: PreviewLocaleStatus, cx: &App) -> (String, Hsla) {
-    match status {
-        PreviewLocaleStatus::Source => (t(keys::PREVIEW_MODAL_STATUS_SOURCE), cx.theme().primary),
-        PreviewLocaleStatus::Translated => {
-            (t(keys::PREVIEW_MODAL_STATUS_TRANSLATED), cx.theme().success)
-        }
-        PreviewLocaleStatus::Stale => (
-            t(keys::PREVIEW_MODAL_STATUS_NEEDS_UPDATE),
-            cx.theme().warning,
-        ),
-        PreviewLocaleStatus::Untranslated => (
-            t(keys::PREVIEW_MODAL_STATUS_UNTRANSLATED),
-            cx.theme().warning,
-        ),
-        PreviewLocaleStatus::Missing => (t(keys::PREVIEW_MODAL_STATUS_MISSING), cx.theme().danger),
-    }
-}
-
-fn status_chip(label: String, color: Hsla, cx: &App) -> impl IntoElement {
-    div()
-        .px_1p5()
-        .py_0p5()
-        .rounded(cx.theme().radius)
-        .bg(color.opacity(0.14))
-        .border_1()
-        .border_color(color.opacity(0.35))
-        .text_xs()
-        .text_color(color)
-        .child(label)
+    crate::status_badge_style(MessageStatusBadge::from(status), cx)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -169,6 +169,117 @@ pub fn with_tooltip(
         .child(child)
 }
 
+/// Unified translation status badge kind shared between the Summary list view
+/// and the Message Editor so labels and colors never drift.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageStatusBadge {
+    /// Entry belongs to the project's source locale.
+    Source,
+    /// Target locale has a valid translation (or an approved identical loan word).
+    Translated,
+    /// Source text matches an active Protected Term and the target keeps it verbatim.
+    Protected,
+    /// Source message changed after this target locale was translated.
+    Stale,
+    /// Target entry is empty or unapproved-identical to the source text.
+    Untranslated,
+    /// Key is absent in this target locale.
+    Missing,
+}
+
+impl From<&polyglot_lib::LocaleItemState> for MessageStatusBadge {
+    fn from(state: &polyglot_lib::LocaleItemState) -> Self {
+        match state {
+            polyglot_lib::LocaleItemState::Translated { .. } => Self::Translated,
+            polyglot_lib::LocaleItemState::Protected { .. } => Self::Protected,
+            polyglot_lib::LocaleItemState::Stale { .. } => Self::Stale,
+            polyglot_lib::LocaleItemState::Untranslated { .. } => Self::Untranslated,
+            polyglot_lib::LocaleItemState::Missing => Self::Missing,
+        }
+    }
+}
+
+impl From<polyglot_lib::PreviewLocaleStatus> for MessageStatusBadge {
+    fn from(status: polyglot_lib::PreviewLocaleStatus) -> Self {
+        match status {
+            polyglot_lib::PreviewLocaleStatus::Source => Self::Source,
+            polyglot_lib::PreviewLocaleStatus::Translated => Self::Translated,
+            polyglot_lib::PreviewLocaleStatus::Protected => Self::Protected,
+            polyglot_lib::PreviewLocaleStatus::Stale => Self::Stale,
+            polyglot_lib::PreviewLocaleStatus::Untranslated => Self::Untranslated,
+            polyglot_lib::PreviewLocaleStatus::Missing => Self::Missing,
+        }
+    }
+}
+
+/// Returns the canonical `(label, color)` for a message status badge in the Message Editor.
+pub fn status_badge_style(badge: MessageStatusBadge, cx: &App) -> (String, gpui_kit::Hsla) {
+    use gpui_kit::component::ActiveTheme as _;
+    match badge {
+        MessageStatusBadge::Source => (
+            i18n::t(i18n::keys::PREVIEW_MODAL_STATUS_SOURCE),
+            cx.theme().primary,
+        ),
+        MessageStatusBadge::Translated => (
+            i18n::t(i18n::keys::PREVIEW_MODAL_STATUS_TRANSLATED),
+            cx.theme().success,
+        ),
+        MessageStatusBadge::Protected => (
+            i18n::t(i18n::keys::PREVIEW_MODAL_STATUS_PROTECTED),
+            cx.theme().info,
+        ),
+        MessageStatusBadge::Stale => (
+            i18n::t(i18n::keys::PREVIEW_MODAL_STATUS_NEEDS_UPDATE),
+            cx.theme().warning,
+        ),
+        MessageStatusBadge::Untranslated => (
+            i18n::t(i18n::keys::PREVIEW_MODAL_STATUS_UNTRANSLATED),
+            cx.theme().warning,
+        ),
+        MessageStatusBadge::Missing => (
+            i18n::t(i18n::keys::PREVIEW_MODAL_STATUS_MISSING),
+            cx.theme().danger,
+        ),
+    }
+}
+
+/// Returns the canonical `(label, color)` for a locale status chip in the Summary list view,
+/// sharing the exact same color mapping as [`status_badge_style`].
+pub fn summary_locale_badge_style(
+    badge: MessageStatusBadge,
+    locale: &str,
+    cx: &App,
+) -> (String, gpui_kit::Hsla) {
+    let (_, color) = status_badge_style(badge, cx);
+    let key = match badge {
+        MessageStatusBadge::Source | MessageStatusBadge::Translated => {
+            i18n::keys::SUMMARY_BADGE_TRANSLATED
+        }
+        MessageStatusBadge::Protected => i18n::keys::SUMMARY_BADGE_PROTECTED,
+        MessageStatusBadge::Stale => i18n::keys::SUMMARY_BADGE_NEEDS_UPDATE,
+        MessageStatusBadge::Untranslated => i18n::keys::SUMMARY_BADGE_UNTRANSLATED,
+        MessageStatusBadge::Missing => i18n::keys::SUMMARY_BADGE_MISSING,
+    };
+    (i18n::tf(key, &[("locale", locale.into())]), color)
+}
+
+/// Renders a compact, consistently styled status pill shared by the Summary list view
+/// and the Message Editor.
+pub fn status_chip(label: String, color: gpui_kit::Hsla, cx: &App) -> impl IntoElement {
+    use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
+    div()
+        .px_1p5()
+        .py(gpui_kit::px(1.))
+        .rounded(cx.theme().radius * 0.75)
+        .border_1()
+        .border_color(color.opacity(0.4))
+        .bg(color.opacity(0.12))
+        .text_xs()
+        .font_medium()
+        .text_color(color)
+        .child(SharedString::from(label))
+}
+
 /// Parsed debug-build CLI launch arguments.
 #[cfg(debug_assertions)]
 #[doc(hidden)]

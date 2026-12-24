@@ -353,6 +353,7 @@ fn message_editor_panel_covers_empty_states_hints_inputs_and_buttons(cx: &mut Te
         key: "empty-key".to_string(),
         source_format: SourceFormat::IcuV2,
         source_locale: "en".to_string(),
+        is_protected: false,
         variables: Vec::new(),
         locales: Vec::new(),
     };
@@ -2280,4 +2281,67 @@ fn project_summary_documents_tab_renders_filters_and_opens_documents(cx: &mut Te
     });
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui_kit::test]
+fn message_status_badges_match_between_summary_and_message_editor(cx: &mut TestAppContext) {
+    use polyglot_gui::{MessageStatusBadge, status_badge_style, summary_locale_badge_style};
+    use polyglot_lib::{LocaleItemState, PreviewLocaleStatus, SpanInfo};
+
+    cx.update(polyglot_gui::init_gui_kit);
+    cx.update(|cx| {
+        let span = SpanInfo::default();
+        let pairs = [
+            (
+                LocaleItemState::Translated {
+                    hash: 1,
+                    span: span.clone(),
+                    identical: false,
+                },
+                PreviewLocaleStatus::Translated,
+                "Translated",
+            ),
+            (
+                LocaleItemState::Protected {
+                    hash: 2,
+                    span: span.clone(),
+                },
+                PreviewLocaleStatus::Protected,
+                "Protected",
+            ),
+            (
+                LocaleItemState::Stale {
+                    hash: 3,
+                    span: span.clone(),
+                },
+                PreviewLocaleStatus::Stale,
+                "Needs update",
+            ),
+            (
+                LocaleItemState::Untranslated { hash: 4, span },
+                PreviewLocaleStatus::Untranslated,
+                "Untranslated",
+            ),
+            (
+                LocaleItemState::Missing,
+                PreviewLocaleStatus::Missing,
+                "Missing",
+            ),
+        ];
+
+        for (summary_state, preview_status, expected_editor_label) in pairs {
+            let from_summary = MessageStatusBadge::from(&summary_state);
+            let from_preview = MessageStatusBadge::from(preview_status);
+            assert_eq!(from_summary, from_preview);
+
+            let (editor_label, editor_color) = status_badge_style(from_preview, cx);
+            let (summary_label, summary_color) = summary_locale_badge_style(from_summary, "fr", cx);
+            assert_eq!(editor_label, expected_editor_label);
+            assert_eq!(editor_color, summary_color);
+            assert!(summary_label.contains("fr"));
+        }
+
+        let (source_label, _) = status_badge_style(MessageStatusBadge::Source, cx);
+        assert_eq!(source_label, "Source");
+    });
 }

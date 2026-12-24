@@ -2158,9 +2158,20 @@ impl PolyglotStudio {
                         &key_for_bg,
                         &previous_targets,
                     )?;
+                    let store = match db_path.as_deref() {
+                        Some(path) => TranslationStore::open_at(path).ok(),
+                        None => TranslationStore::open_default().ok(),
+                    };
                     let fresh_snap = polyglot_lib::load_catalog(&root_dir, &config)
                         .ok()
-                        .and_then(|cat| polyglot_lib::build_message_preview(&cat, &key_for_bg));
+                        .and_then(|cat| {
+                            glossary::build_preview_with_store(
+                                store.as_ref(),
+                                &root_dir,
+                                &cat,
+                                &key_for_bg,
+                            )
+                        });
                     Ok::<_, polyglot_lib::PolyglotError>((written, fresh_snap))
                 })
                 .await;

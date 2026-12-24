@@ -1570,6 +1570,7 @@ source_dir = "locales"
     let preview = polyglot_lib::build_message_preview_with_matchers(
         &catalog,
         "nav-services",
+        &polyglot_lib::ProtectedTermMatcher::default(),
         &polyglot_lib::TerminologyIdenticalMatcher::default(),
         &approved_matcher,
         &polyglot_lib::StaleEntriesMatcher::default(),
@@ -1736,6 +1737,7 @@ source_dir = "locales"
     let preview = polyglot_lib::build_message_preview_with_matchers(
         &catalog,
         "greeting",
+        &polyglot_lib::ProtectedTermMatcher::default(),
         &polyglot_lib::TerminologyIdenticalMatcher::default(),
         &polyglot_lib::ApprovedIdenticalMatcher::default(),
         &stale_matcher,
@@ -1985,5 +1987,97 @@ source_dir = "locales"
     let matcher_after_de = store.terminology_identical_matcher_for_project(&proj_root)?;
     assert!(!matcher_after_de.is_exact_match("de", "Services"));
 
+    Ok(())
+}
+
+#[test]
+fn preview_status_matches_project_status_for_protected_terms()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new()?;
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("locales/en"))?;
+    std::fs::create_dir_all(root.join("locales/fr"))?;
+    std::fs::write(
+        root.join("locales/en/ui.mf2"),
+        "brand = Polyglot\nwelcome = Welcome\n",
+    )?;
+    std::fs::write(
+        root.join("locales/fr/ui.mf2"),
+        "brand = Polyglot\nwelcome = Welcome\n",
+    )?;
+
+    let cfg = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "ProtectedTest".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: std::path::PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    let catalog = polyglot_lib::load_catalog(root, &cfg)?;
+    let mut protected = polyglot_lib::ProtectedTermMatcher::new();
+    protected.insert("Polyglot", true);
+
+    let summary = polyglot_lib::compute_project_status_with_matchers(
+        &catalog,
+        &protected,
+        &polyglot_lib::TerminologyIdenticalMatcher::default(),
+        &polyglot_lib::ApprovedIdenticalMatcher::default(),
+        &polyglot_lib::StaleEntriesMatcher::default(),
+    );
+    let brand_item = summary
+        .items
+        .iter()
+        .find(|i| i.key == "brand")
+        .expect("brand item");
+    assert!(brand_item.is_protected);
+    assert!(brand_item.locales["fr"].state.is_protected());
+
+    let brand_preview = polyglot_lib::build_message_preview_with_matchers(
+        &catalog,
+        "brand",
+        &protected,
+        &polyglot_lib::TerminologyIdenticalMatcher::default(),
+        &polyglot_lib::ApprovedIdenticalMatcher::default(),
+        &polyglot_lib::StaleEntriesMatcher::default(),
+    )
+    .expect("brand preview");
+    assert!(brand_preview.is_protected);
+    let fr_brand = brand_preview
+        .locales
+        .iter()
+        .find(|l| l.locale == "fr")
+        .expect("fr brand");
+    assert_eq!(
+        fr_brand.status,
+        polyglot_lib::PreviewLocaleStatus::Protected
+    );
+
+    // Non-protected identical message stays Untranslated in both summary and preview.
+    let welcome_preview = polyglot_lib::build_message_preview_with_matchers(
+        &catalog,
+        "welcome",
+        &protected,
+        &polyglot_lib::TerminologyIdenticalMatcher::default(),
+        &polyglot_lib::ApprovedIdenticalMatcher::default(),
+        &polyglot_lib::StaleEntriesMatcher::default(),
+    )
+    .expect("welcome preview");
+    assert!(!welcome_preview.is_protected);
+    let fr_welcome = welcome_preview
+        .locales
+        .iter()
+        .find(|l| l.locale == "fr")
+        .expect("fr welcome");
+    assert_eq!(
+        fr_welcome.status,
+        polyglot_lib::PreviewLocaleStatus::Untranslated
+    );
     Ok(())
 }

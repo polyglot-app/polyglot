@@ -44,6 +44,9 @@ pub(super) fn build_preview_with_store(
     catalog: &polyglot_lib::ProjectCatalog,
     key: &str,
 ) -> Option<polyglot_lib::MessagePreviewSnapshot> {
+    let protected = store
+        .and_then(|s| s.protected_term_matcher_for_project(root_dir).ok())
+        .unwrap_or_default();
     let terminology_identical = store
         .and_then(|s| s.terminology_identical_matcher_for_project(root_dir).ok())
         .unwrap_or_default();
@@ -58,6 +61,7 @@ pub(super) fn build_preview_with_store(
     polyglot_lib::build_message_preview_with_matchers(
         catalog,
         key,
+        &protected,
         &terminology_identical,
         &approved_identical,
         &stale_entries,

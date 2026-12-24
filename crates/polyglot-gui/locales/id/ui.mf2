@@ -638,6 +638,7 @@ preview-modal-var-placeholder = Masukkan nilai untuk {$name}…
 preview-modal-var-aria = Nilai untuk variabel {$name}
 preview-modal-status-source = Sumber
 preview-modal-status-translated = Diterjemahkan
+preview-modal-status-protected = Dilindungi
 preview-modal-status-untranslated = Belum Diterjemahkan
 preview-modal-status-missing = Hilang
 preview-modal-missing-text = Tidak ada terjemahan dalam bahasa ini

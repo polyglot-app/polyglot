@@ -4,7 +4,9 @@
 use crate::i18n::{keys, source_format_label, t, tf};
 use crate::scroll_memory::ScrollPositionMemory;
 use crate::workspace_model::CompileStatus;
-use crate::{text_tooltip, with_tooltip};
+use crate::{
+    MessageStatusBadge, status_chip, summary_locale_badge_style, text_tooltip, with_tooltip,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, SelectAll};
@@ -1480,14 +1482,13 @@ impl ProjectSummaryView {
                         col.child(h_flex().flex_wrap().gap_1p5().pt_0p5().children(
                             visible_locales.into_iter().enumerate().map(
                                 move |(loc_ix, (loc_code, loc_status))| {
-                                    let (label, tip, color, jump_span) = match &loc_status.state {
+                                    let badge = MessageStatusBadge::from(&loc_status.state);
+                                    let (label, color) =
+                                        summary_locale_badge_style(badge, &loc_code, cx);
+                                    let (tip, jump_span) = match &loc_status.state {
                                         LocaleItemState::Translated {
                                             span, identical, ..
                                         } => (
-                                            tf(
-                                                keys::SUMMARY_BADGE_TRANSLATED,
-                                                &[("locale", loc_code.as_str().into())],
-                                            ),
                                             tf(
                                                 if *identical {
                                                     keys::TOOLTIP_SUMMARY_JUMP_LOCALE_IDENTICAL
@@ -1499,14 +1500,9 @@ impl ProjectSummaryView {
                                                     ("key", item_key.as_str().into()),
                                                 ],
                                             ),
-                                            cx.theme().success,
                                             span.clone(),
                                         ),
                                         LocaleItemState::Protected { span, .. } => (
-                                            tf(
-                                                keys::SUMMARY_BADGE_PROTECTED,
-                                                &[("locale", loc_code.as_str().into())],
-                                            ),
                                             tf(
                                                 keys::TOOLTIP_SUMMARY_JUMP_LOCALE_PROTECTED,
                                                 &[
@@ -1514,14 +1510,9 @@ impl ProjectSummaryView {
                                                     ("key", item_key.as_str().into()),
                                                 ],
                                             ),
-                                            cx.theme().info,
                                             span.clone(),
                                         ),
                                         LocaleItemState::Stale { span, .. } => (
-                                            tf(
-                                                keys::SUMMARY_BADGE_NEEDS_UPDATE,
-                                                &[("locale", loc_code.as_str().into())],
-                                            ),
                                             tf(
                                                 keys::TOOLTIP_SUMMARY_JUMP_LOCALE_NEEDS_UPDATE,
                                                 &[
@@ -1529,14 +1520,9 @@ impl ProjectSummaryView {
                                                     ("key", item_key.as_str().into()),
                                                 ],
                                             ),
-                                            cx.theme().warning,
                                             span.clone(),
                                         ),
                                         LocaleItemState::Untranslated { span, .. } => (
-                                            tf(
-                                                keys::SUMMARY_BADGE_UNTRANSLATED,
-                                                &[("locale", loc_code.as_str().into())],
-                                            ),
                                             tf(
                                                 keys::TOOLTIP_SUMMARY_JUMP_LOCALE_UNTRANSLATED,
                                                 &[
@@ -1544,14 +1530,9 @@ impl ProjectSummaryView {
                                                     ("key", item_key.as_str().into()),
                                                 ],
                                             ),
-                                            cx.theme().warning,
                                             span.clone(),
                                         ),
                                         LocaleItemState::Missing => (
-                                            tf(
-                                                keys::SUMMARY_BADGE_MISSING,
-                                                &[("locale", loc_code.as_str().into())],
-                                            ),
                                             tf(
                                                 keys::TOOLTIP_SUMMARY_JUMP_LOCALE_MISSING,
                                                 &[
@@ -1559,7 +1540,6 @@ impl ProjectSummaryView {
                                                     ("key", item_key.as_str().into()),
                                                 ],
                                             ),
-                                            cx.theme().danger,
                                             fallback_span.clone(),
                                         ),
                                     };
@@ -4256,20 +4236,6 @@ pub fn build_document_summary_rows(
         visible_locales,
         issues_count,
     }
-}
-
-fn status_chip(label: String, color: gpui_kit::Hsla, cx: &App) -> impl IntoElement {
-    div()
-        .px_1p5()
-        .py(px(1.))
-        .rounded(cx.theme().radius * 0.75)
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .bg(color.opacity(0.12))
-        .text_xs()
-        .font_medium()
-        .text_color(color)
-        .child(SharedString::from(label))
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -654,6 +654,7 @@ preview-modal-var-aria = Valeur de la variable {$name}
 # Identical cognate in French.
 preview-modal-status-source = Source
 preview-modal-status-translated = Traduit
+preview-modal-status-protected = Protégé
 preview-modal-status-untranslated = Non traduit
 preview-modal-status-missing = Manquant
 preview-modal-missing-text = Aucune traduction dans cette langue
