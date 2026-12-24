@@ -57,6 +57,12 @@ pub enum ProjectSummaryEvent {
         project_ix: Option<usize>,
         key: String,
     },
+    /// Open the History sidebar filtered to a specific message key (and optional locale).
+    ShowMessageHistory {
+        project_ix: Option<usize>,
+        key: String,
+        locale: Option<String>,
+    },
     /// Add the message's source text to the project's Protected Terms glossary,
     /// creating the glossary if it does not exist yet.
     DoNotTranslate {
@@ -1643,6 +1649,8 @@ impl ProjectSummaryView {
                 let key_preview = menu_key.clone();
                 let view_goto = summary_view.clone();
                 let span_goto = menu_source_span.clone();
+                let view_history = summary_view.clone();
+                let key_history = menu_key.clone();
                 let view_dnt = summary_view.clone();
                 let key_dnt = menu_key.clone();
                 let preview_dnt = menu_source_preview.clone();
@@ -1668,6 +1676,19 @@ impl ProjectSummaryView {
                                 cx.emit(ProjectSummaryEvent::JumpToSpan {
                                     project_ix,
                                     span: span_goto.clone(),
+                                });
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
+                        .icon(IconName::Undo2)
+                        .on_click(move |_, _window, cx| {
+                            view_history.update(cx, |_, cx| {
+                                cx.emit(ProjectSummaryEvent::ShowMessageHistory {
+                                    project_ix,
+                                    key: key_history.clone(),
+                                    locale: None,
                                 });
                             });
                         }),
@@ -4293,6 +4314,8 @@ fn build_summary_locale_chip_context_menu(
             IconName::Undo2
         };
         let v = summary_view.clone();
+        let k = key.clone();
+        let l = locale.clone();
         menu = menu.item(
             PopupMenuItem::new(label)
                 .icon(icon)
@@ -4300,22 +4323,36 @@ fn build_summary_locale_chip_context_menu(
                     v.update(cx, |_, cx| {
                         cx.emit(ProjectSummaryEvent::SetApprovedIdentical {
                             project_ix,
-                            key: key.clone(),
-                            locale: locale.clone(),
+                            key: k.clone(),
+                            locale: l.clone(),
                             approved,
                         });
                     });
                 }),
         );
     }
+    let v_goto = summary_view.clone();
     menu.item(
         PopupMenuItem::new(t(keys::SUMMARY_CTX_GO_TO_MESSAGE))
             .icon(IconName::FileText)
             .on_click(move |_, _window, cx| {
-                summary_view.update(cx, |_, cx| {
+                v_goto.update(cx, |_, cx| {
                     cx.emit(ProjectSummaryEvent::JumpToSpan {
                         project_ix,
                         span: jump_span.clone(),
+                    });
+                });
+            }),
+    )
+    .item(
+        PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
+            .icon(IconName::Undo2)
+            .on_click(move |_, _window, cx| {
+                summary_view.update(cx, |_, cx| {
+                    cx.emit(ProjectSummaryEvent::ShowMessageHistory {
+                        project_ix,
+                        key: key.clone(),
+                        locale: Some(locale.clone()),
                     });
                 });
             }),

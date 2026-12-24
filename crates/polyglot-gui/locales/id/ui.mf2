@@ -1058,6 +1058,7 @@ history-notification-revert-failed = Gagal mengembalikan "{$key}": {$error}
 tooltip-history-locale-select = Ganti bahasa riwayat
 history-loading = Memuat riwayat…
 history-loading-more = Memuat lainnya…
+ctx-show-message-history = Tampilkan riwayat pesan
 
 # Format name kept verbatim.
 lang-markdown = Markdown

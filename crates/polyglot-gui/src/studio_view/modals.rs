@@ -1310,6 +1310,13 @@ impl PolyglotStudio {
             MessageEditorPanelEvent::Closed => {
                 self.close_message_editor_panel(window, cx);
             }
+            MessageEditorPanelEvent::ShowMessageHistory {
+                project_ix,
+                key,
+                locale,
+            } => {
+                self.open_message_history(*project_ix, key.clone(), locale.clone(), window, cx);
+            }
             MessageEditorPanelEvent::SetApprovedIdentical {
                 project_ix,
                 key,

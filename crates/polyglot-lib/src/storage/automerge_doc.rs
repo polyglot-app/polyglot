@@ -618,6 +618,34 @@ impl LocaleDoc {
         }))
     }
 
+    /// Reads only the fields needed for history diffing (`file`, `body` and `comment`)
+    /// for a single entry from a pre-resolved `section_id` map at `heads`.
+    pub(crate) fn read_entry_history_fields_in_section_at(
+        &self,
+        section_id: Option<&ObjId>,
+        key: &str,
+        heads: &[ChangeHash],
+    ) -> Result<Option<EntryDocValue>, PolyglotError> {
+        let Some(section_id) = section_id else {
+            return Ok(None);
+        };
+        let Some((Value::Object(ObjType::Map), entry_id)) =
+            self.doc.get_at(section_id, key, heads).map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let file = read_string_at(&self.doc, &entry_id, "file", heads).unwrap_or_default();
+        let body = read_text_at(&self.doc, &entry_id, "body", heads)?.unwrap_or_default();
+        let comment = read_text_at(&self.doc, &entry_id, "comment", heads)?;
+        Ok(Some(EntryDocValue {
+            file,
+            body,
+            attributes: IndexMap::new(),
+            comment,
+            approved_identical_source_hash: None,
+        }))
+    }
+
     /// Reads a single file metadata record from a pre-resolved `files_id` map at `heads` without forking.
     pub(crate) fn read_file_in_section_at(
         &self,

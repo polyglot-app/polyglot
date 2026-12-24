@@ -64,6 +64,15 @@ pub struct UndoAiTranslation {
 pub enum MessageEditorPanelEvent {
     /// Emitted when the user requests closing the editor panel.
     Closed,
+    /// Emitted when the user requests opening the History sidebar filtered to this message.
+    ShowMessageHistory {
+        /// Optional target project index when opened from a workspace summary.
+        project_ix: Option<usize>,
+        /// Message key being inspected.
+        key: String,
+        /// Optional locale tag when invoked from a specific locale row.
+        locale: Option<String>,
+    },
     /// Emitted when the user accepts an identical-to-source target translation as translated
     /// (or revokes it back to untranslated) from a target locale row's context menu.
     SetApprovedIdentical {
@@ -1866,11 +1875,11 @@ impl MessageEditorPanel {
                     .child(SharedString::from(display_text)),
             );
 
+        let panel_entity = cx.entity().clone();
+        let row_locale = entry.locale.clone();
+        let row_key = key.to_string();
+        let row_proj_ix = self.project_ix;
         if !entry.is_source {
-            let panel_entity = cx.entity().clone();
-            let row_locale = entry.locale.clone();
-            let row_key = key.to_string();
-            let row_proj_ix = self.project_ix;
             let can_translate_row =
                 self.ai_available && !self.is_translating_current() && !self.has_edit_error();
             row.context_menu(move |menu, _window, _cx| {
@@ -1888,9 +1897,40 @@ impl MessageEditorPanel {
             })
             .into_any_element()
         } else {
-            row.into_any_element()
+            row.context_menu(move |menu, _window, _cx| {
+                build_source_locale_row_context_menu(
+                    menu,
+                    panel_entity.clone(),
+                    row_proj_ix,
+                    row_key.clone(),
+                    row_locale.clone(),
+                )
+            })
+            .into_any_element()
         }
     }
+}
+
+fn build_source_locale_row_context_menu(
+    menu: PopupMenu,
+    panel_entity: Entity<MessageEditorPanel>,
+    project_ix: Option<usize>,
+    key: String,
+    locale: String,
+) -> PopupMenu {
+    menu.item(
+        PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
+            .icon(IconName::Undo2)
+            .on_click(move |_, _window, cx| {
+                panel_entity.update(cx, |_, cx| {
+                    cx.emit(MessageEditorPanelEvent::ShowMessageHistory {
+                        project_ix,
+                        key: key.clone(),
+                        locale: Some(locale.clone()),
+                    });
+                });
+            }),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1908,7 +1948,7 @@ fn build_target_locale_row_context_menu(
     if is_stale_entry {
         let panel_up = panel_entity.clone();
         let loc_up = locale.clone();
-        let key_up = key;
+        let key_up = key.clone();
         menu = menu.item(
             PopupMenuItem::new(t(keys::SUMMARY_CTX_MARK_UP_TO_DATE))
                 .icon(IconName::Check)
@@ -1936,7 +1976,7 @@ fn build_target_locale_row_context_menu(
         };
         let panel_toggle = panel_entity.clone();
         let loc_toggle = locale.clone();
-        let key_toggle = key;
+        let key_toggle = key.clone();
         menu = menu.item(
             PopupMenuItem::new(label)
                 .icon(icon)
@@ -1952,6 +1992,8 @@ fn build_target_locale_row_context_menu(
                 }),
         );
     }
+    let panel_hist = panel_entity.clone();
+    let loc_hist = locale.clone();
     menu.item(
         PopupMenuItem::new(t(keys::MESSAGE_EDITOR_CTX_TRANSLATE))
             .icon(IconName::Sparkles)
@@ -1959,6 +2001,20 @@ fn build_target_locale_row_context_menu(
             .on_click(move |_, window, cx| {
                 panel_entity.update(cx, |panel, cx| {
                     panel.request_translate_targets(vec![locale.clone()], window, cx);
+                });
+            }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
+            .icon(IconName::Undo2)
+            .on_click(move |_, _window, cx| {
+                panel_hist.update(cx, |_, cx| {
+                    cx.emit(MessageEditorPanelEvent::ShowMessageHistory {
+                        project_ix,
+                        key: key.clone(),
+                        locale: Some(loc_hist.clone()),
+                    });
                 });
             }),
     )
@@ -2211,9 +2267,12 @@ fn status_chip(label: String, color: Hsla, cx: &App) -> impl IntoElement {
         .child(label)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_message_editor_context_menu(
     menu: PopupMenu,
     panel_entity: Entity<MessageEditorPanel>,
+    project_ix: Option<usize>,
+    message_key: Option<String>,
     target_locales: Vec<String>,
     can_translate: bool,
     window: &mut Window,
@@ -2232,33 +2291,60 @@ fn build_message_editor_context_menu(
                 });
             }),
     );
-    if !can_translate {
-        return menu.item(
+    let panel_loc_sub = panel_entity.clone();
+    let menu = if !can_translate {
+        menu.item(
             PopupMenuItem::new(t(keys::MESSAGE_EDITOR_CTX_TRANSLATE_LANGUAGE))
                 .icon(IconName::Languages)
                 .disabled(true),
-        );
-    }
-    menu.submenu_with_icon(
-        Some(Icon::new(IconName::Languages)),
-        t(keys::MESSAGE_EDITOR_CTX_TRANSLATE_LANGUAGE),
-        window,
-        cx,
-        move |mut sub, _window, _cx| {
-            for loc in &target_locales {
-                let loc_owned = loc.clone();
-                let label = format_locale_menu_label(loc);
-                let panel_loc = panel_entity.clone();
-                sub = sub.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                    let single = vec![loc_owned.clone()];
-                    panel_loc.update(cx, |panel, cx| {
-                        panel.request_translate_targets(single, window, cx);
+        )
+    } else {
+        menu.submenu_with_icon(
+            Some(Icon::new(IconName::Languages)),
+            t(keys::MESSAGE_EDITOR_CTX_TRANSLATE_LANGUAGE),
+            window,
+            cx,
+            move |sub, _window, _cx| {
+                build_translate_language_submenu(sub, panel_loc_sub.clone(), &target_locales)
+            },
+        )
+    };
+    let has_key = message_key.is_some();
+    menu.separator().item(
+        PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
+            .icon(IconName::Undo2)
+            .disabled(!has_key)
+            .on_click(move |_, _window, cx| {
+                if let Some(key) = message_key.clone() {
+                    panel_entity.update(cx, |_, cx| {
+                        cx.emit(MessageEditorPanelEvent::ShowMessageHistory {
+                            project_ix,
+                            key,
+                            locale: None,
+                        });
                     });
-                }));
-            }
-            sub
-        },
+                }
+            }),
     )
+}
+
+fn build_translate_language_submenu(
+    mut sub: PopupMenu,
+    panel_entity: Entity<MessageEditorPanel>,
+    target_locales: &[String],
+) -> PopupMenu {
+    for loc in target_locales {
+        let loc_owned = loc.clone();
+        let label = format_locale_menu_label(loc);
+        let panel_loc = panel_entity.clone();
+        sub = sub.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            let single = vec![loc_owned.clone()];
+            panel_loc.update(cx, |panel, cx| {
+                panel.request_translate_targets(single, window, cx);
+            });
+        }));
+    }
+    sub
 }
 
 fn format_locale_menu_label(tag: &str) -> String {
@@ -2290,6 +2376,8 @@ impl Render for MessageEditorPanel {
             && !target_locales.is_empty()
             && !self.has_edit_error();
         let panel_entity = cx.entity().clone();
+        let panel_proj_ix = self.project_ix;
+        let panel_message_key = self.snapshot.as_ref().map(|s| s.key.clone());
 
         v_flex()
             .id("message-preview-panel")
@@ -2307,6 +2395,8 @@ impl Render for MessageEditorPanel {
                 build_message_editor_context_menu(
                     menu,
                     panel_entity.clone(),
+                    panel_proj_ix,
+                    panel_message_key.clone(),
                     target_locales.clone(),
                     can_translate,
                     window,

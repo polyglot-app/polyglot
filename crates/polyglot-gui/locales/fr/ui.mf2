@@ -1086,6 +1086,7 @@ history-notification-revert-failed = Échec de la restauration de « {$key} » :
 tooltip-history-locale-select = Changer la langue de l'historique
 history-loading = Chargement de l'historique…
 history-loading-more = Chargement supplémentaire…
+ctx-show-message-history = Afficher l'historique du message
 
 # Format name kept verbatim.
 lang-markdown = Markdown

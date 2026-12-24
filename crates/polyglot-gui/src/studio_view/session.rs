@@ -1171,6 +1171,13 @@ impl PolyglotStudio {
             ProjectSummaryEvent::EditMessage { project_ix, key } => {
                 self.open_message_editor(*project_ix, key, window, cx);
             }
+            ProjectSummaryEvent::ShowMessageHistory {
+                project_ix,
+                key,
+                locale,
+            } => {
+                self.open_message_history(*project_ix, key.clone(), locale.clone(), window, cx);
+            }
             ProjectSummaryEvent::DoNotTranslate {
                 project_ix,
                 key,

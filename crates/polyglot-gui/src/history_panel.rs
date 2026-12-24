@@ -158,6 +158,8 @@ pub enum HistoryPanelEvent {
     LoadMore,
     /// User toggled the "Edited" filter (omit items with no subsequent edits).
     SetEditedOnly(bool),
+    /// User edited or cleared the search input away from a pinned message key filter.
+    ClearEntryKeyFilter,
 }
 
 /// Unified row entry rendered inside the virtualized history list.
@@ -310,6 +312,9 @@ pub struct HistoryPanelView {
     edited_only: bool,
     search_input: Entity<InputState>,
     search_query: String,
+    pinned_entry_key: Option<String>,
+    auto_expand_pinned: bool,
+    pending_sync_search_input: bool,
     locale_items: Vec<LocaleHistoryItem>,
     workspace_items: Vec<WorkspaceHistoryItem>,
     glossary_items: Vec<GlossaryHistoryItem>,
@@ -337,6 +342,13 @@ impl HistoryPanelView {
         let sub = cx.subscribe(&search_input, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.search_query = input.read(cx).value().to_string();
+                if let Some(pinned) = this.pinned_entry_key.as_deref()
+                    && this.search_query.trim() != pinned
+                {
+                    this.pinned_entry_key = None;
+                    this.auto_expand_pinned = false;
+                    cx.emit(HistoryPanelEvent::ClearEntryKeyFilter);
+                }
                 this.rebuild_filtered_rows();
                 cx.notify();
             }
@@ -347,6 +359,9 @@ impl HistoryPanelView {
             edited_only: true,
             search_input,
             search_query: String::new(),
+            pinned_entry_key: None,
+            auto_expand_pinned: false,
+            pending_sync_search_input: false,
             locale_items: Vec::new(),
             workspace_items: Vec::new(),
             glossary_items: Vec::new(),
@@ -577,6 +592,9 @@ impl HistoryPanelView {
         let same_scope = self.scope == new_scope;
         if !same_scope {
             self.expanded_groups.clear();
+            if self.pinned_entry_key.is_some() {
+                self.auto_expand_pinned = true;
+            }
         }
         self.scope = new_scope;
         self.locale_items = items;
@@ -653,6 +671,9 @@ impl HistoryPanelView {
         let same_scope = self.scope == new_scope;
         if !same_scope {
             self.expanded_groups.clear();
+            if self.pinned_entry_key.is_some() {
+                self.auto_expand_pinned = true;
+            }
         }
         self.scope = new_scope;
         self.workspace_items = items;
@@ -714,6 +735,9 @@ impl HistoryPanelView {
         let same_scope = self.scope == new_scope;
         if !same_scope {
             self.expanded_groups.clear();
+            if self.pinned_entry_key.is_some() {
+                self.auto_expand_pinned = true;
+            }
         }
         self.scope = new_scope;
         self.glossary_items = items;
@@ -749,6 +773,63 @@ impl HistoryPanelView {
         }
     }
 
+    /// Returns the currently pinned message key filter, if any.
+    pub fn pinned_entry_key(&self) -> Option<&str> {
+        self.pinned_entry_key.as_deref()
+    }
+
+    /// Pins the History sidebar to a specific message key, prefilling the search input and
+    /// scheduling auto-expansion of its version group once loaded.
+    pub fn set_pinned_entry_key(
+        &mut self,
+        key: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match key {
+            Some(k) => {
+                self.pinned_entry_key = Some(k.clone());
+                self.auto_expand_pinned = true;
+                self.pending_sync_search_input = false;
+                self.expanded_groups.clear();
+                self.search_query = k.clone();
+                self.search_input.update(cx, |state, cx| {
+                    state.set_value(k, window, cx);
+                });
+                self.rebuild_filtered_rows();
+                cx.notify();
+            }
+            None => {
+                let old = self.pinned_entry_key.take();
+                self.auto_expand_pinned = false;
+                self.pending_sync_search_input = false;
+                if old.as_deref() == Some(self.search_query.trim()) {
+                    self.search_query.clear();
+                    self.search_input.update(cx, |state, cx| {
+                        state.set_value(String::new(), window, cx);
+                    });
+                    self.rebuild_filtered_rows();
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    /// Clears any pinned message key filter without requiring a `Window` reference.
+    /// If the search input still holds the pinned key, it is cleared on the next render.
+    pub fn clear_pinned_entry_key(&mut self, cx: &mut Context<Self>) {
+        let Some(old) = self.pinned_entry_key.take() else {
+            return;
+        };
+        self.auto_expand_pinned = false;
+        if self.search_query.trim() == old {
+            self.search_query.clear();
+            self.pending_sync_search_input = true;
+            self.rebuild_filtered_rows();
+        }
+        cx.notify();
+    }
+
     /// Updates the search query programmatically (useful in tests and keyboard flows).
     pub fn set_search_query(
         &mut self,
@@ -758,6 +839,13 @@ impl HistoryPanelView {
     ) {
         let q = query.into();
         self.search_query = q.clone();
+        if let Some(pinned) = self.pinned_entry_key.as_deref()
+            && self.search_query.trim() != pinned
+        {
+            self.pinned_entry_key = None;
+            self.auto_expand_pinned = false;
+            cx.emit(HistoryPanelEvent::ClearEntryKeyFilter);
+        }
         self.search_input.update(cx, |state, cx| {
             state.set_value(q, window, cx);
         });
@@ -863,12 +951,23 @@ impl HistoryPanelView {
             }
         }
 
+        let is_pinned = self.pinned_entry_key.is_some();
+        if is_pinned && self.auto_expand_pinned && !groups.is_empty() {
+            for (group_key, items) in &groups {
+                if items.len() > 1 {
+                    self.expanded_groups.insert(group_key.clone());
+                }
+            }
+            self.auto_expand_pinned = false;
+        }
+
         let mut visible = Vec::with_capacity(groups.len());
         for (group_key, mut items) in groups {
             if items.is_empty() {
                 continue;
             }
-            if self.edited_only
+            if !is_pinned
+                && self.edited_only
                 && items.len() == 1
                 && items[0].action() == HistoryChangeAction::Added
             {
@@ -1399,7 +1498,14 @@ fn format_locale_entry_key(item: &LocaleHistoryItem) -> String {
 }
 
 impl Render for HistoryPanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_sync_search_input {
+            self.pending_sync_search_input = false;
+            let val = self.search_query.clone();
+            self.search_input.update(cx, |state, cx| {
+                state.set_value(val, window, cx);
+            });
+        }
         let has_raw_items = !self.locale_items.is_empty()
             || !self.workspace_items.is_empty()
             || !self.glossary_items.is_empty();

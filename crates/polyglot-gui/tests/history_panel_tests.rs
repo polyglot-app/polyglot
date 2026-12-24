@@ -674,3 +674,256 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn history_panel_pinned_entry_key_auto_expands_shows_added_and_emits_clear(
+    cx: &mut TestAppContext,
+) {
+    cx.update(polyglot_gui::init_gui_kit);
+    let events: Arc<Mutex<Vec<HistoryPanelEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_sink = Arc::clone(&events);
+
+    let mut panel_slot: Option<Entity<HistoryPanelView>> = None;
+    let handle = cx.open_window(
+        size(px(420.), px(720.)),
+        |window: &mut Window, cx: &mut Context<Root>| {
+            let panel = cx.new(|cx| HistoryPanelView::new(window, cx));
+            cx.subscribe(&panel, move |_root, _p, ev: &HistoryPanelEvent, _cx| {
+                events_sink.lock().unwrap().push(ev.clone());
+            })
+            .detach();
+            panel_slot = Some(panel.clone());
+            Root::new(panel, window, cx)
+        },
+    );
+    let panel = panel_slot.expect("panel entity");
+
+    // Pin to "greeting" (which has 2 versions in `sample_locale_items`) -> should auto-expand!
+    cx.update_window(handle.into(), |_, window, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_pinned_entry_key(Some("greeting".to_string()), window, cx);
+            p.set_locale_history(
+                PathBuf::from("/tmp/proj"),
+                "Demo".to_string(),
+                "fr".to_string(),
+                vec!["en".to_string(), "fr".to_string()],
+                false,
+                sample_locale_items(),
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).pinned_entry_key(), Some("greeting"));
+        assert!(panel.read(cx).is_row_expanded(0));
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+        assert!(events.lock().unwrap().is_empty());
+    })
+    .unwrap();
+
+    // Even when `edited_only` is true, a pinned single-Added message is still displayed.
+    let single_added = vec![LocaleHistoryItem {
+        change_hash_hex: "ee".repeat(32),
+        created_at: 1_735_000_050_000,
+        author_label: "Alice".to_string(),
+        author_person_id: None,
+        actor_id: "11223344".to_string(),
+        commit_message: Some("Initial".to_string()),
+        locale: "fr".to_string(),
+        file_path: "ui.mf2".to_string(),
+        entry_key: "brand_new".to_string(),
+        attribute_name: None,
+        kind: HistoryItemKind::Message,
+        action: HistoryChangeAction::Added,
+        previous_value: None,
+        value: Some("Nouveau".to_string()),
+    }];
+    cx.update_window(handle.into(), |_, window, cx| {
+        panel.update(cx, |p, cx| {
+            assert!(p.edited_only());
+            p.set_pinned_entry_key(Some("brand_new".to_string()), window, cx);
+            p.set_locale_history(
+                PathBuf::from("/tmp/proj"),
+                "Demo".to_string(),
+                "fr".to_string(),
+                vec!["en".to_string(), "fr".to_string()],
+                false,
+                single_added,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).visible_row_count(), 1);
+
+        // Editing search query away from the pinned key clears the pin and emits ClearEntryKeyFilter.
+        panel.update(cx, |p, cx| {
+            p.set_search_query("", window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).pinned_entry_key(), None);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(
+        events
+            .lock()
+            .unwrap()
+            .contains(&HistoryPanelEvent::ClearEntryKeyFilter)
+    );
+
+    // Programmatic `clear_pinned_entry_key` clears without emitting another ClearEntryKeyFilter.
+    events.lock().unwrap().clear();
+    cx.update_window(handle.into(), |_, window, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_pinned_entry_key(Some("greeting".to_string()), window, cx);
+            p.clear_pinned_entry_key(cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).pinned_entry_key(), None);
+        assert!(events.lock().unwrap().is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn studio_open_message_history_filters_switches_locales_and_clears(cx: &mut TestAppContext) {
+    let tmp = TempFolder::new("studio-msg-history");
+    let root = tmp.path();
+
+    let cfg = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "Demo".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    let en_file = root.join("locales/en/ui.mf2");
+    let fr_file = root.join("locales/fr/ui.mf2");
+    std::fs::create_dir_all(en_file.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(fr_file.parent().unwrap()).unwrap();
+    std::fs::write(&en_file, "welcome = Welcome v1\nother = Other v1\n").unwrap();
+    std::fs::write(&fr_file, "welcome = Bienvenue v1\nother = Autre v1\n").unwrap();
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+
+    let db_path = root.join(".polyglot-test-db").join("polyglot.db");
+    {
+        let mut store = TranslationStore::open_at(&db_path).unwrap();
+        store.sync_project_from_disk(root, &cfg).unwrap();
+        store
+            .upsert_entries(
+                root,
+                &cfg,
+                "en",
+                &[
+                    EntryUpsert {
+                        key: "welcome".to_string(),
+                        body: "Welcome v2".to_string(),
+                        attributes: Default::default(),
+                        comment: None,
+                        file: Some("ui.mf2".to_string()),
+                        approved_identical: false,
+                    },
+                    EntryUpsert {
+                        key: "other".to_string(),
+                        body: "Other v2".to_string(),
+                        attributes: Default::default(),
+                        comment: None,
+                        file: Some("ui.mf2".to_string()),
+                        approved_identical: false,
+                    },
+                ],
+                TranslationOrigin::Human,
+                Some("Alice"),
+                Some("Edit both"),
+            )
+            .unwrap();
+    }
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1400.0), px(900.0)), vec![root.to_path_buf()]);
+
+    // Open message history specifically for `welcome` in `en`.
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+            s.open_message_history(
+                Some(0),
+                "welcome".to_string(),
+                Some("en".to_string()),
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    // Verify only `welcome`'s 2 versions are loaded and auto-expanded (`other` is excluded).
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert_eq!(panel.read(cx).pinned_entry_key(), Some("welcome"));
+        assert!(panel.read(cx).is_row_expanded(0));
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+
+        // Switch locale to `fr`: pin stays active and shows `welcome`'s single initial Added commit.
+        window.click("history-locale-fr", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert!(matches!(
+            panel.read(cx).scope(),
+            HistoryScope::Locale { locale, .. } if locale == "fr"
+        ));
+        assert_eq!(panel.read(cx).pinned_entry_key(), Some("welcome"));
+        assert_eq!(panel.read(cx).visible_row_count(), 1);
+
+        // Switch back to `en` (hits cache) and then clear the search box to return to full history.
+        window.click("history-locale-en", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+        panel.update(cx, |p, cx| {
+            p.set_search_query("", window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    // Full `en` history has both `welcome` and `other` (2 collapsed primary rows).
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert_eq!(panel.read(cx).pinned_entry_key(), None);
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+        assert!(!panel.read(cx).is_row_expanded(0));
+
+        // Re-open message history, then close History -> clears pin.
+        studio.update(cx, |s, cx| {
+            s.open_message_history(Some(0), "welcome".to_string(), None, window, cx);
+            s.set_history_visible(false, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).pinned_entry_key(), None);
+    })
+    .unwrap();
+}

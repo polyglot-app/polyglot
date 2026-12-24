@@ -345,6 +345,69 @@ impl TranslationStore {
         Ok(items)
     }
 
+    /// Extracts the complete newest-first history (message body and translator comment edits)
+    /// for a single `entry_key` in `(project_id, locale)` without running full-document diffs.
+    pub fn list_locale_entry_history(
+        &self,
+        project_id: i64,
+        locale: &str,
+        entry_key: &str,
+    ) -> Result<Vec<LocaleHistoryItem>, PolyglotError> {
+        let doc_row: Option<(i64, Vec<u8>)> = self
+            .conn
+            .query_row(
+                "SELECT id, doc_snapshot FROM automerge_docs WHERE project_id = ?1 AND locale = ?2",
+                params![project_id, locale],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((doc_id, snapshot)) = doc_row else {
+            return Ok(Vec::new());
+        };
+
+        let rows = load_locale_change_rows(&self.conn, doc_id)?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let hashes = parse_change_hashes(&rows)?;
+        let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
+        let full_doc = LocaleDoc::load_from_parts(&snapshot, &all_bytes)?;
+
+        let mut per_commit: Vec<Vec<LocaleHistoryItem>> = Vec::new();
+        let mut prev_entry: Option<EntryDocValue> = None;
+
+        for (idx, meta) in rows.iter().enumerate() {
+            let heads = &hashes[idx..=idx];
+            let msgs_id = full_doc.section_map_at("messages", heads)?;
+            let curr_entry = full_doc.read_entry_history_fields_in_section_at(
+                msgs_id.as_ref(),
+                entry_key,
+                heads,
+            )?;
+            let mut commit_items = Vec::new();
+            diff_single_entry(
+                entry_key,
+                prev_entry.as_ref(),
+                curr_entry.as_ref(),
+                HistoryItemKind::Message,
+                meta,
+                locale,
+                &mut commit_items,
+            );
+            if !commit_items.is_empty() {
+                per_commit.push(commit_items);
+            }
+            prev_entry = curr_entry;
+        }
+
+        let mut items = Vec::with_capacity(per_commit.iter().map(Vec::len).sum());
+        for batch in per_commit.into_iter().rev() {
+            items.extend(batch);
+        }
+        Ok(items)
+    }
+
     /// Extracts a single page of up to `page_size` newest-first glossary history items, resuming
     /// from `cursor` when loading subsequent pages on scroll.
     ///

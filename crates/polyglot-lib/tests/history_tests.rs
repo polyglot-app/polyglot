@@ -754,3 +754,119 @@ fn paginated_locale_and_glossary_history_matches_full_list_without_duplicates() 
     }
     assert_eq!(collected_g, full_g);
 }
+
+#[test]
+fn list_locale_entry_history_tracks_single_key_across_edits_comments_and_deletions() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let cfg = make_config(SourceFormat::IcuV2, &["en", "fr"]);
+    let en_path = root.join("locales/en/ui.mf2");
+    std::fs::create_dir_all(en_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &en_path,
+        "target = Initial value\nother_a = Alpha\nother_b = Beta\n",
+    )
+    .unwrap();
+
+    let mut store = TranslationStore::open_in_memory().unwrap();
+    let sync = store.sync_project_from_disk(root, &cfg).unwrap();
+
+    // Unrelated commit touching only `other_a`.
+    store
+        .upsert_entries(
+            root,
+            &cfg,
+            "en",
+            &[EntryUpsert {
+                key: "other_a".to_string(),
+                body: "Alpha v2".to_string(),
+                attributes: IndexMap::new(),
+                comment: None,
+                file: Some("ui.mf2".to_string()),
+                approved_identical: false,
+            }],
+            TranslationOrigin::Human,
+            Some("Bob"),
+            Some("Edit other_a"),
+        )
+        .unwrap();
+
+    // Edit `target` body and add a translator comment.
+    store
+        .upsert_entries(
+            root,
+            &cfg,
+            "en",
+            &[EntryUpsert {
+                key: "target".to_string(),
+                body: "Updated value".to_string(),
+                attributes: IndexMap::new(),
+                comment: Some("Shown in header".to_string()),
+                file: Some("ui.mf2".to_string()),
+                approved_identical: false,
+            }],
+            TranslationOrigin::Human,
+            Some("Alice"),
+            Some("Edit target"),
+        )
+        .unwrap();
+
+    // Delete `target` by syncing disk without it.
+    std::fs::write(&en_path, "other_a = Alpha v2\nother_b = Beta\n").unwrap();
+    store.sync_project_from_disk(root, &cfg).unwrap();
+
+    // Re-add `target`.
+    store
+        .upsert_entries(
+            root,
+            &cfg,
+            "en",
+            &[EntryUpsert {
+                key: "target".to_string(),
+                body: "Restored value".to_string(),
+                attributes: IndexMap::new(),
+                comment: None,
+                file: Some("ui.mf2".to_string()),
+                approved_identical: false,
+            }],
+            TranslationOrigin::Human,
+            Some("Carol"),
+            Some("Re-add target"),
+        )
+        .unwrap();
+
+    let single = store
+        .list_locale_entry_history(sync.project_id, "en", "target")
+        .unwrap();
+    let expected: Vec<_> = store
+        .list_locale_history_items(sync.project_id, "en", 100)
+        .unwrap()
+        .into_iter()
+        .filter(|i| i.entry_key == "target")
+        .collect();
+    assert_eq!(single, expected);
+    assert_eq!(single.len(), 5);
+    assert_eq!(single[0].action, HistoryChangeAction::Added);
+    assert_eq!(single[0].value.as_deref(), Some("Restored value"));
+    assert_eq!(single[1].action, HistoryChangeAction::Deleted);
+    assert_eq!(single[2].action, HistoryChangeAction::Modified);
+    assert_eq!(single[2].kind, HistoryItemKind::Message);
+    assert_eq!(single[3].action, HistoryChangeAction::Added);
+    assert_eq!(single[3].kind, HistoryItemKind::Comment);
+    assert_eq!(single[4].action, HistoryChangeAction::Added);
+    assert_eq!(single[4].value.as_deref(), Some("Initial value"));
+
+    // Nonexistent key or locale returns empty.
+    assert!(
+        store
+            .list_locale_entry_history(sync.project_id, "en", "does_not_exist")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .list_locale_entry_history(sync.project_id, "de", "target")
+            .unwrap()
+            .is_empty()
+    );
+}

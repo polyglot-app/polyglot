@@ -1025,6 +1025,7 @@ history-notification-revert-failed = Failed to revert "{$key}": {$error}
 tooltip-history-locale-select = Switch locale history
 history-loading = Loading history…
 history-loading-more = Loading more…
+ctx-show-message-history = Show message history
 
 # AI Prompts Editor
 lang-markdown = Markdown

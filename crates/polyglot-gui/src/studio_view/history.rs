@@ -40,6 +40,7 @@ pub(super) struct HistoryPageResult {
 pub(super) struct CachedHistoryPage {
     pub(super) scope: crate::history_panel::HistoryScope,
     pub(super) edited_only: bool,
+    pub(super) entry_key_filter: Option<String>,
     pub(super) page: HistoryPageResult,
 }
 
@@ -62,9 +63,24 @@ pub(super) enum HistoryRefreshRequest {
         available_locales: Vec<String>,
         is_source: bool,
     },
+    LocaleEntry {
+        project_root: PathBuf,
+        project_name: String,
+        locale: String,
+        available_locales: Vec<String>,
+        is_source: bool,
+        entry_key: String,
+    },
 }
 
 impl HistoryRefreshRequest {
+    pub(super) fn entry_key_filter(&self) -> Option<&str> {
+        match self {
+            Self::LocaleEntry { entry_key, .. } => Some(entry_key.as_str()),
+            _ => None,
+        }
+    }
+
     pub(super) fn target_scope(&self) -> Option<crate::history_panel::HistoryScope> {
         match self {
             Self::Empty => None,
@@ -90,6 +106,14 @@ impl HistoryRefreshRequest {
                 locale,
                 available_locales,
                 is_source,
+            }
+            | Self::LocaleEntry {
+                project_root,
+                project_name,
+                locale,
+                available_locales,
+                is_source,
+                ..
             } => Some(crate::history_panel::HistoryScope::Locale {
                 project_root: project_root.clone(),
                 project_name: project_name.clone(),
@@ -204,6 +228,14 @@ pub(super) fn empty_history_page(req: HistoryRefreshRequest) -> HistoryPageResul
             locale,
             available_locales,
             is_source,
+        }
+        | HistoryRefreshRequest::LocaleEntry {
+            project_root,
+            project_name,
+            locale,
+            available_locales,
+            is_source,
+            ..
         } => HistorySnapshot::Locale {
             project_root,
             project_name,
@@ -389,6 +421,37 @@ pub(super) fn load_history_page_from_store(
                 has_more,
             }
         }
+        HistoryRefreshRequest::LocaleEntry {
+            project_root,
+            project_name,
+            locale,
+            available_locales,
+            is_source,
+            entry_key,
+        } => {
+            let items = store
+                .get_project_by_root(&project_root)
+                .ok()
+                .flatten()
+                .and_then(|rec| {
+                    store
+                        .list_locale_entry_history(rec.id, &locale, &entry_key)
+                        .ok()
+                })
+                .unwrap_or_default();
+            HistoryPageResult {
+                snapshot: HistorySnapshot::Locale {
+                    project_root,
+                    project_name,
+                    locale,
+                    available_locales,
+                    is_source,
+                    items,
+                },
+                next_cursor: None,
+                has_more: false,
+            }
+        }
     }
 }
 
@@ -404,7 +467,48 @@ impl PolyglotStudio {
         } else {
             self.history_refresh_task = None;
             self.history_load_more_task = None;
+            if self.history_entry_key_filter.take().is_some() {
+                self.history_panel
+                    .update(cx, |panel, cx| panel.clear_pinned_entry_key(cx));
+            }
         }
+        self.sync_app_menus(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Opens the History & Time Travel sidebar filtered to a specific message key (and optional
+    /// locale), using the fast single-key Automerge query path.
+    pub fn open_message_history(
+        &mut self,
+        project_ix: Option<usize>,
+        key: String,
+        locale: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(proj_ix) else {
+            return;
+        };
+        let project_root = proj.root_dir.clone();
+        if let Some(loc) = locale
+            && (proj.config.project.locales.contains(&loc)
+                || proj.config.project.source_locale == loc)
+        {
+            self.history_selected_locales
+                .insert(HistoryLocaleKey::Project(project_root.clone()), loc);
+        }
+        self.history_entry_key_filter = Some((project_root, key.clone()));
+        self.show_history = true;
+        let locked = self.is_active_project_ai_locked();
+        self.history_panel.update(cx, |panel, cx| {
+            panel.set_readonly(locked, cx);
+            panel.set_pinned_entry_key(Some(key), window, cx);
+        });
+        self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
         self.sync_app_menus(cx);
         self.persist_session(cx);
         cx.notify();
@@ -452,6 +556,33 @@ impl PolyglotStudio {
     }
 
     pub(super) fn current_history_refresh_request(&self) -> HistoryRefreshRequest {
+        if let Some((ref pinned_root, ref entry_key)) = self.history_entry_key_filter
+            && let Some(proj) = self
+                .model
+                .projects
+                .iter()
+                .find(|p| &p.root_dir == pinned_root)
+        {
+            let proj_key = HistoryLocaleKey::Project(proj.root_dir.clone());
+            let active_locale = self
+                .history_selected_locales
+                .get(&proj_key)
+                .filter(|loc| {
+                    proj.config.project.locales.contains(loc)
+                        || proj.config.project.source_locale == **loc
+                })
+                .cloned()
+                .unwrap_or_else(|| proj.config.project.source_locale.clone());
+            return HistoryRefreshRequest::LocaleEntry {
+                project_root: proj.root_dir.clone(),
+                project_name: proj.config.project.name.clone(),
+                is_source: active_locale == proj.config.project.source_locale,
+                locale: active_locale,
+                available_locales: proj.config.project.locales.clone(),
+                entry_key: entry_key.clone(),
+            };
+        }
+
         if let Some(ws_ix) = self.model.active_workspace_summary_ix
             && let Some(req) = self.workspace_history_refresh_request(ws_ix)
         {
@@ -483,6 +614,11 @@ impl PolyglotStudio {
     }
 
     pub(super) fn remember_history_locale_for_current_scope(&mut self, locale: String) {
+        if let Some((ref pinned_root, _)) = self.history_entry_key_filter {
+            self.history_selected_locales
+                .insert(HistoryLocaleKey::Project(pinned_root.clone()), locale);
+            return;
+        }
         if let Some(ws_ix) = self.model.active_workspace_summary_ix
             && let Some(ws) = self.model.workspaces.get(ws_ix)
         {
@@ -500,17 +636,32 @@ impl PolyglotStudio {
         self.history_page_cache.clear();
     }
 
-    pub(super) fn cache_history_page(&mut self, page: &HistoryPageResult, edited_only: bool) {
+    pub(super) fn cache_history_page(
+        &mut self,
+        page: &HistoryPageResult,
+        edited_only: bool,
+        entry_key_filter: Option<&str>,
+    ) {
         let Some(scope) = page.snapshot.scope() else {
             return;
         };
-        self.history_page_cache
-            .retain(|c| !(c.scope == scope && c.edited_only == edited_only));
+        let cache_edited_only = if entry_key_filter.is_some() {
+            false
+        } else {
+            edited_only
+        };
+        let key_owned = entry_key_filter.map(str::to_string);
+        self.history_page_cache.retain(|c| {
+            !(c.scope == scope
+                && c.edited_only == cache_edited_only
+                && c.entry_key_filter == key_owned)
+        });
         self.history_page_cache.insert(
             0,
             CachedHistoryPage {
                 scope,
-                edited_only,
+                edited_only: cache_edited_only,
+                entry_key_filter: key_owned,
                 page: page.clone(),
             },
         );
@@ -523,11 +674,18 @@ impl PolyglotStudio {
         &mut self,
         scope: &crate::history_panel::HistoryScope,
         edited_only: bool,
+        entry_key_filter: Option<&str>,
     ) -> Option<HistoryPageResult> {
-        let pos = self
-            .history_page_cache
-            .iter()
-            .position(|c| &c.scope == scope && c.edited_only == edited_only)?;
+        let cache_edited_only = if entry_key_filter.is_some() {
+            false
+        } else {
+            edited_only
+        };
+        let pos = self.history_page_cache.iter().position(|c| {
+            &c.scope == scope
+                && c.edited_only == cache_edited_only
+                && c.entry_key_filter.as_deref() == entry_key_filter
+        })?;
         let entry = self.history_page_cache.remove(pos);
         let page = entry.page.clone();
         self.history_page_cache.insert(0, entry);
@@ -622,6 +780,7 @@ impl PolyglotStudio {
         self.history_load_more_task = None;
         self.history_request_gen = self.history_request_gen.wrapping_add(1);
         let req = self.current_history_refresh_request();
+        let entry_key_filter = req.entry_key_filter().map(str::to_string);
         let edited_only = self.history_edited_only;
         let page = load_history_page(
             self.db_path.as_deref(),
@@ -630,7 +789,7 @@ impl PolyglotStudio {
             HISTORY_PAGE_SIZE,
             edited_only,
         );
-        self.cache_history_page(&page, edited_only);
+        self.cache_history_page(&page, edited_only, entry_key_filter.as_deref());
         self.apply_history_page(page, false, cx);
     }
 
@@ -651,6 +810,27 @@ impl PolyglotStudio {
             self.history_load_more_task = None;
             return;
         }
+        if reason == HistoryRefreshReason::Navigation
+            && let Some((ref pinned_root, _)) = self.history_entry_key_filter
+        {
+            let still_in_context = if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+                self.model
+                    .workspace_member_project_indices(ws_ix)
+                    .into_iter()
+                    .filter_map(|ix| self.model.projects.get(ix))
+                    .any(|p| &p.root_dir == pinned_root)
+            } else {
+                self.model.active_project().is_some_and(|p| {
+                    &p.root_dir == pinned_root
+                        && !matches!(p.active_doc, Some(ActiveDocument::Glossary { .. }))
+                })
+            };
+            if !still_in_context {
+                self.history_entry_key_filter = None;
+                self.history_panel
+                    .update(cx, |p, cx| p.clear_pinned_entry_key(cx));
+            }
+        }
         let req = self.current_history_refresh_request();
         if matches!(req, HistoryRefreshRequest::Empty) {
             self.history_refresh_task = None;
@@ -660,6 +840,7 @@ impl PolyglotStudio {
             return;
         }
         let edited_only = self.history_edited_only;
+        let entry_key_filter = req.entry_key_filter().map(str::to_string);
         let target_scope = req.target_scope();
         let scope_changed = target_scope
             .as_ref()
@@ -674,7 +855,8 @@ impl PolyglotStudio {
         let use_cache = reason != HistoryRefreshReason::DataChanged;
         if use_cache
             && let Some(scope) = target_scope.as_ref()
-            && let Some(cached) = self.lookup_cached_history_page(scope, edited_only)
+            && let Some(cached) =
+                self.lookup_cached_history_page(scope, edited_only, entry_key_filter.as_deref())
         {
             self.history_refresh_task = None;
             self.history_load_more_task = None;
@@ -719,7 +901,7 @@ impl PolyglotStudio {
                 }
                 studio.history_refresh_task = None;
                 if studio.show_history && !studio.database_missing {
-                    studio.cache_history_page(&page, edited_only);
+                    studio.cache_history_page(&page, edited_only, entry_key_filter.as_deref());
                     studio.apply_history_page(page, false, cx);
                 }
             });
@@ -789,6 +971,11 @@ impl PolyglotStudio {
             HistoryPanelEvent::SetEditedOnly(edited_only) => {
                 self.history_edited_only = *edited_only;
                 self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
+            }
+            HistoryPanelEvent::ClearEntryKeyFilter => {
+                if self.history_entry_key_filter.take().is_some() {
+                    self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
+                }
             }
             HistoryPanelEvent::OpenFile {
                 project_root,
@@ -942,7 +1129,11 @@ impl PolyglotStudio {
                 );
                 self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
                 if self.show_history && self.history_request_gen == req_gen {
-                    self.cache_history_page(&page, edited_only);
+                    let filter_key = self
+                        .history_entry_key_filter
+                        .as_ref()
+                        .map(|(_, k)| k.clone());
+                    self.cache_history_page(&page, edited_only, filter_key.as_deref());
                     self.apply_history_page(page, false, cx);
                 }
                 let msg = tf(
@@ -1043,7 +1234,11 @@ impl PolyglotStudio {
                     self.open_glossary_document(proj_ix, glossary_id, cx);
                 }
                 if self.show_history && self.history_request_gen == req_gen {
-                    self.cache_history_page(&page, edited_only);
+                    let filter_key = self
+                        .history_entry_key_filter
+                        .as_ref()
+                        .map(|(_, k)| k.clone());
+                    self.cache_history_page(&page, edited_only, filter_key.as_deref());
                     self.apply_history_page(page, false, cx);
                 }
                 let msg = tf(
