@@ -82,7 +82,95 @@ pub(super) fn recompute_statuses_with_protected(
     out
 }
 
+fn sync_loanword_terminology_for_entry(
+    store: &mut TranslationStore,
+    root_dir: &Path,
+    ws_root: Option<&Path>,
+    config: &polyglot_lib::PolyglotConfig,
+    locale: &str,
+    term: &str,
+    approved: bool,
+) -> bool {
+    if !is_plain_loanword_candidate(term) {
+        return false;
+    }
+    if approved {
+        match store.record_identical_loanword_in_terminology(
+            root_dir,
+            ws_root,
+            &config.project.source_locale,
+            locale,
+            term,
+            None,
+        ) {
+            Ok(_) => true,
+            Err(err) => {
+                warn!(
+                    error = %err,
+                    term = term,
+                    locale = locale,
+                    "failed to materialize loan word into terminology glossary"
+                );
+                false
+            }
+        }
+    } else {
+        match store
+            .remove_identical_loanword_from_terminology(root_dir, ws_root, locale, term, None)
+        {
+            Ok(()) => true,
+            Err(err) => {
+                warn!(
+                    error = %err,
+                    term = term,
+                    locale = locale,
+                    "failed to remove loan word from terminology glossary"
+                );
+                false
+            }
+        }
+    }
+}
+
 impl PolyglotStudio {
+    fn refresh_status_and_editor_for_key(
+        &mut self,
+        project_ix: Option<usize>,
+        store: &TranslationStore,
+        cat: &polyglot_lib::ProjectCatalog,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some((root_dir, config_path)) = self
+            .model
+            .projects
+            .get(target_ix)
+            .map(|p| (p.root_dir.clone(), p.config_path.clone()))
+        else {
+            return;
+        };
+        let fresh_status = compute_status_with_store(Some(store), &root_dir, cat);
+        self.model
+            .status_cache
+            .insert(canonical_config_key(&config_path), fresh_status.clone());
+        if let Some(p) = self.model.projects.get_mut(target_ix) {
+            p.status_summary = Some(fresh_status);
+        }
+        if self.message_editor_panel_open
+            && self.message_editor_panel.read(cx).project_ix() == project_ix
+            && self.message_editor_panel.read(cx).current_key() == Some(key)
+            && let Some(snap) = build_preview_with_store(Some(store), &root_dir, cat, key)
+        {
+            self.message_editor_panel.update(cx, |panel, cx| {
+                panel.refresh_snapshot_preserving_state(snap, window, cx);
+            });
+        }
+    }
+
     pub(super) fn set_entry_approved_identical(
         &mut self,
         project_ix: Option<usize>,
@@ -99,7 +187,6 @@ impl PolyglotStudio {
             return;
         };
         let root_dir = proj.root_dir.clone();
-        let config_path = proj.config_path.clone();
         let config = proj.config.clone();
         let ws_root = self.workspace_root_for_project(target_ix);
 
@@ -116,8 +203,6 @@ impl PolyglotStudio {
             return;
         }
 
-        // Materialize (or remove) plain single-line loan words in the project/workspace
-        // Terminology glossary on disk so users can browse and edit them in the Glossaries tree.
         let catalog = polyglot_lib::load_catalog(&root_dir, &config).ok();
         let plain_source = catalog.as_ref().and_then(|cat| {
             cat.locales
@@ -125,63 +210,19 @@ impl PolyglotStudio {
                 .and_then(|res| polyglot_lib::find_pattern_by_key(res, key))
                 .and_then(polyglot_lib::status::exact_plain_text)
         });
-        let mut glossary_changed = false;
-        if let Some(term) = plain_source.as_deref()
-            && is_plain_loanword_candidate(term)
-        {
-            if approved {
-                match store.record_identical_loanword_in_terminology(
-                    &root_dir,
-                    ws_root.as_deref(),
-                    &config.project.source_locale,
-                    locale,
-                    term,
-                    None,
-                ) {
-                    Ok(_) => glossary_changed = true,
-                    Err(err) => warn!(
-                        error = %err,
-                        term = term,
-                        locale = locale,
-                        "failed to materialize loan word into terminology glossary"
-                    ),
-                }
-            } else {
-                match store.remove_identical_loanword_from_terminology(
-                    &root_dir,
-                    ws_root.as_deref(),
-                    locale,
-                    term,
-                    None,
-                ) {
-                    Ok(()) => glossary_changed = true,
-                    Err(err) => warn!(
-                        error = %err,
-                        term = term,
-                        locale = locale,
-                        "failed to remove loan word from terminology glossary"
-                    ),
-                }
-            }
-        }
-
+        let glossary_changed = plain_source.as_deref().is_some_and(|term| {
+            sync_loanword_terminology_for_entry(
+                &mut store,
+                &root_dir,
+                ws_root.as_deref(),
+                &config,
+                locale,
+                term,
+                approved,
+            )
+        });
         if let Some(cat) = catalog.as_ref() {
-            let fresh_status = compute_status_with_store(Some(&store), &root_dir, cat);
-            self.model
-                .status_cache
-                .insert(canonical_config_key(&config_path), fresh_status.clone());
-            if let Some(p) = self.model.projects.get_mut(target_ix) {
-                p.status_summary = Some(fresh_status);
-            }
-            if self.message_editor_panel_open
-                && self.message_editor_panel.read(cx).project_ix() == project_ix
-                && self.message_editor_panel.read(cx).current_key() == Some(key)
-                && let Some(snap) = build_preview_with_store(Some(&store), &root_dir, cat, key)
-            {
-                self.message_editor_panel.update(cx, |panel, cx| {
-                    panel.refresh_snapshot_preserving_state(snap, window, cx);
-                });
-            }
+            self.refresh_status_and_editor_for_key(project_ix, &store, cat, key, window, cx);
         }
 
         if glossary_changed {
