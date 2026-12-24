@@ -1813,3 +1813,89 @@ fn delete_sandbox_removes_directory_and_notifies_without_confirmation(cx: &mut T
         "sandbox directory should be deleted from disk immediately without a confirmation dialog"
     );
 }
+
+#[gpui_kit::test]
+fn accept_as_translated_and_loanword_glossary_setting_workflow(cx: &mut TestAppContext) {
+    let tmp = TempTestDir::new("approved-identical-gui");
+    let proj_dir = tmp.path().join("loanword-app");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("locales/fr")).unwrap();
+    let cfg_path = proj_dir.join("polyglot.toml");
+    std::fs::write(
+        &cfg_path,
+        r#"version = 1
+
+[project]
+name = "LoanwordApp"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+"#,
+    )
+    .unwrap();
+    std::fs::write(proj_dir.join("locales/en/ui.mf2"), "services = Services\n").unwrap();
+    std::fs::write(proj_dir.join("locales/fr/ui.mf2"), "services = Services\n").unwrap();
+
+    // Prompt builder includes glossary management instructions only when enabled.
+    let prompt_off = polyglot_gui::ai::prompts_store::build_translate_all_prompt(false);
+    let prompt_on = polyglot_gui::ai::prompts_store::build_translate_all_prompt(true);
+    assert!(prompt_off.contains("approved_identical"));
+    assert!(!prompt_off.contains("upsert_glossary_terms"));
+    assert!(prompt_on.contains("upsert_glossary_terms"));
+
+    cx.update(|cx| {
+        polyglot_gui::init_gui_kit(cx);
+        polyglot_gui::app_menu::init_app_menu(false, false, &[], cx);
+    });
+    let mut studio: Option<Entity<PolyglotStudio>> = None;
+    let handle = cx.open_window(
+        size(px(1440.), px(900.)),
+        |window: &mut Window, cx: &mut gpui_kit::Context<Root>| {
+            let view = cx.new(|cx| PolyglotStudio::new_isolated(vec![cfg_path.clone()], window, cx));
+            studio = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let studio = studio.expect("studio entity created");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    render_and_settle(&mut vcx);
+
+    // Default setting is false; toggling persists in studio state.
+    vcx.update(|_, cx| {
+        assert!(!studio.read(cx).auto_manage_terminology_loanwords());
+        studio.update(cx, |s, cx| {
+            s.set_auto_manage_terminology_loanwords(true, cx);
+        });
+        assert!(studio.read(cx).auto_manage_terminology_loanwords());
+        studio.update(cx, |s, cx| {
+            s.set_auto_manage_terminology_loanwords(false, cx);
+        });
+        assert!(!studio.read(cx).auto_manage_terminology_loanwords());
+    });
+
+    // Accept `fr` as translated -> materializes `glossaries/terminology.json` on disk.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_entry_approved_identical_for_test(Some(0), "services", "fr", true, window, cx);
+        });
+        window.render_frame(cx);
+    });
+    assert!(
+        proj_dir.join("glossaries/terminology.json").is_file(),
+        "manual Accept as translated should materialize plain loan word to glossaries/terminology.json"
+    );
+
+    // Mark as untranslated -> revokes approval and removes the identical mapping from disk glossary.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_entry_approved_identical_for_test(Some(0), "services", "fr", false, window, cx);
+        });
+        window.render_frame(cx);
+    });
+    let disk_json = std::fs::read_to_string(proj_dir.join("glossaries/terminology.json")).unwrap();
+    assert!(
+        !disk_json.contains("\"Services\""),
+        "Mark as untranslated should remove the identical loan word mapping: {disk_json}"
+    );
+}

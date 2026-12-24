@@ -64,6 +64,14 @@ pub enum ProjectSummaryEvent {
         key: String,
         source_preview: String,
     },
+    /// Accept an identical-to-source target translation as translated (or revoke it back to
+    /// untranslated).
+    SetApprovedIdentical {
+        project_ix: Option<usize>,
+        key: String,
+        locale: String,
+        approved: bool,
+    },
     /// Delete a message key (including multiline declarations) across all language files in the
     /// project and re-compile outputs.
     DeleteMessage {
@@ -1453,13 +1461,19 @@ impl ProjectSummaryView {
                             visible_locales.into_iter().enumerate().map(
                                 move |(loc_ix, (loc_code, loc_status))| {
                                     let (label, tip, color, jump_span) = match &loc_status.state {
-                                        LocaleItemState::Translated { span, .. } => (
+                                        LocaleItemState::Translated {
+                                            span, identical, ..
+                                        } => (
                                             tf(
                                                 keys::SUMMARY_BADGE_TRANSLATED,
                                                 &[("locale", loc_code.as_str().into())],
                                             ),
                                             tf(
-                                                keys::TOOLTIP_SUMMARY_JUMP_LOCALE_TRANSLATED,
+                                                if *identical {
+                                                    keys::TOOLTIP_SUMMARY_JUMP_LOCALE_IDENTICAL
+                                                } else {
+                                                    keys::TOOLTIP_SUMMARY_JUMP_LOCALE_TRANSLATED
+                                                },
                                                 &[
                                                     ("locale", loc_code.as_str().into()),
                                                     ("key", item_key.as_str().into()),
@@ -1523,6 +1537,17 @@ impl ProjectSummaryView {
                                         ],
                                     );
 
+                                    let is_identical_approved = loc_status.state.is_identical();
+                                    let can_accept_identical = loc_status.state.is_untranslated()
+                                        && loc_status
+                                            .preview
+                                            .as_deref()
+                                            .is_some_and(|p| !p.trim().is_empty());
+                                    let chip_view = cx.entity().clone();
+                                    let chip_key = item_key.clone();
+                                    let chip_loc = loc_code.clone();
+                                    let chip_jump_span = jump_span.clone();
+
                                     h_flex()
                                         .gap_1()
                                         .items_center()
@@ -1543,6 +1568,18 @@ impl ProjectSummaryView {
                                                         span: jump_span.clone(),
                                                     });
                                                 }))
+                                                .context_menu(move |menu, _window, _cx| {
+                                                    build_summary_locale_chip_context_menu(
+                                                        menu,
+                                                        chip_view.clone(),
+                                                        project_ix,
+                                                        chip_key.clone(),
+                                                        chip_loc.clone(),
+                                                        chip_jump_span.clone(),
+                                                        can_accept_identical,
+                                                        is_identical_approved,
+                                                    )
+                                                })
                                                 .child(status_chip(label, color, cx)),
                                         )
                                         .when_some(dup_span, |wrap, d_span| {
@@ -4149,6 +4186,59 @@ fn status_chip(label: String, color: gpui_kit::Hsla, cx: &App) -> impl IntoEleme
         .font_medium()
         .text_color(color)
         .child(SharedString::from(label))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_summary_locale_chip_context_menu(
+    mut menu: PopupMenu,
+    summary_view: Entity<ProjectSummaryView>,
+    project_ix: Option<usize>,
+    key: String,
+    locale: String,
+    jump_span: SpanInfo,
+    can_accept_identical: bool,
+    is_identical_approved: bool,
+) -> PopupMenu {
+    if can_accept_identical || is_identical_approved {
+        let approved = can_accept_identical;
+        let label = if approved {
+            t(keys::SUMMARY_CTX_ACCEPT_AS_TRANSLATED)
+        } else {
+            t(keys::SUMMARY_CTX_MARK_AS_UNTRANSLATED)
+        };
+        let icon = if approved {
+            IconName::Check
+        } else {
+            IconName::Undo2
+        };
+        let v = summary_view.clone();
+        menu = menu.item(
+            PopupMenuItem::new(label)
+                .icon(icon)
+                .on_click(move |_, _window, cx| {
+                    v.update(cx, |_, cx| {
+                        cx.emit(ProjectSummaryEvent::SetApprovedIdentical {
+                            project_ix,
+                            key: key.clone(),
+                            locale: locale.clone(),
+                            approved,
+                        });
+                    });
+                }),
+        );
+    }
+    menu.item(
+        PopupMenuItem::new(t(keys::SUMMARY_CTX_GO_TO_MESSAGE))
+            .icon(IconName::FileText)
+            .on_click(move |_, _window, cx| {
+                summary_view.update(cx, |_, cx| {
+                    cx.emit(ProjectSummaryEvent::JumpToSpan {
+                        project_ix,
+                        span: jump_span.clone(),
+                    });
+                });
+            }),
+    )
 }
 
 fn build_multi_select_context_menu(

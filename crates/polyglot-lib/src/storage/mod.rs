@@ -34,7 +34,9 @@ pub use glossary_io::{
     GlossaryExchangeFormat, GlossaryImportPreview, export_glossary_to_string, parse_glossary_file,
     parse_glossary_str,
 };
-pub use glossary_sync::{GlossarySyncReport, load_protected_terms_from_disk};
+pub use glossary_sync::{
+    GlossarySyncReport, load_protected_terms_from_disk, load_terminology_identical_from_disk,
+};
 pub use history::{
     GlossaryHistoryItem, GlossaryHistoryPage, HistoryChangeAction, HistoryItemKind,
     HistoryPageCursor, LocaleHistoryItem, LocaleHistoryPage, RevertResult,

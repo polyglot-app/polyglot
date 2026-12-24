@@ -341,6 +341,7 @@ mod project_summary_tests {
                 LocaleItemState::Translated {
                     hash: 1,
                     span: sample_span(1),
+                    identical: false,
                 },
             ),
             make_item(

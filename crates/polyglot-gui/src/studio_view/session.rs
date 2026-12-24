@@ -1184,6 +1184,14 @@ impl PolyglotStudio {
                     cx,
                 );
             }
+            ProjectSummaryEvent::SetApprovedIdentical {
+                project_ix,
+                key,
+                locale,
+                approved,
+            } => {
+                self.set_entry_approved_identical(*project_ix, key, locale, *approved, window, cx);
+            }
             ProjectSummaryEvent::DeleteMessage { project_ix, key } => {
                 self.open_delete_message_dialog(*project_ix, key.clone(), window, cx);
             }

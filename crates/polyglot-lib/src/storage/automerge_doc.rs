@@ -61,6 +61,10 @@ pub struct EntryDocValue {
     pub attributes: IndexMap<String, String>,
     /// Optional translator comment attached to the entry.
     pub comment: Option<String>,
+    /// Source semantic hash for which this target entry was explicitly accepted as
+    /// intentionally identical to the source text (e.g. loan words/cognates).
+    #[serde(default)]
+    pub approved_identical_source_hash: Option<i64>,
 }
 
 /// Annotation payload stored under `annotations.<id>` in a locale Automerge document.
@@ -599,11 +603,14 @@ impl LocaleDoc {
         let body = read_text_at(&self.doc, &entry_id, "body", heads)?.unwrap_or_default();
         let comment = read_text_at(&self.doc, &entry_id, "comment", heads)?;
         let attributes = read_attributes_at(&self.doc, &entry_id, heads)?;
+        let approved_identical_source_hash =
+            read_i64_at(&self.doc, &entry_id, "approved_identical_source_hash", heads);
         Ok(Some(EntryDocValue {
             file,
             body,
             attributes,
             comment,
+            approved_identical_source_hash,
         }))
     }
 
@@ -657,6 +664,21 @@ impl LocaleDoc {
         self.put_or_update_text(&entry_obj, "body", &entry.body)?;
         self.sync_attributes(&entry_obj, &entry.attributes)?;
         self.sync_optional_text(&entry_obj, "comment", entry.comment.as_deref())?;
+        let existing_approved = read_i64(&self.doc, &entry_obj, "approved_identical_source_hash");
+        if existing_approved != entry.approved_identical_source_hash {
+            match entry.approved_identical_source_hash {
+                Some(h) => {
+                    self.doc
+                        .put(&entry_obj, "approved_identical_source_hash", h)
+                        .map_err(am_err)?;
+                }
+                None => {
+                    self.doc
+                        .put(&entry_obj, "approved_identical_source_hash", ())
+                        .map_err(am_err)?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -785,6 +807,8 @@ impl LocaleDoc {
                 let body = read_text(&self.doc, &entry_id, "body")?.unwrap_or_default();
                 let comment = read_text(&self.doc, &entry_id, "comment")?;
                 let attributes = read_attributes(&self.doc, &entry_id)?;
+                let approved_identical_source_hash =
+                    read_i64(&self.doc, &entry_id, "approved_identical_source_hash");
                 out.insert(
                     key,
                     EntryDocValue {
@@ -792,6 +816,7 @@ impl LocaleDoc {
                         body,
                         attributes,
                         comment,
+                        approved_identical_source_hash,
                     },
                 );
             }

@@ -922,7 +922,8 @@ fn status_edge_cases_hashing_and_previews() {
     assert!(
         LocaleItemState::Translated {
             hash: 1,
-            span: span.clone()
+            span: span.clone(),
+            identical: false,
         }
         .span()
         .is_some()

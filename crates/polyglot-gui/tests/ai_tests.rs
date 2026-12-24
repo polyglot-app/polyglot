@@ -856,7 +856,7 @@ async fn workspace_target_routes_tools_to_matching_project_and_rejects_unknown()
     };
 
     let defs = tool_definitions_for_target(&target);
-    assert_eq!(defs.len(), 11);
+    assert_eq!(defs.len(), 17);
 
     let ws_status =
         execute_tool_for_target(&target, &make_call("get_project_status", json!({}))).await;

@@ -689,6 +689,7 @@ impl TranslationStore {
             // Pass `Some("")` to explicitly clear a comment when reverting to `None`.
             comment: Some(next.comment.unwrap_or_default()),
             file: Some(next.file),
+            approved_identical: next.approved_identical_source_hash.is_some(),
         };
         let label = match kind {
             HistoryItemKind::Comment => format!("{entry_key} comment"),

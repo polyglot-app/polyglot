@@ -76,17 +76,18 @@ pub use parser::{
 pub use preview::{
     MessagePreviewSnapshot, MessageVariableSpec, PreviewLocaleEntry, PreviewLocaleStatus,
     PreviewMessageDiagnostic, SingleMessageCheckResult, VariableKind, build_message_preview,
-    check_single_message_for_preview, find_pattern_by_key, inspect_pattern_variables,
-    next_message_key, ordered_message_keys, parse_single_message_for_preview, previous_message_key,
-    render_message_key,
+    build_message_preview_with_matchers, check_single_message_for_preview, find_pattern_by_key,
+    inspect_pattern_variables, next_message_key, ordered_message_keys,
+    parse_single_message_for_preview, previous_message_key, render_message_key,
 };
 pub use runtime::{FluentLocalizer, MessageArg};
 pub use status::{
-    DocumentItemState, DocumentItemStatus, EnforceableProtectedStats, ExtraKeyEntry,
-    LocaleDocumentStatusSummary, LocaleItemState, LocaleItemStatus, LocaleStatusSummary,
-    MessageStatusEntry, ProjectDocumentsStatusSummary, ProjectStatusSummary, ProtectedTermMatcher,
-    StaleKeysStats, StoredDocumentState, SyncKeysStats, compute_documents_status,
-    compute_documents_status_with_states, compute_project_status,
+    ApprovedIdenticalMatcher, DocumentItemState, DocumentItemStatus, EnforceableProtectedStats,
+    ExtraKeyEntry, LocaleDocumentStatusSummary, LocaleItemState, LocaleItemStatus,
+    LocaleStatusSummary, MessageStatusEntry, ProjectDocumentsStatusSummary, ProjectStatusSummary,
+    ProtectedTermMatcher, StaleKeysStats, StoredDocumentState, SyncKeysStats,
+    TerminologyIdenticalMatcher, compute_documents_status, compute_documents_status_with_states,
+    compute_project_status, compute_project_status_with_matchers,
     compute_project_status_with_protected, enforceable_protected_stats_for_summaries, hash_pattern,
     preview_pattern, stale_keys_stats_for_summaries, sync_keys_stats_for_summaries,
 };
@@ -103,7 +104,8 @@ pub use storage::{
     SemanticDiffReport, SyncReport, SyncTargetKeysReport, TeamMemberRecord, TeamRecord, TeamRole,
     TmSuggestion, TranslationOrigin, TranslationStateKind, TranslationStore,
     canonicalize_project_root, default_db_path, detect_os_display_name, export_glossary_to_string,
-    format_history_timestamp, load_protected_terms_from_disk, new_uuid_v4, parse_glossary_file,
+    format_history_timestamp, load_protected_terms_from_disk,
+    load_terminology_identical_from_disk, new_uuid_v4, parse_glossary_file,
     parse_glossary_str, resolve_storage_dir, storage_app_identifier, utc_date_days_ago,
     utc_now_rfc3339, utc_today_date_string,
 };

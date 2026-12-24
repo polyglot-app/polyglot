@@ -151,7 +151,7 @@ dup_key = Clé
     let greeting = status.items.iter().find(|i| i.key == "greeting").unwrap();
     assert_eq!(greeting.source_span.line, Some(1));
     match &greeting.locales["es"].state {
-        LocaleItemState::Translated { hash, span } => {
+        LocaleItemState::Translated { hash, span, .. } => {
             assert_ne!(*hash, greeting.source_hash);
             assert_eq!(span.file.as_deref(), Some(Path::new("locales/es/main.mf2")));
             assert_eq!(span.line, Some(1));

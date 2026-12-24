@@ -127,11 +127,8 @@ pub(super) fn remove_stale_keys_batch(
             outcome.written_files.extend(report.written_files);
             outcome.modified_project_keys.push(key.clone());
         }
-        let protected = store
-            .protected_term_matcher_for_project(&root_dir)
-            .unwrap_or_default();
         if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
-            let status = polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
+            let status = glossary::compute_status_with_store(Some(&store), &root_dir, &catalog);
             outcome.updated_statuses.push((key, status));
         }
     }
@@ -172,11 +169,8 @@ pub(super) fn sync_missing_keys_batch(
             outcome.written_files.extend(report.written_files);
             outcome.modified_project_keys.push(key.clone());
         }
-        let protected = store
-            .protected_term_matcher_for_project(&root_dir)
-            .unwrap_or_default();
         if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
-            let status = polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
+            let status = glossary::compute_status_with_store(Some(&store), &root_dir, &catalog);
             outcome.updated_statuses.push((key, status));
         }
     }
@@ -217,11 +211,8 @@ pub(super) fn enforce_protected_terms_batch(
             outcome.written_files.extend(report.written_files);
             outcome.modified_project_keys.push(key.clone());
         }
-        let protected = store
-            .protected_term_matcher_for_project(&root_dir)
-            .unwrap_or_default();
         if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
-            let status = polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
+            let status = glossary::compute_status_with_store(Some(&store), &root_dir, &catalog);
             outcome.updated_statuses.push((key, status));
         }
     }

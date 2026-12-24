@@ -1440,7 +1440,9 @@ fn apply_file_entries_to_doc(
         .map(|e| e.key.as_str())
         .collect();
 
+    let mut existing_approved: HashMap<String, Option<i64>> = HashMap::new();
     for (existing_key, val) in doc.read_messages()? {
+        existing_approved.insert(existing_key.clone(), val.approved_identical_source_hash);
         if val.file == rel_path && !new_msg_keys.contains(existing_key.as_str()) {
             doc.delete_message(&existing_key)?;
         }
@@ -1452,6 +1454,10 @@ fn apply_file_entries_to_doc(
             body: entry.raw_body.clone(),
             attributes: entry.attributes.clone(),
             comment: entry.comment.clone(),
+            approved_identical_source_hash: existing_approved
+                .get(&entry.key)
+                .copied()
+                .flatten(),
         };
         doc.upsert_message(&entry.key, &doc_val)?;
     }
@@ -1674,7 +1680,7 @@ pub(crate) fn refresh_translation_states(
                 )
                 .optional()?;
 
-            let (new_state, recorded_src_hash, recorded_src_body) =
+            let (new_state, recorded_src_hash, recorded_src_body, approved_identical) =
                 classify_translation_state(src, tgt, prev.as_ref());
             if new_state == "stale" {
                 marked_stale += 1;
@@ -1684,13 +1690,14 @@ pub(crate) fn refresh_translation_states(
                 "INSERT INTO translation_state (
                     project_id, locale, entry_key, state, origin,
                     source_hash_at_translation, source_body_at_translation,
-                    target_hash, source_change_hash, target_change_hash, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, 'import', ?5, ?6, ?7, ?8, ?9, ?10)
+                    target_hash, approved_identical, source_change_hash, target_change_hash, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, 'import', ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT(project_id, locale, entry_key) DO UPDATE SET
                     state = excluded.state,
                     source_hash_at_translation = excluded.source_hash_at_translation,
                     source_body_at_translation = excluded.source_body_at_translation,
                     target_hash = excluded.target_hash,
+                    approved_identical = excluded.approved_identical,
                     source_change_hash = excluded.source_change_hash,
                     target_change_hash = excluded.target_change_hash,
                     updated_at = excluded.updated_at",
@@ -1702,6 +1709,7 @@ pub(crate) fn refresh_translation_states(
                     recorded_src_hash,
                     recorded_src_body,
                     tgt.semantic_hash,
+                    i64::from(approved_identical),
                     src.last_change_hash,
                     tgt.last_change_hash,
                     now
@@ -1737,6 +1745,7 @@ struct EntryHashRow {
     raw_body: String,
     semantic_hash: i64,
     is_empty: bool,
+    approved_identical_source_hash: Option<i64>,
     last_change_hash: Option<Vec<u8>>,
 }
 
@@ -1747,7 +1756,7 @@ fn load_locale_entry_hashes(
     _source_format: SourceFormat,
 ) -> Result<HashMap<String, EntryHashRow>, PolyglotError> {
     let mut stmt = conn.prepare(
-        "SELECT entry_key, raw_body, semantic_hash, is_empty, last_change_hash
+        "SELECT entry_key, raw_body, semantic_hash, is_empty, approved_identical_source_hash, last_change_hash
          FROM entries WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message'",
     )?;
     let rows = stmt.query_map(params![project_id, locale], |row| {
@@ -1756,18 +1765,20 @@ fn load_locale_entry_hashes(
             row.get::<_, String>(1)?,
             row.get::<_, i64>(2)?,
             row.get::<_, i64>(3)? != 0,
-            row.get::<_, Option<Vec<u8>>>(4)?,
+            row.get::<_, Option<i64>>(4)?,
+            row.get::<_, Option<Vec<u8>>>(5)?,
         ))
     })?;
     let mut out = HashMap::new();
     for r in rows {
-        let (key, raw_body, semantic_hash, is_empty, last_change_hash) = r?;
+        let (key, raw_body, semantic_hash, is_empty, approved_identical_source_hash, last_change_hash) = r?;
         out.insert(
             key,
             EntryHashRow {
                 raw_body,
                 semantic_hash,
                 is_empty,
+                approved_identical_source_hash,
                 last_change_hash,
             },
         );
@@ -1804,25 +1815,42 @@ fn classify_translation_state(
     src: &EntryHashRow,
     tgt: &EntryHashRow,
     prev: Option<&PrevTranslationStateRow>,
-) -> (&'static str, Option<i64>, Option<String>) {
-    if tgt.is_empty || tgt.semantic_hash == src.semantic_hash {
+) -> (&'static str, Option<i64>, Option<String>, bool) {
+    if tgt.is_empty {
         return (
             "untranslated",
             Some(src.semantic_hash),
             Some(src.raw_body.clone()),
+            false,
+        );
+    }
+    if tgt.semantic_hash == src.semantic_hash {
+        if tgt.approved_identical_source_hash == Some(src.semantic_hash) {
+            return (
+                "translated",
+                Some(src.semantic_hash),
+                Some(src.raw_body.clone()),
+                true,
+            );
+        }
+        return (
+            "untranslated",
+            Some(src.semantic_hash),
+            Some(src.raw_body.clone()),
+            false,
         );
     }
     if let Some((prev_state, prev_src_hash, prev_src_body, prev_tgt_hash)) = prev {
         let target_changed = *prev_tgt_hash != Some(tgt.semantic_hash);
         if !target_changed && *prev_src_hash != Some(src.semantic_hash) {
-            return ("stale", *prev_src_hash, prev_src_body.clone());
+            return ("stale", *prev_src_hash, prev_src_body.clone(), false);
         }
         if !target_changed && *prev_src_hash == Some(src.semantic_hash) {
             if prev_state == "draft" {
-                return ("draft", *prev_src_hash, prev_src_body.clone());
+                return ("draft", *prev_src_hash, prev_src_body.clone(), false);
             }
             if prev_state == "needs_review" {
-                return ("needs_review", *prev_src_hash, prev_src_body.clone());
+                return ("needs_review", *prev_src_hash, prev_src_body.clone(), false);
             }
         }
     }
@@ -1830,6 +1858,7 @@ fn classify_translation_state(
         "translated",
         Some(src.semantic_hash),
         Some(src.raw_body.clone()),
+        false,
     )
 }
 

@@ -3,7 +3,7 @@
 
 use crate::config::{DEFAULT_GLOSSARIES_DIR, PolyglotConfig, PolyglotManifest};
 use crate::error::PolyglotError;
-use crate::status::ProtectedTermMatcher;
+use crate::status::{ProtectedTermMatcher, TerminologyIdenticalMatcher};
 use crate::storage::glossary::{GlossaryKind, GlossaryRecord, GlossaryTermUpsert};
 use crate::storage::glossary_io::{
     MaterializedGlossaryPayload, parse_materialized_glossary_json,
@@ -681,6 +681,59 @@ pub fn load_protected_terms_from_disk(
     }
 
     Ok(matcher)
+}
+
+/// Loads per-locale identical `GlossaryKind::Terminology` loan-word entries directly from
+/// on-disk `glossaries/*.json` files for a project (and its optional enclosing workspace)
+/// without requiring a SQLite database.
+pub fn load_terminology_identical_from_disk(
+    project_root: &Path,
+    config: &PolyglotConfig,
+    workspace_root: Option<&Path>,
+) -> Result<TerminologyIdenticalMatcher, PolyglotError> {
+    let mut dirs = Vec::new();
+    if let Some(ws_root) = workspace_root {
+        dirs.push(resolve_workspace_glossaries_dir(ws_root));
+    }
+    dirs.push(project_root.join(config.project.effective_glossaries_dir()));
+
+    let mut matcher = TerminologyIdenticalMatcher::new();
+    for dir in dirs {
+        for file_path in discover_glossary_json_files(&dir) {
+            let Ok(text) = std::fs::read_to_string(&file_path) else {
+                continue;
+            };
+            let Ok(payload) = parse_materialized_glossary_json(&text) else {
+                continue;
+            };
+            if payload.kind != GlossaryKind::Terminology {
+                continue;
+            }
+            for item in payload.terms {
+                register_identical_terminology_item(&mut matcher, &item);
+            }
+        }
+    }
+
+    Ok(matcher)
+}
+
+fn register_identical_terminology_item(
+    matcher: &mut TerminologyIdenticalMatcher,
+    item: &GlossaryTermUpsert,
+) {
+    let term_trimmed = item.term.trim();
+    for (locale, translation) in &item.translations {
+        let tr_trimmed = translation.trim();
+        let same = if item.case_sensitive {
+            tr_trimmed == term_trimmed
+        } else {
+            tr_trimmed.eq_ignore_ascii_case(term_trimmed)
+        };
+        if same {
+            matcher.insert(locale, term_trimmed, item.case_sensitive);
+        }
+    }
 }
 
 #[allow(dead_code)]

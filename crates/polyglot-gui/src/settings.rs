@@ -535,6 +535,10 @@ pub struct GuiSettings {
     /// AI-translates all target languages in the background.
     #[serde(default)]
     pub auto_translate_message_editor: bool,
+    /// Whether AI translation workflows automatically manage terminology glossaries for loan
+    /// words and accept naturally identical target translations.
+    #[serde(default)]
+    pub auto_manage_terminology_loanwords: bool,
     /// Whether jumping to a message definition prefers opening the Message Editor
     /// (with the project summary split view) over the raw text editor.
     #[serde(default = "default_true")]
@@ -581,6 +585,7 @@ impl Default for GuiSettings {
             ai_model: None,
             auto_translate_new_language: true,
             auto_translate_message_editor: false,
+            auto_manage_terminology_loanwords: false,
             prefer_message_editor: true,
             spellcheck_enabled: true,
             learned_spellcheck_words: Vec::new(),

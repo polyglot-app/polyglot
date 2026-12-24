@@ -57,6 +57,9 @@ pub struct PreviewLocaleEntry {
     pub is_source: bool,
     /// Translation status of the previewed key in this locale.
     pub status: PreviewLocaleStatus,
+    /// `true` when this target entry intentionally matches the source text (accepted identical
+    /// or matched by an active per-locale Terminology glossary entry).
+    pub is_identical: bool,
     /// Parsed [`LocaleResource`] used to evaluate the message.
     pub resource: LocaleResource,
     /// Value-only message body (without `key =`, `.attr =` or comments) for inline editing.
@@ -141,9 +144,27 @@ pub fn build_message_preview(
     catalog: &ProjectCatalog,
     key: &str,
 ) -> Option<MessagePreviewSnapshot> {
+    build_message_preview_with_matchers(
+        catalog,
+        key,
+        &crate::status::TerminologyIdenticalMatcher::default(),
+        &crate::status::ApprovedIdenticalMatcher::default(),
+    )
+}
+
+/// Builds a [`MessagePreviewSnapshot`] for `key` using per-locale Terminology loan-word and
+/// per-entry approved-identical matchers so accepted identical targets show as `Translated`
+/// with `is_identical = true`.
+pub fn build_message_preview_with_matchers(
+    catalog: &ProjectCatalog,
+    key: &str,
+    terminology_identical: &crate::status::TerminologyIdenticalMatcher,
+    approved_identical: &crate::status::ApprovedIdenticalMatcher,
+) -> Option<MessagePreviewSnapshot> {
     let source_res = catalog.locales.get(&catalog.source_locale)?;
     let source_pattern = find_pattern_by_key(source_res, key)?;
     let source_hash = crate::status::hash_pattern(source_pattern);
+    let source_exact_text = crate::status::exact_plain_text(source_pattern);
     let variables = inspect_pattern_variables(source_pattern, source_res);
 
     let mut locales = Vec::with_capacity(catalog.locales.len());
@@ -151,6 +172,7 @@ pub fn build_message_preview(
         locale: catalog.source_locale.to_string(),
         is_source: true,
         status: PreviewLocaleStatus::Source,
+        is_identical: false,
         raw_value: extract_raw_value_for_key(catalog.source_format, source_res, key),
         resource: source_res.clone(),
     });
@@ -159,17 +181,28 @@ pub fn build_message_preview(
         if loc == &catalog.source_locale {
             continue;
         }
-        let status = match find_pattern_by_key(res, key) {
-            None => PreviewLocaleStatus::Missing,
+        let loc_str = loc.to_string();
+        let (status, is_identical) = match find_pattern_by_key(res, key) {
+            None => (PreviewLocaleStatus::Missing, false),
             Some(pat) => {
                 let is_empty = pat.elements.iter().all(|el| match el {
                     PatternElement::Text(t) => t.trim().is_empty(),
                     _ => false,
                 });
-                if is_empty || crate::status::hash_pattern(pat) == source_hash {
-                    PreviewLocaleStatus::Untranslated
+                if is_empty {
+                    (PreviewLocaleStatus::Untranslated, false)
+                } else if crate::status::hash_pattern(pat) == source_hash {
+                    let accepted = approved_identical.matches(&loc_str, key, source_hash)
+                        || source_exact_text
+                            .as_deref()
+                            .is_some_and(|t| terminology_identical.is_exact_match(&loc_str, t));
+                    if accepted {
+                        (PreviewLocaleStatus::Translated, true)
+                    } else {
+                        (PreviewLocaleStatus::Untranslated, false)
+                    }
                 } else {
-                    PreviewLocaleStatus::Translated
+                    (PreviewLocaleStatus::Translated, false)
                 }
             }
         };
@@ -179,9 +212,10 @@ pub fn build_message_preview(
             extract_raw_value_for_key(catalog.source_format, res, key)
         };
         locales.push(PreviewLocaleEntry {
-            locale: loc.to_string(),
+            locale: loc_str,
             is_source: false,
             status,
+            is_identical,
             resource: res.clone(),
             raw_value,
         });

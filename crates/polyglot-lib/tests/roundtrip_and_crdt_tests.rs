@@ -371,6 +371,7 @@ fn entry_val(file: &str, body: &str, comment: Option<&str>) -> EntryDocValue {
         body: body.to_string(),
         comment: comment.map(str::to_string),
         attributes: IndexMap::new(),
+        approved_identical_source_hash: None,
     }
 }
 

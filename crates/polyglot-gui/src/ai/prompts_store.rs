@@ -102,6 +102,27 @@ pub fn default_translate_all_prompt() -> String {
         .unwrap_or_default()
 }
 
+/// Builds the Command Palette "Translate" prompt, appending guidance for approved-identical
+/// loan words and—when `auto_manage_terminology_loanwords` is enabled—instructions to maintain
+/// a materialized `terminology` glossary for loan words.
+pub fn build_translate_all_prompt(auto_manage_terminology_loanwords: bool) -> String {
+    let mut prompt = default_translate_all_prompt();
+    let approved_note = crate::i18n::t(crate::i18n::keys::AI_TRANSLATE_APPROVED_IDENTICAL_INSTRUCTION);
+    if !approved_note.is_empty() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&approved_note);
+    }
+    if auto_manage_terminology_loanwords {
+        let glossary_note =
+            crate::i18n::t(crate::i18n::keys::AI_TRANSLATE_LOANWORDS_GLOSSARY_INSTRUCTION);
+        if !glossary_note.is_empty() {
+            prompt.push_str("\n\n");
+            prompt.push_str(&glossary_note);
+        }
+    }
+    prompt
+}
+
 /// Returns custom quick prompts when present, or the localized built-in defaults when `None`.
 pub fn effective_quick_prompts(custom: Option<&[QuickPromptItem]>) -> Vec<QuickPromptItem> {
     match custom {

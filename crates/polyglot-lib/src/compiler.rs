@@ -9,8 +9,8 @@ use crate::error::PolyglotError;
 use crate::ir::{DuplicateKeyOccurrence, LocaleDocument, LocaleResource, ProjectCatalog, SpanInfo};
 use crate::parser::parser_for;
 use crate::status::{
-    ProjectStatusSummary, ProtectedTermMatcher, compute_documents_status,
-    compute_project_status_with_protected,
+    ApprovedIdenticalMatcher, ProjectStatusSummary, ProtectedTermMatcher,
+    TerminologyIdenticalMatcher, compute_documents_status, compute_project_status_with_matchers,
 };
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use indexmap::IndexMap;
@@ -576,6 +576,28 @@ pub fn compile_catalog_for_scope(
     scope: CompileScope,
     protected: &ProtectedTermMatcher,
 ) -> Result<BuildReport, PolyglotError> {
+    compile_catalog_for_scope_with_matchers(
+        config,
+        catalog,
+        target_filter,
+        scope,
+        protected,
+        &TerminologyIdenticalMatcher::default(),
+        &ApprovedIdenticalMatcher::default(),
+    )
+}
+
+/// Compiles a catalog for `scope` using Protected Term, per-locale Terminology identical
+/// loan-word and per-entry approved-identical matchers.
+pub fn compile_catalog_for_scope_with_matchers(
+    config: &PolyglotConfig,
+    catalog: &ProjectCatalog,
+    target_filter: Option<&str>,
+    scope: CompileScope,
+    protected: &ProtectedTermMatcher,
+    terminology_identical: &TerminologyIdenticalMatcher,
+    approved_identical: &ApprovedIdenticalMatcher,
+) -> Result<BuildReport, PolyglotError> {
     let selected_targets: Vec<&TargetConfig> = match target_filter {
         Some(id) => {
             let t = config
@@ -628,7 +650,12 @@ pub fn compile_catalog_for_scope(
         targets.push(target_res);
     }
     let mut status = if scope.includes_messages() {
-        compute_project_status_with_protected(catalog, protected)
+        compute_project_status_with_matchers(
+            catalog,
+            protected,
+            terminology_identical,
+            approved_identical,
+        )
     } else {
         ProjectStatusSummary {
             source_locale: config.project.source_locale.clone(),
@@ -662,7 +689,22 @@ pub fn compile_project_with_store(
     let protected = store
         .protected_term_matcher_for_project(&project_root)
         .unwrap_or_default();
-    let report = compile_catalog_with_protected(&config, &catalog, target_filter, &protected)?;
+    let terminology_identical = store
+        .terminology_identical_matcher_for_project(&project_root)
+        .unwrap_or_default();
+    let approved_identical = store
+        .list_approved_identical(&project_root)
+        .map(ApprovedIdenticalMatcher::from_map)
+        .unwrap_or_default();
+    let report = compile_catalog_for_scope_with_matchers(
+        &config,
+        &catalog,
+        target_filter,
+        CompileScope::All,
+        &protected,
+        &terminology_identical,
+        &approved_identical,
+    )?;
     Ok((project_root, config, report))
 }
 
@@ -695,7 +737,18 @@ pub fn compile_project_for_scope(
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load(&config_path)?;
     let catalog = load_catalog_for_scope(&project_root, &config, scope)?;
-    let report = compile_catalog_for_scope(&config, &catalog, target_filter, scope, protected)?;
+    let terminology_identical =
+        crate::storage::load_terminology_identical_from_disk(&project_root, &config, None)
+            .unwrap_or_default();
+    let report = compile_catalog_for_scope_with_matchers(
+        &config,
+        &catalog,
+        target_filter,
+        scope,
+        protected,
+        &terminology_identical,
+        &ApprovedIdenticalMatcher::default(),
+    )?;
     Ok((project_root, config, report))
 }
 
@@ -733,7 +786,18 @@ pub async fn compile_project_for_scope_async(
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load_async(&config_path).await?;
     let catalog = load_catalog_for_scope_async(&project_root, &config, scope).await?;
-    let report = compile_catalog_for_scope(&config, &catalog, target_filter, scope, protected)?;
+    let terminology_identical =
+        crate::storage::load_terminology_identical_from_disk(&project_root, &config, None)
+            .unwrap_or_default();
+    let report = compile_catalog_for_scope_with_matchers(
+        &config,
+        &catalog,
+        target_filter,
+        scope,
+        protected,
+        &terminology_identical,
+        &ApprovedIdenticalMatcher::default(),
+    )?;
     Ok((project_root, config, report))
 }
 

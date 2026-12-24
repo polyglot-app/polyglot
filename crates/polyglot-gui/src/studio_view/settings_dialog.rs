@@ -546,6 +546,26 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Returns whether AI translation automatically manages terminology glossaries for loan words.
+    pub fn auto_manage_terminology_loanwords(&self) -> bool {
+        self.settings.auto_manage_terminology_loanwords
+    }
+
+    /// Enables or disables automatic AI management of terminology glossaries for loan words
+    /// and auto-acceptance of identical target translations.
+    pub fn set_auto_manage_terminology_loanwords(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.auto_manage_terminology_loanwords == enabled {
+            return;
+        }
+        self.settings.auto_manage_terminology_loanwords = enabled;
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
+            warn!(error = %err, "failed to persist loan-word terminology glossary setting");
+        }
+        cx.notify();
+    }
+
     /// Updates the local user's profile username in `GuiSettings` and the SQLite/Automerge store.
     pub fn set_profile_username(&mut self, raw: &str, cx: &mut Context<Self>) {
         let trimmed = raw.trim();
@@ -747,6 +767,7 @@ impl PolyglotStudio {
         let (
             auto_translate_new_language,
             auto_translate_message_editor,
+            auto_manage_terminology_loanwords,
             prefer_message_editor,
             spellcheck_enabled,
             ai_transcript_logging,
@@ -755,6 +776,7 @@ impl PolyglotStudio {
             (
                 s.auto_translate_new_language,
                 s.auto_translate_message_editor,
+                s.auto_manage_terminology_loanwords,
                 s.prefer_message_editor,
                 s.spellcheck_enabled,
                 s.ai_transcript_logging,
@@ -854,6 +876,11 @@ impl PolyglotStudio {
                     .child(Self::render_settings_auto_translate_editor_row(
                         studio,
                         auto_translate_message_editor,
+                        cx,
+                    ))
+                    .child(Self::render_settings_auto_manage_loanwords_row(
+                        studio,
+                        auto_manage_terminology_loanwords,
                         cx,
                     ))
                     .child(
@@ -1161,6 +1188,69 @@ impl PolyglotStudio {
                                 let enabled = *checked;
                                 studio_for_editor_auto.update(cx, |studio, cx| {
                                     studio.set_auto_translate_message_editor(enabled, cx);
+                                });
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_auto_manage_loanwords_row(
+        studio: &Entity<Self>,
+        auto_manage_terminology_loanwords: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let studio_for_loanwords = studio.clone();
+        let label = t(keys::SETTINGS_GENERAL_AUTO_MANAGE_TERMINOLOGY_LOANWORDS);
+        let desc = t(keys::SETTINGS_GENERAL_AUTO_MANAGE_TERMINOLOGY_LOANWORDS_DESC);
+        let tip = t(keys::TOOLTIP_SETTINGS_GENERAL_AUTO_MANAGE_TERMINOLOGY_LOANWORDS);
+
+        h_flex()
+            .w_full()
+            .px_3()
+            .py_2p5()
+            .gap_4()
+            .items_center()
+            .justify_between()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .text_color(cx.theme().foreground)
+                            .child(label.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(desc),
+                    ),
+            )
+            .child(
+                div()
+                    .id("settings-general-auto-manage-loanwords-wrap")
+                    .flex_shrink_0()
+                    .accessibility_id("settings.general.auto-manage-terminology-loanwords")
+                    .tooltip(text_tooltip(tip))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .child(
+                        Switch::new("settings-general-auto-manage-loanwords-switch")
+                            .accessibility_label(label)
+                            .small()
+                            .checked(auto_manage_terminology_loanwords)
+                            .on_click(move |checked, _, cx| {
+                                let enabled = *checked;
+                                studio_for_loanwords.update(cx, |studio, cx| {
+                                    studio.set_auto_manage_terminology_loanwords(enabled, cx);
                                 });
                             }),
                     ),

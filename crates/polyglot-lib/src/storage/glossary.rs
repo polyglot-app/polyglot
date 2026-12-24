@@ -1108,6 +1108,249 @@ impl TranslationStore {
         }
         Ok(matcher)
     }
+
+    /// Loads all active `GlossaryKind::Terminology` terms applicable to `project_root` whose
+    /// per-locale approved translation equals the source term (e.g. loan words/cognates like
+    /// English `"Services"` → French `"Services"`).
+    pub fn terminology_identical_matcher_for_project(
+        &self,
+        project_root: &Path,
+    ) -> Result<crate::status::TerminologyIdenticalMatcher, PolyglotError> {
+        let canonical = canonicalize_project_root(project_root);
+        let project_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM projects WHERE canonical_root = ?1",
+                params![canonical],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT t.term, t.case_sensitive, tr.locale, tr.translation, g.is_global,
+                    CASE WHEN ?1 IS NOT NULL AND pg.project_id IS NOT NULL THEN 1 ELSE 0 END,
+                    g.workspace_root
+             FROM glossary_terms t
+             JOIN glossary_translations tr ON tr.term_id = t.id
+             JOIN glossaries g ON g.id = t.glossary_id
+             LEFT JOIN project_glossaries pg
+               ON pg.glossary_id = g.id AND pg.project_id = ?1 AND pg.enabled = 1
+             WHERE g.kind = 'terminology'
+               AND (
+                   g.is_global = 1
+                   OR (?1 IS NOT NULL AND pg.project_id IS NOT NULL)
+                   OR (
+                       g.workspace_root IS NOT NULL
+                       AND ?2 IS NOT NULL
+                       AND (
+                           ?2 = g.workspace_root
+                           OR ?2 LIKE (g.workspace_root || '/%')
+                           OR ?2 LIKE (g.workspace_root || '\\%')
+                       )
+                   )
+               )",
+        )?;
+        let rows = stmt.query_map(params![project_id, Some(canonical.as_str())], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)? != 0,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)? != 0,
+                row.get::<_, i64>(5)? != 0,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })?;
+        let mut matcher = crate::status::TerminologyIdenticalMatcher::new();
+        for row in rows {
+            let (term, case_sensitive, locale, translation, is_global, is_attached, ws_root) = row?;
+            if !is_global
+                && !is_attached
+                && let Some(ws_root) = ws_root.as_deref()
+                && !project_belongs_to_workspace(&canonical, ws_root)
+            {
+                continue;
+            }
+            let same = if case_sensitive {
+                translation.trim() == term.trim()
+            } else {
+                translation.trim().eq_ignore_ascii_case(term.trim())
+            };
+            if same {
+                matcher.insert(&locale, &term, case_sensitive);
+            }
+        }
+        Ok(matcher)
+    }
+
+    /// Records an identical per-locale loan word / cognate (`term -> { target_locale: term }`)
+    /// into an existing project/workspace `Terminology` glossary (creating a `"Terminology"`
+    /// glossary if none exists) and materializes `glossaries/<slug>.json` on disk.
+    pub fn record_identical_loanword_in_terminology(
+        &mut self,
+        project_root: &Path,
+        workspace_root: Option<&Path>,
+        source_locale: &str,
+        target_locale: &str,
+        term: &str,
+        author_label: Option<&str>,
+    ) -> Result<String, PolyglotError> {
+        let trimmed = term.trim();
+        if trimmed.is_empty() {
+            return Err(PolyglotError::Storage(
+                "cannot record an empty loan word in terminology glossary".to_string(),
+            ));
+        }
+        let canonical = canonicalize_project_root(project_root);
+        let project_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM projects WHERE canonical_root = ?1",
+                params![canonical],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        let existing = if let Some(ws_root) = workspace_root {
+            self.list_glossaries_for_workspace(ws_root)?
+                .into_iter()
+                .find(|g| g.kind == GlossaryKind::Terminology)
+        } else if let Some(pid) = project_id {
+            self.list_glossaries_for_project(pid)?
+                .into_iter()
+                .find(|g| g.kind == GlossaryKind::Terminology && !g.is_global)
+        } else {
+            None
+        };
+
+        let glossary_id = if let Some(g) = existing {
+            g.id
+        } else if let Some(ws_root) = workspace_root {
+            self.create_glossary_with_workspace(
+                "Terminology",
+                GlossaryKind::Terminology,
+                source_locale,
+                Some("Approved terminology and per-locale loan words"),
+                false,
+                Some(ws_root),
+                None,
+            )?
+            .id
+        } else {
+            self.create_glossary(
+                "Terminology",
+                GlossaryKind::Terminology,
+                source_locale,
+                Some("Approved terminology and per-locale loan words"),
+                false,
+                project_id,
+            )?
+            .id
+        };
+
+        let existing_terms = self.list_glossary_terms(&glossary_id, None)?;
+        let mut translations = IndexMap::new();
+        let mut existing_def = None;
+        let mut existing_pos = None;
+        let mut existing_notes = None;
+        let mut existing_case_sensitive = true;
+        let mut existing_exact_match = true;
+        if let Some(found) = existing_terms.into_iter().find(|t| t.term == trimmed) {
+            existing_def = found.definition;
+            existing_pos = found.part_of_speech;
+            existing_notes = found.notes;
+            existing_case_sensitive = found.case_sensitive;
+            existing_exact_match = found.exact_match;
+            for (loc, tr) in found.translations {
+                translations.insert(loc, tr.translation);
+            }
+        }
+        translations.insert(target_locale.to_string(), trimmed.to_string());
+
+        let upsert = GlossaryTermUpsert {
+            term: trimmed.to_string(),
+            definition: existing_def,
+            part_of_speech: existing_pos,
+            notes: existing_notes,
+            case_sensitive: existing_case_sensitive,
+            exact_match: existing_exact_match,
+            replacement: None,
+            translations,
+        };
+        self.upsert_glossary_terms(&glossary_id, &[upsert], author_label)?;
+        Ok(glossary_id)
+    }
+
+    /// Removes an identical `target_locale` mapping for `term` from any active non-global
+    /// `Terminology` glossary for `project_root`, deleting the term if no locale translations
+    /// remain and re-materializing `glossaries/<slug>.json`.
+    pub fn remove_identical_loanword_from_terminology(
+        &mut self,
+        project_root: &Path,
+        workspace_root: Option<&Path>,
+        target_locale: &str,
+        term: &str,
+        author_label: Option<&str>,
+    ) -> Result<(), PolyglotError> {
+        let trimmed = term.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let canonical = canonicalize_project_root(project_root);
+        let project_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM projects WHERE canonical_root = ?1",
+                params![canonical],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        let mut glossaries = Vec::new();
+        if let Some(ws_root) = workspace_root {
+            glossaries.extend(self.list_glossaries_for_workspace(ws_root)?);
+        }
+        if let Some(pid) = project_id {
+            glossaries.extend(self.list_glossaries_for_project(pid)?);
+        }
+        let mut seen = std::collections::HashSet::new();
+        for g in glossaries {
+            if g.kind != GlossaryKind::Terminology || g.is_global || !seen.insert(g.id.clone()) {
+                continue;
+            }
+            let terms = self.list_glossary_terms(&g.id, None)?;
+            let Some(found) = terms.into_iter().find(|t| t.term == trimmed) else {
+                continue;
+            };
+            let mut translations = IndexMap::new();
+            let mut removed_any = false;
+            for (loc, tr) in found.translations {
+                if loc.eq_ignore_ascii_case(target_locale) && tr.translation.trim() == trimmed {
+                    removed_any = true;
+                } else {
+                    translations.insert(loc, tr.translation);
+                }
+            }
+            if !removed_any {
+                continue;
+            }
+            if translations.is_empty() {
+                self.delete_glossary_terms(&g.id, &[trimmed.to_string()], author_label)?;
+            } else {
+                let upsert = GlossaryTermUpsert {
+                    term: found.term,
+                    definition: found.definition,
+                    part_of_speech: found.part_of_speech,
+                    notes: found.notes,
+                    case_sensitive: found.case_sensitive,
+                    exact_match: found.exact_match,
+                    replacement: found.replacement,
+                    translations,
+                };
+                self.upsert_glossary_terms(&g.id, &[upsert], author_label)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Returns `true` when `project_canonical_root` belongs to the workspace at `workspace_root`.

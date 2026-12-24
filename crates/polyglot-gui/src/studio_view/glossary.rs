@@ -1,5 +1,59 @@
 use super::*;
 
+pub(super) fn is_plain_loanword_candidate(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && trimmed.chars().count() <= 80
+        && !trimmed.contains('\n')
+        && !trimmed.contains('\r')
+        && !trimmed.contains('{')
+        && !trimmed.contains('}')
+}
+
+pub(super) fn compute_status_with_store(
+    store: Option<&TranslationStore>,
+    root_dir: &Path,
+    catalog: &polyglot_lib::ProjectCatalog,
+) -> polyglot_lib::ProjectStatusSummary {
+    let protected = store
+        .and_then(|s| s.protected_term_matcher_for_project(root_dir).ok())
+        .unwrap_or_default();
+    let terminology_identical = store
+        .and_then(|s| s.terminology_identical_matcher_for_project(root_dir).ok())
+        .unwrap_or_default();
+    let approved_identical = store
+        .and_then(|s| s.list_approved_identical(root_dir).ok())
+        .map(polyglot_lib::ApprovedIdenticalMatcher::from_map)
+        .unwrap_or_default();
+    polyglot_lib::compute_project_status_with_matchers(
+        catalog,
+        &protected,
+        &terminology_identical,
+        &approved_identical,
+    )
+}
+
+pub(super) fn build_preview_with_store(
+    store: Option<&TranslationStore>,
+    root_dir: &Path,
+    catalog: &polyglot_lib::ProjectCatalog,
+    key: &str,
+) -> Option<polyglot_lib::MessagePreviewSnapshot> {
+    let terminology_identical = store
+        .and_then(|s| s.terminology_identical_matcher_for_project(root_dir).ok())
+        .unwrap_or_default();
+    let approved_identical = store
+        .and_then(|s| s.list_approved_identical(root_dir).ok())
+        .map(polyglot_lib::ApprovedIdenticalMatcher::from_map)
+        .unwrap_or_default();
+    polyglot_lib::build_message_preview_with_matchers(
+        catalog,
+        key,
+        &terminology_identical,
+        &approved_identical,
+    )
+}
+
 pub(super) fn recompute_statuses_with_protected(
     db_path: Option<&Path>,
     targets: Vec<(PathBuf, PathBuf, polyglot_lib::PolyglotConfig)>,
@@ -10,12 +64,8 @@ pub(super) fn recompute_statuses_with_protected(
     };
     let mut out = Vec::with_capacity(targets.len());
     for (key, root_dir, config) in targets {
-        let protected = store
-            .as_ref()
-            .and_then(|s| s.protected_term_matcher_for_project(&root_dir).ok())
-            .unwrap_or_default();
         if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
-            let status = polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
+            let status = compute_status_with_store(store.as_ref(), &root_dir, &catalog);
             out.push((key, status));
         }
     }
@@ -23,6 +73,127 @@ pub(super) fn recompute_statuses_with_protected(
 }
 
 impl PolyglotStudio {
+    pub(super) fn set_entry_approved_identical(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        locale: &str,
+        approved: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_ix) else {
+            return;
+        };
+        let root_dir = proj.root_dir.clone();
+        let config_path = proj.config_path.clone();
+        let config = proj.config.clone();
+        let ws_root = self.workspace_root_for_project(target_ix);
+
+        let Ok(mut store) = self.open_translation_store() else {
+            return;
+        };
+        if let Err(err) = store.sync_project_from_disk(&root_dir, &config) {
+            warn!(error = %err, "failed to sync project before updating approved_identical");
+        }
+        if let Err(err) =
+            store.set_entry_approved_identical(&root_dir, &config, locale, key, approved, None)
+        {
+            warn!(error = %err, key = key, locale = locale, "failed to update approved_identical");
+            return;
+        }
+
+        // Materialize (or remove) plain single-line loan words in the project/workspace
+        // Terminology glossary on disk so users can browse and edit them in the Glossaries tree.
+        let catalog = polyglot_lib::load_catalog(&root_dir, &config).ok();
+        let plain_source = catalog.as_ref().and_then(|cat| {
+            cat.locales
+                .get(&cat.source_locale)
+                .and_then(|res| polyglot_lib::find_pattern_by_key(res, key))
+                .and_then(polyglot_lib::status::exact_plain_text)
+        });
+        let mut glossary_changed = false;
+        if let Some(term) = plain_source.as_deref()
+            && is_plain_loanword_candidate(term)
+        {
+            if approved {
+                match store.record_identical_loanword_in_terminology(
+                    &root_dir,
+                    ws_root.as_deref(),
+                    &config.project.source_locale,
+                    locale,
+                    term,
+                    None,
+                ) {
+                    Ok(_) => glossary_changed = true,
+                    Err(err) => warn!(
+                        error = %err,
+                        term = term,
+                        locale = locale,
+                        "failed to materialize loan word into terminology glossary"
+                    ),
+                }
+            } else {
+                match store.remove_identical_loanword_from_terminology(
+                    &root_dir,
+                    ws_root.as_deref(),
+                    locale,
+                    term,
+                    None,
+                ) {
+                    Ok(()) => glossary_changed = true,
+                    Err(err) => warn!(
+                        error = %err,
+                        term = term,
+                        locale = locale,
+                        "failed to remove loan word from terminology glossary"
+                    ),
+                }
+            }
+        }
+
+        if let Some(cat) = catalog.as_ref() {
+            let fresh_status = compute_status_with_store(Some(&store), &root_dir, cat);
+            self.model
+                .status_cache
+                .insert(canonical_config_key(&config_path), fresh_status.clone());
+            if let Some(p) = self.model.projects.get_mut(target_ix) {
+                p.status_summary = Some(fresh_status);
+            }
+            if self.message_editor_panel_open
+                && self.message_editor_panel.read(cx).project_ix() == project_ix
+                && self.message_editor_panel.read(cx).current_key() == Some(key)
+                && let Some(snap) = build_preview_with_store(Some(&store), &root_dir, cat, key)
+            {
+                self.message_editor_panel.update(cx, |panel, cx| {
+                    panel.refresh_snapshot_preserving_state(snap, window, cx);
+                });
+            }
+        }
+
+        if glossary_changed {
+            self.refresh_tree(cx);
+        }
+        self.sync_project_summary_view(false, window, cx);
+        cx.notify();
+    }
+
+    #[doc(hidden)]
+    pub fn set_entry_approved_identical_for_test(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        locale: &str,
+        approved: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_entry_approved_identical(project_ix, key, locale, approved, window, cx);
+    }
+
     pub(super) fn add_message_to_protected_glossary(
         &mut self,
         project_ix: Option<usize>,

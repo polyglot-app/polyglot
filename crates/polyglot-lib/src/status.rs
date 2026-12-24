@@ -73,16 +73,116 @@ impl ProtectedTermMatcher {
     }
 }
 
+/// Fast in-memory exact matcher for per-locale identical Terminology glossary entries
+/// (e.g. loan words/cognates like English `"Services"` → French `"Services"`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TerminologyIdenticalMatcher {
+    exact_sensitive: HashSet<(String, String)>,
+    exact_insensitive: HashSet<(String, String)>,
+}
+
+impl TerminologyIdenticalMatcher {
+    /// Creates an empty [`TerminologyIdenticalMatcher`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a source term that is approved to remain identical in `locale`.
+    pub fn insert(&mut self, locale: &str, term: &str, case_sensitive: bool) {
+        let loc = locale.trim().to_ascii_lowercase();
+        let trimmed = term.trim();
+        if loc.is_empty() || trimmed.is_empty() {
+            return;
+        }
+        if case_sensitive {
+            self.exact_sensitive.insert((loc, trimmed.to_string()));
+        } else {
+            self.exact_insensitive.insert((loc, trimmed.to_lowercase()));
+        }
+    }
+
+    /// Returns `true` if no identical terminology entries have been registered.
+    pub fn is_empty(&self) -> bool {
+        self.exact_sensitive.is_empty() && self.exact_insensitive.is_empty()
+    }
+
+    /// Returns `true` if `text` is approved to remain identical to source in `locale`.
+    pub fn is_exact_match(&self, locale: &str, text: &str) -> bool {
+        let trimmed = text.trim();
+        if trimmed.is_empty() || self.is_empty() {
+            return false;
+        }
+        let loc = locale.trim().to_ascii_lowercase();
+        if self.exact_sensitive.contains(&(loc.clone(), trimmed.to_string())) {
+            return true;
+        }
+        !self.exact_insensitive.is_empty()
+            && self
+                .exact_insensitive
+                .contains(&(loc, trimmed.to_lowercase()))
+    }
+}
+
+/// Fast in-memory matcher for per-entry, per-locale approved-identical translations
+/// bound to the source entry's canonical semantic hash.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApprovedIdenticalMatcher {
+    entries: HashMap<(String, String), u64>,
+}
+
+impl ApprovedIdenticalMatcher {
+    /// Creates an empty [`ApprovedIdenticalMatcher`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Wraps a `(locale_lowercase, entry_key) -> source_hash` map loaded from storage.
+    pub fn from_map(entries: HashMap<(String, String), u64>) -> Self {
+        Self { entries }
+    }
+
+    /// Registers an approved-identical entry for `(locale, key)` bound to `source_hash`.
+    pub fn insert(&mut self, locale: &str, key: &str, source_hash: u64) {
+        self.entries
+            .insert((locale.trim().to_ascii_lowercase(), key.to_string()), source_hash);
+    }
+
+    /// Returns `true` if no approved-identical entries have been registered.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Returns `true` if `(locale, key)` is approved-identical for `source_hash`.
+    pub fn matches(&self, locale: &str, key: &str, source_hash: u64) -> bool {
+        if self.entries.is_empty() {
+            return false;
+        }
+        let loc = locale.trim().to_ascii_lowercase();
+        if self.entries.get(&(loc.clone(), key.to_string())) == Some(&source_hash) {
+            return true;
+        }
+        if let Some((base_key, _)) = key.split_once('.') {
+            return self.entries.get(&(loc, base_key.to_string())) == Some(&source_hash);
+        }
+        false
+    }
+}
+
 /// Translation state for a single source key within one target locale.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum LocaleItemState {
-    /// Key exists in target locale with a non-empty value whose canonical hash differs from source.
+    /// Key exists in target locale with a non-empty translated value (or an explicitly approved
+    /// identical loan word / cognate).
     Translated {
         /// Canonical 64-bit hash of the target pattern.
         hash: u64,
         /// Source span of the target entry.
         span: SpanInfo,
+        /// `true` when the target text intentionally matches the source text (approved identical
+        /// or matched by an active per-locale Terminology glossary entry).
+        #[serde(default)]
+        identical: bool,
     },
     /// Key's source value exactly matches an active Protected Term and the target keeps it verbatim.
     Protected {
@@ -116,6 +216,11 @@ impl LocaleItemState {
     /// Returns `true` if this state is [`LocaleItemState::Translated`].
     pub fn is_translated(&self) -> bool {
         matches!(self, Self::Translated { .. })
+    }
+
+    /// Returns `true` if this state is an approved-identical [`LocaleItemState::Translated`].
+    pub fn is_identical(&self) -> bool {
+        matches!(self, Self::Translated { identical: true, .. })
     }
 
     /// Returns `true` if this state is [`LocaleItemState::Protected`].
@@ -722,7 +827,9 @@ struct FlattenedSourceItem {
     span: SpanInfo,
 }
 
-pub(crate) fn exact_plain_text(pattern: &Pattern) -> Option<String> {
+/// Extracts the exact plain-text body of a [`Pattern`] when it contains only literal text
+/// elements (no variables, selectors or markup).
+pub fn exact_plain_text(pattern: &Pattern) -> Option<String> {
     if pattern.elements.is_empty() {
         return None;
     }
@@ -779,6 +886,7 @@ fn classify_target_item(
     src_item: &FlattenedSourceItem,
     trg_item: Option<&FlattenedSourceItem>,
     is_protected: bool,
+    is_approved_identical: bool,
 ) -> LocaleItemState {
     let Some(trg_item) = trg_item else {
         return LocaleItemState::Missing;
@@ -795,6 +903,12 @@ fn classify_target_item(
                 hash: trg_item.hash,
                 span: trg_item.span.clone(),
             }
+        } else if is_approved_identical {
+            LocaleItemState::Translated {
+                hash: trg_item.hash,
+                span: trg_item.span.clone(),
+                identical: true,
+            }
         } else {
             LocaleItemState::Untranslated {
                 hash: trg_item.hash,
@@ -805,6 +919,7 @@ fn classify_target_item(
     LocaleItemState::Translated {
         hash: trg_item.hash,
         span: trg_item.span.clone(),
+        identical: false,
     }
 }
 
@@ -830,6 +945,22 @@ pub fn compute_project_status(catalog: &ProjectCatalog) -> ProjectStatusSummary 
 pub fn compute_project_status_with_protected(
     catalog: &ProjectCatalog,
     protected: &ProtectedTermMatcher,
+) -> ProjectStatusSummary {
+    compute_project_status_with_matchers(
+        catalog,
+        protected,
+        &TerminologyIdenticalMatcher::default(),
+        &ApprovedIdenticalMatcher::default(),
+    )
+}
+
+/// Computes the project-wide translation status summary using Protected Term, per-locale
+/// Terminology identical loan-word and per-entry approved-identical matchers.
+pub fn compute_project_status_with_matchers(
+    catalog: &ProjectCatalog,
+    protected: &ProtectedTermMatcher,
+    terminology_identical: &TerminologyIdenticalMatcher,
+    approved_identical: &ApprovedIdenticalMatcher,
 ) -> ProjectStatusSummary {
     let source_locale_str = catalog.source_locale.to_string();
     let source_res = catalog.locales.get(&catalog.source_locale);
@@ -921,7 +1052,17 @@ pub fn compute_project_status_with_protected(
 
         for (key, src_item) in &source_items {
             let is_protected = protected_keys.contains(key.as_str());
-            match classify_target_item(src_item, loc_items.get(key), is_protected) {
+            let is_approved_identical = approved_identical.matches(loc_str, key, src_item.hash)
+                || src_item
+                    .exact_text
+                    .as_deref()
+                    .is_some_and(|t| terminology_identical.is_exact_match(loc_str, t));
+            match classify_target_item(
+                src_item,
+                loc_items.get(key),
+                is_protected,
+                is_approved_identical,
+            ) {
                 LocaleItemState::Missing => missing_keys.push(key.clone()),
                 LocaleItemState::Untranslated { .. } => untranslated_keys.push(key.clone()),
                 LocaleItemState::Protected { .. } => protected_count += 1,
@@ -980,7 +1121,13 @@ pub fn compute_project_status_with_protected(
         for loc_str in &target_locales {
             let loc_items = &target_items_by_locale[loc_str];
             let target_item = loc_items.get(key);
-            let state = classify_target_item(src_item, target_item, is_protected);
+            let is_approved_identical = approved_identical.matches(loc_str, key, src_item.hash)
+                || src_item
+                    .exact_text
+                    .as_deref()
+                    .is_some_and(|t| terminology_identical.is_exact_match(loc_str, t));
+            let state =
+                classify_target_item(src_item, target_item, is_protected, is_approved_identical);
             let preview = target_item.map(|item| item.preview.clone());
 
             let dup_spans = target_dups_by_locale

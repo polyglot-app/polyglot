@@ -516,6 +516,7 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
                 attributes: Default::default(),
                 comment: Some("Updated wording".to_string()),
                 file: Some("ui.mf2".to_string()),
+                approved_identical: false,
             }],
             TranslationOrigin::Human,
             Some("Alice"),

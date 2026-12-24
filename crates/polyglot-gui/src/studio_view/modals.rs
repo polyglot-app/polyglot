@@ -355,7 +355,10 @@ impl PolyglotStudio {
         let Ok(catalog) = polyglot_lib::load_catalog(&proj.root_dir, &proj.config) else {
             return;
         };
-        let Some(snapshot) = polyglot_lib::build_message_preview(&catalog, key) else {
+        let store = self.open_translation_store().ok();
+        let Some(snapshot) =
+            glossary::build_preview_with_store(store.as_ref(), &proj.root_dir, &catalog, key)
+        else {
             return;
         };
         let targets = proj.config.targets.clone();
@@ -655,7 +658,10 @@ impl PolyglotStudio {
         let Ok(catalog) = polyglot_lib::load_catalog(&proj.root_dir, &proj.config) else {
             return;
         };
-        let Some(snapshot) = polyglot_lib::build_message_preview(&catalog, &key) else {
+        let store = self.open_translation_store().ok();
+        let Some(snapshot) =
+            glossary::build_preview_with_store(store.as_ref(), &proj.root_dir, &catalog, &key)
+        else {
             return;
         };
         self.message_editor_panel.update(cx, |panel, cx| {
@@ -985,12 +991,9 @@ impl PolyglotStudio {
                 }
 
                 if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
-                    let protected = TranslationStore::open_default()
-                        .ok()
-                        .and_then(|s| s.protected_term_matcher_for_project(&root_dir).ok())
-                        .unwrap_or_default();
+                    let store = self.open_translation_store().ok();
                     let fresh_status =
-                        polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
+                        glossary::compute_status_with_store(store.as_ref(), &root_dir, &catalog);
                     self.model
                         .status_cache
                         .insert(canonical_config_key(&config_path), fresh_status.clone());
@@ -1222,12 +1225,9 @@ impl PolyglotStudio {
             }
 
             if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
-                let protected = TranslationStore::open_default()
-                    .ok()
-                    .and_then(|s| s.protected_term_matcher_for_project(&root_dir).ok())
-                    .unwrap_or_default();
+                let store = self.open_translation_store().ok();
                 let fresh_status =
-                    polyglot_lib::compute_project_status_with_protected(&catalog, &protected);
+                    glossary::compute_status_with_store(store.as_ref(), &root_dir, &catalog);
                 self.model
                     .status_cache
                     .insert(canonical_config_key(&config_path), fresh_status.clone());
@@ -1308,6 +1308,14 @@ impl PolyglotStudio {
         match event {
             MessageEditorPanelEvent::Closed => {
                 self.close_message_editor_panel(window, cx);
+            }
+            MessageEditorPanelEvent::SetApprovedIdentical {
+                project_ix,
+                key,
+                locale,
+                approved,
+            } => {
+                self.set_entry_approved_identical(*project_ix, key, locale, *approved, window, cx);
             }
             MessageEditorPanelEvent::SaveLocaleEdits {
                 project_ix,
@@ -1474,7 +1482,10 @@ impl PolyglotStudio {
         let Ok(catalog) = polyglot_lib::load_catalog(&proj.root_dir, &proj.config) else {
             return;
         };
-        let Some(snapshot) = polyglot_lib::build_message_preview(&catalog, &key) else {
+        let store = self.open_translation_store().ok();
+        let Some(snapshot) =
+            glossary::build_preview_with_store(store.as_ref(), &proj.root_dir, &catalog, &key)
+        else {
             return;
         };
         let Some(source_val) = snapshot
@@ -1678,7 +1689,10 @@ impl PolyglotStudio {
         let Ok(catalog) = polyglot_lib::load_catalog(&proj.root_dir, &proj.config) else {
             return;
         };
-        let Some(snapshot) = polyglot_lib::build_message_preview(&catalog, &key) else {
+        let store = self.open_translation_store().ok();
+        let Some(snapshot) =
+            glossary::build_preview_with_store(store.as_ref(), &proj.root_dir, &catalog, &key)
+        else {
             return;
         };
         let Some(source_val) = snapshot
@@ -1796,6 +1810,8 @@ impl PolyglotStudio {
             );
         });
 
+        let auto_manage_loanwords = self.settings.auto_manage_terminology_loanwords;
+        let ws_root_for_save = ws_root.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
             let root_for_prep = root_dir.clone();
             let config_for_prep = config.clone();
@@ -1865,7 +1881,13 @@ impl PolyglotStudio {
                 source_is_protected,
             );
 
-            if partitioned.changed_translations.is_empty() {
+            let auto_approve_locales = if auto_manage_loanwords {
+                partitioned.naturally_identical_locales
+            } else {
+                Vec::new()
+            };
+
+            if partitioned.changed_translations.is_empty() && auto_approve_locales.is_empty() {
                 let _ = this.update(cx, |studio, cx| {
                     studio.finish_translation_without_changes(
                         &target_id,
@@ -1894,21 +1916,48 @@ impl PolyglotStudio {
             let root_for_save = root_dir.clone();
             let config_for_save = config.clone();
             let key_for_save = key.clone();
+            let source_for_glossary = source_value_for_check.clone();
             let save_res = cx
                 .background_executor()
                 .spawn(async move {
-                    let written = persist_message_editor_edits(
-                        db_path.as_deref(),
-                        &root_for_save,
-                        &config_for_save,
-                        &key_for_save,
-                        &changed_translations,
-                        polyglot_lib::TranslationOrigin::Ai,
-                        "Auto-translate in Message editor",
-                    )?;
+                    let written = if changed_translations.is_empty() {
+                        Vec::new()
+                    } else {
+                        persist_message_editor_edits(
+                            db_path.as_deref(),
+                            &root_for_save,
+                            &config_for_save,
+                            &key_for_save,
+                            &changed_translations,
+                            polyglot_lib::TranslationOrigin::Ai,
+                            "Auto-translate in Message editor",
+                        )?
+                    };
+                    let mut store = match db_path.as_deref() {
+                        Some(p) => TranslationStore::open_at(p).ok(),
+                        None => TranslationStore::open_default().ok(),
+                    };
+                    if let Some(ref mut s) = store {
+                        apply_quick_translate_auto_approvals(
+                            s,
+                            &root_for_save,
+                            ws_root_for_save.as_deref(),
+                            &config_for_save,
+                            &key_for_save,
+                            &source_for_glossary,
+                            &auto_approve_locales,
+                        );
+                    }
                     let fresh_snap = polyglot_lib::load_catalog(&root_for_save, &config_for_save)
                         .ok()
-                        .and_then(|cat| polyglot_lib::build_message_preview(&cat, &key_for_save));
+                        .and_then(|cat| {
+                            glossary::build_preview_with_store(
+                                store.as_ref(),
+                                &root_for_save,
+                                &cat,
+                                &key_for_save,
+                            )
+                        });
                     Ok::<_, polyglot_lib::PolyglotError>((written, fresh_snap))
                 })
                 .await;
@@ -2406,7 +2455,9 @@ impl PolyglotStudio {
             }
             "add-translation" => {
                 self.submit_ai_quick_prompt(
-                    crate::ai::prompts_store::default_translate_all_prompt(),
+                    crate::ai::prompts_store::build_translate_all_prompt(
+                        self.settings.auto_manage_terminology_loanwords,
+                    ),
                     window,
                     cx,
                 );
@@ -2504,9 +2555,46 @@ impl PolyglotStudio {
     }
 }
 
+fn apply_quick_translate_auto_approvals(
+    store: &mut TranslationStore,
+    root_dir: &Path,
+    ws_root: Option<&Path>,
+    config: &polyglot_lib::PolyglotConfig,
+    key: &str,
+    source_text: &str,
+    locales: &[String],
+) {
+    if locales.is_empty() {
+        return;
+    }
+    let _ = store.sync_project_from_disk(root_dir, config);
+    let materialize_loanword = glossary::is_plain_loanword_candidate(source_text);
+    for loc in locales {
+        let _ = store.set_entry_approved_identical(
+            root_dir,
+            config,
+            loc,
+            key,
+            true,
+            Some("ai-assistant"),
+        );
+        if materialize_loanword {
+            let _ = store.record_identical_loanword_in_terminology(
+                root_dir,
+                ws_root,
+                &config.project.source_locale,
+                loc,
+                source_text,
+                Some("ai-assistant"),
+            );
+        }
+    }
+}
+
 struct PartitionedQuickTranslations {
     changed_translations: Vec<(String, String)>,
     changed_previous_targets: Vec<(String, Option<String>)>,
+    naturally_identical_locales: Vec<String>,
     warning: Option<String>,
     identical_notice: Option<String>,
 }
@@ -2564,6 +2652,7 @@ fn partition_quick_translate_outcome(
     PartitionedQuickTranslations {
         changed_translations,
         changed_previous_targets,
+        naturally_identical_locales,
         warning,
         identical_notice,
     }
@@ -2659,6 +2748,7 @@ fn persist_message_editor_edits(
             attributes: Default::default(),
             comment: None,
             file: None,
+            approved_identical: false,
         };
 
         let written = store.upsert_entries(

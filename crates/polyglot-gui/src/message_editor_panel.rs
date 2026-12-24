@@ -64,6 +64,18 @@ pub struct UndoAiTranslation {
 pub enum MessageEditorPanelEvent {
     /// Emitted when the user requests closing the editor panel.
     Closed,
+    /// Emitted when the user accepts an identical-to-source target translation as translated
+    /// (or revokes it back to untranslated) from a target locale row's context menu.
+    SetApprovedIdentical {
+        /// Optional target project index when opened from a workspace summary.
+        project_ix: Option<usize>,
+        /// Message key (or `msg.attr`) being updated.
+        key: String,
+        /// Target locale tag.
+        locale: String,
+        /// `true` to accept as translated, `false` to mark as untranslated.
+        approved: bool,
+    },
     /// Emitted when the user clicks Save to persist edited locale values and recompile.
     SaveLocaleEdits {
         /// Optional target project index when opened from a workspace summary.
@@ -1743,8 +1755,15 @@ impl MessageEditorPanel {
             &[("locale", entry.locale.as_str().into())],
         );
         let loc_for_click = entry.locale.clone();
+        let is_identical_approved = !entry.is_source && entry.is_identical;
+        let can_accept_identical = !entry.is_source
+            && entry.status == PreviewLocaleStatus::Untranslated
+            && entry
+                .raw_value
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty());
 
-        v_flex()
+        let row = v_flex()
             .id(("message-preview-locale-row", ix))
             .test_support()
             .accessibility_id(format!("message-editor-panel.locale.{}", entry.locale))
@@ -1800,6 +1819,21 @@ impl MessageEditorPanel {
                                     cx,
                                 ))
                             })
+                            .when(is_identical_approved, |this| {
+                                this.child(
+                                    div()
+                                        .id(("message-preview-identical-badge", ix))
+                                        .tooltip(text_tooltip(t(
+                                            keys::TOOLTIP_PREVIEW_BADGE_IDENTICAL,
+                                        )))
+                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                        .child(status_chip(
+                                            t(keys::PREVIEW_BADGE_IDENTICAL),
+                                            cx.theme().muted_foreground,
+                                            cx,
+                                        )),
+                                )
+                            })
                             .child(status_chip(status_label, status_color, cx))
                             .when(!target_disabled, |this| {
                                 this.child(
@@ -1820,9 +1854,85 @@ impl MessageEditorPanel {
                         cx.theme().foreground
                     })
                     .child(SharedString::from(display_text)),
-            )
+            );
+
+        if !entry.is_source {
+            let panel_entity = cx.entity().clone();
+            let row_locale = entry.locale.clone();
+            let row_key = key.to_string();
+            let row_proj_ix = self.project_ix;
+            let can_translate_row =
+                self.ai_available && !self.is_translating_current() && !self.has_edit_error();
+            row.context_menu(move |menu, _window, _cx| {
+                build_target_locale_row_context_menu(
+                    menu,
+                    panel_entity.clone(),
+                    row_proj_ix,
+                    row_key.clone(),
+                    row_locale.clone(),
+                    can_accept_identical,
+                    is_identical_approved,
+                    can_translate_row,
+                )
+            })
             .into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_target_locale_row_context_menu(
+    mut menu: PopupMenu,
+    panel_entity: Entity<MessageEditorPanel>,
+    project_ix: Option<usize>,
+    key: String,
+    locale: String,
+    can_accept_identical: bool,
+    is_identical_approved: bool,
+    can_translate_row: bool,
+) -> PopupMenu {
+    if can_accept_identical || is_identical_approved {
+        let approved = can_accept_identical;
+        let label = if approved {
+            t(keys::SUMMARY_CTX_ACCEPT_AS_TRANSLATED)
+        } else {
+            t(keys::SUMMARY_CTX_MARK_AS_UNTRANSLATED)
+        };
+        let icon = if approved {
+            IconName::Check
+        } else {
+            IconName::Undo2
+        };
+        let panel_toggle = panel_entity.clone();
+        let loc_toggle = locale.clone();
+        let key_toggle = key;
+        menu = menu.item(
+            PopupMenuItem::new(label)
+                .icon(icon)
+                .on_click(move |_, _window, cx| {
+                    panel_toggle.update(cx, |_, cx| {
+                        cx.emit(MessageEditorPanelEvent::SetApprovedIdentical {
+                            project_ix,
+                            key: key_toggle.clone(),
+                            locale: loc_toggle.clone(),
+                            approved,
+                        });
+                    });
+                }),
+        );
+    }
+    menu.item(
+        PopupMenuItem::new(t(keys::MESSAGE_EDITOR_CTX_TRANSLATE))
+            .icon(IconName::Sparkles)
+            .disabled(!can_translate_row)
+            .on_click(move |_, window, cx| {
+                panel_entity.update(cx, |panel, cx| {
+                    panel.request_translate_targets(vec![locale.clone()], window, cx);
+                });
+            }),
+    )
 }
 
 fn reclassify_target_statuses(snapshot: &mut MessagePreviewSnapshot) {

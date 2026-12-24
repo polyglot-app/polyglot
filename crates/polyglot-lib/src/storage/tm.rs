@@ -188,6 +188,10 @@ pub struct EntryUpsert {
     /// Optional target file relative path; defaults to the source key's file or primary locale file.
     #[serde(default)]
     pub file: Option<String>,
+    /// When `true`, marks this target entry as intentionally identical to the source text
+    /// (e.g. a loan word or cognate) for the current source semantic hash.
+    #[serde(default)]
+    pub approved_identical: bool,
 }
 
 /// Summary of reverting translated exact-match protected terms back to their source text.
@@ -569,14 +573,27 @@ impl TranslationStore {
                     .optional()?
                     .flatten(),
             };
+            let approved_hash = if u.approved_identical && locale != project.source_locale {
+                self.conn
+                    .query_row(
+                        "SELECT semantic_hash FROM entries
+                         WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message' AND entry_key = ?3",
+                        params![project.id, project.source_locale, u.key],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?
+            } else {
+                None
+            };
             let doc_val = EntryDocValue {
                 file: rel_path.clone(),
                 body: u.body.clone(),
                 attributes: u.attributes.clone(),
                 comment: effective_comment.clone(),
+                approved_identical_source_hash: approved_hash,
             };
             locale_doc.upsert_message(&u.key, &doc_val)?;
-            prepared.push((file_id, rel_path, u, effective_comment));
+            prepared.push((file_id, rel_path, u, effective_comment, approved_hash));
         }
 
         let default_msg = format!("Update {} key(s) in {locale}", updates.len());
@@ -599,7 +616,7 @@ impl TranslationStore {
 
         let now = now_epoch_ms();
         let parser = parser_for(project.source_format);
-        for (file_id, rel_path, u, effective_comment) in prepared {
+        for (file_id, rel_path, u, effective_comment, approved_hash) in prepared {
             let synthetic_src = format_single_entry_for_parse(project.source_format, u);
             let synthetic_path = PathBuf::from(&rel_path);
             let parsed = parser.parse_file(&synthetic_src, &synthetic_path, locale);
@@ -614,8 +631,9 @@ impl TranslationStore {
                 "INSERT INTO entries (
                     project_id, locale, entry_kind, entry_key, file_id,
                     raw_body, attributes_json, comment, semantic_hash, preview,
-                    is_empty, ir_postcard, diagnostics_json, last_change_hash, updated_at
-                 ) VALUES (?1, ?2, 'message', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                    is_empty, approved_identical_source_hash, ir_postcard, diagnostics_json,
+                    last_change_hash, updated_at
+                 ) VALUES (?1, ?2, 'message', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                  ON CONFLICT(project_id, locale, entry_kind, entry_key) DO UPDATE SET
                     file_id = excluded.file_id,
                     raw_body = excluded.raw_body,
@@ -624,6 +642,7 @@ impl TranslationStore {
                     semantic_hash = excluded.semantic_hash,
                     preview = excluded.preview,
                     is_empty = excluded.is_empty,
+                    approved_identical_source_hash = excluded.approved_identical_source_hash,
                     ir_postcard = excluded.ir_postcard,
                     diagnostics_json = excluded.diagnostics_json,
                     last_change_hash = excluded.last_change_hash,
@@ -639,6 +658,7 @@ impl TranslationStore {
                     semantic_hash,
                     preview,
                     i64::from(is_empty),
+                    approved_hash,
                     ir_postcard,
                     diags_json,
                     change_hash,
@@ -704,6 +724,135 @@ impl TranslationStore {
         // Write-through materialize the modified locale to disk
         let mat = self.materialize_project_to_disk(project_root, config, Some(locale))?;
         Ok(mat.files_written)
+    }
+
+    /// Marks or unmarks a target-locale message entry as intentionally identical to the source
+    /// text (e.g. loan words or cognates such as `"Services"` in French), binding the approval
+    /// to the current source semantic hash in both the Automerge document and SQLite.
+    pub fn set_entry_approved_identical(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        entry_key: &str,
+        approved: bool,
+        author_label: Option<&str>,
+    ) -> Result<(), PolyglotError> {
+        let project = self.sync_project_config(project_root, config)?;
+        let canonical_locale = canonicalize_locale_tag(locale);
+        let locale = canonical_locale.as_str();
+        if locale == project.source_locale {
+            return Err(PolyglotError::Storage(format!(
+                "cannot mark source locale '{locale}' entry '{entry_key}' as approved identical"
+            )));
+        }
+
+        let base_key = entry_key.split('.').next().unwrap_or(entry_key);
+        let approved_hash = if approved {
+            let src_hash: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT semantic_hash FROM entries
+                     WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message' AND entry_key = ?3",
+                    params![project.id, project.source_locale, base_key],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(h) = src_hash else {
+                return Err(PolyglotError::Storage(format!(
+                    "source entry '{base_key}' not found in locale '{}'",
+                    project.source_locale
+                )));
+            };
+            Some(h)
+        } else {
+            None
+        };
+
+        let (doc_row_id, mut locale_doc, change_count) =
+            load_or_create_locale_doc(&self.conn, project.id, locale, project.source_format)?;
+        let messages = locale_doc.read_messages()?;
+        let Some(mut doc_val) = messages.get(base_key).cloned() else {
+            return Err(PolyglotError::Storage(format!(
+                "target entry '{base_key}' not found in locale '{locale}'"
+            )));
+        };
+        doc_val.approved_identical_source_hash = approved_hash;
+        locale_doc.upsert_message(base_key, &doc_val)?;
+
+        let msg = if approved {
+            format!("Accept identical translation '{base_key}' in {locale}")
+        } else {
+            format!("Mark '{base_key}' as untranslated in {locale}")
+        };
+        let label = author_label.unwrap_or(self.local_person.display_name.as_str());
+        let change_hash = persist_locale_doc_commit(
+            &self.conn,
+            doc_row_id,
+            &mut locale_doc,
+            change_count,
+            Some(self.local_person.id.as_str()),
+            Some(label),
+            Some(&msg),
+        )?;
+
+        self.conn.execute(
+            "UPDATE entries
+             SET approved_identical_source_hash = ?1, last_change_hash = ?2, updated_at = ?3
+             WHERE project_id = ?4 AND locale = ?5 AND entry_kind = 'message' AND entry_key = ?6",
+            params![
+                approved_hash,
+                change_hash,
+                now_epoch_ms(),
+                project.id,
+                locale,
+                base_key
+            ],
+        )?;
+
+        let mut changed = HashSet::new();
+        changed.insert(locale.to_string());
+        refresh_translation_states(&self.conn, &project, Some(&changed))?;
+        Ok(())
+    }
+
+    /// Returns all `(locale_lowercase, entry_key) -> source_semantic_hash` pairs that have been
+    /// explicitly accepted as intentionally identical to the source text for `project_root`.
+    pub fn list_approved_identical(
+        &self,
+        project_root: &Path,
+    ) -> Result<HashMap<(String, String), u64>, PolyglotError> {
+        let root_str = crate::storage::sync::canonicalize_project_root(project_root);
+        let project_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM projects WHERE canonical_root = ?1",
+                params![root_str],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(project_id) = project_id else {
+            return Ok(HashMap::new());
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT locale, entry_key, approved_identical_source_hash
+             FROM entries
+             WHERE project_id = ?1 AND entry_kind = 'message'
+               AND approved_identical_source_hash IS NOT NULL",
+        )?;
+        let rows = stmt.query_map(params![project_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut out = HashMap::new();
+        for r in rows {
+            let (locale, key, hash) = r?;
+            out.insert((locale.to_ascii_lowercase(), key), hash as u64);
+        }
+        Ok(out)
     }
 
     /// Reverts existing target locale translations back to the verbatim source text for all
@@ -1299,6 +1448,7 @@ fn build_enforce_entry_upsert(
             attributes: IndexMap::new(),
             comment: None,
             file: target.rel_path.clone(),
+            approved_identical: false,
         },
         1,
     ))
@@ -1418,6 +1568,7 @@ fn plan_locale_key_sync(
                 attributes: src.attributes.clone(),
                 comment: src.comment.clone(),
                 file: None,
+                approved_identical: false,
             });
         }
     }

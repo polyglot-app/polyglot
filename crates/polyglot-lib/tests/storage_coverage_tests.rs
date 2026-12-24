@@ -258,6 +258,7 @@ fn locale_doc_direct_operations_and_error_paths() {
         body: "Save".to_string(),
         attributes: attrs,
         comment: Some("Button label".to_string()),
+        approved_identical_source_hash: None,
     };
     doc.upsert_message("save", &entry1).expect("upsert msg 1");
     let msgs = doc.read_messages().expect("read messages");
@@ -270,6 +271,7 @@ fn locale_doc_direct_operations_and_error_paths() {
         body: "Save now".to_string(),
         attributes: attrs2,
         comment: None,
+        approved_identical_source_hash: None,
     };
     doc.upsert_message("save", &entry2).expect("upsert msg 2");
     let msgs2 = doc.read_messages().expect("read messages 2");
@@ -1430,6 +1432,7 @@ fn tm_upsert_entries_flat_multiline_comments_and_source_locale() {
                     attributes: IndexMap::new(),
                     comment: Some("Note FR".to_string()),
                     file: None,
+                    approved_identical: false,
                 },
                 EntryUpsert {
                     key: "brand_new".to_string(),
@@ -1437,6 +1440,7 @@ fn tm_upsert_entries_flat_multiline_comments_and_source_locale() {
                     attributes: IndexMap::new(),
                     comment: None,
                     file: None,
+                    approved_identical: false,
                 },
             ],
             TranslationOrigin::Ai,
@@ -1459,6 +1463,7 @@ fn tm_upsert_entries_flat_multiline_comments_and_source_locale() {
                 attributes: IndexMap::new(),
                 comment: Some("   ".to_string()),
                 file: None,
+                approved_identical: false,
             }],
             TranslationOrigin::Human,
             None,
@@ -1478,6 +1483,7 @@ fn tm_upsert_entries_flat_multiline_comments_and_source_locale() {
                 attributes: IndexMap::new(),
                 comment: None,
                 file: None,
+                approved_identical: false,
             }],
             TranslationOrigin::Human,
             None,

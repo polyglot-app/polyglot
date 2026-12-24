@@ -139,6 +139,7 @@ fn init_materialize_compile_parity_and_stale_semantic_diff() -> TestResult {
             attributes: IndexMap::new(),
             comment: Some("Bouton enregistrer".to_string()),
             file: None,
+            approved_identical: false,
         }],
         TranslationOrigin::Ai,
         Some("ai:test"),
@@ -293,6 +294,7 @@ fn upsert_entries_preserves_existing_comments_and_compact_materialization()
             file: None,
             attributes: Default::default(),
             comment: None,
+            approved_identical: false,
         }],
         TranslationOrigin::Ai,
         Some("ai-assistant"),
@@ -485,6 +487,7 @@ fn delete_workspace_data_purges_projects_tm_glossaries_and_fts_indexes() -> Test
             attributes: IndexMap::new(),
             comment: None,
             file: Some("app.mf2".to_string()),
+            approved_identical: false,
         }],
         TranslationOrigin::Human,
         None,
@@ -667,6 +670,7 @@ fn materialize_project_skips_unchanged_files_and_tracks_disk_size() -> TestResul
             attributes: IndexMap::new(),
             comment: None,
             file: Some("app.mf2".to_string()),
+            approved_identical: false,
         }],
         TranslationOrigin::Human,
         None,
@@ -1420,6 +1424,7 @@ source_dir = "locales"
             attributes: IndexMap::new(),
             comment: None,
             file: None,
+            approved_identical: false,
         }],
         TranslationOrigin::Ai,
         Some("test"),
@@ -1492,6 +1497,153 @@ source_dir = "locales"
     assert_eq!(
         review_diff.items[0].state,
         TranslationStateKind::NeedsReview
+    );
+
+    Ok(())
+}
+
+#[test]
+fn approved_identical_hybrid_terminology_materialization_and_invalidation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("loanword_proj");
+    std::fs::create_dir_all(root.join("locales/en"))?;
+    std::fs::create_dir_all(root.join("locales/fr"))?;
+    std::fs::create_dir_all(root.join("locales/es"))?;
+    std::fs::write(
+        root.join("polyglot.toml"),
+        r#"version = 1
+
+[project]
+name = "Loanword Demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr", "es"]
+source_dir = "locales"
+"#,
+    )?;
+    std::fs::write(root.join("locales/en/ui.mf2"), "nav-services = Services\n")?;
+    std::fs::write(root.join("locales/fr/ui.mf2"), "nav-services = Services\n")?;
+    std::fs::write(root.join("locales/es/ui.mf2"), "nav-services = Services\n")?;
+
+    let cfg = PolyglotConfig::load(&root.join("polyglot.toml"))?;
+    let db_path = dir.path().join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path)?;
+    let sync = store.sync_project_from_disk_fresh(&root, &cfg)?;
+
+    // Initially both `fr` and `es` are untranslated.
+    let diff_fr = store.compute_semantic_diff(sync.project_id, "fr", None, 20, 0)?;
+    assert_eq!(diff_fr.untranslated_count, 1);
+
+    // Reject marking source locale as approved-identical.
+    assert!(
+        store
+            .set_entry_approved_identical(&root, &cfg, "en", "nav-services", true, Some("tester"))
+            .is_err()
+    );
+
+    // Accept `fr` as intentionally identical.
+    store.set_entry_approved_identical(&root, &cfg, "fr", "nav-services", true, Some("tester"))?;
+    let diff_fr_after = store.compute_semantic_diff(sync.project_id, "fr", None, 20, 0)?;
+    assert_eq!(diff_fr_after.untranslated_count, 0);
+
+    let approved_map = store.list_approved_identical(&root)?;
+    assert_eq!(approved_map.len(), 1);
+    let approved_matcher = polyglot_lib::ApprovedIdenticalMatcher::from_map(approved_map);
+    let catalog = polyglot_lib::load_catalog(&root, &cfg)?;
+    let status = polyglot_lib::compute_project_status_with_matchers(
+        &catalog,
+        &polyglot_lib::ProtectedTermMatcher::default(),
+        &polyglot_lib::TerminologyIdenticalMatcher::default(),
+        &approved_matcher,
+    );
+    let item = status
+        .items
+        .iter()
+        .find(|i| i.key == "nav-services")
+        .expect("nav-services item");
+    assert!(item.locales["fr"].state.is_translated());
+    assert!(item.locales["fr"].state.is_identical());
+    assert!(item.locales["es"].state.is_untranslated());
+
+    let preview = polyglot_lib::build_message_preview_with_matchers(
+        &catalog,
+        "nav-services",
+        &polyglot_lib::TerminologyIdenticalMatcher::default(),
+        &approved_matcher,
+    )
+    .expect("preview snapshot");
+    let fr_prev = preview
+        .locales
+        .iter()
+        .find(|l| l.locale == "fr")
+        .expect("fr preview");
+    assert_eq!(fr_prev.status, polyglot_lib::PreviewLocaleStatus::Translated);
+    assert!(fr_prev.is_identical);
+
+    // Materialize loan word into Terminology glossary on disk (`glossaries/terminology.json`).
+    let gid = store.record_identical_loanword_in_terminology(
+        &root,
+        None,
+        "en",
+        "fr",
+        "Services",
+        Some("tester"),
+    )?;
+    assert!(!gid.is_empty());
+    assert!(root.join("glossaries/terminology.json").is_file());
+
+    // Both SQLite and disk-only terminology matchers recognize `fr: Services` (not `es`).
+    let term_db = store.terminology_identical_matcher_for_project(&root)?;
+    assert!(term_db.is_exact_match("fr", "Services"));
+    assert!(!term_db.is_exact_match("es", "Services"));
+    let term_disk = polyglot_lib::load_terminology_identical_from_disk(&root, &cfg, None)?;
+    assert!(term_disk.is_exact_match("fr", "Services"));
+    assert!(!term_disk.is_exact_match("es", "Services"));
+
+    // Revoking removes both the DB flag and the terminology glossary mapping.
+    store.set_entry_approved_identical(&root, &cfg, "fr", "nav-services", false, Some("tester"))?;
+    store.remove_identical_loanword_from_terminology(&root, None, "fr", "Services", Some("tester"))?;
+    assert!(store.list_approved_identical(&root)?.is_empty());
+    assert!(
+        !polyglot_lib::load_terminology_identical_from_disk(&root, &cfg, None)?
+            .is_exact_match("fr", "Services")
+    );
+
+    // Upserting with `approved_identical: true` marks it translated, and changing English source
+    // automatically invalidates the approval.
+    store.upsert_entries(
+        &root,
+        &cfg,
+        "fr",
+        &[EntryUpsert {
+            key: "nav-services".to_string(),
+            body: "Services".to_string(),
+            attributes: IndexMap::new(),
+            comment: None,
+            file: None,
+            approved_identical: true,
+        }],
+        TranslationOrigin::Ai,
+        Some("ai-assistant"),
+        Some("AI approved identical"),
+    )?;
+    assert_eq!(store.list_approved_identical(&root)?.len(), 1);
+    std::fs::write(root.join("locales/en/ui.mf2"), "nav-services = Cloud Services\n")?;
+    store.sync_project_from_disk_fresh(&root, &cfg)?;
+    let approved_after_src_edit =
+        polyglot_lib::ApprovedIdenticalMatcher::from_map(store.list_approved_identical(&root)?);
+    let catalog_after = polyglot_lib::load_catalog(&root, &cfg)?;
+    let item_after = &polyglot_lib::compute_project_status_with_matchers(
+        &catalog_after,
+        &polyglot_lib::ProtectedTermMatcher::default(),
+        &polyglot_lib::TerminologyIdenticalMatcher::default(),
+        &approved_after_src_edit,
+    )
+    .items[0];
+    assert!(
+        !item_after.locales["fr"].state.is_identical(),
+        "changing source text must invalidate approved_identical"
     );
 
     Ok(())

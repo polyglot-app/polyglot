@@ -351,7 +351,11 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
                                 "key": { "type": "string" },
                                 "body": { "type": "string" },
                                 "comment": { "type": "string" },
-                                "file": { "type": "string" }
+                                "file": { "type": "string" },
+                                "approved_identical": {
+                                    "type": "boolean",
+                                    "description": "Set to true when the natural translation in this target locale is intentionally identical to the source text (e.g. a loan word or cognate like 'Services' in French)."
+                                }
                             },
                             "required": ["key", "body"],
                             "additionalProperties": false
@@ -746,6 +750,164 @@ fn workspace_tool_definitions(projects: &[NamedProjectHandle]) -> Vec<Tool> {
                         "description": "Optional workspace member project name. Omit to return aggregated status for the entire workspace and all member projects."
                     }
                 },
+                "additionalProperties": false
+            })),
+        Tool::new("get_translation_diff")
+            .with_description(
+                "Return only the keys in a target locale of a workspace member project that need \
+                 translation attention (missing, untranslated or stale) along with source text, \
+                 current target text, comments and Translation Memory suggestions.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Workspace member project name."
+                    },
+                    "locale": {
+                        "type": "string",
+                        "description": "Target BCP 47 locale tag (e.g. 'fr', 'id')."
+                    },
+                    "states": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["missing", "untranslated", "stale", "draft", "needs_review"]
+                        }
+                    },
+                    "limit": { "type": "integer" },
+                    "offset": { "type": "integer" }
+                },
+                "required": ["project", "locale"],
+                "additionalProperties": false
+            })),
+        Tool::new("upsert_translations")
+            .with_description(
+                "Update or insert specific translation keys in a target locale of a workspace \
+                 member project in the Automerge + SQLite store and materialize affected files.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Workspace member project name."
+                    },
+                    "locale": {
+                        "type": "string",
+                        "description": "Target BCP 47 locale tag."
+                    },
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "key": { "type": "string" },
+                                "body": { "type": "string" },
+                                "comment": { "type": "string" },
+                                "file": { "type": "string" },
+                                "approved_identical": {
+                                    "type": "boolean",
+                                    "description": "Set to true when the natural translation in this target locale is intentionally identical to the source text (e.g. a loan word or cognate like 'Services' in French)."
+                                }
+                            },
+                            "required": ["key", "body"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["project", "locale", "entries"],
+                "additionalProperties": false
+            })),
+        Tool::new("list_glossaries")
+            .with_description(
+                "List all active CAT glossaries for a workspace member project (Protected Terms, \
+                 Terminology and Forbidden Terms).",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Workspace member project name."
+                    }
+                },
+                "required": ["project"],
+                "additionalProperties": false
+            })),
+        Tool::new("get_glossary_terms")
+            .with_description(
+                "Read terms and translations from a glossary by `glossary_id`, optionally filtered \
+                 by substring `query`.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Workspace member project name."
+                    },
+                    "glossary_id": { "type": "string" },
+                    "query": { "type": "string" }
+                },
+                "required": ["project", "glossary_id"],
+                "additionalProperties": false
+            })),
+        Tool::new("create_glossary")
+            .with_description(
+                "Create a new CAT glossary (`protected`, `terminology` or `forbidden`) backed by \
+                 Automerge + SQLite, attach it to a workspace member project and materialize it to disk.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Workspace member project name."
+                    },
+                    "name": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["protected", "terminology", "forbidden"] },
+                    "description": { "type": "string" },
+                    "is_global": { "type": "boolean" }
+                },
+                "required": ["project", "name", "kind"],
+                "additionalProperties": false
+            })),
+        Tool::new("upsert_glossary_terms")
+            .with_description(
+                "Add or update terms (and optional per-locale translations, definitions or \
+                 replacements) in a glossary and materialize it to disk.",
+            )
+            .with_schema(json!({
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Workspace member project name."
+                    },
+                    "glossary_id": { "type": "string" },
+                    "terms": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "term": { "type": "string" },
+                                "definition": { "type": "string" },
+                                "part_of_speech": { "type": "string" },
+                                "case_sensitive": { "type": "boolean" },
+                                "replacement": { "type": "string" },
+                                "translations": {
+                                    "type": "object",
+                                    "additionalProperties": { "type": "string" }
+                                }
+                            },
+                            "required": ["term"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["project", "glossary_id", "terms"],
                 "additionalProperties": false
             })),
     ]
