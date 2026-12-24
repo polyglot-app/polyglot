@@ -244,6 +244,8 @@ pub enum ProjectActionKind {
     NewFolder,
     /// Add a new target locale to a project or workspace.
     AddLanguage,
+    /// Synchronize keys deterministically and update translations with the AI assistant.
+    UpdateTranslations,
     /// Add a new output target format to a project.
     AddTarget,
     /// Revert altered protected glossary terms back to their canonical form.
@@ -308,6 +310,7 @@ impl ProjectOption {
                 ProjectActionKind::NewSourceFile
                 | ProjectActionKind::NewFolder
                 | ProjectActionKind::AddLanguage
+                | ProjectActionKind::UpdateTranslations
                 | ProjectActionKind::AddTarget
                 | ProjectActionKind::ManageDatabase => true,
             }
@@ -368,6 +371,13 @@ pub enum ProjectActionModalEvent {
     },
     /// Emitted when the user confirms syncing missing keys.
     ConfirmSyncMissingKeys {
+        /// Index of the target project.
+        project_ix: usize,
+        /// Optional workspace index when acting on a workspace.
+        workspace_ix: Option<usize>,
+    },
+    /// Emitted when the user confirms syncing keys and updating translations with the AI assistant.
+    ConfirmUpdateTranslations {
         /// Index of the target project.
         project_ix: usize,
         /// Optional workspace index when acting on a workspace.
@@ -644,6 +654,7 @@ impl ProjectActionModal {
             }
             ProjectActionKind::EnforceProtectedTerms
             | ProjectActionKind::SyncMissingKeys
+            | ProjectActionKind::UpdateTranslations
             | ProjectActionKind::RemoveStaleKeys
             | ProjectActionKind::ManageDatabase => {
                 self.focus_handle.focus(window, cx);
@@ -829,6 +840,7 @@ impl ProjectActionModal {
             | (ModalStep::Action(_), ProjectActionKind::NewFolder)
             | (ModalStep::Action(_), ProjectActionKind::EnforceProtectedTerms)
             | (ModalStep::Action(_), ProjectActionKind::SyncMissingKeys)
+            | (ModalStep::Action(_), ProjectActionKind::UpdateTranslations)
             | (ModalStep::Action(_), ProjectActionKind::RemoveStaleKeys)
             | (ModalStep::Action(_), ProjectActionKind::ManageDatabase) => {}
         }
@@ -941,6 +953,9 @@ impl ProjectActionModal {
             (ModalStep::SelectProject, ProjectActionKind::SyncMissingKeys) => {
                 t(keys::MODAL_SELECT_PROJECT_SYNC_KEYS)
             }
+            (ModalStep::SelectProject, ProjectActionKind::UpdateTranslations) => {
+                t(keys::MODAL_UPDATE_TRANSLATIONS_TITLE)
+            }
             (ModalStep::SelectProject, ProjectActionKind::RemoveStaleKeys) => {
                 t(keys::MODAL_SELECT_PROJECT_REMOVE_STALE)
             }
@@ -994,6 +1009,16 @@ impl ProjectActionModal {
                     .map(|p| p.display_name.as_str())
                     .unwrap_or_default();
                 tf(keys::MODAL_SYNC_KEYS_TITLE, &[("project", project.into())])
+            }
+            (ModalStep::Action(_), ProjectActionKind::UpdateTranslations) => {
+                let project = self
+                    .current_project()
+                    .map(|p| p.display_name.as_str())
+                    .unwrap_or_default();
+                tf(
+                    keys::MODAL_UPDATE_TRANSLATIONS_CONFIRM_SUBTITLE,
+                    &[("project", project.into())],
+                )
             }
             (ModalStep::Action(_), ProjectActionKind::RemoveStaleKeys) => {
                 let project = self
@@ -1145,7 +1170,10 @@ impl ProjectActionModal {
         let selectable = proj.is_selectable_for(self.kind);
         let is_workspace = proj.workspace_ix.is_some();
         let is_enforce = self.kind == ProjectActionKind::EnforceProtectedTerms;
-        let is_sync_keys = self.kind == ProjectActionKind::SyncMissingKeys;
+        let is_sync_keys = matches!(
+            self.kind,
+            ProjectActionKind::SyncMissingKeys | ProjectActionKind::UpdateTranslations
+        );
         let is_remove_stale = self.kind == ProjectActionKind::RemoveStaleKeys;
         let enforce_count = proj.enforceable_protected.translations;
         let sync_missing = proj.sync_keys.missing_keys;
@@ -1834,6 +1862,113 @@ impl ProjectActionModal {
             )
             .into_any_element()
     }
+
+    fn confirm_update_translations(&mut self, cx: &mut Context<Self>) {
+        let Some(proj) = self.current_project().cloned() else {
+            return;
+        };
+        cx.emit(ProjectActionModalEvent::ConfirmUpdateTranslations {
+            project_ix: proj.project_ix,
+            workspace_ix: proj.workspace_ix,
+        });
+    }
+
+    fn render_update_translations_step(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(proj) = self.current_project() else {
+            return div().into_any_element();
+        };
+        let stats = proj.sync_keys;
+        let has_sync_work = !stats.is_empty();
+        let has_deletes = stats.extra_keys > 0;
+        let body = if has_sync_work {
+            format_sync_keys_confirm_body(stats, &proj.display_name)
+        } else {
+            tf(
+                keys::MODAL_UPDATE_TRANSLATIONS_ALREADY_SYNCED_BODY,
+                &[("project", proj.display_name.as_str().into())],
+            )
+        };
+        let delete_sample = format_extra_key_sample(&proj.extra_key_samples, stats.extra_keys);
+
+        let confirm_btn = Button::new("update-translations-confirm-btn")
+            .accessibility_id("project-action-modal.update-translations.confirm")
+            .small()
+            .icon(IconName::Bot)
+            .label(t(keys::MODAL_UPDATE_TRANSLATIONS_CONFIRM_BTN))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_update_translations(cx);
+            }));
+        let confirm_btn = if has_deletes {
+            confirm_btn.danger()
+        } else {
+            confirm_btn.primary()
+        };
+
+        v_flex()
+            .id("project-action-update-translations-step")
+            .test_support()
+            .accessibility_id("project-action-modal.update-translations.step")
+            .p_4()
+            .gap_3()
+            .when(has_sync_work, |col| {
+                col.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(tf(
+                            keys::MODAL_UPDATE_TRANSLATIONS_SYNC_AND_AI_BODY,
+                            &[("project", proj.display_name.as_str().into())],
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(body),
+            )
+            .when(has_deletes, |col| {
+                col.child(render_sync_keys_delete_warning(
+                    stats.extra_keys,
+                    delete_sample,
+                    cx,
+                ))
+            })
+            .when(has_sync_work, |col| {
+                col.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(keys::MODAL_UPDATE_TRANSLATIONS_AI_FOLLOWUP)),
+                )
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap_2()
+                    .pt_2()
+                    .child(with_tooltip(
+                        "update-translations-cancel-tip",
+                        t(keys::TOOLTIP_DIALOG_CANCEL),
+                        Button::new("update-translations-cancel-btn")
+                            .accessibility_id("project-action-modal.update-translations.cancel")
+                            .small()
+                            .outline()
+                            .label(t(keys::DIALOG_CANCEL_BTN))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cancel(cx);
+                            })),
+                    ))
+                    .child(with_tooltip(
+                        "update-translations-confirm-tip",
+                        t(keys::TOOLTIP_MODAL_UPDATE_TRANSLATIONS_CONFIRM),
+                        confirm_btn,
+                    )),
+            )
+            .into_any_element()
+    }
+
     fn confirm_remove_stale_keys(&mut self, cx: &mut Context<Self>) {
         let Some(proj) = self.current_project().cloned() else {
             return;
@@ -2106,6 +2241,9 @@ impl Render for ProjectActionModal {
             }
             (ModalStep::Action(_), ProjectActionKind::SyncMissingKeys) => {
                 self.render_sync_missing_keys_step(cx)
+            }
+            (ModalStep::Action(_), ProjectActionKind::UpdateTranslations) => {
+                self.render_update_translations_step(cx)
             }
             (ModalStep::Action(_), ProjectActionKind::RemoveStaleKeys) => {
                 self.render_remove_stale_keys_step(cx)

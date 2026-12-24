@@ -106,8 +106,28 @@ pub fn default_translate_all_prompt() -> String {
 /// loan words and—when `auto_manage_terminology_loanwords` is enabled—instructions to maintain
 /// a materialized `terminology` glossary for loan words.
 pub fn build_translate_all_prompt(auto_manage_terminology_loanwords: bool) -> String {
-    let mut prompt = default_translate_all_prompt();
-    let approved_note = crate::i18n::t(crate::i18n::keys::AI_TRANSLATE_APPROVED_IDENTICAL_INSTRUCTION);
+    append_loanword_prompt_instructions(
+        default_translate_all_prompt(),
+        auto_manage_terminology_loanwords,
+    )
+}
+
+/// Builds the "Update translations" prompt used after Polyglot has already synchronized missing
+/// and stale keys deterministically, instructing the AI assistant to translate remaining
+/// untranslated and stale messages without syncing keys itself.
+pub fn build_update_translations_prompt(auto_manage_terminology_loanwords: bool) -> String {
+    append_loanword_prompt_instructions(
+        crate::i18n::t(crate::i18n::keys::AI_UPDATE_TRANSLATIONS_PROMPT),
+        auto_manage_terminology_loanwords,
+    )
+}
+
+fn append_loanword_prompt_instructions(
+    mut prompt: String,
+    auto_manage_terminology_loanwords: bool,
+) -> String {
+    let approved_note =
+        crate::i18n::t(crate::i18n::keys::AI_TRANSLATE_APPROVED_IDENTICAL_INSTRUCTION);
     if !approved_note.is_empty() {
         prompt.push_str("\n\n");
         prompt.push_str(&approved_note);

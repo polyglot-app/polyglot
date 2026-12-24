@@ -405,7 +405,40 @@ impl PolyglotStudio {
                 .await;
 
             let _ = this.update_in(cx, |studio, window, cx| {
-                studio.finish_sync_missing_keys(outcome, window, cx);
+                studio.finish_sync_missing_keys(outcome, true, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn update_translations_for_scope(
+        &mut self,
+        project_ix: usize,
+        workspace_ix: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = self.collect_scope_targets(project_ix, workspace_ix);
+        if targets.is_empty() {
+            return;
+        }
+
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move { sync_missing_keys_batch(targets) })
+                .await;
+
+            let _ = this.update_in(cx, |studio, window, cx| {
+                let sync_ok = outcome.is_ok();
+                studio.finish_sync_missing_keys(outcome, false, window, cx);
+                if sync_ok {
+                    studio.start_update_translations_ai_turn(
+                        project_ix,
+                        workspace_ix,
+                        window,
+                        cx,
+                    );
+                }
             });
         })
         .detach();
@@ -414,6 +447,7 @@ impl PolyglotStudio {
     pub(super) fn finish_sync_missing_keys(
         &mut self,
         outcome: Result<SyncKeysBatchOutcome, String>,
+        notify_noop: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -431,38 +465,50 @@ impl PolyglotStudio {
                 }
                 let locales_count = batch.affected_locales.len() as i64;
                 let note = if batch.added_keys > 0 && batch.deleted_keys > 0 {
-                    Notification::success(tf(
-                        keys::NOTIFICATION_SYNC_KEYS_ADDED_AND_DELETED,
-                        &[
-                            ("added", (batch.added_keys as i64).into()),
-                            ("deleted", (batch.deleted_keys as i64).into()),
-                            ("locales", locales_count.into()),
-                        ],
-                    ))
-                    .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE))
+                    Some(
+                        Notification::success(tf(
+                            keys::NOTIFICATION_SYNC_KEYS_ADDED_AND_DELETED,
+                            &[
+                                ("added", (batch.added_keys as i64).into()),
+                                ("deleted", (batch.deleted_keys as i64).into()),
+                                ("locales", locales_count.into()),
+                            ],
+                        ))
+                        .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE)),
+                    )
                 } else if batch.added_keys > 0 {
-                    Notification::success(tf(
-                        keys::NOTIFICATION_SYNC_KEYS_ADDED,
-                        &[
-                            ("added", (batch.added_keys as i64).into()),
-                            ("locales", locales_count.into()),
-                        ],
-                    ))
-                    .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE))
+                    Some(
+                        Notification::success(tf(
+                            keys::NOTIFICATION_SYNC_KEYS_ADDED,
+                            &[
+                                ("added", (batch.added_keys as i64).into()),
+                                ("locales", locales_count.into()),
+                            ],
+                        ))
+                        .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE)),
+                    )
                 } else if batch.deleted_keys > 0 {
-                    Notification::success(tf(
-                        keys::NOTIFICATION_SYNC_KEYS_DELETED,
-                        &[
-                            ("deleted", (batch.deleted_keys as i64).into()),
-                            ("locales", locales_count.into()),
-                        ],
-                    ))
-                    .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE))
+                    Some(
+                        Notification::success(tf(
+                            keys::NOTIFICATION_SYNC_KEYS_DELETED,
+                            &[
+                                ("deleted", (batch.deleted_keys as i64).into()),
+                                ("locales", locales_count.into()),
+                            ],
+                        ))
+                        .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE)),
+                    )
+                } else if notify_noop {
+                    Some(
+                        Notification::info(t(keys::NOTIFICATION_SYNC_KEYS_NOOP))
+                            .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE)),
+                    )
                 } else {
-                    Notification::info(t(keys::NOTIFICATION_SYNC_KEYS_NOOP))
-                        .title(t(keys::NOTIFICATION_SYNC_KEYS_TITLE))
+                    None
                 };
-                window.push_notification(note, cx);
+                if let Some(note) = note {
+                    window.push_notification(note, cx);
+                }
             }
             Err(err) => {
                 window.push_notification(

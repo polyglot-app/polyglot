@@ -51,7 +51,7 @@ use crate::app_menu::{
     NewSourceFile, NextProjectTab, OpenAbout, OpenProject, OpenRecentProject, OpenSandbox,
     OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject, SyncMissingKeys, ToggleAiChatPanel,
     ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleEditor, ToggleHistoryPanel, ToggleSidebar,
-    ZoomWindow, abbreviate_home, set_app_menus_with_panels,
+    UpdateTranslations, ZoomWindow, abbreviate_home, set_app_menus_with_panels,
 };
 use crate::command_palette::{
     BUILD_PROJECT_SHORTCUT, COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView,
@@ -424,6 +424,9 @@ impl Render for PolyglotStudio {
             }))
             .on_action(cx.listener(|this, _: &AddLanguage, window, cx| {
                 this.open_project_action_modal(ProjectActionKind::AddLanguage, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &UpdateTranslations, window, cx| {
+                this.open_project_action_modal(ProjectActionKind::UpdateTranslations, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewGlossary, window, cx| {
                 this.open_new_glossary(window, cx);

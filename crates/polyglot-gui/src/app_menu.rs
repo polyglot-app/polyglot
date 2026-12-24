@@ -7,7 +7,7 @@ use crate::command_palette::{
     PREV_PROJECT_TAB_SHORTCUT, REMOVE_STALE_KEYS_SHORTCUT, SHOW_PROJECT_SHORTCUT,
     SWITCH_WINDOW_SHORTCUT, SYNC_MISSING_KEYS_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT,
     TOGGLE_DIAGNOSTICS_SHORTCUT, TOGGLE_EDITOR_SHORTCUT, TOGGLE_HISTORY_PANEL_SHORTCUT,
-    TOGGLE_SIDEBAR_SHORTCUT,
+    TOGGLE_SIDEBAR_SHORTCUT, UPDATE_TRANSLATIONS_SHORTCUT,
 };
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -49,6 +49,8 @@ gpui_kit::actions!(
         NewSourceFile,
         /// Opens the modal to add a new target language.
         AddLanguage,
+        /// Opens the modal to sync keys and update translations with the AI assistant.
+        UpdateTranslations,
         /// Opens the wizard to create a new glossary.
         NewGlossary,
         /// Opens the wizard to import an existing glossary.
@@ -142,6 +144,7 @@ pub fn init_app_menu(
         KeyBinding::new(SHOW_PROJECT_SHORTCUT, ShowProject, None),
         KeyBinding::new(NEW_SOURCE_FILE_SHORTCUT, NewSourceFile, None),
         KeyBinding::new(ADD_LANGUAGE_SHORTCUT, AddLanguage, None),
+        KeyBinding::new(UPDATE_TRANSLATIONS_SHORTCUT, UpdateTranslations, None),
         KeyBinding::new(NEW_GLOSSARY_SHORTCUT, NewGlossary, None),
         KeyBinding::new(IMPORT_GLOSSARY_SHORTCUT, ImportGlossary, None),
         KeyBinding::new(
@@ -345,6 +348,7 @@ pub fn set_app_menus_with_panels(
         Menu::new(t(keys::MENU_TRANSLATE)).items(append_ext(
             vec![
                 MenuItem::action(t(keys::MENU_ADD_LANGUAGE), AddLanguage),
+                MenuItem::action(t(keys::MENU_UPDATE_TRANSLATIONS), UpdateTranslations),
                 MenuItem::separator(),
                 MenuItem::action(t(keys::MENU_NEW_GLOSSARY), NewGlossary),
                 MenuItem::action(t(keys::MENU_IMPORT_GLOSSARY), ImportGlossary),

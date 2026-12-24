@@ -1899,3 +1899,104 @@ source_dir = "locales"
         "Mark as untranslated should remove the identical loan word mapping: {disk_json}"
     );
 }
+
+#[gpui_kit::test]
+fn update_translations_action_opens_scope_modal_and_syncs_before_ai(cx: &mut TestAppContext) {
+    use polyglot_gui::app_menu::UpdateTranslations;
+
+    let prompt_off = polyglot_gui::ai::prompts_store::build_update_translations_prompt(false);
+    let prompt_on = polyglot_gui::ai::prompts_store::build_update_translations_prompt(true);
+    assert!(prompt_off.contains("already been synchronized"));
+    assert!(prompt_off.contains("approved_identical"));
+    assert!(!prompt_off.contains("upsert_glossary_terms"));
+    assert!(prompt_on.contains("upsert_glossary_terms"));
+
+    let tmp = TempTestDir::new("update-translations-flow");
+    let proj_dir = tmp.path().join("sync-before-ai");
+    std::fs::create_dir_all(proj_dir.join("locales/en")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("locales/fr")).unwrap();
+    let cfg_path = proj_dir.join("polyglot.toml");
+    std::fs::write(
+        &cfg_path,
+        r#"version = 1
+
+[project]
+name = "SyncBeforeAi"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        proj_dir.join("locales/en/ui.mf2"),
+        "hello = Hello\nmissing-key = Needs sync\n",
+    )
+    .unwrap();
+    std::fs::write(proj_dir.join("locales/fr/ui.mf2"), "hello = Bonjour\n").unwrap();
+
+    cx.update(|cx| {
+        polyglot_gui::init_gui_kit(cx);
+        polyglot_gui::app_menu::init_app_menu(false, false, &[], cx);
+    });
+    let mut studio: Option<Entity<PolyglotStudio>> = None;
+    let handle = cx.open_window(
+        size(px(1440.), px(900.)),
+        |window: &mut Window, cx: &mut gpui_kit::Context<Root>| {
+            let view = cx.new(|cx| PolyglotStudio::new_isolated(vec![cfg_path.clone()], window, cx));
+            studio = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let studio = studio.expect("studio entity created");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    render_and_settle(&mut vcx);
+
+    vcx.update(|_, cx| {
+        studio.update(cx, |s, cx| s.set_ai_chat_visible(false, cx));
+    });
+    render_and_settle(&mut vcx);
+
+    // Dispatch UpdateTranslations action (same as Translate menu item / primary+alt+t).
+    vcx.dispatch_action(UpdateTranslations);
+    render_and_settle(&mut vcx);
+
+    // Step 1: select the scope in ProjectActionModal.
+    let project_row_center = vcx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find("project-action-project-0").bounds().center()
+    });
+    vcx.simulate_click(project_row_center, Modifiers::default());
+    render_and_settle(&mut vcx);
+
+    // Step 2: confirmation step shows sync + AI update details.
+    let confirm_center = vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("project-action-update-translations-step").visible());
+        window.find("update-translations-confirm-btn").bounds().center()
+    });
+
+    // Confirming runs deterministic key sync and opens the AI assistant sidebar.
+    vcx.simulate_click(confirm_center, Modifiers::default());
+    render_and_settle(&mut vcx);
+
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("project-action-update-translations-step")
+                .is_none()
+        );
+        assert!(
+            studio.read(cx).is_ai_chat_visible(),
+            "AI assistant sidebar should open after deterministic key sync completes"
+        );
+    });
+
+    let fr_after = std::fs::read_to_string(proj_dir.join("locales/fr/ui.mf2")).unwrap();
+    assert!(
+        fr_after.contains("missing-key"),
+        "missing key should be deterministically synced to disk before AI translates: {fr_after}"
+    );
+}

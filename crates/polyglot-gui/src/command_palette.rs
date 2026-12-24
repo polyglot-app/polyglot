@@ -104,6 +104,8 @@ pub const FOCUS_SEARCH_SHORTCUT: &str = primary_shortcut!("k");
 pub const COMMAND_PALETTE_SHORTCUT: &str = primary_shortcut!("shift-p");
 /// Shortcut to add a language to a project.
 pub const ADD_LANGUAGE_SHORTCUT: &str = primary_shortcut!("alt-l");
+/// Shortcut to sync keys and update translations with the AI assistant.
+pub const UPDATE_TRANSLATIONS_SHORTCUT: &str = primary_shortcut!("alt-t");
 /// Shortcut to create a new glossary.
 pub const NEW_GLOSSARY_SHORTCUT: &str = primary_shortcut!("alt-g");
 /// Shortcut to import an existing glossary.
@@ -239,14 +241,16 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             icon: IconName::Bot,
         },
         CommandSpec {
-            id: "add-translation",
+            id: "update-translations",
             group: CommandGroup::AiAssistant,
-            label_key: keys::COMMAND_ADD_TRANSLATION,
+            label_key: keys::COMMAND_UPDATE_TRANSLATIONS,
             keywords: &[
                 "translate",
+                "update",
                 "translation",
                 "ai",
                 "assistant",
+                "sync",
                 "missing",
                 "keys",
                 "message",
@@ -254,7 +258,7 @@ pub fn mock_commands() -> &'static [CommandSpec] {
                 "protected",
                 "build",
             ],
-            shortcut: primary_shortcut!("alt-t"),
+            shortcut: UPDATE_TRANSLATIONS_SHORTCUT,
             icon: IconName::Bot,
         },
         // Windows

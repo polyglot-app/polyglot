@@ -234,6 +234,7 @@ impl PolyglotStudio {
         let supports_workspace = matches!(
             kind,
             ProjectActionKind::AddLanguage
+                | ProjectActionKind::UpdateTranslations
                 | ProjectActionKind::EnforceProtectedTerms
                 | ProjectActionKind::SyncMissingKeys
                 | ProjectActionKind::RemoveStaleKeys
@@ -2401,6 +2402,13 @@ impl PolyglotStudio {
                 self.close_project_action_modal(window, cx);
                 self.sync_missing_keys_for_scope(*project_ix, *workspace_ix, window, cx);
             }
+            ProjectActionModalEvent::ConfirmUpdateTranslations {
+                project_ix,
+                workspace_ix,
+            } => {
+                self.close_project_action_modal(window, cx);
+                self.update_translations_for_scope(*project_ix, *workspace_ix, window, cx);
+            }
             ProjectActionModalEvent::ConfirmRemoveStaleKeys {
                 project_ix,
                 workspace_ix,
@@ -2453,14 +2461,8 @@ impl PolyglotStudio {
             "edit-ai-prompts" => {
                 self.open_prompts_editor(PromptsEditorTab::System, window, cx);
             }
-            "add-translation" => {
-                self.submit_ai_quick_prompt(
-                    crate::ai::prompts_store::build_translate_all_prompt(
-                        self.settings.auto_manage_terminology_loanwords,
-                    ),
-                    window,
-                    cx,
-                );
+            "update-translations" => {
+                self.open_project_action_modal(ProjectActionKind::UpdateTranslations, window, cx);
             }
             "new-glossary" => {
                 self.open_new_glossary(window, cx);

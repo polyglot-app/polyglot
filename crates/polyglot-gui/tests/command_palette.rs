@@ -93,7 +93,7 @@ fn command_palette_opens_centered_filters_navigates_and_dismisses(cx: &mut TestA
         assert_eq!(studio.read(cx).command_palette_filtered_count(cx), 1);
         assert!(
             window
-                .find("command-palette-item-add-translation")
+                .find("command-palette-item-update-translations")
                 .visible()
         );
     })

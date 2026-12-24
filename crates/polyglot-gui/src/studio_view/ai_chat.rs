@@ -1144,6 +1144,62 @@ impl PolyglotStudio {
         self.start_ai_turn_with_scope(prompt, prompt_ctx, tool_target, compile_keys, window, cx);
     }
 
+    pub(super) fn start_update_translations_ai_turn(
+        &mut self,
+        project_ix: usize,
+        workspace_ix: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.show_ai_chat {
+            self.set_ai_chat_visible(true, cx);
+        }
+        if let Some(ws_ix) = workspace_ix {
+            if self.model.active_workspace_summary_ix != Some(ws_ix) {
+                self.open_workspace_overview(ws_ix, window, cx);
+            }
+        } else if self.model.active_workspace_summary_ix.is_some()
+            || self.model.active_project_ix != Some(project_ix)
+        {
+            self.focus_project_from_tree(project_ix, false, window, cx);
+        }
+        if !self.is_ai_assistant_available()
+            || self.selected_model.is_none()
+            || self.is_any_ai_control_active()
+        {
+            return;
+        }
+        let prompt = crate::ai::prompts_store::build_update_translations_prompt(
+            self.settings.auto_manage_terminology_loanwords,
+        );
+        if let Some(ws_ix) = workspace_ix {
+            let (prompt_ctx, tool_target, compile_keys) =
+                self.build_workspace_ai_scope(ws_ix, None);
+            if tool_target.is_some() {
+                self.start_ai_turn_with_scope(
+                    prompt,
+                    prompt_ctx,
+                    tool_target,
+                    compile_keys,
+                    window,
+                    cx,
+                );
+            }
+        } else if let Some((ctx, handle)) = self.build_project_context_for(project_ix)
+            && let Some(proj) = self.model.projects.get(project_ix)
+        {
+            let session_key = canonical_config_key(&proj.config_path);
+            self.start_ai_turn_with_scope(
+                prompt,
+                Some(AiPromptContext::Project(ctx)),
+                Some(ToolTarget::Project(handle)),
+                vec![session_key],
+                window,
+                cx,
+            );
+        }
+    }
+
     pub(super) fn start_ai_turn(
         &mut self,
         prompt: String,
