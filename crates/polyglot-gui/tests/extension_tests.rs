@@ -301,6 +301,20 @@ fn hide_sidebar_cta_toggles_visibility_flag() {
 }
 
 #[test]
+fn sidebar_cta_url_matches_build_profile() {
+    #[cfg(debug_assertions)]
+    assert_eq!(
+        polyglot_gui::SIDEBAR_CTA_URL,
+        "https://staging.polyglotstudio.app/upgrade/"
+    );
+    #[cfg(not(debug_assertions))]
+    assert_eq!(
+        polyglot_gui::SIDEBAR_CTA_URL,
+        "https://polyglotstudio.app/upgrade/"
+    );
+}
+
+#[test]
 fn noop_extension_defaults_are_empty() {
     let noop = NoopExtension;
     let (host, _rx) = StudioHost::channel();

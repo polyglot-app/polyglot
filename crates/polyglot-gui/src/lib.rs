@@ -108,6 +108,20 @@ pub fn edition_label() -> Option<&'static str> {
 
 static HIDE_SIDEBAR_CTA: AtomicBool = AtomicBool::new(false);
 
+/// Target URL opened by the default Community Edition sidebar footer CTA ("Upgrade to Pro").
+///
+/// Points to `staging.polyglotstudio.app` in debug builds and to `polyglotstudio.app` in
+/// release builds.
+#[cfg(debug_assertions)]
+pub const SIDEBAR_CTA_URL: &str = "https://staging.polyglotstudio.app/upgrade/";
+
+/// Target URL opened by the default Community Edition sidebar footer CTA ("Upgrade to Pro").
+///
+/// Points to `staging.polyglotstudio.app` in debug builds and to `polyglotstudio.app` in
+/// release builds.
+#[cfg(not(debug_assertions))]
+pub const SIDEBAR_CTA_URL: &str = "https://polyglotstudio.app/upgrade/";
+
 /// Hides the default Community Edition sidebar footer CTA ("Upgrade to Pro") at the bottom of
 /// the project tree.
 ///

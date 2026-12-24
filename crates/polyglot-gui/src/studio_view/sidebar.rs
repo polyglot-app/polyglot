@@ -1073,7 +1073,7 @@ impl PolyglotStudio {
                         .cursor_pointer()
                         .hover(|s| s.bg(cx.theme().list_hover))
                         .on_click(|_, _, cx| {
-                            cx.open_url("https://polyglotstudio.app/upgrade/");
+                            cx.open_url(crate::SIDEBAR_CTA_URL);
                         })
                         .child(
                             div()
