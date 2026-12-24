@@ -736,18 +736,41 @@ pub fn compile_project_for_scope(
 ) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load(&config_path)?;
-    let catalog = load_catalog_for_scope(&project_root, &config, scope)?;
     let terminology_identical =
         crate::storage::load_terminology_identical_from_disk(&project_root, &config, None)
             .unwrap_or_default();
+    compile_project_for_scope_with_matchers(
+        input_path,
+        target_filter,
+        scope,
+        protected,
+        &terminology_identical,
+        &ApprovedIdenticalMatcher::default(),
+    )
+}
+
+/// Loads `polyglot.toml`, discovers only the source unit(s) for `scope`, and compiles matching
+/// targets synchronously using Protected Term, per-locale Terminology loan-word and per-entry
+/// approved-identical matchers.
+pub fn compile_project_for_scope_with_matchers(
+    input_path: &Path,
+    target_filter: Option<&str>,
+    scope: CompileScope,
+    protected: &ProtectedTermMatcher,
+    terminology_identical: &TerminologyIdenticalMatcher,
+    approved_identical: &ApprovedIdenticalMatcher,
+) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
+    let (project_root, config_path) = resolve_config_path(input_path);
+    let config = PolyglotConfig::load(&config_path)?;
+    let catalog = load_catalog_for_scope(&project_root, &config, scope)?;
     let report = compile_catalog_for_scope_with_matchers(
         &config,
         &catalog,
         target_filter,
         scope,
         protected,
-        &terminology_identical,
-        &ApprovedIdenticalMatcher::default(),
+        terminology_identical,
+        approved_identical,
     )?;
     Ok((project_root, config, report))
 }
@@ -785,18 +808,42 @@ pub async fn compile_project_for_scope_async(
 ) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load_async(&config_path).await?;
-    let catalog = load_catalog_for_scope_async(&project_root, &config, scope).await?;
     let terminology_identical =
         crate::storage::load_terminology_identical_from_disk(&project_root, &config, None)
             .unwrap_or_default();
+    compile_project_for_scope_with_matchers_async(
+        input_path,
+        target_filter,
+        scope,
+        protected,
+        &terminology_identical,
+        &ApprovedIdenticalMatcher::default(),
+    )
+    .await
+}
+
+/// Loads `polyglot.toml`, discovers only the source unit(s) for `scope`, and compiles matching
+/// targets asynchronously via Tokio using Protected Term, per-locale Terminology loan-word and
+/// per-entry approved-identical matchers.
+pub async fn compile_project_for_scope_with_matchers_async(
+    input_path: &Path,
+    target_filter: Option<&str>,
+    scope: CompileScope,
+    protected: &ProtectedTermMatcher,
+    terminology_identical: &TerminologyIdenticalMatcher,
+    approved_identical: &ApprovedIdenticalMatcher,
+) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
+    let (project_root, config_path) = resolve_config_path(input_path);
+    let config = PolyglotConfig::load_async(&config_path).await?;
+    let catalog = load_catalog_for_scope_async(&project_root, &config, scope).await?;
     let report = compile_catalog_for_scope_with_matchers(
         &config,
         &catalog,
         target_filter,
         scope,
         protected,
-        &terminology_identical,
-        &ApprovedIdenticalMatcher::default(),
+        terminology_identical,
+        approved_identical,
     )?;
     Ok((project_root, config, report))
 }

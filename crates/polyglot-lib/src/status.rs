@@ -106,6 +106,12 @@ impl TerminologyIdenticalMatcher {
         self.exact_sensitive.is_empty() && self.exact_insensitive.is_empty()
     }
 
+    /// Merges all entries from `other` into `self`.
+    pub fn extend(&mut self, other: Self) {
+        self.exact_sensitive.extend(other.exact_sensitive);
+        self.exact_insensitive.extend(other.exact_insensitive);
+    }
+
     /// Returns `true` if `text` is approved to remain identical to source in `locale`.
     pub fn is_exact_match(&self, locale: &str, text: &str) -> bool {
         let trimmed = text.trim();

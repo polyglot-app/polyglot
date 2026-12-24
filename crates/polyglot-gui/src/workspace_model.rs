@@ -4,7 +4,7 @@ use polyglot_lib::{
     BuildReport, CompileScope, CompiledFile, CompilerDiagnostic, PlainTextFormat, PolyglotConfig,
     PolyglotConfigDraft, PolyglotManifest, ProjectBuildLock, ProjectConfig, ProjectStatusSummary,
     SourceFormat, TargetCompileResult, TargetFormat, TranslationStore,
-    compile_project_for_scope_async, discover_plain_text_files, discover_source_files,
+    compile_project_for_scope_with_matchers_async, discover_plain_text_files, discover_source_files,
     resolve_config_path, scaffold_empty_project, scaffold_sample_project,
     write_build_outputs_async,
 };
@@ -2213,20 +2213,49 @@ pub async fn compile_and_write_for_scope_without_lock_async(
     write_to_disk: bool,
 ) -> Result<(PolyglotConfig, BuildReport)> {
     let (project_root_hint, _) = resolve_config_path(&config_path);
-    let protected = if scope.includes_messages() {
-        TranslationStore::open_default()
-            .ok()
-            .and_then(|store| {
+    let (protected, mut terminology_identical, approved_identical) = if scope.includes_messages() {
+        match TranslationStore::open_default() {
+            Ok(store) => (
                 store
                     .protected_term_matcher_for_project(&project_root_hint)
-                    .ok()
-            })
-            .unwrap_or_default()
+                    .unwrap_or_default(),
+                store
+                    .terminology_identical_matcher_for_project(&project_root_hint)
+                    .unwrap_or_default(),
+                store
+                    .list_approved_identical(&project_root_hint)
+                    .map(polyglot_lib::ApprovedIdenticalMatcher::from_map)
+                    .unwrap_or_default(),
+            ),
+            Err(_) => (
+                polyglot_lib::ProtectedTermMatcher::default(),
+                polyglot_lib::TerminologyIdenticalMatcher::default(),
+                polyglot_lib::ApprovedIdenticalMatcher::default(),
+            ),
+        }
     } else {
-        polyglot_lib::ProtectedTermMatcher::default()
+        (
+            polyglot_lib::ProtectedTermMatcher::default(),
+            polyglot_lib::TerminologyIdenticalMatcher::default(),
+            polyglot_lib::ApprovedIdenticalMatcher::default(),
+        )
     };
-    let (project_root, config, mut report) =
-        compile_project_for_scope_async(&config_path, None, scope, &protected).await?;
+    if scope.includes_messages()
+        && let Ok(cfg_hint) = PolyglotConfig::load(&config_path)
+        && let Ok(disk_terms) =
+            polyglot_lib::load_terminology_identical_from_disk(&project_root_hint, &cfg_hint, None)
+    {
+        terminology_identical.extend(disk_terms);
+    }
+    let (project_root, config, mut report) = compile_project_for_scope_with_matchers_async(
+        &config_path,
+        None,
+        scope,
+        &protected,
+        &terminology_identical,
+        &approved_identical,
+    )
+    .await?;
     if scope.includes_documents() && report.status.documents.total_source_documents > 0 {
         enrich_document_status_from_store(&project_root, &config, &mut report.status.documents);
     }

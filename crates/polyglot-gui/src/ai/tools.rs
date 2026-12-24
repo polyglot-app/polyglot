@@ -6,7 +6,7 @@ use genai::chat::{Tool, ToolCall};
 use polyglot_lib::{
     BuildReport, CompileScope, EntryUpsert, GlossaryKind, GlossaryTermUpsert, PlainTextFormat,
     PolyglotConfig, SearchDocType, Severity, SourceFormat, StoredDocumentState, TranslationOrigin,
-    TranslationStateKind, TranslationStore, compile_project_with_protected,
+    TranslationStateKind, TranslationStore, compile_project_for_scope_with_matchers,
     compute_documents_status_with_states, discover_source_files, find_supported_locale,
     format_history_timestamp, load_catalog_for_scope, parse_and_canonicalize_bcp47,
     search_supported_locales,
@@ -1093,18 +1093,39 @@ struct ComputedProjectStatus {
 }
 
 fn compute_handle_status(handle: &ProjectHandle) -> Result<ComputedProjectStatus, String> {
-    let protected = TranslationStore::open_default()
-        .ok()
-        .and_then(|store| {
-            store
-                .protected_term_matcher_for_project(&handle.root_dir)
-                .ok()
-        })
-        .unwrap_or_default();
-    let (_root, config, mut report) =
-        compile_project_with_protected(&handle.config_path, None, &protected)
-            .map_err(|err| format!("Failed to compile project for status: {err}"))?;
-    if let Ok(mut store) = TranslationStore::open_default()
+    let mut store = TranslationStore::open_default().ok();
+    let (protected, mut terminology_identical, approved_identical) = match store.as_ref() {
+        Some(s) => (
+            s.protected_term_matcher_for_project(&handle.root_dir)
+                .unwrap_or_default(),
+            s.terminology_identical_matcher_for_project(&handle.root_dir)
+                .unwrap_or_default(),
+            s.list_approved_identical(&handle.root_dir)
+                .map(polyglot_lib::ApprovedIdenticalMatcher::from_map)
+                .unwrap_or_default(),
+        ),
+        None => (
+            polyglot_lib::ProtectedTermMatcher::default(),
+            polyglot_lib::TerminologyIdenticalMatcher::default(),
+            polyglot_lib::ApprovedIdenticalMatcher::default(),
+        ),
+    };
+    if let Ok(cfg_hint) = PolyglotConfig::load(&handle.config_path)
+        && let Ok(disk_terms) =
+            polyglot_lib::load_terminology_identical_from_disk(&handle.root_dir, &cfg_hint, None)
+    {
+        terminology_identical.extend(disk_terms);
+    }
+    let (_root, config, mut report) = compile_project_for_scope_with_matchers(
+        &handle.config_path,
+        None,
+        CompileScope::All,
+        &protected,
+        &terminology_identical,
+        &approved_identical,
+    )
+    .map_err(|err| format!("Failed to compile project for status: {err}"))?;
+    if let Some(ref mut store) = store
         && let Ok(sync) = store.sync_project_from_disk(&handle.root_dir, &config)
         && let Ok(doc_states) = store.load_document_states(sync.project_id)
         && let Ok(doc_cat) =
