@@ -72,6 +72,12 @@ pub enum ProjectSummaryEvent {
         locale: String,
         approved: bool,
     },
+    /// Mark a stale ("Needs update") target translation as up to date with the current source.
+    MarkUpToDate {
+        project_ix: Option<usize>,
+        key: String,
+        locale: String,
+    },
     /// Delete a message key (including multiline declarations) across all language files in the
     /// project and re-compile outputs.
     DeleteMessage {
@@ -184,6 +190,7 @@ pub enum SummaryFilter {
     Issues,
     Missing,
     Untranslated,
+    NeedsUpdate,
     Protected,
     Duplicates,
     Extra,
@@ -1497,6 +1504,21 @@ impl ProjectSummaryView {
                                             cx.theme().info,
                                             span.clone(),
                                         ),
+                                        LocaleItemState::Stale { span, .. } => (
+                                            tf(
+                                                keys::SUMMARY_BADGE_NEEDS_UPDATE,
+                                                &[("locale", loc_code.as_str().into())],
+                                            ),
+                                            tf(
+                                                keys::TOOLTIP_SUMMARY_JUMP_LOCALE_NEEDS_UPDATE,
+                                                &[
+                                                    ("locale", loc_code.as_str().into()),
+                                                    ("key", item_key.as_str().into()),
+                                                ],
+                                            ),
+                                            cx.theme().warning,
+                                            span.clone(),
+                                        ),
                                         LocaleItemState::Untranslated { span, .. } => (
                                             tf(
                                                 keys::SUMMARY_BADGE_UNTRANSLATED,
@@ -1538,6 +1560,7 @@ impl ProjectSummaryView {
                                     );
 
                                     let is_identical_approved = loc_status.state.is_identical();
+                                    let is_stale_entry = loc_status.state.is_stale();
                                     let can_accept_identical = loc_status.state.is_untranslated()
                                         && loc_status
                                             .preview
@@ -1578,6 +1601,7 @@ impl ProjectSummaryView {
                                                         chip_jump_span.clone(),
                                                         can_accept_identical,
                                                         is_identical_approved,
+                                                        is_stale_entry,
                                                     )
                                                 })
                                                 .child(status_chip(label, color, cx)),
@@ -2357,6 +2381,15 @@ impl ProjectSummaryView {
                         t(keys::SUMMARY_FILTER_UNTRANSLATED),
                         t(keys::TOOLTIP_SUMMARY_FILTER_UNTRANSLATED),
                         Some(summary.total_untranslated),
+                        cx,
+                    ))
+                    .child(self.render_filter_pill(
+                        "filter-needs-update",
+                        "summary.filter.needs-update",
+                        SummaryFilter::NeedsUpdate,
+                        t(keys::SUMMARY_FILTER_NEEDS_UPDATE),
+                        t(keys::TOOLTIP_SUMMARY_FILTER_NEEDS_UPDATE),
+                        Some(summary.total_stale),
                         cx,
                     ))
                     .child(self.render_filter_pill(
@@ -3347,11 +3380,13 @@ fn merge_locale_summary(
             translated_count: 0,
             protected_count: 0,
             untranslated_count: 0,
+            stale_count: 0,
             missing_count: 0,
             duplicate_count: 0,
             extra_count: 0,
             missing_keys: Vec::new(),
             untranslated_keys: Vec::new(),
+            stale_keys: Vec::new(),
             duplicate_keys: Vec::new(),
             extra_keys: Vec::new(),
         });
@@ -3363,6 +3398,7 @@ fn merge_locale_summary(
     entry.translated_count += loc.translated_count;
     entry.protected_count += loc.protected_count;
     entry.untranslated_count += loc.untranslated_count;
+    entry.stale_count += loc.stale_count;
     entry.missing_count += loc.missing_count;
     entry.duplicate_count += loc.duplicate_count;
     entry.extra_count += loc.extra_count;
@@ -3370,6 +3406,7 @@ fn merge_locale_summary(
     entry
         .untranslated_keys
         .extend(loc.untranslated_keys.iter().cloned());
+    entry.stale_keys.extend(loc.stale_keys.iter().cloned());
     entry
         .duplicate_keys
         .extend(loc.duplicate_keys.iter().cloned());
@@ -3390,6 +3427,7 @@ pub fn aggregate_workspace_slices(
     let mut total_protected = 0usize;
     let mut total_missing_keys = 0usize;
     let mut total_untranslated = 0usize;
+    let mut total_stale = 0usize;
     let mut total_duplicate_keys = 0usize;
     let mut total_extra_keys = 0usize;
     let mut total_target_slots = 0usize;
@@ -3418,6 +3456,7 @@ pub fn aggregate_workspace_slices(
             total_protected += s.total_protected;
             total_missing_keys += s.total_missing_keys;
             total_untranslated += s.total_untranslated;
+            total_stale += s.total_stale;
             total_duplicate_keys += s.total_duplicate_keys;
             total_extra_keys += s.total_extra_keys;
             total_target_slots += s.total_messages * s.target_locales.len();
@@ -3476,6 +3515,7 @@ pub fn aggregate_workspace_slices(
         total_protected,
         total_missing_keys,
         total_untranslated,
+        total_stale,
         total_duplicate_keys,
         total_extra_keys,
         locales: locales_map.into_values().collect(),
@@ -3590,11 +3630,15 @@ fn item_matches_filters(
         SummaryFilter::Issues => {
             source_dup
                 || check_locales(&|s| {
-                    s.state.is_missing() || s.state.is_untranslated() || !s.duplicates.is_empty()
+                    s.state.is_missing()
+                        || s.state.is_untranslated()
+                        || s.state.is_stale()
+                        || !s.duplicates.is_empty()
                 })
         }
         SummaryFilter::Missing => check_locales(&|s| s.state.is_missing()),
         SummaryFilter::Untranslated => check_locales(&|s| s.state.is_untranslated()),
+        SummaryFilter::NeedsUpdate => check_locales(&|s| s.state.is_stale()),
         SummaryFilter::Protected => item.is_protected || check_locales(&|s| s.state.is_protected()),
         SummaryFilter::Duplicates => source_dup || check_locales(&|s| !s.duplicates.is_empty()),
         SummaryFilter::Translated => {
@@ -4198,8 +4242,26 @@ fn build_summary_locale_chip_context_menu(
     jump_span: SpanInfo,
     can_accept_identical: bool,
     is_identical_approved: bool,
+    is_stale_entry: bool,
 ) -> PopupMenu {
-    if can_accept_identical || is_identical_approved {
+    if is_stale_entry {
+        let v = summary_view.clone();
+        let k = key.clone();
+        let l = locale.clone();
+        menu = menu.item(
+            PopupMenuItem::new(t(keys::SUMMARY_CTX_MARK_UP_TO_DATE))
+                .icon(IconName::Check)
+                .on_click(move |_, _window, cx| {
+                    v.update(cx, |_, cx| {
+                        cx.emit(ProjectSummaryEvent::MarkUpToDate {
+                            project_ix,
+                            key: k.clone(),
+                            locale: l.clone(),
+                        });
+                    });
+                }),
+        );
+    } else if can_accept_identical || is_identical_approved {
         let approved = can_accept_identical;
         let label = if approved {
             t(keys::SUMMARY_CTX_ACCEPT_AS_TRANSLATED)

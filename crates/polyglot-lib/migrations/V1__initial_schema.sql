@@ -180,6 +180,10 @@ CREATE TABLE translation_state (
 CREATE INDEX idx_translation_state_lookup
     ON translation_state (project_id, locale, state);
 
+CREATE INDEX idx_translation_state_stale
+    ON translation_state (project_id, locale, entry_key)
+    WHERE state = 'stale';
+
 -- Per-document translation tracking for localized plain-text files
 CREATE TABLE document_state (
     project_id                  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

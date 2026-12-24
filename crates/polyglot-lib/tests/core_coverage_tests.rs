@@ -953,11 +953,13 @@ fn status_edge_cases_hashing_and_previews() {
         translated_count: 0,
         protected_count: 0,
         untranslated_count: 0,
+        stale_count: 0,
         missing_count: 0,
         duplicate_count: 0,
         extra_count: 0,
         missing_keys: Vec::new(),
         untranslated_keys: Vec::new(),
+        stale_keys: Vec::new(),
         duplicate_keys: Vec::new(),
         extra_keys: Vec::new(),
     };

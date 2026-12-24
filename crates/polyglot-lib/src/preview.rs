@@ -42,6 +42,8 @@ pub enum PreviewLocaleStatus {
     Source,
     /// Target locale has a non-empty translation that differs from the source.
     Translated,
+    /// Target locale was translated previously, but the source message changed since then.
+    Stale,
     /// Target locale entry is empty or identical to the source.
     Untranslated,
     /// Message key is absent in this target locale.
@@ -149,17 +151,19 @@ pub fn build_message_preview(
         key,
         &crate::status::TerminologyIdenticalMatcher::default(),
         &crate::status::ApprovedIdenticalMatcher::default(),
+        &crate::status::StaleEntriesMatcher::default(),
     )
 }
 
-/// Builds a [`MessagePreviewSnapshot`] for `key` using per-locale Terminology loan-word and
-/// per-entry approved-identical matchers so accepted identical targets show as `Translated`
-/// with `is_identical = true`.
+/// Builds a [`MessagePreviewSnapshot`] for `key` using per-locale Terminology loan-word,
+/// per-entry approved-identical and stale matchers so accepted identical targets show as
+/// `Translated` (`is_identical = true`) and stale targets show as `Stale` (needs update).
 pub fn build_message_preview_with_matchers(
     catalog: &ProjectCatalog,
     key: &str,
     terminology_identical: &crate::status::TerminologyIdenticalMatcher,
     approved_identical: &crate::status::ApprovedIdenticalMatcher,
+    stale_entries: &crate::status::StaleEntriesMatcher,
 ) -> Option<MessagePreviewSnapshot> {
     let source_res = catalog.locales.get(&catalog.source_locale)?;
     let source_pattern = find_pattern_by_key(source_res, key)?;
@@ -201,6 +205,8 @@ pub fn build_message_preview_with_matchers(
                     } else {
                         (PreviewLocaleStatus::Untranslated, false)
                     }
+                } else if stale_entries.contains(&loc_str, key) {
+                    (PreviewLocaleStatus::Stale, false)
                 } else {
                     (PreviewLocaleStatus::Translated, false)
                 }

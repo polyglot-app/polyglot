@@ -76,6 +76,15 @@ pub enum MessageEditorPanelEvent {
         /// `true` to accept as translated, `false` to mark as untranslated.
         approved: bool,
     },
+    /// Emitted when the user marks a stale ("Needs update") target translation as up to date.
+    MarkUpToDate {
+        /// Optional target project index when opened from a workspace summary.
+        project_ix: Option<usize>,
+        /// Message key (or `msg.attr`) being updated.
+        key: String,
+        /// Target locale tag.
+        locale: String,
+    },
     /// Emitted when the user clicks Save to persist edited locale values and recompile.
     SaveLocaleEdits {
         /// Optional target project index when opened from a workspace summary.
@@ -1756,6 +1765,7 @@ impl MessageEditorPanel {
         );
         let loc_for_click = entry.locale.clone();
         let is_identical_approved = !entry.is_source && entry.is_identical;
+        let is_stale_entry = !entry.is_source && entry.status == PreviewLocaleStatus::Stale;
         let can_accept_identical = !entry.is_source
             && entry.status == PreviewLocaleStatus::Untranslated
             && entry
@@ -1872,6 +1882,7 @@ impl MessageEditorPanel {
                     row_locale.clone(),
                     can_accept_identical,
                     is_identical_approved,
+                    is_stale_entry,
                     can_translate_row,
                 )
             })
@@ -1891,9 +1902,27 @@ fn build_target_locale_row_context_menu(
     locale: String,
     can_accept_identical: bool,
     is_identical_approved: bool,
+    is_stale_entry: bool,
     can_translate_row: bool,
 ) -> PopupMenu {
-    if can_accept_identical || is_identical_approved {
+    if is_stale_entry {
+        let panel_up = panel_entity.clone();
+        let loc_up = locale.clone();
+        let key_up = key;
+        menu = menu.item(
+            PopupMenuItem::new(t(keys::SUMMARY_CTX_MARK_UP_TO_DATE))
+                .icon(IconName::Check)
+                .on_click(move |_, _window, cx| {
+                    panel_up.update(cx, |_, cx| {
+                        cx.emit(MessageEditorPanelEvent::MarkUpToDate {
+                            project_ix,
+                            key: key_up.clone(),
+                            locale: loc_up.clone(),
+                        });
+                    });
+                }),
+        );
+    } else if can_accept_identical || is_identical_approved {
         let approved = can_accept_identical;
         let label = if approved {
             t(keys::SUMMARY_CTX_ACCEPT_AS_TRANSLATED)
@@ -2157,6 +2186,10 @@ fn status_badge_style(status: PreviewLocaleStatus, cx: &App) -> (String, Hsla) {
         PreviewLocaleStatus::Translated => {
             (t(keys::PREVIEW_MODAL_STATUS_TRANSLATED), cx.theme().success)
         }
+        PreviewLocaleStatus::Stale => (
+            t(keys::PREVIEW_MODAL_STATUS_NEEDS_UPDATE),
+            cx.theme().warning,
+        ),
         PreviewLocaleStatus::Untranslated => (
             t(keys::PREVIEW_MODAL_STATUS_UNTRANSLATED),
             cx.theme().warning,

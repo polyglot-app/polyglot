@@ -1318,6 +1318,13 @@ impl PolyglotStudio {
             } => {
                 self.set_entry_approved_identical(*project_ix, key, locale, *approved, window, cx);
             }
+            MessageEditorPanelEvent::MarkUpToDate {
+                project_ix,
+                key,
+                locale,
+            } => {
+                self.mark_entry_up_to_date(*project_ix, key, locale, window, cx);
+            }
             MessageEditorPanelEvent::SaveLocaleEdits {
                 project_ix,
                 key,

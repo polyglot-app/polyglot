@@ -316,7 +316,9 @@ mod project_summary_tests {
             locales: Default::default(),
         };
         let fr_preview = match &fr_state {
-            LocaleItemState::Translated { .. } => Some(format!("FR: {preview}")),
+            LocaleItemState::Translated { .. } | LocaleItemState::Stale { .. } => {
+                Some(format!("FR: {preview}"))
+            }
             LocaleItemState::Untranslated { .. } | LocaleItemState::Protected { .. } => {
                 Some(preview.to_string())
             }
@@ -362,6 +364,7 @@ mod project_summary_tests {
             total_protected: 0,
             total_missing_keys: 1,
             total_untranslated: 1,
+            total_stale: 0,
             total_duplicate_keys: 1,
             total_extra_keys: 1,
             locales: vec![
@@ -372,11 +375,13 @@ mod project_summary_tests {
                     translated_count: 3,
                     protected_count: 0,
                     untranslated_count: 0,
+                    stale_count: 0,
                     missing_count: 0,
                     duplicate_count: 0,
                     extra_count: 0,
                     missing_keys: Vec::new(),
                     untranslated_keys: Vec::new(),
+                    stale_keys: Vec::new(),
                     duplicate_keys: Vec::new(),
                     extra_keys: Vec::new(),
                 },
@@ -387,11 +392,13 @@ mod project_summary_tests {
                     translated_count: 1,
                     protected_count: 0,
                     untranslated_count: 1,
+                    stale_count: 0,
                     missing_count: 1,
                     duplicate_count: 1,
                     extra_count: 1,
                     missing_keys: vec!["missing_key".to_string()],
                     untranslated_keys: vec!["goodbye".to_string()],
+                    stale_keys: Vec::new(),
                     duplicate_keys: Vec::new(),
                     extra_keys: Vec::new(),
                 },
@@ -543,6 +550,7 @@ mod project_summary_tests {
             total_protected: 0,
             total_missing_keys: 0,
             total_untranslated: items.len(),
+            total_stale: 0,
             total_duplicate_keys: 0,
             total_extra_keys: 0,
             locales: Vec::new(),
@@ -675,6 +683,7 @@ mod project_summary_tests {
             total_protected: 0,
             total_missing_keys: 0,
             total_untranslated: 0,
+            total_stale: 0,
             total_duplicate_keys: 0,
             total_extra_keys: 0,
             locales: vec![LocaleStatusSummary {
@@ -684,11 +693,13 @@ mod project_summary_tests {
                 translated_count: 2,
                 protected_count: 0,
                 untranslated_count: 0,
+                stale_count: 0,
                 missing_count: 0,
                 duplicate_count: 0,
                 extra_count: 0,
                 missing_keys: Vec::new(),
                 untranslated_keys: Vec::new(),
+                stale_keys: Vec::new(),
                 duplicate_keys: Vec::new(),
                 extra_keys: Vec::new(),
             }],
@@ -2103,6 +2114,7 @@ output = "build/docs"
             total_protected: 0,
             total_missing_keys: 0,
             total_untranslated: 0,
+            total_stale: 0,
             total_duplicate_keys: 0,
             total_extra_keys: 0,
             locales: Vec::new(),
@@ -2119,6 +2131,7 @@ output = "build/docs"
             total_protected: 0,
             total_missing_keys: 0,
             total_untranslated: 0,
+            total_stale: 0,
             total_duplicate_keys: 0,
             total_extra_keys: 0,
             locales: Vec::new(),

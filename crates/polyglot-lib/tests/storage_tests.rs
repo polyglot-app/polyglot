@@ -1556,6 +1556,7 @@ source_dir = "locales"
         &polyglot_lib::ProtectedTermMatcher::default(),
         &polyglot_lib::TerminologyIdenticalMatcher::default(),
         &approved_matcher,
+        &polyglot_lib::StaleEntriesMatcher::default(),
     );
     let item = status
         .items
@@ -1571,6 +1572,7 @@ source_dir = "locales"
         "nav-services",
         &polyglot_lib::TerminologyIdenticalMatcher::default(),
         &approved_matcher,
+        &polyglot_lib::StaleEntriesMatcher::default(),
     )
     .expect("preview snapshot");
     let fr_prev = preview
@@ -1639,12 +1641,115 @@ source_dir = "locales"
         &polyglot_lib::ProtectedTermMatcher::default(),
         &polyglot_lib::TerminologyIdenticalMatcher::default(),
         &approved_after_src_edit,
+        &polyglot_lib::StaleEntriesMatcher::default(),
     )
     .items[0];
     assert!(
         !item_after.locales["fr"].state.is_identical(),
         "changing source text must invalidate approved_identical"
     );
+
+    Ok(())
+}
+
+#[test]
+fn stale_entries_detected_on_source_change_and_cleared_by_mark_up_to_date()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("stale_proj");
+    std::fs::create_dir_all(root.join("locales/en"))?;
+    std::fs::create_dir_all(root.join("locales/fr"))?;
+    std::fs::write(
+        root.join("polyglot.toml"),
+        r#"version = 1
+
+[project]
+name = "Stale Demo"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+"#,
+    )?;
+    std::fs::write(root.join("locales/en/ui.mf2"), "greeting = Hello\n")?;
+    std::fs::write(root.join("locales/fr/ui.mf2"), "greeting = Bonjour\n")?;
+
+    let cfg = PolyglotConfig::load(&root.join("polyglot.toml"))?;
+    let db_path = dir.path().join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path)?;
+    store.sync_project_from_disk_fresh(&root, &cfg)?;
+    assert!(store.list_stale_entries(&root)?.is_empty());
+
+    // Edit source message without updating `fr` -> `fr` becomes stale ("Needs update").
+    store.upsert_entries(
+        &root,
+        &cfg,
+        "en",
+        &[EntryUpsert {
+            key: "greeting".to_string(),
+            body: "Hello there!".to_string(),
+            attributes: IndexMap::new(),
+            comment: None,
+            file: None,
+            approved_identical: false,
+        }],
+        TranslationOrigin::Human,
+        Some("tester"),
+        Some("Edit source greeting"),
+    )?;
+
+    let stale_set = store.list_stale_entries(&root)?;
+    assert!(stale_set.contains(&("fr".to_string(), "greeting".to_string())));
+
+    let stale_matcher = polyglot_lib::StaleEntriesMatcher::from_set(stale_set);
+    let catalog = polyglot_lib::load_catalog(&root, &cfg)?;
+    let status = polyglot_lib::compute_project_status_with_matchers(
+        &catalog,
+        &polyglot_lib::ProtectedTermMatcher::default(),
+        &polyglot_lib::TerminologyIdenticalMatcher::default(),
+        &polyglot_lib::ApprovedIdenticalMatcher::default(),
+        &stale_matcher,
+    );
+    assert_eq!(status.total_stale, 1);
+    assert!(status.items[0].locales["fr"].state.is_stale());
+    assert!(status.items[0].has_issues());
+    let fr_summary = status
+        .locales
+        .iter()
+        .find(|l| l.locale == "fr")
+        .expect("fr summary");
+    assert_eq!(fr_summary.stale_count, 1);
+    assert_eq!(fr_summary.completion_percent(), 0);
+
+    let preview = polyglot_lib::build_message_preview_with_matchers(
+        &catalog,
+        "greeting",
+        &polyglot_lib::TerminologyIdenticalMatcher::default(),
+        &polyglot_lib::ApprovedIdenticalMatcher::default(),
+        &stale_matcher,
+    )
+    .expect("preview snapshot");
+    let fr_prev = preview
+        .locales
+        .iter()
+        .find(|l| l.locale == "fr")
+        .expect("fr preview");
+    assert_eq!(fr_prev.status, polyglot_lib::PreviewLocaleStatus::Stale);
+
+    // Mark `fr` as up to date -> clears stale flag immediately.
+    store.mark_entry_up_to_date(&root, &cfg, "fr", "greeting")?;
+    assert!(store.list_stale_entries(&root)?.is_empty());
+
+    let stale_after = polyglot_lib::StaleEntriesMatcher::from_set(store.list_stale_entries(&root)?);
+    let status_after = polyglot_lib::compute_project_status_with_matchers(
+        &catalog,
+        &polyglot_lib::ProtectedTermMatcher::default(),
+        &polyglot_lib::TerminologyIdenticalMatcher::default(),
+        &polyglot_lib::ApprovedIdenticalMatcher::default(),
+        &stale_after,
+    );
+    assert_eq!(status_after.total_stale, 0);
+    assert!(status_after.items[0].locales["fr"].state.is_translated());
 
     Ok(())
 }

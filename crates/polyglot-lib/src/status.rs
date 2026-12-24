@@ -174,6 +174,51 @@ impl ApprovedIdenticalMatcher {
     }
 }
 
+/// Fast in-memory `O(1)` matcher for target entries currently marked `'stale'` in SQLite
+/// `translation_state` because the source message changed after translation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StaleEntriesMatcher {
+    entries: HashSet<(String, String)>,
+}
+
+impl StaleEntriesMatcher {
+    /// Creates an empty [`StaleEntriesMatcher`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Wraps a `(locale_lowercase, entry_key)` set loaded from SQLite `translation_state`.
+    pub fn from_set(entries: HashSet<(String, String)>) -> Self {
+        Self { entries }
+    }
+
+    /// Registers `(locale, key)` as stale (needs update).
+    pub fn insert(&mut self, locale: &str, key: &str) {
+        self.entries
+            .insert((locale.trim().to_ascii_lowercase(), key.to_string()));
+    }
+
+    /// Returns `true` if no stale entries have been registered.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Returns `true` if `(locale, key)` is marked stale (needs update).
+    pub fn contains(&self, locale: &str, key: &str) -> bool {
+        if self.entries.is_empty() {
+            return false;
+        }
+        let loc = locale.trim().to_ascii_lowercase();
+        if self.entries.contains(&(loc.clone(), key.to_string())) {
+            return true;
+        }
+        if let Some((base_key, _)) = key.split_once('.') {
+            return self.entries.contains(&(loc, base_key.to_string()));
+        }
+        false
+    }
+}
+
 /// Translation state for a single source key within one target locale.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -197,6 +242,13 @@ pub enum LocaleItemState {
         /// Source span of the target entry.
         span: SpanInfo,
     },
+    /// Key exists in target locale, but the source message changed since it was last translated.
+    Stale {
+        /// Canonical 64-bit hash of the target pattern.
+        hash: u64,
+        /// Source span of the target entry.
+        span: SpanInfo,
+    },
     /// Key exists in target locale, but its value is empty or hashes equal to the source value.
     Untranslated {
         /// Canonical 64-bit hash of the target pattern.
@@ -214,6 +266,7 @@ impl LocaleItemState {
         match self {
             Self::Translated { span, .. }
             | Self::Protected { span, .. }
+            | Self::Stale { span, .. }
             | Self::Untranslated { span, .. } => Some(span),
             Self::Missing => None,
         }
@@ -232,6 +285,11 @@ impl LocaleItemState {
     /// Returns `true` if this state is [`LocaleItemState::Protected`].
     pub fn is_protected(&self) -> bool {
         matches!(self, Self::Protected { .. })
+    }
+
+    /// Returns `true` if this state is [`LocaleItemState::Stale`].
+    pub fn is_stale(&self) -> bool {
+        matches!(self, Self::Stale { .. })
     }
 
     /// Returns `true` if this state is [`LocaleItemState::Untranslated`].
@@ -294,6 +352,14 @@ impl MessageStatusEntry {
             .count()
     }
 
+    /// Returns the number of target locales where this key is marked stale (needs update).
+    pub fn stale_count(&self) -> usize {
+        self.locales
+            .values()
+            .filter(|s| s.state.is_stale())
+            .count()
+    }
+
     /// Returns the number of target locales where this key is marked protected.
     pub fn protected_count(&self) -> usize {
         self.locales
@@ -312,9 +378,12 @@ impl MessageStatusEntry {
                 .sum::<usize>()
     }
 
-    /// Returns `true` if this key has any missing, untranslated or duplicate occurrences.
+    /// Returns `true` if this key has any missing, untranslated, stale or duplicate occurrences.
     pub fn has_issues(&self) -> bool {
-        self.missing_count() > 0 || self.untranslated_count() > 0 || self.duplicate_count() > 0
+        self.missing_count() > 0
+            || self.untranslated_count() > 0
+            || self.stale_count() > 0
+            || self.duplicate_count() > 0
     }
 }
 
@@ -349,6 +418,9 @@ pub struct LocaleStatusSummary {
     pub protected_count: usize,
     /// Number of source keys present but untranslated in this locale.
     pub untranslated_count: usize,
+    /// Number of source keys whose source text changed since translation (needs update).
+    #[serde(default)]
+    pub stale_count: usize,
     /// Number of source keys missing from this locale.
     pub missing_count: usize,
     /// Number of duplicate key occurrences in this locale.
@@ -359,6 +431,9 @@ pub struct LocaleStatusSummary {
     pub missing_keys: Vec<String>,
     /// Keys present in this locale that are empty or identical to the source.
     pub untranslated_keys: Vec<String>,
+    /// Keys whose source text changed since translation (needs update).
+    #[serde(default)]
+    pub stale_keys: Vec<String>,
     /// Duplicate key occurrences recorded in this locale.
     pub duplicate_keys: Vec<DuplicateKeyOccurrence>,
     /// Extraneous target-only keys present in this locale.
@@ -394,6 +469,9 @@ pub struct ProjectStatusSummary {
     pub total_missing_keys: usize,
     /// Total untranslated entries across all target locales.
     pub total_untranslated: usize,
+    /// Total stale (needs update) entries across all target locales.
+    #[serde(default)]
+    pub total_stale: usize,
     /// Total duplicate key occurrences across all locales.
     pub total_duplicate_keys: usize,
     /// Total extraneous target-only keys across all target locales.
@@ -893,6 +971,7 @@ fn classify_target_item(
     trg_item: Option<&FlattenedSourceItem>,
     is_protected: bool,
     is_approved_identical: bool,
+    is_stale: bool,
 ) -> LocaleItemState {
     let Some(trg_item) = trg_item else {
         return LocaleItemState::Missing;
@@ -920,6 +999,12 @@ fn classify_target_item(
                 hash: trg_item.hash,
                 span: trg_item.span.clone(),
             }
+        };
+    }
+    if is_stale {
+        return LocaleItemState::Stale {
+            hash: trg_item.hash,
+            span: trg_item.span.clone(),
         };
     }
     LocaleItemState::Translated {
@@ -957,16 +1042,18 @@ pub fn compute_project_status_with_protected(
         protected,
         &TerminologyIdenticalMatcher::default(),
         &ApprovedIdenticalMatcher::default(),
+        &StaleEntriesMatcher::default(),
     )
 }
 
 /// Computes the project-wide translation status summary using Protected Term, per-locale
-/// Terminology identical loan-word and per-entry approved-identical matchers.
+/// Terminology identical loan-word, per-entry approved-identical and stale matchers.
 pub fn compute_project_status_with_matchers(
     catalog: &ProjectCatalog,
     protected: &ProtectedTermMatcher,
     terminology_identical: &TerminologyIdenticalMatcher,
     approved_identical: &ApprovedIdenticalMatcher,
+    stale_entries: &StaleEntriesMatcher,
 ) -> ProjectStatusSummary {
     let source_locale_str = catalog.source_locale.to_string();
     let source_res = catalog.locales.get(&catalog.source_locale);
@@ -1026,11 +1113,13 @@ pub fn compute_project_status_with_matchers(
         translated_count: total_messages,
         protected_count: protected_keys.len(),
         untranslated_count: 0,
+        stale_count: 0,
         missing_count: 0,
         duplicate_count: source_dups_list.len(),
         extra_count: 0,
         missing_keys: Vec::new(),
         untranslated_keys: Vec::new(),
+        stale_keys: Vec::new(),
         duplicate_keys: source_dups_list.clone(),
         extra_keys: Vec::new(),
     });
@@ -1039,6 +1128,7 @@ pub fn compute_project_status_with_matchers(
     let mut total_protected = 0usize;
     let mut total_missing_keys = 0usize;
     let mut total_untranslated = 0usize;
+    let mut total_stale = 0usize;
     let mut total_extra_keys = 0usize;
     let mut all_extra_items = Vec::new();
 
@@ -1055,6 +1145,7 @@ pub fn compute_project_status_with_matchers(
         let mut protected_count = 0usize;
         let mut missing_keys = Vec::new();
         let mut untranslated_keys = Vec::new();
+        let mut stale_keys = Vec::new();
 
         for (key, src_item) in &source_items {
             let is_protected = protected_keys.contains(key.as_str());
@@ -1063,14 +1154,17 @@ pub fn compute_project_status_with_matchers(
                     .exact_text
                     .as_deref()
                     .is_some_and(|t| terminology_identical.is_exact_match(loc_str, t));
+            let is_stale = stale_entries.contains(loc_str, key);
             match classify_target_item(
                 src_item,
                 loc_items.get(key),
                 is_protected,
                 is_approved_identical,
+                is_stale,
             ) {
                 LocaleItemState::Missing => missing_keys.push(key.clone()),
                 LocaleItemState::Untranslated { .. } => untranslated_keys.push(key.clone()),
+                LocaleItemState::Stale { .. } => stale_keys.push(key.clone()),
                 LocaleItemState::Protected { .. } => protected_count += 1,
                 LocaleItemState::Translated { .. } => translated_count += 1,
             }
@@ -1093,6 +1187,7 @@ pub fn compute_project_status_with_matchers(
 
         let missing_count = missing_keys.len();
         let untranslated_count = untranslated_keys.len();
+        let stale_count = stale_keys.len();
         let duplicate_count = loc_dups.len();
         let extra_count = extra_keys.len();
 
@@ -1100,6 +1195,7 @@ pub fn compute_project_status_with_matchers(
         total_protected += protected_count;
         total_missing_keys += missing_count;
         total_untranslated += untranslated_count;
+        total_stale += stale_count;
         total_extra_keys += extra_count;
 
         locales.push(LocaleStatusSummary {
@@ -1109,11 +1205,13 @@ pub fn compute_project_status_with_matchers(
             translated_count,
             protected_count,
             untranslated_count,
+            stale_count,
             missing_count,
             duplicate_count,
             extra_count,
             missing_keys,
             untranslated_keys,
+            stale_keys,
             duplicate_keys: loc_dups,
             extra_keys,
         });
@@ -1132,8 +1230,14 @@ pub fn compute_project_status_with_matchers(
                     .exact_text
                     .as_deref()
                     .is_some_and(|t| terminology_identical.is_exact_match(loc_str, t));
-            let state =
-                classify_target_item(src_item, target_item, is_protected, is_approved_identical);
+            let is_stale = stale_entries.contains(loc_str, key);
+            let state = classify_target_item(
+                src_item,
+                target_item,
+                is_protected,
+                is_approved_identical,
+                is_stale,
+            );
             let preview = target_item.map(|item| item.preview.clone());
 
             let dup_spans = target_dups_by_locale
@@ -1182,6 +1286,7 @@ pub fn compute_project_status_with_matchers(
         total_protected,
         total_missing_keys,
         total_untranslated,
+        total_stale,
         total_duplicate_keys,
         total_extra_keys,
         locales,

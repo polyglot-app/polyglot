@@ -87,7 +87,7 @@ pub use status::{
     ApprovedIdenticalMatcher, DocumentItemState, DocumentItemStatus, EnforceableProtectedStats,
     ExtraKeyEntry, LocaleDocumentStatusSummary, LocaleItemState, LocaleItemStatus,
     LocaleStatusSummary, MessageStatusEntry, ProjectDocumentsStatusSummary, ProjectStatusSummary,
-    ProtectedTermMatcher, StaleKeysStats, StoredDocumentState, SyncKeysStats,
+    ProtectedTermMatcher, StaleEntriesMatcher, StaleKeysStats, StoredDocumentState, SyncKeysStats,
     TerminologyIdenticalMatcher, compute_documents_status, compute_documents_status_with_states,
     compute_project_status, compute_project_status_with_matchers,
     compute_project_status_with_protected, enforceable_protected_stats_for_summaries, hash_pattern,

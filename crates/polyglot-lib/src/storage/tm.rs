@@ -855,6 +855,93 @@ impl TranslationStore {
         Ok(out)
     }
 
+    /// Returns all `(locale_lowercase, entry_key)` pairs currently marked `'stale'` in
+    /// `translation_state` for `project_root` (using the partial stale index for fast O(k) reads).
+    pub fn list_stale_entries(
+        &self,
+        project_root: &Path,
+    ) -> Result<HashSet<(String, String)>, PolyglotError> {
+        let root_str = crate::storage::sync::canonicalize_project_root(project_root);
+        let project_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM projects WHERE canonical_root = ?1",
+                params![root_str],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(project_id) = project_id else {
+            return Ok(HashSet::new());
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT locale, entry_key
+             FROM translation_state
+             WHERE project_id = ?1 AND state = 'stale'",
+        )?;
+        let rows = stmt.query_map(params![project_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut out = HashSet::new();
+        for r in rows {
+            let (locale, key) = r?;
+            out.insert((locale.to_ascii_lowercase(), key));
+        }
+        Ok(out)
+    }
+
+    /// Marks a stale target-locale entry as up to date with the current source semantic hash
+    /// (for minor source edits such as typo or punctuation fixes that do not require changing
+    /// the target translation).
+    pub fn mark_entry_up_to_date(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        entry_key: &str,
+    ) -> Result<(), PolyglotError> {
+        let project = self.sync_project_config(project_root, config)?;
+        let canonical_locale = canonicalize_locale_tag(locale);
+        let locale = canonical_locale.as_str();
+        if locale == project.source_locale {
+            return Err(PolyglotError::Storage(format!(
+                "cannot mark source locale '{locale}' entry '{entry_key}' as up to date"
+            )));
+        }
+        let base_key = entry_key.split('.').next().unwrap_or(entry_key);
+        let src: Option<(i64, String)> = self
+            .conn
+            .query_row(
+                "SELECT semantic_hash, raw_body FROM entries
+                 WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message' AND entry_key = ?3",
+                params![project.id, project.source_locale, base_key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((src_hash, src_body)) = src else {
+            return Err(PolyglotError::Storage(format!(
+                "source entry '{base_key}' not found in locale '{}'",
+                project.source_locale
+            )));
+        };
+        self.conn.execute(
+            "UPDATE translation_state
+             SET state = 'translated',
+                 source_hash_at_translation = ?1,
+                 source_body_at_translation = ?2,
+                 updated_at = ?3
+             WHERE project_id = ?4 AND locale = ?5 AND entry_key = ?6 AND state = 'stale'",
+            params![
+                src_hash,
+                src_body,
+                now_epoch_ms(),
+                project.id,
+                locale,
+                base_key
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Reverts existing target locale translations back to the verbatim source text for all
     /// messages (and attributes) whose entire source value exactly matches an active Protected
     /// Term.

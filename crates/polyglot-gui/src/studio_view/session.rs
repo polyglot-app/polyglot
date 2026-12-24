@@ -1192,6 +1192,13 @@ impl PolyglotStudio {
             } => {
                 self.set_entry_approved_identical(*project_ix, key, locale, *approved, window, cx);
             }
+            ProjectSummaryEvent::MarkUpToDate {
+                project_ix,
+                key,
+                locale,
+            } => {
+                self.mark_entry_up_to_date(*project_ix, key, locale, window, cx);
+            }
             ProjectSummaryEvent::DeleteMessage { project_ix, key } => {
                 self.open_delete_message_dialog(*project_ix, key.clone(), window, cx);
             }

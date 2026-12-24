@@ -25,11 +25,16 @@ pub(super) fn compute_status_with_store(
         .and_then(|s| s.list_approved_identical(root_dir).ok())
         .map(polyglot_lib::ApprovedIdenticalMatcher::from_map)
         .unwrap_or_default();
+    let stale_entries = store
+        .and_then(|s| s.list_stale_entries(root_dir).ok())
+        .map(polyglot_lib::StaleEntriesMatcher::from_set)
+        .unwrap_or_default();
     polyglot_lib::compute_project_status_with_matchers(
         catalog,
         &protected,
         &terminology_identical,
         &approved_identical,
+        &stale_entries,
     )
 }
 
@@ -46,11 +51,16 @@ pub(super) fn build_preview_with_store(
         .and_then(|s| s.list_approved_identical(root_dir).ok())
         .map(polyglot_lib::ApprovedIdenticalMatcher::from_map)
         .unwrap_or_default();
+    let stale_entries = store
+        .and_then(|s| s.list_stale_entries(root_dir).ok())
+        .map(polyglot_lib::StaleEntriesMatcher::from_set)
+        .unwrap_or_default();
     polyglot_lib::build_message_preview_with_matchers(
         catalog,
         key,
         &terminology_identical,
         &approved_identical,
+        &stale_entries,
     )
 }
 
@@ -192,6 +202,65 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         self.set_entry_approved_identical(project_ix, key, locale, approved, window, cx);
+    }
+
+    pub(super) fn mark_entry_up_to_date(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        locale: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_ix) else {
+            return;
+        };
+        let root_dir = proj.root_dir.clone();
+        let config_path = proj.config_path.clone();
+        let config = proj.config.clone();
+
+        let Ok(mut store) = self.open_translation_store() else {
+            return;
+        };
+        if let Err(err) = store.mark_entry_up_to_date(&root_dir, &config, locale, key) {
+            warn!(error = %err, key = key, locale = locale, "failed to mark stale entry up to date");
+            return;
+        }
+        if let Ok(cat) = polyglot_lib::load_catalog(&root_dir, &config) {
+            let fresh_status = compute_status_with_store(Some(&store), &root_dir, &cat);
+            self.model
+                .status_cache
+                .insert(canonical_config_key(&config_path), fresh_status.clone());
+            if let Some(p) = self.model.projects.get_mut(target_ix) {
+                p.status_summary = Some(fresh_status);
+            }
+            if self.message_editor_panel_open
+                && self.message_editor_panel.read(cx).project_ix() == project_ix
+                && self.message_editor_panel.read(cx).current_key() == Some(key)
+                && let Some(snap) = build_preview_with_store(Some(&store), &root_dir, &cat, key)
+            {
+                self.message_editor_panel.update(cx, |panel, cx| {
+                    panel.refresh_snapshot_preserving_state(snap, window, cx);
+                });
+            }
+        }
+        self.sync_project_summary_view(false, window, cx);
+        cx.notify();
+    }
+
+    #[doc(hidden)]
+    pub fn mark_entry_up_to_date_for_test(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        locale: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.mark_entry_up_to_date(project_ix, key, locale, window, cx);
     }
 
     pub(super) fn add_message_to_protected_glossary(

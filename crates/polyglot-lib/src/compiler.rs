@@ -9,7 +9,7 @@ use crate::error::PolyglotError;
 use crate::ir::{DuplicateKeyOccurrence, LocaleDocument, LocaleResource, ProjectCatalog, SpanInfo};
 use crate::parser::parser_for;
 use crate::status::{
-    ApprovedIdenticalMatcher, ProjectStatusSummary, ProtectedTermMatcher,
+    ApprovedIdenticalMatcher, ProjectStatusSummary, ProtectedTermMatcher, StaleEntriesMatcher,
     TerminologyIdenticalMatcher, compute_documents_status, compute_project_status_with_matchers,
 };
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -584,11 +584,13 @@ pub fn compile_catalog_for_scope(
         protected,
         &TerminologyIdenticalMatcher::default(),
         &ApprovedIdenticalMatcher::default(),
+        &StaleEntriesMatcher::default(),
     )
 }
 
 /// Compiles a catalog for `scope` using Protected Term, per-locale Terminology identical
-/// loan-word and per-entry approved-identical matchers.
+/// loan-word, per-entry approved-identical and stale matchers.
+#[allow(clippy::too_many_arguments)]
 pub fn compile_catalog_for_scope_with_matchers(
     config: &PolyglotConfig,
     catalog: &ProjectCatalog,
@@ -597,6 +599,7 @@ pub fn compile_catalog_for_scope_with_matchers(
     protected: &ProtectedTermMatcher,
     terminology_identical: &TerminologyIdenticalMatcher,
     approved_identical: &ApprovedIdenticalMatcher,
+    stale_entries: &StaleEntriesMatcher,
 ) -> Result<BuildReport, PolyglotError> {
     let selected_targets: Vec<&TargetConfig> = match target_filter {
         Some(id) => {
@@ -655,6 +658,7 @@ pub fn compile_catalog_for_scope_with_matchers(
             protected,
             terminology_identical,
             approved_identical,
+            stale_entries,
         )
     } else {
         ProjectStatusSummary {
@@ -696,6 +700,10 @@ pub fn compile_project_with_store(
         .list_approved_identical(&project_root)
         .map(ApprovedIdenticalMatcher::from_map)
         .unwrap_or_default();
+    let stale_entries = store
+        .list_stale_entries(&project_root)
+        .map(StaleEntriesMatcher::from_set)
+        .unwrap_or_default();
     let report = compile_catalog_for_scope_with_matchers(
         &config,
         &catalog,
@@ -704,6 +712,7 @@ pub fn compile_project_with_store(
         &protected,
         &terminology_identical,
         &approved_identical,
+        &stale_entries,
     )?;
     Ok((project_root, config, report))
 }
@@ -746,12 +755,14 @@ pub fn compile_project_for_scope(
         protected,
         &terminology_identical,
         &ApprovedIdenticalMatcher::default(),
+        &StaleEntriesMatcher::default(),
     )
 }
 
 /// Loads `polyglot.toml`, discovers only the source unit(s) for `scope`, and compiles matching
-/// targets synchronously using Protected Term, per-locale Terminology loan-word and per-entry
-/// approved-identical matchers.
+/// targets synchronously using Protected Term, per-locale Terminology loan-word, per-entry
+/// approved-identical and stale matchers.
+#[allow(clippy::too_many_arguments)]
 pub fn compile_project_for_scope_with_matchers(
     input_path: &Path,
     target_filter: Option<&str>,
@@ -759,6 +770,7 @@ pub fn compile_project_for_scope_with_matchers(
     protected: &ProtectedTermMatcher,
     terminology_identical: &TerminologyIdenticalMatcher,
     approved_identical: &ApprovedIdenticalMatcher,
+    stale_entries: &StaleEntriesMatcher,
 ) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load(&config_path)?;
@@ -771,6 +783,7 @@ pub fn compile_project_for_scope_with_matchers(
         protected,
         terminology_identical,
         approved_identical,
+        stale_entries,
     )?;
     Ok((project_root, config, report))
 }
@@ -818,13 +831,15 @@ pub async fn compile_project_for_scope_async(
         protected,
         &terminology_identical,
         &ApprovedIdenticalMatcher::default(),
+        &StaleEntriesMatcher::default(),
     )
     .await
 }
 
 /// Loads `polyglot.toml`, discovers only the source unit(s) for `scope`, and compiles matching
-/// targets asynchronously via Tokio using Protected Term, per-locale Terminology loan-word and
-/// per-entry approved-identical matchers.
+/// targets asynchronously via Tokio using Protected Term, per-locale Terminology loan-word,
+/// per-entry approved-identical and stale matchers.
+#[allow(clippy::too_many_arguments)]
 pub async fn compile_project_for_scope_with_matchers_async(
     input_path: &Path,
     target_filter: Option<&str>,
@@ -832,6 +847,7 @@ pub async fn compile_project_for_scope_with_matchers_async(
     protected: &ProtectedTermMatcher,
     terminology_identical: &TerminologyIdenticalMatcher,
     approved_identical: &ApprovedIdenticalMatcher,
+    stale_entries: &StaleEntriesMatcher,
 ) -> Result<(PathBuf, PolyglotConfig, BuildReport), PolyglotError> {
     let (project_root, config_path) = resolve_config_path(input_path);
     let config = PolyglotConfig::load_async(&config_path).await?;
@@ -844,6 +860,7 @@ pub async fn compile_project_for_scope_with_matchers_async(
         protected,
         terminology_identical,
         approved_identical,
+        stale_entries,
     )?;
     Ok((project_root, config, report))
 }

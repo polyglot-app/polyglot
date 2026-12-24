@@ -1094,22 +1094,27 @@ struct ComputedProjectStatus {
 
 fn compute_handle_status(handle: &ProjectHandle) -> Result<ComputedProjectStatus, String> {
     let mut store = TranslationStore::open_default().ok();
-    let (protected, mut terminology_identical, approved_identical) = match store.as_ref() {
-        Some(s) => (
-            s.protected_term_matcher_for_project(&handle.root_dir)
-                .unwrap_or_default(),
-            s.terminology_identical_matcher_for_project(&handle.root_dir)
-                .unwrap_or_default(),
-            s.list_approved_identical(&handle.root_dir)
-                .map(polyglot_lib::ApprovedIdenticalMatcher::from_map)
-                .unwrap_or_default(),
-        ),
-        None => (
-            polyglot_lib::ProtectedTermMatcher::default(),
-            polyglot_lib::TerminologyIdenticalMatcher::default(),
-            polyglot_lib::ApprovedIdenticalMatcher::default(),
-        ),
-    };
+    let (protected, mut terminology_identical, approved_identical, stale_entries) =
+        match store.as_ref() {
+            Some(s) => (
+                s.protected_term_matcher_for_project(&handle.root_dir)
+                    .unwrap_or_default(),
+                s.terminology_identical_matcher_for_project(&handle.root_dir)
+                    .unwrap_or_default(),
+                s.list_approved_identical(&handle.root_dir)
+                    .map(polyglot_lib::ApprovedIdenticalMatcher::from_map)
+                    .unwrap_or_default(),
+                s.list_stale_entries(&handle.root_dir)
+                    .map(polyglot_lib::StaleEntriesMatcher::from_set)
+                    .unwrap_or_default(),
+            ),
+            None => (
+                polyglot_lib::ProtectedTermMatcher::default(),
+                polyglot_lib::TerminologyIdenticalMatcher::default(),
+                polyglot_lib::ApprovedIdenticalMatcher::default(),
+                polyglot_lib::StaleEntriesMatcher::default(),
+            ),
+        };
     if let Ok(cfg_hint) = PolyglotConfig::load(&handle.config_path)
         && let Ok(disk_terms) =
             polyglot_lib::load_terminology_identical_from_disk(&handle.root_dir, &cfg_hint, None)
@@ -1123,6 +1128,7 @@ fn compute_handle_status(handle: &ProjectHandle) -> Result<ComputedProjectStatus
         &protected,
         &terminology_identical,
         &approved_identical,
+        &stale_entries,
     )
     .map_err(|err| format!("Failed to compile project for status: {err}"))?;
     if let Some(ref mut store) = store
