@@ -973,6 +973,24 @@ impl TranslationStore {
         })
     }
 
+    /// Returns deduplicated glossary IDs attached to any of `project_ids` (including workspace
+    /// and global glossaries).
+    pub fn list_glossary_ids_for_projects(
+        &self,
+        project_ids: &[i64],
+    ) -> Result<Vec<String>, PolyglotError> {
+        let mut seen = std::collections::HashSet::new();
+        let mut ids = Vec::new();
+        for &pid in project_ids {
+            for g in self.list_glossaries_for_project(pid)? {
+                if seen.insert(g.id.clone()) {
+                    ids.push(g.id);
+                }
+            }
+        }
+        Ok(ids)
+    }
+
     /// Queries a single keyset-paginated page of glossary history directly from the materialized
     /// `glossary_history_items` SQLite table.
     pub fn query_glossary_history_page(
@@ -983,7 +1001,29 @@ impl TranslationStore {
         before_row_id: Option<i64>,
         page_size: usize,
     ) -> Result<GlossaryHistoryPage, PolyglotError> {
-        if page_size == 0 {
+        self.query_glossaries_history_page(
+            &[glossary_id.to_string()],
+            None,
+            edited_only,
+            search_query,
+            before_row_id,
+            page_size,
+        )
+    }
+
+    /// Queries a single keyset-paginated page of glossary history across multiple `glossary_ids`
+    /// in one indexed SQLite query. When `locale` is `Some(loc)`, includes term-level edits
+    /// (`locale IS NULL`) and translations for `loc`.
+    pub fn query_glossaries_history_page(
+        &self,
+        glossary_ids: &[String],
+        locale: Option<&str>,
+        edited_only: bool,
+        search_query: Option<&str>,
+        before_row_id: Option<i64>,
+        page_size: usize,
+    ) -> Result<GlossaryHistoryPage, PolyglotError> {
+        if page_size == 0 || glossary_ids.is_empty() {
             return Ok(GlossaryHistoryPage {
                 items: Vec::new(),
                 next_cursor: None,
@@ -991,24 +1031,44 @@ impl TranslationStore {
                 has_more: false,
             });
         }
-        let Some(file_label) = ensure_glossary_history_indexed(&self.conn, glossary_id)? else {
+        let mut file_labels: std::collections::HashMap<String, String> =
+            std::collections::HashMap::with_capacity(glossary_ids.len());
+        let mut valid_ids: Vec<&str> = Vec::with_capacity(glossary_ids.len());
+        for gid in glossary_ids {
+            if let Some(label) = ensure_glossary_history_indexed(&self.conn, gid)? {
+                file_labels.insert(gid.clone(), label);
+                valid_ids.push(gid.as_str());
+            }
+        }
+        if valid_ids.is_empty() {
             return Ok(GlossaryHistoryPage {
                 items: Vec::new(),
                 next_cursor: None,
                 next_before_row_id: None,
                 has_more: false,
             });
-        };
+        }
 
         let mut sql = String::from(
-            "SELECT h.id, h.change_hash, h.term_id, h.term_label, h.locale,
+            "SELECT h.id, h.glossary_id, h.change_hash, h.term_id, h.term_label, h.locale,
                     h.kind, h.action, h.previous_preview, h.value_preview, h.is_truncated,
                     h.author_person_id, h.author_label, h.actor_id, h.commit_message, h.created_at
              FROM glossary_history_items h
-             WHERE h.glossary_id = ?",
+             WHERE h.glossary_id IN (",
         );
-        let mut bind_values: Vec<rusqlite::types::Value> =
-            vec![rusqlite::types::Value::Text(glossary_id.to_string())];
+        let mut bind_values: Vec<rusqlite::types::Value> = Vec::new();
+        for (i, &gid) in valid_ids.iter().enumerate() {
+            if i > 0 {
+                sql.push_str(", ");
+            }
+            sql.push('?');
+            bind_values.push(rusqlite::types::Value::Text(gid.to_string()));
+        }
+        sql.push(')');
+        if let Some(loc) = locale {
+            sql.push_str(" AND (h.locale IS NULL OR h.locale = ?)");
+            bind_values.push(rusqlite::types::Value::Text(loc.to_string()));
+        }
         if edited_only {
             sql.push_str(
                 " AND (h.is_initial_commit = 0 OR EXISTS (
@@ -1052,20 +1112,22 @@ impl TranslationStore {
         let rows = stmt
             .query_map(rusqlite::params_from_iter(bind_values.iter()), |r| {
                 let row_id: i64 = r.get(0)?;
-                let change_hash: Vec<u8> = r.get(1)?;
-                let term_id: String = r.get(2)?;
-                let term_label: String = r.get(3)?;
-                let locale: Option<String> = r.get(4)?;
-                let kind_str: String = r.get(5)?;
-                let action_str: String = r.get(6)?;
-                let previous_value: Option<String> = r.get(7)?;
-                let value: Option<String> = r.get(8)?;
-                let is_truncated: i64 = r.get(9)?;
-                let author_person_id: Option<String> = r.get(10)?;
-                let author_label: String = r.get(11)?;
-                let actor_id: String = r.get(12)?;
-                let commit_message: Option<String> = r.get(13)?;
-                let created_at: i64 = r.get(14)?;
+                let gid: String = r.get(1)?;
+                let change_hash: Vec<u8> = r.get(2)?;
+                let term_id: String = r.get(3)?;
+                let term_label: String = r.get(4)?;
+                let locale: Option<String> = r.get(5)?;
+                let kind_str: String = r.get(6)?;
+                let action_str: String = r.get(7)?;
+                let previous_value: Option<String> = r.get(8)?;
+                let value: Option<String> = r.get(9)?;
+                let is_truncated: i64 = r.get(10)?;
+                let author_person_id: Option<String> = r.get(11)?;
+                let author_label: String = r.get(12)?;
+                let actor_id: String = r.get(13)?;
+                let commit_message: Option<String> = r.get(14)?;
+                let created_at: i64 = r.get(15)?;
+                let file_label = file_labels.get(&gid).cloned().unwrap_or_default();
                 Ok(GlossaryHistoryItem {
                     row_id,
                     is_truncated: is_truncated != 0,
@@ -1075,8 +1137,8 @@ impl TranslationStore {
                     author_person_id,
                     actor_id,
                     commit_message,
-                    glossary_id: glossary_id.to_string(),
-                    file_label: file_label.clone(),
+                    glossary_id: gid,
+                    file_label,
                     term_id,
                     term_label,
                     locale,

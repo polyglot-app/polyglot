@@ -27,8 +27,9 @@ pub(super) enum HistoryLocaleKey {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum HistoryPaginationCursor {
-    RowId(i64),
+pub(super) struct HistoryPaginationCursor {
+    pub(super) locale_before_row_id: Option<i64>,
+    pub(super) glossary_before_row_id: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -144,6 +145,7 @@ pub(super) enum HistorySnapshot {
         locale: Option<String>,
         available_locales: Vec<String>,
         items: Vec<crate::history_panel::WorkspaceHistoryItem>,
+        glossary_items: Vec<polyglot_lib::GlossaryHistoryItem>,
     },
     Locale {
         project_root: PathBuf,
@@ -152,6 +154,7 @@ pub(super) enum HistorySnapshot {
         available_locales: Vec<String>,
         is_source: bool,
         items: Vec<polyglot_lib::LocaleHistoryItem>,
+        glossary_items: Vec<polyglot_lib::GlossaryHistoryItem>,
     },
 }
 
@@ -290,6 +293,7 @@ pub(super) fn empty_history_page(req: HistoryRefreshRequest) -> HistoryPageResul
             locale,
             available_locales,
             items: Vec::new(),
+            glossary_items: Vec::new(),
         },
         HistoryRefreshRequest::Locale {
             project_root,
@@ -312,6 +316,7 @@ pub(super) fn empty_history_page(req: HistoryRefreshRequest) -> HistoryPageResul
             available_locales,
             is_source,
             items: Vec::new(),
+            glossary_items: Vec::new(),
         },
     };
     HistoryPageResult {
@@ -358,7 +363,8 @@ pub(super) fn load_history_page_from_store(
     edited_only: bool,
     search_query: &str,
 ) -> HistoryPageResult {
-    let before_row_id = cursor.map(|HistoryPaginationCursor::RowId(id)| id);
+    let locale_before = cursor.and_then(|c| c.locale_before_row_id);
+    let glossary_before = cursor.and_then(|c| c.glossary_before_row_id);
     let search_opt = (!search_query.trim().is_empty()).then(|| search_query.trim().to_string());
     match req {
         HistoryRefreshRequest::Empty => empty_history_page(HistoryRefreshRequest::Empty),
@@ -374,14 +380,17 @@ pub(super) fn load_history_page_from_store(
                     &glossary_id,
                     edited_only,
                     search_opt.as_deref(),
-                    before_row_id,
+                    glossary_before,
                     page_size,
                 )
                 .ok();
             let (items, next_cursor, has_more) = match page {
                 Some(p) => (
                     p.items,
-                    p.next_before_row_id.map(HistoryPaginationCursor::RowId),
+                    p.next_before_row_id.map(|id| HistoryPaginationCursor {
+                        locale_before_row_id: None,
+                        glossary_before_row_id: Some(id),
+                    }),
                     p.has_more,
                 ),
                 None => (Vec::new(), None, false),
@@ -411,40 +420,70 @@ pub(super) fn load_history_page_from_store(
                     id_to_member.insert(rec.id, (project_root, project_name));
                 }
             }
-            let query = polyglot_lib::LocaleHistoryQuery {
-                kinds: filter.to_locale_kinds(),
-                edited_only,
-                entry_key: None,
-                search_query: search_opt,
-                before_row_id,
-                page_size,
-            };
-            let page = store
-                .query_workspace_history_page(&project_ids, locale.as_deref(), &query)
-                .ok();
-            let (items, next_cursor, has_more) = match page {
-                Some(p) => {
-                    let mapped = p
-                        .items
-                        .into_iter()
-                        .filter_map(|rec| {
-                            let (project_root, project_name) =
-                                id_to_member.get(&rec.project_id)?.clone();
-                            Some(crate::history_panel::WorkspaceHistoryItem {
-                                project_root,
-                                project_name,
-                                item: rec.item,
+            let load_locale = filter != crate::history_panel::HistoryFilter::Terms
+                && (cursor.is_none() || locale_before.is_some());
+            let (items, next_loc_id, loc_more) = if load_locale {
+                let query = polyglot_lib::LocaleHistoryQuery {
+                    kinds: filter.to_locale_kinds(),
+                    edited_only,
+                    entry_key: None,
+                    search_query: search_opt.clone(),
+                    before_row_id: locale_before,
+                    page_size,
+                };
+                match store
+                    .query_workspace_history_page(&project_ids, locale.as_deref(), &query)
+                    .ok()
+                {
+                    Some(p) => {
+                        let mapped = p
+                            .items
+                            .into_iter()
+                            .filter_map(|rec| {
+                                let (project_root, project_name) =
+                                    id_to_member.get(&rec.project_id)?.clone();
+                                Some(crate::history_panel::WorkspaceHistoryItem {
+                                    project_root,
+                                    project_name,
+                                    item: rec.item,
+                                })
                             })
-                        })
-                        .collect();
-                    (
-                        mapped,
-                        p.next_before_row_id.map(HistoryPaginationCursor::RowId),
-                        p.has_more,
-                    )
+                            .collect();
+                        (mapped, p.next_before_row_id, p.has_more)
+                    }
+                    None => (Vec::new(), None, false),
                 }
-                None => (Vec::new(), None, false),
+            } else {
+                (Vec::new(), None, false)
             };
+            let load_terms =
+                filter.includes_glossary_terms() && (cursor.is_none() || glossary_before.is_some());
+            let (glossary_items, next_gl_id, gl_more) = if load_terms {
+                let gids = store
+                    .list_glossary_ids_for_projects(&project_ids)
+                    .unwrap_or_default();
+                match store
+                    .query_glossaries_history_page(
+                        &gids,
+                        locale.as_deref(),
+                        edited_only,
+                        search_opt.as_deref(),
+                        glossary_before,
+                        page_size,
+                    )
+                    .ok()
+                {
+                    Some(p) => (p.items, p.next_before_row_id, p.has_more),
+                    None => (Vec::new(), None, false),
+                }
+            } else {
+                (Vec::new(), None, false)
+            };
+            let has_more = loc_more || gl_more;
+            let next_cursor = has_more.then_some(HistoryPaginationCursor {
+                locale_before_row_id: next_loc_id,
+                glossary_before_row_id: next_gl_id,
+            });
             HistoryPageResult {
                 snapshot: HistorySnapshot::Workspace {
                     workspace_root,
@@ -452,6 +491,7 @@ pub(super) fn load_history_page_from_store(
                     locale,
                     available_locales,
                     items,
+                    glossary_items,
                 },
                 next_cursor,
                 has_more,
@@ -464,31 +504,61 @@ pub(super) fn load_history_page_from_store(
             available_locales,
             is_source,
         } => {
-            let query = polyglot_lib::LocaleHistoryQuery {
-                kinds: filter.to_locale_kinds(),
-                edited_only,
-                entry_key: None,
-                search_query: search_opt,
-                before_row_id,
-                page_size,
-            };
-            let page = store
+            let project_id = store
                 .get_project_by_root(&project_root)
                 .ok()
                 .flatten()
-                .and_then(|rec| {
-                    store
-                        .query_locale_history_page(rec.id, locale.as_deref(), &query)
-                        .ok()
-                });
-            let (items, next_cursor, has_more) = match page {
-                Some(p) => (
-                    p.items,
-                    p.next_before_row_id.map(HistoryPaginationCursor::RowId),
-                    p.has_more,
-                ),
-                None => (Vec::new(), None, false),
+                .map(|r| r.id);
+            let load_locale = filter != crate::history_panel::HistoryFilter::Terms
+                && (cursor.is_none() || locale_before.is_some());
+            let (items, next_loc_id, loc_more) = if load_locale && let Some(pid) = project_id {
+                let query = polyglot_lib::LocaleHistoryQuery {
+                    kinds: filter.to_locale_kinds(),
+                    edited_only,
+                    entry_key: None,
+                    search_query: search_opt.clone(),
+                    before_row_id: locale_before,
+                    page_size,
+                };
+                match store
+                    .query_locale_history_page(pid, locale.as_deref(), &query)
+                    .ok()
+                {
+                    Some(p) => (p.items, p.next_before_row_id, p.has_more),
+                    None => (Vec::new(), None, false),
+                }
+            } else {
+                (Vec::new(), None, false)
             };
+            let load_terms =
+                filter.includes_glossary_terms() && (cursor.is_none() || glossary_before.is_some());
+            let (glossary_items, next_gl_id, gl_more) = if load_terms && let Some(pid) = project_id
+            {
+                let gids = store
+                    .list_glossary_ids_for_projects(&[pid])
+                    .unwrap_or_default();
+                match store
+                    .query_glossaries_history_page(
+                        &gids,
+                        locale.as_deref(),
+                        edited_only,
+                        search_opt.as_deref(),
+                        glossary_before,
+                        page_size,
+                    )
+                    .ok()
+                {
+                    Some(p) => (p.items, p.next_before_row_id, p.has_more),
+                    None => (Vec::new(), None, false),
+                }
+            } else {
+                (Vec::new(), None, false)
+            };
+            let has_more = loc_more || gl_more;
+            let next_cursor = has_more.then_some(HistoryPaginationCursor {
+                locale_before_row_id: next_loc_id,
+                glossary_before_row_id: next_gl_id,
+            });
             HistoryPageResult {
                 snapshot: HistorySnapshot::Locale {
                     project_root,
@@ -497,6 +567,7 @@ pub(super) fn load_history_page_from_store(
                     available_locales,
                     is_source,
                     items,
+                    glossary_items,
                 },
                 next_cursor,
                 has_more,
@@ -518,7 +589,7 @@ pub(super) fn load_history_page_from_store(
                     polyglot_lib::HistoryItemKind::Message,
                     polyglot_lib::HistoryItemKind::Attribute,
                     polyglot_lib::HistoryItemKind::Term,
-                    polyglot_lib::HistoryItemKind::Comment,
+                    polyglot_lib::HistoryItemKind::Note,
                 ])
             };
             let query = polyglot_lib::LocaleHistoryQuery {
@@ -526,7 +597,7 @@ pub(super) fn load_history_page_from_store(
                 edited_only: false,
                 entry_key: Some(entry_key),
                 search_query: None,
-                before_row_id,
+                before_row_id: locale_before,
                 page_size,
             };
             let page = store
@@ -541,7 +612,10 @@ pub(super) fn load_history_page_from_store(
             let (items, next_cursor, has_more) = match page {
                 Some(p) => (
                     p.items,
-                    p.next_before_row_id.map(HistoryPaginationCursor::RowId),
+                    p.next_before_row_id.map(|id| HistoryPaginationCursor {
+                        locale_before_row_id: Some(id),
+                        glossary_before_row_id: None,
+                    }),
                     p.has_more,
                 ),
                 None => (Vec::new(), None, false),
@@ -554,6 +628,7 @@ pub(super) fn load_history_page_from_store(
                     available_locales,
                     is_source,
                     items,
+                    glossary_items: Vec::new(),
                 },
                 next_cursor,
                 has_more,
@@ -820,6 +895,10 @@ impl PolyglotStudio {
             crate::history_panel::HistoryScope::Glossary {
                 glossary_id: gid, ..
             } => gid != glossary_id,
+            crate::history_panel::HistoryScope::Locale { .. }
+            | crate::history_panel::HistoryScope::Workspace { .. } => {
+                !c.filter.includes_glossary_terms()
+            }
             _ => true,
         });
     }
@@ -929,17 +1008,24 @@ impl PolyglotStudio {
                 locale,
                 available_locales,
                 items,
+                glossary_items,
             } => {
                 self.history_panel.update(cx, |p, cx| {
                     if append {
-                        p.append_workspace_history_page(items, has_more, cx);
+                        p.append_workspace_history_with_terms_page(
+                            items,
+                            glossary_items,
+                            has_more,
+                            cx,
+                        );
                     } else {
-                        p.set_workspace_history_page(
+                        p.set_workspace_history_with_terms_page(
                             workspace_root,
                             workspace_name,
                             locale,
                             available_locales,
                             items,
+                            glossary_items,
                             has_more,
                             cx,
                         );
@@ -953,18 +1039,25 @@ impl PolyglotStudio {
                 available_locales,
                 is_source,
                 items,
+                glossary_items,
             } => {
                 self.history_panel.update(cx, |p, cx| {
                     if append {
-                        p.append_locale_history_page(items, has_more, cx);
+                        p.append_locale_history_with_terms_page(
+                            items,
+                            glossary_items,
+                            has_more,
+                            cx,
+                        );
                     } else {
-                        p.set_locale_history_page(
+                        p.set_locale_history_with_terms_page(
                             project_root,
                             project_name,
                             locale,
                             available_locales,
                             is_source,
                             items,
+                            glossary_items,
                             has_more,
                             cx,
                         );

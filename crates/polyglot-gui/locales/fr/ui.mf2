@@ -1348,3 +1348,5 @@ tooltip-editor-note-delete = Supprimer la note
 editor-ctx-open-message-editor = Ouvrir dans l'éditeur de messages
 tooltip-summary-has-notes = Contient des notes
 history-locale-all = Toutes les langues
+history-filter-terms = Termes
+tooltip-history-filter-terms = Afficher uniquement les modifications de termes du glossaire

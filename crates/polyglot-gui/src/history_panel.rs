@@ -145,10 +145,12 @@ pub enum HistoryFilter {
     Documents,
     /// Show locale-specific message and document note edits.
     Notes,
+    /// Show glossary term and translation edits.
+    Terms,
 }
 
 impl HistoryFilter {
-    /// Returns the matching [`HistoryItemKind`] values for SQL-side filtering (`None` for `All`).
+    /// Returns the matching [`HistoryItemKind`] values for SQL-side locale filtering.
     pub fn to_locale_kinds(self) -> Option<Vec<HistoryItemKind>> {
         match self {
             Self::Messages => Some(vec![
@@ -162,8 +164,20 @@ impl HistoryFilter {
             ]),
             Self::Documents => Some(vec![HistoryItemKind::Document]),
             Self::Notes => Some(vec![HistoryItemKind::Note]),
-            Self::All => None,
+            Self::Terms => Some(Vec::new()),
+            Self::All => Some(vec![
+                HistoryItemKind::Message,
+                HistoryItemKind::Attribute,
+                HistoryItemKind::Term,
+                HistoryItemKind::Document,
+                HistoryItemKind::Note,
+            ]),
         }
+    }
+
+    /// Returns `true` when glossary term/translation history should be included.
+    pub fn includes_glossary_terms(self) -> bool {
+        matches!(self, Self::All | Self::Terms)
     }
 
     /// Returns `true` if `kind` matches this filter.
@@ -179,7 +193,11 @@ impl HistoryFilter {
             ),
             Self::Documents => matches!(kind, HistoryItemKind::Document),
             Self::Notes => matches!(kind, HistoryItemKind::Note),
-            Self::All => true,
+            Self::Terms => false,
+            Self::All => !matches!(
+                kind,
+                HistoryItemKind::Comment | HistoryItemKind::ResourceComment
+            ),
         }
     }
 }
@@ -733,9 +751,10 @@ impl HistoryPanelView {
         );
     }
 
-    /// Updates the panel with page 1 of per-locale (or all-languages) history items and pagination metadata.
+    /// Updates the panel with page 1 of per-locale (or all-languages) history items, optional
+    /// associated glossary term history items (for `All` and `Terms` tabs) and pagination metadata.
     #[allow(clippy::too_many_arguments)]
-    pub fn set_locale_history_page(
+    pub fn set_locale_history_with_terms_page(
         &mut self,
         project_root: PathBuf,
         project_name: String,
@@ -743,6 +762,7 @@ impl HistoryPanelView {
         available_locales: Vec<String>,
         is_source: bool,
         items: Vec<LocaleHistoryItem>,
+        glossary_items: Vec<GlossaryHistoryItem>,
         has_more: bool,
         cx: &mut Context<Self>,
     ) {
@@ -755,6 +775,7 @@ impl HistoryPanelView {
         };
         if self.scope == new_scope
             && self.locale_items == items
+            && self.glossary_items == glossary_items
             && self.has_more == has_more
             && !self.is_loading_initial
             && !self.is_loading_more
@@ -771,11 +792,54 @@ impl HistoryPanelView {
         self.scope = new_scope;
         self.locale_items = items;
         self.workspace_items.clear();
-        self.glossary_items.clear();
+        self.glossary_items = glossary_items;
         self.has_more = has_more;
         self.is_loading_initial = false;
         self.is_loading_more = false;
         self.rebuild_filtered_rows_preserving_scroll(same_scope);
+        cx.notify();
+    }
+
+    /// Updates the panel with page 1 of per-locale (or all-languages) history items and pagination metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_locale_history_page(
+        &mut self,
+        project_root: PathBuf,
+        project_name: String,
+        locale: Option<String>,
+        available_locales: Vec<String>,
+        is_source: bool,
+        items: Vec<LocaleHistoryItem>,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_locale_history_with_terms_page(
+            project_root,
+            project_name,
+            locale,
+            available_locales,
+            is_source,
+            items,
+            Vec::new(),
+            has_more,
+            cx,
+        );
+    }
+
+    /// Appends a subsequent page of older locale history items (and optional glossary term items)
+    /// while preserving scroll position.
+    pub fn append_locale_history_with_terms_page(
+        &mut self,
+        items: Vec<LocaleHistoryItem>,
+        glossary_items: Vec<GlossaryHistoryItem>,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.locale_items.extend(items);
+        self.glossary_items.extend(glossary_items);
+        self.has_more = has_more;
+        self.is_loading_more = false;
+        self.rebuild_filtered_rows_preserving_scroll(true);
         cx.notify();
     }
 
@@ -786,11 +850,7 @@ impl HistoryPanelView {
         has_more: bool,
         cx: &mut Context<Self>,
     ) {
-        self.locale_items.extend(items);
-        self.has_more = has_more;
-        self.is_loading_more = false;
-        self.rebuild_filtered_rows_preserving_scroll(true);
-        cx.notify();
+        self.append_locale_history_with_terms_page(items, Vec::new(), has_more, cx);
     }
 
     /// Updates the panel to display aggregated per-locale (or all-languages) history items across a workspace.
@@ -814,15 +874,17 @@ impl HistoryPanelView {
         );
     }
 
-    /// Updates the panel with page 1 of workspace-wide history items and pagination metadata.
+    /// Updates the panel with page 1 of workspace-wide history items, optional associated glossary
+    /// term history items and pagination metadata.
     #[allow(clippy::too_many_arguments)]
-    pub fn set_workspace_history_page(
+    pub fn set_workspace_history_with_terms_page(
         &mut self,
         workspace_root: PathBuf,
         workspace_name: String,
         locale: Option<String>,
         available_locales: Vec<String>,
         items: Vec<WorkspaceHistoryItem>,
+        glossary_items: Vec<GlossaryHistoryItem>,
         has_more: bool,
         cx: &mut Context<Self>,
     ) {
@@ -834,6 +896,7 @@ impl HistoryPanelView {
         };
         if self.scope == new_scope
             && self.workspace_items == items
+            && self.glossary_items == glossary_items
             && self.has_more == has_more
             && !self.is_loading_initial
             && !self.is_loading_more
@@ -850,11 +913,52 @@ impl HistoryPanelView {
         self.scope = new_scope;
         self.workspace_items = items;
         self.locale_items.clear();
-        self.glossary_items.clear();
+        self.glossary_items = glossary_items;
         self.has_more = has_more;
         self.is_loading_initial = false;
         self.is_loading_more = false;
         self.rebuild_filtered_rows_preserving_scroll(same_scope);
+        cx.notify();
+    }
+
+    /// Updates the panel with page 1 of workspace-wide history items and pagination metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_workspace_history_page(
+        &mut self,
+        workspace_root: PathBuf,
+        workspace_name: String,
+        locale: Option<String>,
+        available_locales: Vec<String>,
+        items: Vec<WorkspaceHistoryItem>,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_workspace_history_with_terms_page(
+            workspace_root,
+            workspace_name,
+            locale,
+            available_locales,
+            items,
+            Vec::new(),
+            has_more,
+            cx,
+        );
+    }
+
+    /// Appends a subsequent page of older workspace history items (and optional glossary term items)
+    /// while preserving scroll position.
+    pub fn append_workspace_history_with_terms_page(
+        &mut self,
+        items: Vec<WorkspaceHistoryItem>,
+        glossary_items: Vec<GlossaryHistoryItem>,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace_items.extend(items);
+        self.glossary_items.extend(glossary_items);
+        self.has_more = has_more;
+        self.is_loading_more = false;
+        self.rebuild_filtered_rows_preserving_scroll(true);
         cx.notify();
     }
 
@@ -865,11 +969,7 @@ impl HistoryPanelView {
         has_more: bool,
         cx: &mut Context<Self>,
     ) {
-        self.workspace_items.extend(items);
-        self.has_more = has_more;
-        self.is_loading_more = false;
-        self.rebuild_filtered_rows_preserving_scroll(true);
-        cx.notify();
+        self.append_workspace_history_with_terms_page(items, Vec::new(), has_more, cx);
     }
 
     /// Updates the panel to display per-glossary history items.
@@ -1197,22 +1297,48 @@ impl HistoryPanelView {
         let query_lower = self.search_query.trim().to_lowercase();
         let matching_rows: Vec<HistoryRowItem> = match &self.scope {
             HistoryScope::None => Vec::new(),
-            HistoryScope::Locale { .. } => self
-                .locale_items
-                .iter()
-                .filter(|item| self.filter.matches_locale_kind(item.kind))
-                .cloned()
-                .map(HistoryRowItem::Locale)
-                .filter(|row| row.matches_query(&query_lower))
-                .collect(),
-            HistoryScope::Workspace { .. } => self
-                .workspace_items
-                .iter()
-                .filter(|ws| self.filter.matches_locale_kind(ws.item.kind))
-                .cloned()
-                .map(HistoryRowItem::WorkspaceLocale)
-                .filter(|row| row.matches_query(&query_lower))
-                .collect(),
+            HistoryScope::Locale { .. } => {
+                let mut rows: Vec<HistoryRowItem> = self
+                    .locale_items
+                    .iter()
+                    .filter(|item| self.filter.matches_locale_kind(item.kind))
+                    .cloned()
+                    .map(HistoryRowItem::Locale)
+                    .filter(|row| row.matches_query(&query_lower))
+                    .collect();
+                if self.filter.includes_glossary_terms() {
+                    rows.extend(
+                        self.glossary_items
+                            .iter()
+                            .cloned()
+                            .map(HistoryRowItem::Glossary)
+                            .filter(|row| row.matches_query(&query_lower)),
+                    );
+                    rows.sort_by_key(|r| std::cmp::Reverse(r.created_at()));
+                }
+                rows
+            }
+            HistoryScope::Workspace { .. } => {
+                let mut rows: Vec<HistoryRowItem> = self
+                    .workspace_items
+                    .iter()
+                    .filter(|ws| self.filter.matches_locale_kind(ws.item.kind))
+                    .cloned()
+                    .map(HistoryRowItem::WorkspaceLocale)
+                    .filter(|row| row.matches_query(&query_lower))
+                    .collect();
+                if self.filter.includes_glossary_terms() {
+                    rows.extend(
+                        self.glossary_items
+                            .iter()
+                            .cloned()
+                            .map(HistoryRowItem::Glossary)
+                            .filter(|row| row.matches_query(&query_lower)),
+                    );
+                    rows.sort_by_key(|r| std::cmp::Reverse(r.created_at()));
+                }
+                rows
+            }
             HistoryScope::Glossary { .. } => self
                 .glossary_items
                 .iter()
@@ -1453,6 +1579,7 @@ impl HistoryPanelView {
             HistoryFilter::Messages => 1,
             HistoryFilter::Documents => 2,
             HistoryFilter::Notes => 3,
+            HistoryFilter::Terms => 4,
         };
 
         let tabs_row = if show_locale_filters {
@@ -1470,6 +1597,7 @@ impl HistoryPanelView {
                                 1 => HistoryFilter::Messages,
                                 2 => HistoryFilter::Documents,
                                 3 => HistoryFilter::Notes,
+                                4 => HistoryFilter::Terms,
                                 _ => HistoryFilter::All,
                             };
                             this.set_filter(filter, cx);
@@ -1506,6 +1634,14 @@ impl HistoryPanelView {
                                 .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_NOTES)))
                                 .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .label(t(keys::HISTORY_FILTER_NOTES)),
+                        )
+                        .child(
+                            Tab::new()
+                                .accessibility_id("history.filter.terms")
+                                .aria_label(t(keys::HISTORY_FILTER_TERMS))
+                                .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_TERMS)))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                .label(t(keys::HISTORY_FILTER_TERMS)),
                         )
                         .suffix(show_all_toggle),
                 )

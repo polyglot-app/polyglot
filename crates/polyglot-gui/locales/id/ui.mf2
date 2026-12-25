@@ -1316,3 +1316,5 @@ tooltip-editor-note-delete = Hapus catatan
 editor-ctx-open-message-editor = Buka di editor pesan
 tooltip-summary-has-notes = Memiliki catatan
 history-locale-all = Semua bahasa
+history-filter-terms = Istilah
+tooltip-history-filter-terms = Tampilkan hanya suntingan istilah glosarium
