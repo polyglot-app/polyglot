@@ -38,7 +38,7 @@ impl NoteGutterProvider {
 
 impl LineDecorationProvider for NoteGutterProvider {
     fn line_decorations(&self, rows: Range<usize>, cx: &App) -> Vec<LineDecoration> {
-        let icon: SharedString = IconName::Info.path();
+        let icon: SharedString = IconName::MessageSquareText.path();
         let color = cx.theme().info;
         self.rows
             .borrow()

@@ -1018,7 +1018,7 @@ impl PolyglotStudio {
 
         let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
         let source_editor_observe_sub = cx.observe(&source_editor, |this, _, cx| {
-            if this.is_file_notes_open() {
+            if !this.file_notes_cards.is_empty() || this.editing_file_note.is_some() {
                 cx.notify();
             }
         });

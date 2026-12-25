@@ -5,10 +5,12 @@ use crate::editor_notes::{
 use gpui_kit::ScrollEvent;
 use gpui_kit::component::input::{default_context_menu, spelling_context_menu};
 
-const NOTES_RAIL_WIDTH_PX: f32 = 276.0;
+const NOTE_BUBBLE_WIDTH_PX: f32 = 264.0;
+const NOTE_ICON_HEIGHT_PX: f32 = 24.0;
 const NOTE_CARD_MIN_HEIGHT_PX: f32 = 58.0;
 const NOTE_CARD_EDIT_HEIGHT_PX: f32 = 136.0;
 const NOTE_CARD_GAP_PX: f32 = 6.0;
+const NOTE_OVERLAY_RIGHT_PX: f32 = 18.0;
 
 #[derive(Clone)]
 enum ActiveNoteFileKind {
@@ -258,9 +260,7 @@ impl PolyglotStudio {
         }
         let has_notes = !cards.is_empty();
         self.file_notes_cards = cards;
-        if has_notes {
-            self.file_notes_open = true;
-        } else if self.editing_file_note.is_none() {
+        if !has_notes && self.editing_file_note.is_none() {
             self.file_notes_open = false;
         }
         self.source_editor.update(cx, |_, cx| cx.notify());
@@ -375,7 +375,6 @@ impl PolyglotStudio {
         input.read(cx).focus_handle(cx).focus(window, cx);
         self.editing_file_note = Some(target);
         self.file_note_input = Some(input);
-        self.file_notes_open = true;
         cx.notify();
     }
 
@@ -583,29 +582,40 @@ impl PolyglotStudio {
                 }
             });
 
-        let show_rail = self.is_file_notes_open();
-        h_flex()
+        let has_overlay_items =
+            !self.file_notes_cards.is_empty() || self.editing_file_note.is_some();
+        div()
             .id("editor-source-wrap")
             .accessibility_id("editor.source")
+            .relative()
             .flex_1()
             .min_h_0()
             .size_full()
             .overflow_hidden()
-            .child(div().flex_1().min_w_0().h_full().child(editor_el))
-            .when(show_rail, |row| {
-                row.child(self.render_editor_notes_rail(is_ai_locked, cx))
+            .child(div().size_full().child(editor_el))
+            .when(has_overlay_items, |container| {
+                container.children(self.render_editor_note_overlays(is_ai_locked, cx))
             })
             .into_any_element()
     }
 
-    fn render_editor_notes_rail(&self, is_ai_locked: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (scroll_y, line_height, display_rows) = {
+    fn render_editor_note_overlays(
+        &self,
+        is_ai_locked: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (scroll_y, line_height, viewport_h, display_rows) = {
             let editor_ref = self.source_editor.read(cx);
             let scroll_y = editor_ref.scroll_y_f64() as f32;
             let line_height = editor_ref
                 .line_height()
                 .map(f32::from)
                 .unwrap_or_else(|| (f32::from(cx.theme().font_size) * 1.45).max(18.0));
+            let viewport_h = editor_ref
+                .visible_row_range()
+                .map(|r| (r.len() as f32) * line_height)
+                .unwrap_or(480.0)
+                .max(180.0);
             let display_map = editor_ref.display_map();
             let mut rows =
                 std::collections::HashMap::with_capacity(self.file_notes_cards.len() + 1);
@@ -618,11 +628,10 @@ impl PolyglotStudio {
                 rows.entry(r)
                     .or_insert_with(|| display_map.buffer_line_to_display_row(r));
             }
-            (scroll_y, line_height, rows)
+            (scroll_y, line_height, viewport_h, rows)
         };
-        let editor_for_wheel = self.source_editor.clone();
 
-        // Build combined list of saved cards + any brand-new note currently being created.
+        // Build combined list of saved notes + any brand-new note currently being created.
         let mut items: Vec<(FileNoteCard, bool)> =
             Vec::with_capacity(self.file_notes_cards.len() + 1);
         let editing_slot = self
@@ -657,77 +666,127 @@ impl PolyglotStudio {
             items.sort_by_key(|(c, _)| c.row);
         }
 
-        // Compute vertically aligned top positions using exact display rows (accounting for
-        // soft-wrapping and folds) and the editor's actual laid-out `line_height()`, with
-        // collision stacking so adjacent notes never overlap.
-        // `scroll_y` from `EditorState::scroll_y_f64()` is `<= 0.0`, so adding it shifts rows
-        // upward into the viewport.
+        let bubbles_expanded = self.file_notes_open;
         let mut positioned: Vec<(f32, FileNoteCard, bool)> = Vec::with_capacity(items.len());
         let mut min_next_y = f32::NEG_INFINITY;
         for (card, is_editing) in items {
             let display_row = display_rows.get(&card.row).copied().unwrap_or(card.row);
-            let mut desired_y = (display_row as f32 * line_height) + scroll_y + 4.0;
-            if is_editing {
-                desired_y = desired_y.max(8.0);
-            }
-            let top_y = desired_y.max(min_next_y);
             let est_h = if is_editing {
                 NOTE_CARD_EDIT_HEIGHT_PX
-            } else {
+            } else if bubbles_expanded {
                 let extra_lines = card.body.lines().count().saturating_sub(1).min(4) as f32;
                 NOTE_CARD_MIN_HEIGHT_PX + extra_lines * 16.0
+            } else {
+                NOTE_ICON_HEIGHT_PX
             };
-            min_next_y = top_y + est_h + NOTE_CARD_GAP_PX;
-            if is_editing || top_y + est_h >= -40.0 {
+            let raw_y = (display_row as f32 * line_height) + scroll_y + 2.0;
+            let top_y = if is_editing {
+                let max_edit_y = (viewport_h - est_h - 12.0).max(8.0);
+                raw_y.clamp(8.0, max_edit_y)
+            } else if bubbles_expanded {
+                let stacked = raw_y.max(min_next_y);
+                min_next_y = stacked + est_h + NOTE_CARD_GAP_PX;
+                if raw_y >= -10.0 && raw_y <= viewport_h && stacked + est_h > viewport_h - 8.0 {
+                    (viewport_h - est_h - 8.0).max(8.0)
+                } else {
+                    stacked
+                }
+            } else {
+                raw_y
+            };
+            if is_editing || (top_y + est_h >= -40.0 && top_y <= viewport_h + 40.0) {
                 positioned.push((top_y, card, is_editing));
             }
         }
 
-        v_flex()
-            .id("editor-notes-rail")
-            .test_support()
-            .accessibility_id("editor.notes-rail")
-            .aria_label(t(keys::EDITOR_NOTES_PANE_TITLE))
-            .w(px(NOTES_RAIL_WIDTH_PX))
-            .flex_shrink_0()
-            .h_full()
-            .border_l_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().sidebar.opacity(0.6))
-            .overflow_hidden()
-            .on_scroll(move |ev: &ScrollEvent, _window, cx| {
-                let delta_y = match ev.delta {
-                    gpui_kit::ScrollDelta::Pixels(p) => f32::from(p.y) as f64,
-                    gpui_kit::ScrollDelta::Lines(l) => (l.y as f64) * 24.0,
-                };
-                if delta_y.abs() > 0.01 {
-                    editor_for_wheel.update(cx, |ed, cx| {
-                        ed.scroll_by_y_f64(delta_y, cx);
-                    });
+        positioned
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (top_y, card, is_editing))| {
+                if is_editing {
+                    self.render_editor_note_card(ix, top_y, card, true, is_ai_locked, cx)
+                } else if bubbles_expanded {
+                    self.render_editor_note_card(ix, top_y, card, false, is_ai_locked, cx)
+                } else {
+                    self.render_editor_note_icon_badge(ix, top_y, card, is_ai_locked, cx)
                 }
+            })
+            .collect()
+    }
+
+    fn render_editor_note_icon_badge(
+        &self,
+        ix: usize,
+        top_y: f32,
+        card: FileNoteCard,
+        is_ai_locked: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let target_click = card.target.clone();
+        let body_click = card.body.clone();
+        let studio_ctx = cx.entity().clone();
+        let target_ctx = card.target.clone();
+        let body_ctx = card.body.clone();
+        let tip = format!("{}: {}", card.label, card.body);
+
+        let badge = h_flex()
+            .id(("editor-note-badge", ix))
+            .test_support()
+            .accessibility_id(format!("editor.notes-overlay.badge.{ix}"))
+            .aria_label(tip.clone())
+            .tooltip(text_tooltip(tip))
+            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+            .absolute()
+            .top(px(top_y))
+            .right(px(NOTE_OVERLAY_RIGHT_PX))
+            .px_1p5()
+            .py_0p5()
+            .items_center()
+            .justify_center()
+            .rounded(px(999.0))
+            .border_1()
+            .border_color(cx.theme().info.opacity(0.45))
+            .bg(cx.theme().popover)
+            .shadow_xs()
+            .cursor_pointer()
+            .hover(|s| {
+                s.border_color(cx.theme().info)
+                    .bg(cx.theme().info.opacity(0.14))
+            })
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
             })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                if !is_ai_locked {
+                    this.start_editing_file_note_target(
+                        target_click.clone(),
+                        body_click.clone(),
+                        window,
+                        cx,
+                    );
+                }
+            }))
             .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .children(positioned.into_iter().enumerate().map(
-                        |(ix, (top_y, card, is_editing))| {
-                            self.render_editor_note_card(
-                                ix,
-                                top_y,
-                                card,
-                                is_editing,
-                                is_ai_locked,
-                                cx,
-                            )
-                        },
-                    )),
-            )
-            .into_any_element()
+                Icon::new(IconName::MessageSquareText)
+                    .size_3p5()
+                    .text_color(cx.theme().info),
+            );
+
+        if is_ai_locked {
+            badge.into_any_element()
+        } else {
+            badge
+                .context_menu(move |menu, _window, _cx| {
+                    build_editor_note_card_context_menu(
+                        menu,
+                        studio_ctx.clone(),
+                        target_ctx.clone(),
+                        body_ctx.clone(),
+                    )
+                })
+                .into_any_element()
+        }
     }
 
     fn render_editor_note_card(
@@ -744,21 +803,29 @@ impl PolyglotStudio {
                 .file_notes_cards
                 .iter()
                 .any(|c| c.target.slot_key() == card.target.slot_key());
+            let editor_for_wheel = self.source_editor.clone();
             return v_flex()
                 .id(("editor-note-card-edit", ix))
                 .test_support()
                 .accessibility_id(format!("editor.notes-rail.edit.{ix}"))
                 .absolute()
                 .top(px(top_y))
-                .left(px(8.0))
-                .right(px(8.0))
+                .right(px(NOTE_OVERLAY_RIGHT_PX))
+                .w(px(NOTE_BUBBLE_WIDTH_PX))
+                .occlude()
                 .p_2()
                 .gap_1p5()
-                .rounded(cx.theme().radius)
+                .rounded(cx.theme().radius_lg)
                 .border_1()
                 .border_color(cx.theme().info)
-                .bg(cx.theme().background)
-                .shadow_sm()
+                .bg(cx.theme().popover)
+                .shadow_md()
+                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_scroll(move |ev: &ScrollEvent, _window, cx| {
+                    forward_note_scroll_to_editor(&editor_for_wheel, ev, cx);
+                })
                 .child(
                     h_flex()
                         .w_full()
@@ -838,6 +905,7 @@ impl PolyglotStudio {
         let studio_ctx = cx.entity().clone();
         let target_ctx = card.target.clone();
         let body_ctx = card.body.clone();
+        let editor_for_wheel = self.source_editor.clone();
         let card_el = v_flex()
             .id(("editor-note-card", ix))
             .test_support()
@@ -845,14 +913,22 @@ impl PolyglotStudio {
             .aria_label(card.label.clone())
             .absolute()
             .top(px(top_y))
-            .left(px(8.0))
-            .right(px(8.0))
+            .right(px(NOTE_OVERLAY_RIGHT_PX))
+            .w(px(NOTE_BUBBLE_WIDTH_PX))
+            .occlude()
             .p_2()
             .gap_1()
-            .rounded(cx.theme().radius)
+            .rounded(cx.theme().radius_lg)
             .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
+            .border_color(cx.theme().info.opacity(0.45))
+            .bg(cx.theme().popover)
+            .shadow_md()
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_scroll(move |ev: &ScrollEvent, _window, cx| {
+                forward_note_scroll_to_editor(&editor_for_wheel, ev, cx);
+            })
             .when(!is_ai_locked, |d| {
                 d.cursor_pointer()
                     .hover(|s| s.border_color(cx.theme().info))
@@ -937,6 +1013,19 @@ impl PolyglotStudio {
                 .into_any_element()
         }
     }
+}
+
+fn forward_note_scroll_to_editor(editor: &Entity<EditorState>, ev: &ScrollEvent, cx: &mut App) {
+    let delta_y = match ev.delta {
+        gpui_kit::ScrollDelta::Pixels(p) => f32::from(p.y) as f64,
+        gpui_kit::ScrollDelta::Lines(l) => (l.y as f64) * 24.0,
+    };
+    if delta_y.abs() > 0.01 {
+        editor.update(cx, |ed, cx| {
+            ed.scroll_by_y_f64(delta_y, cx);
+        });
+    }
+    cx.stop_propagation();
 }
 
 fn build_editor_note_card_context_menu(
