@@ -1313,6 +1313,8 @@ impl PolyglotStudio {
             }
             HistoryPanelEvent::ClearEntryKeyFilter => {
                 if self.history_entry_key_filter.take().is_some() {
+                    self.history_search_query =
+                        self.history_panel.read(cx).search_query().to_string();
                     self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
                 }
             }

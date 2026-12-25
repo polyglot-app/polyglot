@@ -749,6 +749,7 @@ impl PolyglotStudio {
             !self.file_notes_cards.is_empty() || self.editing_file_note.is_some();
         div()
             .id("editor-source-wrap")
+            .test_support()
             .accessibility_id("editor.source")
             .relative()
             .flex_1()

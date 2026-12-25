@@ -1410,3 +1410,647 @@ fn materialized_history_query_filters_paginates_backfills_and_reads_full_truncat
         Some("Line 1 of note…")
     );
 }
+
+#[test]
+fn materialized_history_covers_glossary_queries_backfill_all_kinds_and_edge_cases() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let cfg = make_config(SourceFormat::IcuV2, &["en", "fr"]);
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    let fr_mf2 = root.join("locales/fr/ui.mf2");
+    let doc_path = root.join("locales/en/docs/readme.md");
+    std::fs::create_dir_all(doc_path.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(fr_mf2.parent().unwrap()).unwrap();
+    std::fs::write(
+        &en_mf2,
+        "### Header comment\n\n# Entry comment\nhello = Hello\n",
+    )
+    .unwrap();
+    std::fs::write(&fr_mf2, "hello = Bonjour\n").unwrap();
+    std::fs::write(&doc_path, "# Title\nBody line\n").unwrap();
+
+    let db_path = root.join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path).unwrap();
+    let sync = store.sync_project_from_disk(root, &cfg).unwrap();
+
+    // Update comment, message, document note, and delete a message to exercise all kinds/actions.
+    store
+        .upsert_entries(
+            root,
+            &cfg,
+            "en",
+            &[EntryUpsert {
+                key: "hello".to_string(),
+                body: "Hello updated".to_string(),
+                attributes: Default::default(),
+                comment: Some("Updated comment".to_string()),
+                file: Some("ui.mf2".to_string()),
+                approved_identical: false,
+            }],
+            TranslationOrigin::Human,
+            None,
+            Some("Edit hello"),
+        )
+        .unwrap();
+    let doc_note = store
+        .upsert_document_note(
+            root,
+            &cfg,
+            "en",
+            "docs/readme.md",
+            None,
+            0,
+            "Doc note line 1\nDoc note line 2",
+        )
+        .unwrap()
+        .unwrap();
+
+    // Edge cases: page_size == 0, empty project_ids, locale == None (all languages), locale == Some("en").
+    let empty_loc = store
+        .query_locale_history_page(
+            sync.project_id,
+            None,
+            &polyglot_lib::LocaleHistoryQuery {
+                page_size: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(empty_loc.items.is_empty());
+
+    let all_lang_page = store
+        .query_locale_history_page(
+            sync.project_id,
+            None,
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: None,
+                edited_only: false,
+                entry_key: None,
+                search_query: None,
+                before_row_id: None,
+                page_size: 50,
+            },
+        )
+        .unwrap();
+    assert!(all_lang_page.items.iter().any(|i| i.locale == "en"));
+    assert!(all_lang_page.items.iter().any(|i| i.locale == "fr"));
+
+    let empty_ws = store
+        .query_workspace_history_page(
+            &[],
+            None,
+            &polyglot_lib::LocaleHistoryQuery {
+                page_size: 10,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(empty_ws.items.is_empty());
+
+    let ws_en = store
+        .query_workspace_history_page(
+            &[sync.project_id],
+            Some("en"),
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: Some(vec![HistoryItemKind::Message, HistoryItemKind::Comment]),
+                edited_only: true,
+                entry_key: None,
+                search_query: Some("hello".to_string()),
+                before_row_id: None,
+                page_size: 2,
+            },
+        )
+        .unwrap();
+    assert!(!ws_en.items.is_empty());
+
+    // Exercise read_historical_locale_item_value across Message, Comment, ResourceComment,
+    // Document, document Note, unsupported kind and missing locale.
+    let msg_item = all_lang_page
+        .items
+        .iter()
+        .find(|i| i.locale == "en" && i.kind == HistoryItemKind::Message && i.entry_key == "hello")
+        .unwrap();
+    assert_eq!(
+        store
+            .read_historical_locale_item_value(
+                sync.project_id,
+                "en",
+                "hello",
+                None,
+                HistoryItemKind::Message,
+                &msg_item.change_hash_hex,
+                false,
+            )
+            .unwrap()
+            .as_deref(),
+        Some("Hello updated")
+    );
+    let comment_item = all_lang_page
+        .items
+        .iter()
+        .find(|i| i.locale == "en" && i.kind == HistoryItemKind::Comment && i.entry_key == "hello")
+        .unwrap();
+    assert_eq!(
+        store
+            .read_historical_locale_item_value(
+                sync.project_id,
+                "en",
+                "hello",
+                None,
+                HistoryItemKind::Comment,
+                &comment_item.change_hash_hex,
+                false,
+            )
+            .unwrap()
+            .as_deref(),
+        Some("Updated comment")
+    );
+    let res_comment_item = all_lang_page
+        .items
+        .iter()
+        .find(|i| i.locale == "en" && i.kind == HistoryItemKind::ResourceComment)
+        .unwrap();
+    assert!(
+        store
+            .read_historical_locale_item_value(
+                sync.project_id,
+                "en",
+                &res_comment_item.entry_key,
+                None,
+                HistoryItemKind::ResourceComment,
+                &res_comment_item.change_hash_hex,
+                false,
+            )
+            .unwrap()
+            .is_some()
+    );
+    let doc_note_item = all_lang_page
+        .items
+        .iter()
+        .find(|i| {
+            i.kind == HistoryItemKind::Note
+                && i.attribute_name.as_deref() == Some(doc_note.id.as_str())
+        })
+        .unwrap();
+    assert_eq!(
+        store
+            .read_historical_locale_item_value(
+                sync.project_id,
+                "en",
+                "docs/readme.md",
+                Some(&doc_note.id),
+                HistoryItemKind::Note,
+                &doc_note_item.change_hash_hex,
+                false,
+            )
+            .unwrap()
+            .as_deref(),
+        Some("Doc note line 1\nDoc note line 2")
+    );
+    assert!(
+        store
+            .read_historical_locale_item_value(
+                sync.project_id,
+                "en",
+                "hello",
+                None,
+                HistoryItemKind::Attribute,
+                &msg_item.change_hash_hex,
+                false,
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .read_historical_locale_item_value(
+                sync.project_id,
+                "zz",
+                "hello",
+                None,
+                HistoryItemKind::Message,
+                &msg_item.change_hash_hex,
+                false,
+            )
+            .unwrap()
+            .is_none()
+    );
+
+    // Format preview helper edge cases: >200 chars, already ending in ellipsis, short single-line.
+    let long_line = "x".repeat(250);
+    let (p_long, t_long) = polyglot_lib::format_history_preview(&long_line);
+    assert!(t_long);
+    assert!(p_long.ends_with('…'));
+    let (p_short, t_short) = polyglot_lib::format_history_preview("exact");
+    assert_eq!(p_short, "exact");
+    assert!(!t_short);
+
+    verify_glossary_workspace_and_note_history(
+        store,
+        &db_path,
+        root,
+        &cfg,
+        sync.project_id,
+        &doc_note.id,
+        &doc_note_item.change_hash_hex,
+    );
+}
+
+#[allow(clippy::unwrap_used)]
+fn verify_glossary_workspace_and_note_history(
+    mut store: TranslationStore,
+    db_path: &std::path::Path,
+    root: &std::path::Path,
+    cfg: &PolyglotConfig,
+    project_id: i64,
+    doc_note_id: &str,
+    doc_note_change_hash: &str,
+) {
+    // Glossary history projection, multi-glossary query, locale filter, search, pagination & backfill.
+    let glossary = store
+        .create_glossary(
+            "Product Terms",
+            GlossaryKind::Terminology,
+            "en",
+            Some("Core terminology"),
+            false,
+            Some(project_id),
+        )
+        .unwrap();
+    let mut tr1 = IndexMap::new();
+    tr1.insert("fr".to_string(), "Espace".to_string());
+    store
+        .upsert_glossary_terms(
+            &glossary.id,
+            &[GlossaryTermUpsert {
+                term: "Workspace".to_string(),
+                case_sensitive: true,
+                exact_match: true,
+                part_of_speech: None,
+                definition: Some("A container\nwith multiple lines".to_string()),
+                notes: None,
+                replacement: None,
+                translations: tr1,
+            }],
+            None,
+        )
+        .unwrap();
+    let mut tr2 = IndexMap::new();
+    tr2.insert("fr".to_string(), "Espace de travail".to_string());
+    store
+        .upsert_glossary_terms(
+            &glossary.id,
+            &[GlossaryTermUpsert {
+                term: "Workspace".to_string(),
+                case_sensitive: true,
+                exact_match: true,
+                part_of_speech: None,
+                definition: Some("A container updated".to_string()),
+                notes: None,
+                replacement: None,
+                translations: tr2,
+            }],
+            None,
+        )
+        .unwrap();
+
+    let gids = store.list_glossary_ids_for_projects(&[project_id]).unwrap();
+    assert!(gids.contains(&glossary.id));
+
+    // Edge cases: page_size == 0, unknown glossary ID.
+    assert!(
+        store
+            .query_glossary_history_page(&glossary.id, false, None, None, 0)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(
+        store
+            .query_glossary_history_page("missing-glossary", false, None, None, 10)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+
+    let g_page1 = store
+        .query_glossaries_history_page(&gids, Some("fr"), true, Some("workspace"), None, 1)
+        .unwrap();
+    assert_eq!(g_page1.items.len(), 1);
+    assert!(g_page1.has_more);
+    let g_page2 = store
+        .query_glossaries_history_page(
+            &gids,
+            Some("fr"),
+            true,
+            Some("workspace"),
+            g_page1.next_before_row_id,
+            10,
+        )
+        .unwrap();
+    assert!(!g_page2.items.is_empty());
+
+    // Delete projected glossary history rows and verify automatic lazy backfill repopulates them.
+    drop(store);
+    let raw_conn = rusqlite::Connection::open(db_path).unwrap();
+    raw_conn
+        .execute("DELETE FROM glossary_history_items", [])
+        .unwrap();
+    drop(raw_conn);
+
+    let mut store = TranslationStore::open_at(db_path).unwrap();
+    let g_backfilled = store
+        .query_glossary_history_page(&glossary.id, true, None, None, 20)
+        .unwrap();
+    assert!(g_backfilled.items.len() >= 2);
+
+    // Delete a glossary term and add a second glossary to exercise Deleted action & multi-glossary IN clause.
+    store
+        .delete_glossary_terms(&glossary.id, &["Workspace".to_string()], None)
+        .unwrap();
+    let glossary2 = store
+        .create_glossary(
+            "Second Glossary",
+            GlossaryKind::Protected,
+            "en",
+            None,
+            false,
+            Some(project_id),
+        )
+        .unwrap();
+    store
+        .upsert_glossary_terms(
+            &glossary2.id,
+            &[GlossaryTermUpsert {
+                term: "Polyglot".to_string(),
+                case_sensitive: true,
+                exact_match: true,
+                part_of_speech: None,
+                definition: None,
+                notes: None,
+                replacement: None,
+                translations: IndexMap::new(),
+            }],
+            None,
+        )
+        .unwrap();
+    let both_gids = store.list_glossary_ids_for_projects(&[project_id]).unwrap();
+    assert_eq!(both_gids.len(), 2);
+    let multi_g = store
+        .query_glossaries_history_page(&both_gids, None, false, None, None, 20)
+        .unwrap();
+    assert!(
+        multi_g
+            .items
+            .iter()
+            .any(|i| i.action == HistoryChangeAction::Deleted)
+    );
+
+    // Exercise multi-project workspace IN clause with a second project.
+    let dir2 = TempDir::new().unwrap();
+    let root2 = dir2.path();
+    let cfg2 = make_config(SourceFormat::IcuV2, &["en"]);
+    std::fs::create_dir_all(root2.join("locales/en")).unwrap();
+    std::fs::write(root2.join("locales/en/ui.mf2"), "hi = Hi\n").unwrap();
+    let sync2 = store.sync_project_from_disk(root2, &cfg2).unwrap();
+    let ws_both = store
+        .query_workspace_history_page(
+            &[project_id, sync2.project_id],
+            None,
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: None,
+                edited_only: false,
+                entry_key: None,
+                search_query: None,
+                before_row_id: None,
+                page_size: 50,
+            },
+        )
+        .unwrap();
+    assert!(ws_both.items.iter().any(|r| r.project_id == project_id));
+    assert!(
+        ws_both
+            .items
+            .iter()
+            .any(|r| r.project_id == sync2.project_id)
+    );
+
+    verify_note_revert_and_deleted_history(
+        &mut store,
+        root,
+        cfg,
+        project_id,
+        doc_note_id,
+        doc_note_change_hash,
+    );
+}
+
+#[allow(clippy::unwrap_used)]
+fn verify_note_revert_and_deleted_history(
+    store: &mut TranslationStore,
+    root: &std::path::Path,
+    cfg: &PolyglotConfig,
+    project_id: i64,
+    doc_note_id: &str,
+    doc_note_change_hash: &str,
+) {
+    // Cover read_current_locale_item_value and revert_locale_history_item for message & document notes.
+    store
+        .upsert_message_note(root, cfg, "en", "hello", "Msg note v1")
+        .unwrap();
+    store
+        .upsert_message_note(root, cfg, "en", "hello", "Msg note v2")
+        .unwrap();
+    assert_eq!(
+        store
+            .read_current_locale_item_value(project_id, "en", "hello", HistoryItemKind::Note)
+            .unwrap()
+            .as_deref(),
+        Some("Msg note v2")
+    );
+    assert_eq!(
+        store
+            .read_current_locale_item_value(project_id, "en", doc_note_id, HistoryItemKind::Note)
+            .unwrap()
+            .as_deref(),
+        Some("Doc note line 1\nDoc note line 2")
+    );
+    let msg_notes_hist = store
+        .query_locale_history_page(
+            project_id,
+            Some("en"),
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: Some(vec![HistoryItemKind::Note]),
+                edited_only: false,
+                entry_key: Some("hello".to_string()),
+                search_query: None,
+                before_row_id: None,
+                page_size: 10,
+            },
+        )
+        .unwrap();
+    let v1_msg_note = msg_notes_hist
+        .items
+        .iter()
+        .find(|i| i.value.as_deref() == Some("Msg note v1"))
+        .unwrap();
+    store
+        .revert_locale_history_item(
+            root,
+            cfg,
+            "en",
+            "hello",
+            None,
+            HistoryItemKind::Note,
+            &v1_msg_note.change_hash_hex,
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .read_current_locale_item_value(project_id, "en", "hello", HistoryItemKind::Note)
+            .unwrap()
+            .as_deref(),
+        Some("Msg note v1")
+    );
+
+    store
+        .upsert_document_note(
+            root,
+            cfg,
+            "en",
+            "docs/readme.md",
+            Some(doc_note_id),
+            0,
+            "Doc note v2",
+        )
+        .unwrap();
+    store
+        .revert_locale_history_item(
+            root,
+            cfg,
+            "en",
+            "docs/readme.md",
+            Some(doc_note_id),
+            HistoryItemKind::Note,
+            doc_note_change_hash,
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .read_current_locale_item_value(project_id, "en", doc_note_id, HistoryItemKind::Note)
+            .unwrap()
+            .as_deref(),
+        Some("Doc note line 1\nDoc note line 2")
+    );
+
+    // Delete both notes (covers Deleted branches in diff_single_*_note + restore_deleted_previous).
+    store
+        .upsert_message_note(root, cfg, "en", "hello", "")
+        .unwrap();
+    store
+        .upsert_document_note(root, cfg, "en", "docs/readme.md", Some(doc_note_id), 0, "")
+        .unwrap();
+    let deleted_notes = store
+        .query_locale_history_page(
+            project_id,
+            Some("en"),
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: Some(vec![HistoryItemKind::Note]),
+                edited_only: false,
+                entry_key: None,
+                search_query: None,
+                before_row_id: None,
+                page_size: 20,
+            },
+        )
+        .unwrap();
+    let del_msg_note = deleted_notes
+        .items
+        .iter()
+        .find(|i| i.action == HistoryChangeAction::Deleted && i.entry_key == "hello")
+        .unwrap();
+    assert_eq!(
+        store
+            .read_historical_locale_item_value(
+                project_id,
+                "en",
+                "hello",
+                None,
+                HistoryItemKind::Note,
+                &del_msg_note.change_hash_hex,
+                true,
+            )
+            .unwrap()
+            .as_deref(),
+        Some("Msg note v1")
+    );
+    let del_doc_note = deleted_notes
+        .items
+        .iter()
+        .find(|i| {
+            i.action == HistoryChangeAction::Deleted
+                && i.attribute_name.as_deref() == Some(doc_note_id)
+        })
+        .unwrap();
+    assert_eq!(
+        store
+            .read_historical_locale_item_value(
+                project_id,
+                "en",
+                "docs/readme.md",
+                Some(doc_note_id),
+                HistoryItemKind::Note,
+                &del_doc_note.change_hash_hex,
+                true,
+            )
+            .unwrap()
+            .as_deref(),
+        Some("Doc note line 1\nDoc note line 2")
+    );
+
+    // Missing locale query returns empty cleanly.
+    let missing = store
+        .query_locale_history_page(
+            project_id,
+            Some("zz"),
+            &polyglot_lib::LocaleHistoryQuery {
+                page_size: 10,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(missing.items.is_empty());
+
+    // Cover diff_middle_lines pure-add/pure-remove and read_current_locale_item_value for ResourceComment/Comment/Message.
+    let added_only = polyglot_lib::compute_line_diff("", "a\nb");
+    assert_eq!(added_only.len(), 2);
+    let removed_only = polyglot_lib::compute_line_diff("a\nb", "");
+    assert_eq!(removed_only.len(), 2);
+    assert_eq!(
+        store
+            .read_current_locale_item_value(project_id, "en", "hello", HistoryItemKind::Message)
+            .unwrap()
+            .as_deref(),
+        Some("Hello updated")
+    );
+    assert_eq!(
+        store
+            .read_current_locale_item_value(project_id, "en", "hello", HistoryItemKind::Comment)
+            .unwrap()
+            .as_deref(),
+        Some("Updated comment")
+    );
+    assert!(
+        store
+            .read_current_locale_item_value(
+                project_id,
+                "en",
+                "ui.mf2",
+                HistoryItemKind::ResourceComment
+            )
+            .unwrap()
+            .is_some()
+    );
+}

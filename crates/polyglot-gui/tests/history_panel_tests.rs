@@ -209,7 +209,7 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         window.render_frame(cx);
         assert!(window.find("history-close-btn").visible());
         assert_eq!(panel.read(cx).visible_row_count(), 0);
-        assert_eq!(panel.read(cx).filter(), HistoryFilter::Messages);
+        assert_eq!(panel.read(cx).filter(), HistoryFilter::All);
         assert!(panel.read(cx).edited_only());
     })
     .unwrap();
@@ -232,15 +232,15 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         assert_eq!(panel.read(cx).visible_row_count(), 2);
         assert!(!panel.read(cx).is_row_expanded(0));
         assert!(window.find("history-filter-tabs-wrap").visible());
-        assert!(window.find("history.filter.show-all").visible());
         assert!(window.find("history-locale-select").visible());
         assert!(window.find("history-search-wrap").visible());
 
-        // Verify top-to-bottom control ordering: tabs -> language select -> search input.
+        // Verify control layout: tabs on top, joined search input (left) + language select (right) below.
         let tabs_y = window.find("history-filter-tabs-wrap").bounds().origin.y;
-        let locale_y = window.find("history-locale-select").bounds().origin.y;
-        let search_y = window.find("history-search-wrap").bounds().origin.y;
-        assert!(tabs_y < locale_y && locale_y < search_y);
+        let locale_bounds = window.find("history-locale-select").bounds();
+        let search_bounds = window.find("history-search-wrap").bounds();
+        assert!(tabs_y < search_bounds.origin.y);
+        assert!(search_bounds.origin.x < locale_bounds.origin.x);
 
         // Expand `greeting` group -> reveals indented older version at row 1 (total 3 rows).
         panel.update(cx, |p, cx| p.toggle_group_at_row(0, cx));
@@ -270,11 +270,12 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         assert!(!panel.read(cx).edited_only());
         assert_eq!(panel.read(cx).visible_row_count(), 1);
 
+        // Comments are intentionally hidden from `All` (only messages, attributes, terms, documents and notes appear).
         panel.update(cx, |p, cx| p.set_filter(HistoryFilter::All, cx));
         window.render_frame(cx);
-        assert_eq!(panel.read(cx).visible_row_count(), 3);
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
 
-        // Re-enabling Edited-only omits single-commit `Added` items (the `Comment` group), keeping `greeting` (2 versions) and `save.tooltip` (Deleted).
+        // Re-enabling Edited-only keeps `greeting` (2 versions) and `save.tooltip` (Deleted).
         panel.update(cx, |p, cx| p.set_edited_only(true, cx));
         window.render_frame(cx);
         assert!(panel.read(cx).edited_only());
@@ -282,9 +283,9 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         panel.update(cx, |p, cx| p.set_edited_only(false, cx));
         window.render_frame(cx);
         assert!(!panel.read(cx).edited_only());
-        assert_eq!(panel.read(cx).visible_row_count(), 3);
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
 
-        panel.update(cx, |p, cx| p.set_search_query("Bob", window, cx));
+        panel.update(cx, |p, cx| p.set_search_query("save", window, cx));
         window.render_frame(cx);
         assert_eq!(panel.read(cx).visible_row_count(), 1);
 
@@ -294,13 +295,13 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
 
         panel.update(cx, |p, cx| p.set_search_query("", window, cx));
         window.render_frame(cx);
-        assert_eq!(panel.read(cx).visible_row_count(), 3);
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
 
-        // Expand `greeting` (row 0) and trigger revert on both its older child (row 1) and deleted attribute (row 3).
+        // Expand `greeting` (row 0) and trigger revert on both its older child (row 1) and deleted attribute (row 2).
         panel.update(cx, |p, cx| {
             p.toggle_group_at_row(0, cx);
             p.trigger_revert_row(1, cx);
-            p.trigger_revert_row(3, cx);
+            p.trigger_revert_row(2, cx);
         });
     })
     .unwrap();
@@ -447,11 +448,20 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
     })
     .unwrap();
 
-    let recorded = events.lock().unwrap();
+    let all_recorded = events.lock().unwrap();
+    let search_events = all_recorded
+        .iter()
+        .filter(|e| matches!(e, HistoryPanelEvent::SetSearchQuery(_)))
+        .count();
+    assert_eq!(search_events, 3);
+    let recorded: Vec<&HistoryPanelEvent> = all_recorded
+        .iter()
+        .filter(|e| !matches!(e, HistoryPanelEvent::SetSearchQuery(_)))
+        .collect();
     assert_eq!(recorded.len(), 6);
-    assert!(matches!(&recorded[5], HistoryPanelEvent::LoadMore));
+    assert!(matches!(recorded[5], HistoryPanelEvent::LoadMore));
     assert!(matches!(
-        &recorded[0],
+        recorded[0],
         HistoryPanelEvent::RevertLocaleItem {
             entry_key,
             change_hash_hex,
@@ -1484,4 +1494,207 @@ fn go_to_message_in_file_opens_source_editor_even_when_prefer_message_editor_is_
         assert_eq!(ed.read(cx).cursor_position().line, 1);
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn studio_history_terms_tab_all_languages_truncated_compare_copy_and_workspace(
+    cx: &mut TestAppContext,
+) {
+    let tmp = TempFolder::new("history-terms-and-truncated");
+    let root = tmp.path();
+    let ws_root = root.join("ws");
+    let proj_a = ws_root.join("app-a");
+    std::fs::create_dir_all(proj_a.join("locales/en/docs")).unwrap();
+    std::fs::create_dir_all(proj_a.join("locales/fr")).unwrap();
+
+    let cfg_a = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "AppA".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    std::fs::write(
+        proj_a.join("polyglot.toml"),
+        cfg_a.to_toml_string().unwrap(),
+    )
+    .unwrap();
+    std::fs::write(proj_a.join("locales/en/ui.mf2"), "hello = Hello v1\n").unwrap();
+    std::fs::write(proj_a.join("locales/fr/ui.mf2"), "hello = Bonjour v1\n").unwrap();
+    std::fs::write(
+        proj_a.join("locales/en/docs/guide.md"),
+        "# Guide v1\nLine two v1\nLine three v1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws_root.join("polyglot.toml"),
+        "[workspace]\nname = \"Suite\"\nmembers = [\"app-a\"]\n",
+    )
+    .unwrap();
+
+    let db_path = root.join(".polyglot-test-db").join("polyglot.db");
+    {
+        let mut store = TranslationStore::open_at(&db_path).unwrap();
+        let sync = store.sync_project_from_disk(&proj_a, &cfg_a).unwrap();
+        store
+            .upsert_document_and_materialize(
+                &proj_a,
+                &cfg_a,
+                "en",
+                "docs/guide.md",
+                "# Guide v2\nLine two v2\nLine three v2\n",
+                polyglot_lib::TranslationOrigin::Human,
+            )
+            .unwrap();
+        let gl = store
+            .create_glossary(
+                "App Terms",
+                polyglot_lib::GlossaryKind::Terminology,
+                "en",
+                None,
+                false,
+                Some(sync.project_id),
+            )
+            .unwrap();
+        store
+            .upsert_glossary_terms(
+                &gl.id,
+                &[polyglot_lib::GlossaryTermUpsert {
+                    term: "Workspace".to_string(),
+                    case_sensitive: true,
+                    exact_match: true,
+                    part_of_speech: None,
+                    definition: Some("Container v1".to_string()),
+                    notes: None,
+                    replacement: None,
+                    translations: [("fr".to_string(), "Espace".to_string())]
+                        .into_iter()
+                        .collect(),
+                }],
+                None,
+            )
+            .unwrap();
+        store
+            .upsert_glossary_terms(
+                &gl.id,
+                &[polyglot_lib::GlossaryTermUpsert {
+                    term: "Workspace".to_string(),
+                    case_sensitive: true,
+                    exact_match: true,
+                    part_of_speech: None,
+                    definition: Some("Container v2".to_string()),
+                    notes: None,
+                    replacement: None,
+                    translations: [("fr".to_string(), "Espace de travail".to_string())]
+                        .into_iter()
+                        .collect(),
+                }],
+                None,
+            )
+            .unwrap();
+    }
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1400.0), px(900.0)), vec![ws_root.clone()]);
+
+    // 1. Open History on the workspace (defaults to All languages + All tab including terms).
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+            s.set_history_visible(true, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert!(panel.read(cx).visible_row_count() >= 2);
+        // Switch to Terms tab in workspace scope and verify glossary terms load.
+        panel.update(cx, |p, cx| p.select_filter(HistoryFilter::Terms, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert_eq!(panel.read(cx).filter(), HistoryFilter::Terms);
+        assert!(panel.read(cx).visible_row_count() >= 1);
+    })
+    .unwrap();
+
+    // 2. Focus project `app-a`, switch to Documents tab, expand `docs/guide.md`, trigger
+    // lazy full-text Compare with current AND lazy full-text Copy value on the truncated v1 row.
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_document_history(
+                Some(0),
+                "docs/guide.md".to_string(),
+                Some("en".to_string()),
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert!(panel.read(cx).is_row_expanded(0));
+        assert!(panel.read(cx).visible_row_count() >= 2);
+        panel.update(cx, |p, cx| {
+            p.trigger_copy_row(1, String::new(), cx);
+            p.trigger_compare_row(1, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_history_diff_modal_open());
+        let modal = studio.read(cx).history_diff_modal();
+        assert!(!modal.read(cx).is_loading());
+        // Switch to Terms tab on single project and revert a glossary term child row.
+        let panel = studio.read(cx).history_panel();
+        panel.update(cx, |p, cx| {
+            p.set_search_query("", window, cx);
+            p.select_filter(HistoryFilter::Terms, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert_eq!(panel.read(cx).filter(), HistoryFilter::Terms);
+        if panel.read(cx).visible_row_count() > 0 {
+            panel.update(cx, |p, cx| {
+                p.toggle_group_at_row(0, cx);
+                if p.visible_row_count() > 1 {
+                    p.trigger_revert_row(1, cx);
+                }
+            });
+        }
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
 }

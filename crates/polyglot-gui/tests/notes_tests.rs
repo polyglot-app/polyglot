@@ -139,7 +139,7 @@ fn message_editor_inline_note_editing_disclosure_and_file_editor_notes_rail(
         let s = studio.read(cx);
         assert_eq!(s.file_note_gutter_rows(), vec![1]);
         assert_eq!(s.file_notes_count(), 1);
-        assert!(s.is_file_notes_open());
+        assert!(!s.is_file_notes_open());
     })
     .unwrap();
 
@@ -184,6 +184,10 @@ fn message_editor_inline_note_editing_disclosure_and_file_editor_notes_rail(
         studio.update(cx, |s, cx| {
             s.open_file_note_editor_for_row(0, window, cx);
             s.cancel_editing_file_note(cx);
+            s.toggle_file_notes_pane(cx);
+        });
+        assert!(studio.read(cx).is_file_notes_open());
+        studio.update(cx, |s, cx| {
             s.toggle_file_notes_pane(cx);
         });
         assert!(!studio.read(cx).is_file_notes_open());
@@ -351,28 +355,32 @@ fn scrolled_large_mf2_file_keeps_note_card_and_edit_card_visible_inside_rail(
     cx.run_until_parked();
 
     cx.update_window(handle.into(), |_, window, cx| {
+        // Expand floating speech-bubble cards to verify overlay and card bounds.
+        studio.update(cx, |s, cx| {
+            s.toggle_file_notes_pane(cx);
+        });
         window.render_frame(cx);
-        let rail = window.find("editor-notes-rail");
-        assert!(rail.visible(), "notes rail must be visible");
-        let rail_bounds = rail.bounds();
-        assert!(f32::from(rail_bounds.size.height) > 200.0);
+        let overlay = window.find("editor-source-wrap");
+        assert!(overlay.visible(), "editor source container must be visible");
+        let overlay_bounds = overlay.bounds();
+        assert!(f32::from(overlay_bounds.size.height) > 200.0);
 
         let card = window.find(("editor-note-card", 0usize));
         assert!(
             card.visible(),
-            "note card at row 150 must be visible inside rail"
+            "note card at row 150 must be visible inside overlay"
         );
         let card_bounds = card.bounds();
         assert!(
-            card_bounds.origin.y >= rail_bounds.origin.y - px(20.0)
-                && card_bounds.origin.y < rail_bounds.bottom(),
-            "card y {:?} should be inside rail {:?}..{:?}",
+            card_bounds.origin.y >= overlay_bounds.origin.y - px(20.0)
+                && card_bounds.origin.y < overlay_bounds.bottom(),
+            "card y {:?} should be inside overlay {:?}..{:?}",
             card_bounds.origin.y,
-            rail_bounds.origin.y,
-            rail_bounds.bottom()
+            overlay_bounds.origin.y,
+            overlay_bounds.bottom()
         );
 
-        // Trigger "Add note" on row 152 and verify the edit card is visible inside the rail.
+        // Trigger "Add note" on row 152 and verify the edit card is visible inside the overlay.
         studio.update(cx, |s, cx| {
             s.open_file_note_editor_for_row(152, window, cx);
         });
@@ -384,12 +392,12 @@ fn scrolled_large_mf2_file_keeps_note_card_and_edit_card_visible_inside_rail(
         );
         let edit_bounds = edit_card.bounds();
         assert!(
-            edit_bounds.origin.y >= rail_bounds.origin.y
-                && edit_bounds.origin.y < rail_bounds.bottom(),
-            "edit card y {:?} should be inside rail {:?}..{:?}",
+            edit_bounds.origin.y >= overlay_bounds.origin.y
+                && edit_bounds.origin.y < overlay_bounds.bottom(),
+            "edit card y {:?} should be inside overlay {:?}..{:?}",
             edit_bounds.origin.y,
-            rail_bounds.origin.y,
-            rail_bounds.bottom()
+            overlay_bounds.origin.y,
+            overlay_bounds.bottom()
         );
     })
     .unwrap();

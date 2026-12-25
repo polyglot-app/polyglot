@@ -529,14 +529,19 @@ impl HistoryPanelView {
         let sub = cx.subscribe(&search_input, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.search_query = input.read(cx).value().to_string();
-                if let Some(pinned) = this.pinned_entry_key.as_deref()
+                let cleared_pin = if let Some(pinned) = this.pinned_entry_key.as_deref()
                     && this.search_query.trim() != pinned
                 {
                     this.pinned_entry_key = None;
                     this.auto_expand_pinned = false;
                     cx.emit(HistoryPanelEvent::ClearEntryKeyFilter);
+                    true
+                } else {
+                    false
+                };
+                if !cleared_pin {
+                    cx.emit(HistoryPanelEvent::SetSearchQuery(this.search_query.clone()));
                 }
-                cx.emit(HistoryPanelEvent::SetSearchQuery(this.search_query.clone()));
                 this.rebuild_filtered_rows();
                 cx.notify();
             }
@@ -1036,13 +1041,19 @@ impl HistoryPanelView {
         cx.notify();
     }
 
-    /// Switches the active locale filter pill (`Messages`, `Comments` or `All`).
+    /// Switches the active locale filter tab (`All`, `Messages`, `Documents`, `Notes`, `Terms`).
     pub fn set_filter(&mut self, filter: HistoryFilter, cx: &mut Context<Self>) {
         if self.filter != filter {
             self.filter = filter;
             self.rebuild_filtered_rows();
             cx.notify();
         }
+    }
+
+    /// Switches the active locale filter tab and emits [`HistoryPanelEvent::SetFilter`].
+    pub fn select_filter(&mut self, filter: HistoryFilter, cx: &mut Context<Self>) {
+        self.set_filter(filter, cx);
+        cx.emit(HistoryPanelEvent::SetFilter(filter));
     }
 
     /// Returns the currently pinned message key filter, if any.
@@ -1120,6 +1131,11 @@ impl HistoryPanelView {
         cx.emit(HistoryPanelEvent::SelectLocale(locale.map(str::to_string)));
     }
 
+    /// Returns the currently active search query string.
+    pub fn search_query(&self) -> &str {
+        &self.search_query
+    }
+
     /// Updates the search query programmatically (useful in tests and keyboard flows).
     pub fn set_search_query(
         &mut self,
@@ -1129,16 +1145,22 @@ impl HistoryPanelView {
     ) {
         let q = query.into();
         self.search_query = q.clone();
-        if let Some(pinned) = self.pinned_entry_key.as_deref()
+        let cleared_pin = if let Some(pinned) = self.pinned_entry_key.as_deref()
             && self.search_query.trim() != pinned
         {
             self.pinned_entry_key = None;
             self.auto_expand_pinned = false;
             cx.emit(HistoryPanelEvent::ClearEntryKeyFilter);
-        }
+            true
+        } else {
+            false
+        };
         self.search_input.update(cx, |state, cx| {
             state.set_value(q, window, cx);
         });
+        if !cleared_pin {
+            cx.emit(HistoryPanelEvent::SetSearchQuery(self.search_query.clone()));
+        }
         self.rebuild_filtered_rows();
         cx.notify();
     }
@@ -1584,8 +1606,7 @@ impl HistoryPanelView {
                                 4 => HistoryFilter::Terms,
                                 _ => HistoryFilter::All,
                             };
-                            this.set_filter(filter, cx);
-                            cx.emit(HistoryPanelEvent::SetFilter(filter));
+                            this.select_filter(filter, cx);
                         }))
                         .child(
                             Tab::new()
