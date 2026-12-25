@@ -28,7 +28,7 @@ pub enum CompileScope {
     /// Compile both structured message targets and plain-text document targets.
     #[default]
     All,
-    /// Compile only structured message catalogs (`.mf2`/`.ftl`) and message targets.
+    /// Compile only structured message catalogs (`.mf2`) and message targets.
     Messages,
     /// Compile only localized plain-text documents (`.md`/`.mdx`/`.txt`/`.rst`/`.adoc`) and `documents` targets.
     Documents,

@@ -6,9 +6,9 @@ name = "polyglot"
 product-name = "Polyglot"
 identifier = "app.polyglot"
 version = "0.3.0"
-description = "Localization compiler and desktop studio for ICU MessageFormat v2 and Fluent"
+description = "Localization compiler and desktop studio for ICU MessageFormat v2"
 long-description = """
-Polyglot compiles ICU MessageFormat v2 (.mf2) and Project Fluent (.ftl) sources into \
+Polyglot compiles ICU MessageFormat v2 (.mf2) sources into \
 Fluent, Rust keys, Apple String Catalogs (.xcstrings), Apple .strings/.stringsdict, \
 Android XML strings, Flutter ARB (.arb), CSV/TSV, ICU MF1/MF2, and GNU gettext (.po).
 """

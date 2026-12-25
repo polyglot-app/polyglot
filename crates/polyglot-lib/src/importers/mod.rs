@@ -2,7 +2,7 @@
 //!
 //! Imports localizations from all 28 translation-bearing [`TargetFormat`] formats into
 //! Polyglot's [`ProjectCatalog`] IR (preserving translator comments, placeholders, and plurals)
-//! and emits them as ICU MessageFormat 2 (`.mf2`, default) or Project Fluent (`.ftl`).
+//! and emits them as ICU MessageFormat 2 (`.mf2`).
 
 pub mod apple;
 pub mod common;
@@ -100,7 +100,7 @@ pub enum DuplicateKeyStrategy {
     /// Keep the first stem's definition and drop subsequent duplicates (warning if values differ).
     #[default]
     Deduplicate,
-    /// Namespace colliding keys with their file stem (`<stem>.<key>` for MF2, `<stem>-<key>` for Fluent).
+    /// Namespace colliding keys with their file stem (`<stem>.<key>`).
     PrefixWithStem,
     /// Preserve all colliding keys as-is so the user can resolve them manually in the editor.
     KeepAll,
@@ -185,7 +185,7 @@ pub struct ImportOptions {
     pub project_name: String,
     /// BCP 47 tag of the project's source locale.
     pub source_locale: String,
-    /// Source format (`.mf2` or `.ftl`) to emit for imported files.
+    /// Source format (`.mf2`) to emit for imported files.
     pub output_format: SourceFormat,
     /// Whether to preserve translator comments in emitted source files and target configs.
     pub include_comments: bool,
@@ -1065,7 +1065,7 @@ fn build_duplicate_key_report(
 
 /// Imports all `options.selected_files` into IR, preserving logical file stems, resolving any
 /// duplicate keys according to `options.duplicate_strategy` and `options.key_resolutions`, and
-/// emits Polyglot source files in `options.output_format` (`.mf2` or `.ftl`).
+/// emits Polyglot source files in `options.output_format` (`.mf2`).
 pub fn import_sources(options: &ImportOptions) -> Result<ImportResult, PolyglotError> {
     let source_locale_canonical = parse_and_canonicalize_bcp47(&options.source_locale)?;
     let source_langid = parse_langid(&source_locale_canonical)?;

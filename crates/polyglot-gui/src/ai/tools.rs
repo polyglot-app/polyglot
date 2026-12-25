@@ -141,7 +141,7 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
         Tool::new("list_source_files")
             .with_description(
                 "List the project's source format, source_dir, configured build targets, and \
-                 relative paths of structured localization message files (.mf2/.ftl) grouped by \
+                 relative paths of structured localization message files (.mf2) grouped by \
                  locale. Use list_documents for plain-text documents (.md/.mdx/.txt/.rst/.adoc).",
             )
             .with_schema(json!({
@@ -278,7 +278,7 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
                     "scope": {
                         "type": "string",
                         "enum": ["all", "messages", "documents"],
-                        "description": "Optional compilation unit: 'messages' (.mf2/.ftl targets), 'documents' (plain-text document targets), or 'all' (default)."
+                        "description": "Optional compilation unit: 'messages' (.mf2 message targets), 'documents' (plain-text document targets), or 'all' (default)."
                     }
                 },
                 "additionalProperties": false

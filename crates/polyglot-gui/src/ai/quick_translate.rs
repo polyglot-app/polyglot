@@ -25,9 +25,9 @@ pub const SUBMIT_TRANSLATIONS_TOOL_NAME: &str = "submit_translations";
 /// Input payload for a single-call background translation of one message across target locales.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickTranslateRequest {
-    /// Message key (or `msg.attr` for Fluent attributes).
+    /// Message key (or `msg.attr` for attributed messages).
     pub key: String,
-    /// Project source localization format (`IcuV2` or `Fluent`).
+    /// Project source localization format (`IcuV2`).
     pub source_format: SourceFormat,
     /// Project source BCP 47 locale tag (e.g. `"en"`).
     pub source_locale: String,

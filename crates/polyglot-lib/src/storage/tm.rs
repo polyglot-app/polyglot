@@ -177,7 +177,7 @@ pub struct SemanticDiffReport {
 pub struct EntryUpsert {
     /// Message key to insert or update.
     pub key: String,
-    /// Raw `.mf2` or `.ftl` body text for the entry.
+    /// Raw `.mf2` body text for the entry.
     pub body: String,
     /// Optional attributes map for the entry.
     #[serde(default)]
@@ -532,7 +532,7 @@ impl TranslationStore {
 
     /// Atomically upserts one or more translation entries into the locale's Automerge document,
     /// parses each entry incrementally into `entries.ir_postcard`, updates `translation_state`,
-    /// `tm_segments` and `search_documents`, and write-through materializes affected `.mf2`/`.ftl`
+    /// `tm_segments` and `search_documents`, and write-through materializes affected `.mf2`
     /// files on disk.
     #[allow(clippy::too_many_arguments)]
     pub fn upsert_entries(

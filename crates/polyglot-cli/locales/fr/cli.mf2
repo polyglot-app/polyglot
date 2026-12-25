@@ -1,7 +1,7 @@
 ### Chaînes de la CLI Polyglot (ICU MessageFormat v2)
 
 # Aide de la commande racine et des sous-commandes
-cli-about = Compilateur de localisation pour ICU MessageFormat v2 et Fluent, ciblant Rust, Apple, Android, Flutter, ICU, CSV/TSV et gettext
+cli-about = Compilateur de localisation pour ICU MessageFormat v2
 cli-init-about = Crée un nouveau polyglot.toml et des fichiers de localisation de départ
 cli-init-path-help = Répertoire à initialiser (par défaut, le répertoire courant)
 cli-init-name-help = Nom du projet

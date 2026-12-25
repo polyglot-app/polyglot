@@ -129,7 +129,7 @@ async fn cli_init_inspect_check_and_build_workflow() {
     // 8. polyglot --help renders descriptions sourced from generated Fluent bundle
     let help_err = Cli::try_parse_from(["polyglot", "--help"]).unwrap_err();
     let help_text = help_err.to_string();
-    assert!(help_text.contains("Localization compiler for ICU MessageFormat v2 & Fluent"));
+    assert!(help_text.contains("Localization compiler for ICU MessageFormat v2"));
     assert!(help_text.contains("Scaffold a new polyglot.toml and starter localization files"));
 
     assert!(dir.join("build/apple/Localizable.xcstrings").exists());

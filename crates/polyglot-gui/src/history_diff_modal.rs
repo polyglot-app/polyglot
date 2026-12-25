@@ -33,7 +33,7 @@ pub struct HistoryDiffTarget {
     pub locale: String,
     /// Entry key or relative document path (e.g. `"docs/guide.md"`).
     pub entry_key: String,
-    /// Optional Fluent attribute name.
+    /// Optional message attribute name.
     pub attribute_name: Option<String>,
     /// History item kind.
     pub kind: HistoryItemKind,

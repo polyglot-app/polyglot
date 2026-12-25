@@ -137,7 +137,7 @@ pub enum HistoryFilter {
     /// Show all messages, comments, documents and notes (default).
     #[default]
     All,
-    /// Show messages, Fluent attributes and Fluent terms.
+    /// Show messages, message attributes and terms.
     Messages,
     /// Show entry-level translator comments and file-level resource comments.
     Comments,
@@ -217,7 +217,7 @@ pub enum HistoryPanelEvent {
         locale: String,
         /// Entry key (or relative file path for resource comments).
         entry_key: String,
-        /// Attribute name when reverting a Fluent attribute.
+        /// Attribute name when reverting a message attribute.
         attribute_name: Option<String>,
         /// Item kind.
         kind: HistoryItemKind,
@@ -247,7 +247,7 @@ pub enum HistoryPanelEvent {
         locale: String,
         /// Entry key or relative document path.
         entry_key: String,
-        /// Optional Fluent attribute name.
+        /// Optional message attribute name.
         attribute_name: Option<String>,
         /// Item kind.
         kind: HistoryItemKind,
@@ -272,7 +272,7 @@ pub enum HistoryPanelEvent {
         locale: String,
         /// Entry key or relative document path.
         entry_key: String,
-        /// Optional Fluent attribute name or document note ID.
+        /// Optional message attribute name or document note ID.
         attribute_name: Option<String>,
         /// Item kind.
         kind: HistoryItemKind,

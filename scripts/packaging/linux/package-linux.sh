@@ -188,7 +188,7 @@ if ! compgen -G "$OUT_DIR/*-ce.pkg.tar.zst" >/dev/null && command -v zstd >/dev/
 pkgname = polyglot
 pkgbase = polyglot
 pkgver = ${VERSION}-1
-pkgdesc = Localization compiler and studio for ICU MessageFormat v2 and Fluent
+pkgdesc = Localization compiler and studio for ICU MessageFormat v2
 url = https://github.com/polyglot-app/polyglot
 builddate = $(date -u +%s)
 packager = Polyglot Release Builder

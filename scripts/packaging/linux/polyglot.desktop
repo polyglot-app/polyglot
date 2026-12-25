@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Polyglot
-Comment=Localization compiler and studio for ICU MessageFormat v2 and Fluent
+Comment=Localization compiler and studio for ICU MessageFormat v2
 Exec=/usr/bin/polyglot-gui %U
 Icon=polyglot
 Terminal=false

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Desktop localization studio for ICU MessageFormat v2 and Project Fluent"
+description = "Desktop localization studio for ICU MessageFormat v2"
 publish = false
 
 [features]

@@ -1,7 +1,7 @@
 //! Source-only ZIP archive export and import for Polyglot projects and workspaces.
 //!
 //! Exports only Polyglot configuration files (`polyglot.toml`), source message catalogs
-//! (`.mf2` / `.ftl`), localized plain-text documents (`.md`, `.txt`, etc.) and materialized
+//! (`.mf2`), localized plain-text documents (`.md`, `.txt`, etc.) and materialized
 //! glossaries (`glossaries/*.json`). Compiled target output directories and files are never
 //! included.
 

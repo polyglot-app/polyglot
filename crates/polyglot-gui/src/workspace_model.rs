@@ -109,7 +109,7 @@ pub enum TreeNodeKind {
 pub enum ActiveDocument {
     /// Project-wide translation status overview (shown on project open / project root selection).
     ProjectSummary,
-    /// Editable source file (`.mf2`, `.ftl`) or `polyglot.toml`.
+    /// Editable source file (`.mf2`) or `polyglot.toml`.
     Source {
         path: PathBuf,
         locale: Option<String>,
@@ -361,7 +361,7 @@ impl LoadedProject {
         file.relative_path.display().to_string()
     }
 
-    /// Returns the first `.ftl` file in `source_locale`, or `polyglot.toml` as fallback.
+    /// Returns the first `.mf2` file in `source_locale`, or `polyglot.toml` as fallback.
     pub fn default_open_file(&self) -> PathBuf {
         if let Some((_, files)) = self
             .files_by_locale

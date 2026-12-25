@@ -17,7 +17,7 @@ pub mod importers;
 pub mod ir;
 pub mod locales;
 pub mod lock;
-/// Source parsers and formatters for MF2 and Fluent files.
+/// Source parser and formatter for MF2 files (plus `.ftl` parser for the Fluent importer).
 pub mod parser;
 /// Strict filesystem path containment for project-scoped operations.
 pub mod path_sandbox;

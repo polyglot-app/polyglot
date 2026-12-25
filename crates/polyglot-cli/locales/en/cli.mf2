@@ -1,7 +1,7 @@
 ### Polyglot CLI Strings (ICU MessageFormat v2)
 
 # Root Command & Subcommand Help
-cli-about = Localization compiler for ICU MessageFormat v2 & Fluent targeting Rust, Apple, Android, Flutter, ICU, CSV/TSV, and gettext
+cli-about = Localization compiler for ICU MessageFormat v2
 cli-init-about = Scaffold a new polyglot.toml and starter localization files
 cli-init-path-help = Directory to initialize (defaults to current directory)
 cli-init-name-help = Project name

@@ -8,7 +8,7 @@ use crate::ir::{
 };
 use std::collections::HashSet;
 
-/// Context passed when resolving Fluent references and checking target compatibility.
+/// Context passed when resolving message/term references and checking target compatibility.
 pub struct ResolveContext<'a> {
     /// Locale resource used to resolve message and term references.
     pub resource: &'a LocaleResource,
@@ -62,7 +62,7 @@ impl<'a> ResolveContext<'a> {
 }
 
 /// Resolves message and term references into inline patterns for non-Fluent targets,
-/// emitting compiler warnings for unsupported or lossy Fluent features.
+/// emitting compiler warnings for unsupported or lossy IR features.
 pub fn resolve_pattern_for_target(pattern: &Pattern, ctx: &mut ResolveContext<'_>) -> Pattern {
     let mut visited = HashSet::new();
     visited.insert(format!("msg:{}", ctx.message_id));

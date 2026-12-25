@@ -187,7 +187,7 @@ pub fn polyglot_highlighter_factory() -> InputHighlighterFactory {
     })
 }
 
-/// Lightweight, deterministic syntax highlighter for `.ftl`, `polyglot.toml`, and all target outputs.
+/// Lightweight, deterministic syntax highlighter for `.mf2`, `polyglot.toml` and all target outputs.
 pub struct PolyglotHighlighter {
     language: PolyglotLanguage,
     tokens: Vec<(Range<usize>, &'static str)>,

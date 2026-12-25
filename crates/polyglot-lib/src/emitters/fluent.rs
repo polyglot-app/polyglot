@@ -33,7 +33,7 @@ pub fn emit_fluent(catalog: &ProjectCatalog, target: &TargetConfig) -> TargetCom
     }
 }
 
-/// Emits typed Rust constants for Fluent message IDs and attributes (`rust_keys.rs`).
+/// Emits typed Rust constants for message IDs and attributes (`rust_keys.rs`).
 pub fn emit_rust_keys(catalog: &ProjectCatalog, target: &TargetConfig) -> TargetCompileResult {
     let mut diagnostics = Vec::new();
     let mut out = format!(

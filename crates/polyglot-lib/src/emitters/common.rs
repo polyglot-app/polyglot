@@ -507,7 +507,7 @@ pub fn android_values_dir(
     }
 }
 
-/// Normalizes an arbitrary Fluent key into an ASCII alphanumeric/underscore identifier.
+/// Normalizes an arbitrary message key into an ASCII alphanumeric/underscore identifier.
 pub fn sanitize_identifier_key(key: &str) -> String {
     key.chars()
         .map(|c| {

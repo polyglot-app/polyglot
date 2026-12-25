@@ -86,7 +86,7 @@ fn emit_icu_common(
     })
 }
 
-/// Formats a resolved Fluent pattern into ICU MessageFormat v1 syntax.
+/// Formats a resolved IR pattern into ICU MessageFormat v1 syntax.
 pub fn format_icu_v1_pattern(
     pattern: &Pattern,
     entry: &FlattenedEntry,
@@ -157,7 +157,7 @@ pub fn format_icu_v1_pattern(
     out
 }
 
-/// Formats a resolved Fluent pattern into Unicode ICU MessageFormat 2.0 syntax.
+/// Formats a resolved IR pattern into Unicode ICU MessageFormat 2.0 syntax.
 pub fn format_icu_v2_pattern(
     pattern: &Pattern,
     entry: &FlattenedEntry,

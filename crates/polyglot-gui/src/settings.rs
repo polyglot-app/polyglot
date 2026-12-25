@@ -305,7 +305,7 @@ pub enum ConfigEditorMode {
 pub enum SavedActiveDocument {
     /// Project-wide translation status overview.
     ProjectSummary,
-    /// Editable source file (`.mf2`, `.ftl`) or `polyglot.toml`.
+    /// Editable source file (`.mf2`) or `polyglot.toml`.
     Source {
         /// Path to the active source or configuration file.
         path: PathBuf,

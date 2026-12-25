@@ -96,7 +96,7 @@ impl LocaleResource {
     }
 }
 
-/// A parsed Fluent message (`id = ...`).
+/// A parsed localization message (`id = ...`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MessageEntry {
     /// Message identifier.
@@ -111,7 +111,7 @@ pub struct MessageEntry {
     pub span: SpanInfo,
 }
 
-/// A parsed Fluent term (`-id = ...`).
+/// A parsed localization term (`-id = ...`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TermEntry {
     /// Term identifier without the leading hyphen.
@@ -126,7 +126,7 @@ pub struct TermEntry {
     pub span: SpanInfo,
 }
 
-/// Ordered sequence of Fluent pattern elements.
+/// Ordered sequence of localization pattern elements.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Pattern {
     /// Ordered pattern elements.
@@ -180,7 +180,7 @@ pub fn strip_bidi_isolate_chars(input: &str) -> String {
         .collect()
 }
 
-/// A single element inside a Fluent [`Pattern`].
+/// A single element inside a [`Pattern`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum PatternElement {
     /// Literal text segment.

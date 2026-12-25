@@ -1,4 +1,4 @@
-//! Bidirectional synchronization between on-disk `.mf2`/`.ftl` source files, per-locale
+//! Bidirectional synchronization between on-disk `.mf2` source files, per-locale
 //! Automerge documents and the SQLite materialized read-model (`entries` + `ir_postcard` +
 //! `translation_state` + `tm_segments` + `search_documents`).
 
@@ -365,7 +365,7 @@ impl TranslationStore {
         Ok(report)
     }
 
-    /// Initializes or reconciles a project in SQLite from its on-disk `.mf2`/`.ftl` files.
+    /// Initializes or reconciles a project in SQLite from its on-disk `.mf2` files.
     ///
     /// Unchanged files (matching `disk_mtime_ms` and `disk_hash`) are skipped for fast
     /// repeated calls. Changed files are parsed and diff-committed into per-locale Automerge
@@ -711,7 +711,7 @@ impl TranslationStore {
     /// Loads a [`ProjectCatalog`] directly from SQLite's `entries.ir_postcard` cache.
     ///
     /// Runs a fast `mtime`-based disk sync first so external edits are always picked up while
-    /// warm compiles perform zero `.mf2`/`.ftl` parsing.
+    /// warm compiles perform zero `.mf2` parsing.
     pub fn load_catalog_from_store(
         &mut self,
         project_root: &Path,
@@ -771,7 +771,7 @@ impl TranslationStore {
         })
     }
 
-    /// Materializes `.mf2` or `.ftl` message files from the SQLite database to disk.
+    /// Materializes `.mf2` message files from the SQLite database to disk.
     ///
     /// Preserves flat vs. nested file layout, resource comments, translator comments and
     /// deterministic `entry_order`, then updates `disk_hash` and `disk_mtime_ms`.

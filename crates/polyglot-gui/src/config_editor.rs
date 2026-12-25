@@ -273,7 +273,7 @@ impl ConfigEditorView {
             .project
             .source_format
             .map(|f| f.default_include().join(", "))
-            .unwrap_or_else(|| "**/*.mf2 / **/*.ftl".to_string());
+            .unwrap_or_else(|| "**/*.mf2".to_string());
         let include_ph = tf(
             keys::CONFIG_EDITOR_FIELD_INCLUDE_PLACEHOLDER,
             &[("default", default_globs.into())],

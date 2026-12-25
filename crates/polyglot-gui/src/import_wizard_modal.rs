@@ -1,6 +1,6 @@
 //! Centered multi-step Import Wizard modal for scanning a folder of localizations
 //! (single or mixed formats), picking the source language, and emitting a new Polyglot project
-//! in ICU MessageFormat 2 (`.mf2`, default) or Project Fluent (`.ftl`).
+//! in ICU MessageFormat 2 (`.mf2`).
 
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
 use crate::{text_tooltip, with_tooltip};

@@ -1,6 +1,6 @@
 //! Syntax-aware, Protected-Terms-aware spell checking for the Message Editor.
 //!
-//! Masks `.mf2` / `.ftl` syntax tokens (variables, functions, selectors, markup tags, inline code,
+//! Masks `.mf2` syntax tokens (variables, functions, selectors, markup tags, inline code,
 //! URLs and printf specifiers) with equal-length ASCII spaces before invoking
 //! `polyglot-spellcheck`'s per-locale OS spell checker, then filters out active Protected Terms
 //! and user-learned words.

@@ -1,5 +1,5 @@
 //! Per-locale Automerge document wrapper implementing Polyglot's canonical hybrid document
-//! structure (structured maps keyed by entry ID with native `.mf2`/`.ftl` source text bodies).
+//! structure (structured maps keyed by entry ID with native `.mf2` source text bodies).
 
 use crate::config::SourceFormat;
 use crate::error::PolyglotError;
@@ -56,7 +56,7 @@ pub struct DocumentDocValue {
 pub struct EntryDocValue {
     /// Relative path of the source file containing this entry.
     pub file: String,
-    /// Raw `.mf2` or `.ftl` body text of the entry.
+    /// Raw `.mf2` body text of the entry.
     pub body: String,
     /// Ordered map of attribute names to raw attribute values.
     pub attributes: IndexMap<String, String>,

@@ -210,7 +210,7 @@ pub enum TargetFormat {
     Documents,
 }
 
-/// Supported plain-text source document formats that live alongside `.mf2`/`.ftl` catalogs.
+/// Supported plain-text source document formats that live alongside `.mf2` catalogs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlainTextFormat {

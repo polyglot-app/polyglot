@@ -22,7 +22,7 @@ use indexmap::IndexMap;
 use std::path::Path;
 use unic_langid::LanguageIdentifier;
 
-/// Parsed result for a single localization source file (`.mf2` or `.ftl`).
+/// Parsed result for a single localization file (`.mf2`, or imported `.ftl`).
 #[derive(Debug, Clone)]
 pub struct ParsedSourceFile {
     /// Parsed message entries keyed by message identifier.

@@ -76,7 +76,7 @@ pub struct PreviewLocaleEntry {
 pub struct MessagePreviewSnapshot {
     /// Flattened message key (`msg` or `msg.attr`) being previewed.
     pub key: String,
-    /// Source syntax format of the project (`.mf2` or `.ftl`).
+    /// Source syntax format of the project (`.mf2`).
     pub source_format: SourceFormat,
     /// BCP 47 tag of the project's source locale.
     pub source_locale: String,

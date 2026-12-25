@@ -119,7 +119,7 @@ pub enum MessageEditorPanelEvent {
     SaveLocaleEdits {
         /// Optional target project index when opened from a workspace summary.
         project_ix: Option<usize>,
-        /// Message key (or `msg.attr` for Fluent attributes) being edited.
+        /// Message key (or `msg.attr` for attributed messages) being edited.
         key: String,
         /// Edited `(locale, raw_value)` pairs to write to disk and recompile.
         edits: Vec<(String, String)>,

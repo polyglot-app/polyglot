@@ -1,7 +1,7 @@
 ### String Polyglot CLI (ICU MessageFormat v2)
 
 # Bantuan Perintah Root & Subperintah
-cli-about = Kompilator lokalisasi untuk ICU MessageFormat v2 & Fluent yang menargetkan Rust, Apple, Android, Flutter, ICU, CSV/TSV, dan gettext
+cli-about = Kompilator lokalisasi untuk ICU MessageFormat v2
 cli-init-about = Siapkan polyglot.toml baru dan file lokalisasi awal
 cli-init-path-help = Direktori yang akan diinisialisasi (default ke direktori saat ini)
 cli-init-name-help = Nama proyek
