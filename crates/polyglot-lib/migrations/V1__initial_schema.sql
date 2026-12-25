@@ -443,6 +443,9 @@ CREATE TABLE locale_history_items (
     created_at        INTEGER NOT NULL
 );
 
+CREATE INDEX idx_locale_history_proj_order
+    ON locale_history_items (project_id, id DESC);
+
 CREATE INDEX idx_locale_history_proj_locale_order
     ON locale_history_items (project_id, locale, id DESC);
 

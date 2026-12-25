@@ -1271,3 +1271,4 @@ editor-ctx-delete-note = Delete note
 tooltip-editor-note-delete = Delete note
 editor-ctx-open-message-editor = Open in message editor
 tooltip-summary-has-notes = Has notes
+history-locale-all = All languages

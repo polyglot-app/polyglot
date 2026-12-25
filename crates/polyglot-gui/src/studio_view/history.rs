@@ -56,21 +56,21 @@ pub(super) enum HistoryRefreshRequest {
     Workspace {
         workspace_root: PathBuf,
         workspace_name: String,
-        locale: String,
+        locale: Option<String>,
         available_locales: Vec<String>,
         members: Vec<(PathBuf, String)>,
     },
     Locale {
         project_root: PathBuf,
         project_name: String,
-        locale: String,
+        locale: Option<String>,
         available_locales: Vec<String>,
         is_source: bool,
     },
     LocaleEntry {
         project_root: PathBuf,
         project_name: String,
-        locale: String,
+        locale: Option<String>,
         available_locales: Vec<String>,
         is_source: bool,
         entry_key: String,
@@ -141,14 +141,14 @@ pub(super) enum HistorySnapshot {
     Workspace {
         workspace_root: PathBuf,
         workspace_name: String,
-        locale: String,
+        locale: Option<String>,
         available_locales: Vec<String>,
         items: Vec<crate::history_panel::WorkspaceHistoryItem>,
     },
     Locale {
         project_root: PathBuf,
         project_name: String,
-        locale: String,
+        locale: Option<String>,
         available_locales: Vec<String>,
         is_source: bool,
         items: Vec<polyglot_lib::LocaleHistoryItem>,
@@ -420,7 +420,7 @@ pub(super) fn load_history_page_from_store(
                 page_size,
             };
             let page = store
-                .query_workspace_history_page(&project_ids, &locale, &query)
+                .query_workspace_history_page(&project_ids, locale.as_deref(), &query)
                 .ok();
             let (items, next_cursor, has_more) = match page {
                 Some(p) => {
@@ -478,7 +478,7 @@ pub(super) fn load_history_page_from_store(
                 .flatten()
                 .and_then(|rec| {
                     store
-                        .query_locale_history_page(rec.id, &locale, &query)
+                        .query_locale_history_page(rec.id, locale.as_deref(), &query)
                         .ok()
                 });
             let (items, next_cursor, has_more) = match page {
@@ -535,7 +535,7 @@ pub(super) fn load_history_page_from_store(
                 .flatten()
                 .and_then(|rec| {
                     store
-                        .query_locale_history_page(rec.id, &locale, &query)
+                        .query_locale_history_page(rec.id, locale.as_deref(), &query)
                         .ok()
                 });
             let (items, next_cursor, has_more) = match page {
@@ -601,13 +601,13 @@ impl PolyglotStudio {
             return;
         };
         let project_root = proj.root_dir.clone();
-        if let Some(loc) = locale
-            && (proj.config.project.locales.contains(&loc)
-                || proj.config.project.source_locale == loc)
-        {
-            self.history_selected_locales
-                .insert(HistoryLocaleKey::Project(project_root.clone()), loc);
-        }
+        let selected_loc = locale.filter(|loc| {
+            proj.config.project.locales.contains(loc) || proj.config.project.source_locale == *loc
+        });
+        self.history_selected_locales.insert(
+            HistoryLocaleKey::Project(project_root.clone()),
+            selected_loc,
+        );
         self.history_entry_key_filter = Some((project_root, key.clone(), false));
         self.show_history = true;
         let locked = self.is_active_project_ai_locked();
@@ -645,13 +645,13 @@ impl PolyglotStudio {
             return;
         };
         let project_root = proj.root_dir.clone();
-        if let Some(loc) = locale
-            && (proj.config.project.locales.contains(&loc)
-                || proj.config.project.source_locale == loc)
-        {
-            self.history_selected_locales
-                .insert(HistoryLocaleKey::Project(project_root.clone()), loc);
-        }
+        let selected_loc = locale.filter(|loc| {
+            proj.config.project.locales.contains(loc) || proj.config.project.source_locale == *loc
+        });
+        self.history_selected_locales.insert(
+            HistoryLocaleKey::Project(project_root.clone()),
+            selected_loc,
+        );
         self.history_entry_key_filter = Some((project_root, rel_path.clone(), true));
         self.show_history = true;
         let locked = self.is_active_project_ai_locked();
@@ -696,10 +696,9 @@ impl PolyglotStudio {
         let locale = self
             .history_selected_locales
             .get(&ws_key)
+            .and_then(|opt| opt.as_ref())
             .filter(|loc| available_locales.contains(loc))
-            .cloned()
-            .or_else(|| available_locales.first().cloned())
-            .unwrap_or_else(|| "en".to_string());
+            .cloned();
         Some(HistoryRefreshRequest::Workspace {
             workspace_root: ws.root_dir.clone(),
             workspace_name: ws.name.clone(),
@@ -721,16 +720,18 @@ impl PolyglotStudio {
             let active_locale = self
                 .history_selected_locales
                 .get(&proj_key)
+                .and_then(|opt| opt.as_ref())
                 .filter(|loc| {
                     proj.config.project.locales.contains(loc)
                         || proj.config.project.source_locale == **loc
                 })
-                .cloned()
-                .unwrap_or_else(|| proj.config.project.source_locale.clone());
+                .cloned();
+            let is_source =
+                active_locale.as_deref() == Some(proj.config.project.source_locale.as_str());
             return HistoryRefreshRequest::LocaleEntry {
                 project_root: proj.root_dir.clone(),
                 project_name: proj.config.project.name.clone(),
-                is_source: active_locale == proj.config.project.source_locale,
+                is_source,
                 locale: active_locale,
                 available_locales: proj.config.project.locales.clone(),
                 entry_key: entry_key.clone(),
@@ -756,19 +757,24 @@ impl PolyglotStudio {
         let active_locale = self
             .history_selected_locales
             .get(&proj_key)
-            .filter(|loc| proj.config.project.locales.contains(loc))
-            .cloned()
-            .unwrap_or_else(|| proj.config.project.source_locale.clone());
+            .and_then(|opt| opt.as_ref())
+            .filter(|loc| {
+                proj.config.project.locales.contains(loc)
+                    || proj.config.project.source_locale == **loc
+            })
+            .cloned();
+        let is_source =
+            active_locale.as_deref() == Some(proj.config.project.source_locale.as_str());
         HistoryRefreshRequest::Locale {
             project_root: proj.root_dir.clone(),
             project_name: proj.config.project.name.clone(),
-            is_source: active_locale == proj.config.project.source_locale,
+            is_source,
             locale: active_locale,
             available_locales: proj.config.project.locales.clone(),
         }
     }
 
-    pub(super) fn remember_history_locale_for_current_scope(&mut self, locale: String) {
+    pub(super) fn remember_history_locale_for_current_scope(&mut self, locale: Option<String>) {
         if let Some((ref pinned_root, _, _)) = self.history_entry_key_filter {
             self.history_selected_locales
                 .insert(HistoryLocaleKey::Project(pinned_root.clone()), locale);
@@ -801,8 +807,10 @@ impl PolyglotStudio {
                 project_root: r,
                 locale: l,
                 ..
-            } => !(r == project_root && l == locale),
-            crate::history_panel::HistoryScope::Workspace { locale: l, .. } => l != locale,
+            } => !(r == project_root && (l.is_none() || l.as_deref() == Some(locale))),
+            crate::history_panel::HistoryScope::Workspace { locale: l, .. } => {
+                l.is_some() && l.as_deref() != Some(locale)
+            }
             _ => true,
         });
     }
@@ -1217,10 +1225,17 @@ impl PolyglotStudio {
             }
             HistoryPanelEvent::OpenFile {
                 project_root,
+                locale,
                 rel_path,
                 ..
             } => {
-                self.open_history_source_file(project_root.as_deref(), rel_path, window, cx);
+                self.open_history_source_file(
+                    project_root.as_deref(),
+                    Some(locale.as_str()),
+                    rel_path,
+                    window,
+                    cx,
+                );
             }
             HistoryPanelEvent::CopyRowValue {
                 project_root,
@@ -1787,6 +1802,7 @@ impl PolyglotStudio {
     pub(super) fn open_history_source_file(
         &mut self,
         project_root: Option<&Path>,
+        row_locale: Option<&str>,
         rel_path: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1800,11 +1816,16 @@ impl PolyglotStudio {
         let Some(proj) = self.model.projects.get(proj_ix) else {
             return;
         };
-        let locale = match self.history_panel.read(cx).scope() {
-            crate::history_panel::HistoryScope::Locale { locale, .. }
-            | crate::history_panel::HistoryScope::Workspace { locale, .. } => Some(locale.clone()),
-            _ => None,
-        };
+        let locale =
+            row_locale
+                .map(str::to_string)
+                .or_else(|| match self.history_panel.read(cx).scope() {
+                    crate::history_panel::HistoryScope::Locale { locale, .. }
+                    | crate::history_panel::HistoryScope::Workspace { locale, .. } => {
+                        locale.clone()
+                    }
+                    _ => None,
+                });
         let base_dir = proj.root_dir.join(&proj.config.project.source_dir);
         let full_path = locale
             .as_deref()

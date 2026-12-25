@@ -1315,3 +1315,4 @@ editor-ctx-delete-note = Hapus catatan
 tooltip-editor-note-delete = Hapus catatan
 editor-ctx-open-message-editor = Buka di editor pesan
 tooltip-summary-has-notes = Memiliki catatan
+history-locale-all = Semua bahasa

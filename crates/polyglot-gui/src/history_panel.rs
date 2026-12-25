@@ -9,13 +9,13 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Entity, EventEmitter,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Focusable as _,
     InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
     px,
@@ -33,33 +33,81 @@ const LIST_OVERDRAW_PX: f32 = 300.0;
 /// Number of rows from the end of the loaded list at which scroll-triggered pagination fires.
 const LOAD_MORE_LOOKAHEAD: usize = 6;
 
+const ALL_LOCALES_SENTINEL: &str = "";
+
+#[derive(Clone)]
+enum HistoryLocaleOption {
+    All,
+    Locale(LocaleOption),
+}
+
+impl SelectItem for HistoryLocaleOption {
+    type Value = SharedString;
+
+    fn title(&self) -> SharedString {
+        match self {
+            Self::All => SharedString::from(t(keys::HISTORY_LOCALE_ALL)),
+            Self::Locale(opt) => opt.title(),
+        }
+    }
+
+    fn value(&self) -> &Self::Value {
+        static ALL_VAL: SharedString = SharedString::new_static(ALL_LOCALES_SENTINEL);
+        match self {
+            Self::All => &ALL_VAL,
+            Self::Locale(opt) => opt.value(),
+        }
+    }
+
+    fn render(&self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        match self {
+            Self::All => div()
+                .text_xs()
+                .font_medium()
+                .text_color(cx.theme().foreground)
+                .child(t(keys::HISTORY_LOCALE_ALL))
+                .into_any_element(),
+            Self::Locale(opt) => opt.render(window, cx).into_any_element(),
+        }
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        match self {
+            Self::All => t(keys::HISTORY_LOCALE_ALL)
+                .to_lowercase()
+                .contains(&query.to_lowercase()),
+            Self::Locale(opt) => opt.matches(query),
+        }
+    }
+}
+
 /// Active context displayed by [`HistoryPanelView`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum HistoryScope {
     /// No open project or glossary.
     #[default]
     None,
-    /// Per-locale edit history for an open project.
+    /// Per-locale (or all-languages when `locale` is `None`) edit history for an open project.
     Locale {
         /// Canonical project root directory.
         project_root: PathBuf,
         /// Human-readable project name.
         project_name: String,
-        /// Currently displayed locale tag.
-        locale: String,
+        /// Currently displayed locale tag (`None` = all languages).
+        locale: Option<String>,
         /// All configured locales in the project for quick switching.
         available_locales: Vec<String>,
         /// Whether `locale` is the project's source locale.
         is_source: bool,
     },
-    /// Aggregated per-locale edit history across all member projects in an open workspace.
+    /// Aggregated per-locale (or all-languages) edit history across all member projects in an open workspace.
     Workspace {
         /// Canonical workspace root directory.
         workspace_root: PathBuf,
         /// Human-readable workspace name.
         workspace_name: String,
-        /// Currently displayed locale tag across workspace members.
-        locale: String,
+        /// Currently displayed locale tag across workspace members (`None` = all languages).
+        locale: Option<String>,
         /// Deduplicated union of configured locales across workspace members.
         available_locales: Vec<String>,
     },
@@ -141,8 +189,8 @@ impl HistoryFilter {
 pub enum HistoryPanelEvent {
     /// User clicked the panel close button.
     Close,
-    /// User switched the active locale inside the History sidebar.
-    SelectLocale(String),
+    /// User switched the active locale inside the History sidebar (`None` = all languages).
+    SelectLocale(Option<String>),
     /// User chose to revert a locale message/attribute/term/comment to a historical commit.
     RevertLocaleItem {
         /// Owning project root when reverting from a workspace-wide history view.
@@ -219,6 +267,8 @@ pub enum HistoryPanelEvent {
     OpenFile {
         /// Owning project root when opening from a workspace-wide history view.
         project_root: Option<PathBuf>,
+        /// Locale tag of the clicked history row.
+        locale: String,
         /// Relative source file path (e.g. `"ui.mf2"`).
         rel_path: String,
         /// Entry key.
@@ -320,18 +370,28 @@ impl HistoryRowItem {
         }
     }
 
+    fn locale_tag(&self) -> Option<&str> {
+        match self {
+            Self::Locale(item) => Some(item.locale.as_str()),
+            Self::WorkspaceLocale(ws) => Some(ws.item.locale.as_str()),
+            Self::Glossary(item) => item.locale.as_deref(),
+        }
+    }
+
     fn group_key(&self) -> String {
         match self {
             Self::Locale(item) => format!(
-                "locale:{}:{}:{}:{:?}",
+                "locale:{}:{}:{}:{}:{:?}",
+                item.locale,
                 item.file_path,
                 item.entry_key,
                 item.attribute_name.as_deref().unwrap_or(""),
                 item.kind
             ),
             Self::WorkspaceLocale(ws) => format!(
-                "ws:{}:{}:{}:{}:{:?}",
+                "ws:{}:{}:{}:{}:{}:{:?}",
                 ws.project_root.display(),
+                ws.item.locale,
                 ws.item.file_path,
                 ws.item.entry_key,
                 ws.item.attribute_name.as_deref().unwrap_or(""),
@@ -392,8 +452,8 @@ pub struct HistoryPanelView {
     scope: HistoryScope,
     filter: HistoryFilter,
     edited_only: bool,
-    locale_select: Entity<SelectState<SearchableVec<LocaleOption>>>,
-    synced_locale_select: Option<(String, Vec<String>)>,
+    locale_select: Entity<SelectState<SearchableVec<HistoryLocaleOption>>>,
+    synced_locale_select: Option<(Option<String>, Vec<String>)>,
     search_input: Entity<InputState>,
     search_query: String,
     pinned_entry_key: Option<String>,
@@ -420,7 +480,7 @@ impl HistoryPanelView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let locale_select = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(Vec::<LocaleOption>::new()),
+                SearchableVec::new(Vec::<HistoryLocaleOption>::new()),
                 None,
                 window,
                 cx,
@@ -429,16 +489,16 @@ impl HistoryPanelView {
         });
         let locale_sub = cx.subscribe(
             &locale_select,
-            |this, _select, event: &SelectEvent<SearchableVec<LocaleOption>>, cx| {
+            |this, _select, event: &SelectEvent<SearchableVec<HistoryLocaleOption>>, cx| {
                 if let SelectEvent::Confirm(Some(tag)) = event {
-                    let tag_str = tag.to_string();
+                    let next_loc = (!tag.is_empty()).then(|| tag.to_string());
                     let current = match &this.scope {
                         HistoryScope::Locale { locale, .. }
-                        | HistoryScope::Workspace { locale, .. } => Some(locale.as_str()),
+                        | HistoryScope::Workspace { locale, .. } => locale.as_deref(),
                         _ => None,
                     };
-                    if current != Some(tag_str.as_str()) {
-                        cx.emit(HistoryPanelEvent::SelectLocale(tag_str));
+                    if current != next_loc.as_deref() {
+                        cx.emit(HistoryPanelEvent::SelectLocale(next_loc));
                     }
                 }
             },
@@ -649,13 +709,13 @@ impl HistoryPanelView {
         cx.notify();
     }
 
-    /// Updates the panel to display per-locale history items for a single project.
+    /// Updates the panel to display per-locale (or all-languages) history items for a single project.
     #[allow(clippy::too_many_arguments)]
     pub fn set_locale_history(
         &mut self,
         project_root: PathBuf,
         project_name: String,
-        locale: String,
+        locale: Option<String>,
         available_locales: Vec<String>,
         is_source: bool,
         items: Vec<LocaleHistoryItem>,
@@ -673,13 +733,13 @@ impl HistoryPanelView {
         );
     }
 
-    /// Updates the panel with page 1 of per-locale history items and pagination metadata.
+    /// Updates the panel with page 1 of per-locale (or all-languages) history items and pagination metadata.
     #[allow(clippy::too_many_arguments)]
     pub fn set_locale_history_page(
         &mut self,
         project_root: PathBuf,
         project_name: String,
-        locale: String,
+        locale: Option<String>,
         available_locales: Vec<String>,
         is_source: bool,
         items: Vec<LocaleHistoryItem>,
@@ -733,12 +793,12 @@ impl HistoryPanelView {
         cx.notify();
     }
 
-    /// Updates the panel to display aggregated per-locale history items across a workspace.
+    /// Updates the panel to display aggregated per-locale (or all-languages) history items across a workspace.
     pub fn set_workspace_history(
         &mut self,
         workspace_root: PathBuf,
         workspace_name: String,
-        locale: String,
+        locale: Option<String>,
         available_locales: Vec<String>,
         items: Vec<WorkspaceHistoryItem>,
         cx: &mut Context<Self>,
@@ -760,7 +820,7 @@ impl HistoryPanelView {
         &mut self,
         workspace_root: PathBuf,
         workspace_name: String,
-        locale: String,
+        locale: Option<String>,
         available_locales: Vec<String>,
         items: Vec<WorkspaceHistoryItem>,
         has_more: bool,
@@ -942,13 +1002,22 @@ impl HistoryPanelView {
         cx.notify();
     }
 
-    /// Selects a locale in the dropdown and emits [`HistoryPanelEvent::SelectLocale`].
-    pub fn select_locale(&mut self, locale: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let val = SharedString::from(locale.to_string());
+    /// Selects a locale in the dropdown (`None` = all languages) and emits
+    /// [`HistoryPanelEvent::SelectLocale`].
+    pub fn select_locale(
+        &mut self,
+        locale: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let val = match locale {
+            Some(loc) => SharedString::from(loc.to_string()),
+            None => SharedString::new_static(ALL_LOCALES_SENTINEL),
+        };
         self.locale_select.update(cx, |sel, cx| {
             sel.set_selected_value(&val, window, cx);
         });
-        cx.emit(HistoryPanelEvent::SelectLocale(locale.to_string()));
+        cx.emit(HistoryPanelEvent::SelectLocale(locale.map(str::to_string)));
     }
 
     /// Updates the search query programmatically (useful in tests and keyboard flows).
@@ -1295,11 +1364,18 @@ impl HistoryPanelView {
         self.synced_locale_select = desired.clone();
         match desired {
             Some((locale, available_locales)) => {
-                let options: Vec<LocaleOption> = available_locales
-                    .iter()
-                    .map(|tag| LocaleOption::from_tag(tag))
-                    .collect();
-                let selected = SharedString::from(locale);
+                let mut options: Vec<HistoryLocaleOption> =
+                    Vec::with_capacity(available_locales.len() + 1);
+                options.push(HistoryLocaleOption::All);
+                options.extend(
+                    available_locales
+                        .iter()
+                        .map(|tag| HistoryLocaleOption::Locale(LocaleOption::from_tag(tag))),
+                );
+                let selected = match locale {
+                    Some(loc) => SharedString::from(loc),
+                    None => SharedString::new_static(ALL_LOCALES_SENTINEL),
+                };
                 self.locale_select.update(cx, |sel, cx| {
                     sel.set_items(SearchableVec::new(options), window, cx);
                     sel.set_selected_value(&selected, window, cx);
@@ -1332,14 +1408,17 @@ impl HistoryPanelView {
                 .id("history-locale-select")
                 .test_support()
                 .accessibility_id("history.locale-select")
-                .w_full()
+                .w(px(122.))
+                .flex_shrink_0()
                 .child(with_tooltip(
                     "history-locale-select-tip",
                     t(keys::TOOLTIP_HISTORY_LOCALE_SELECT),
                     Select::new(&self.locale_select)
                         .accessibility_label(t(keys::TOOLTIP_HISTORY_LOCALE_SELECT))
+                        .appearance(false)
                         .xsmall()
                         .search_placeholder(t(keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE_SEARCH))
+                        .menu_width(px(236.))
                         .menu_max_h(px(260.))
                         .w_full(),
                 ))
@@ -1347,7 +1426,7 @@ impl HistoryPanelView {
         )
     }
 
-    fn render_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let show_locale_filters = matches!(
             self.scope,
             HistoryScope::Locale { .. } | HistoryScope::Workspace { .. }
@@ -1440,6 +1519,59 @@ impl HistoryPanelView {
                 .into_any_element()
         };
 
+        let search_focused = self
+            .search_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        let locale_focused = self
+            .locale_select
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        let filter_border = if search_focused || locale_focused {
+            cx.theme().ring
+        } else {
+            cx.theme().input
+        };
+        let filter_bar = h_flex()
+            .id("history-filter-bar")
+            .w_full()
+            .items_center()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(filter_border)
+            .bg(cx.theme().background)
+            .child(
+                div()
+                    .id("history-search-wrap")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        Input::new(&self.search_input)
+                            .accessibility_id("history.search-input")
+                            .appearance(false)
+                            .xsmall()
+                            .cleanable(true)
+                            .prefix(
+                                Icon::new(IconName::Search)
+                                    .xsmall()
+                                    .text_color(cx.theme().muted_foreground),
+                            ),
+                    ),
+            )
+            .when_some(self.render_locale_select(), |bar, loc_sel| {
+                bar.child(
+                    div()
+                        .w(px(1.))
+                        .h(px(16.))
+                        .flex_shrink_0()
+                        .bg(cx.theme().border),
+                )
+                .child(loc_sel)
+            });
+
         v_flex()
             .w_full()
             .px_3()
@@ -1449,19 +1581,7 @@ impl HistoryPanelView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(tabs_row)
-            .children(self.render_locale_select())
-            .child(
-                div()
-                    .id("history-search-wrap")
-                    .test_support()
-                    .w_full()
-                    .child(
-                        Input::new(&self.search_input)
-                            .accessibility_id("history.search-input")
-                            .xsmall()
-                            .cleanable(true),
-                    ),
-            )
+            .child(filter_bar)
     }
 
     fn render_row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1522,16 +1642,28 @@ impl HistoryPanelView {
         let is_deleted = row.action() == HistoryChangeAction::Deleted;
         let copy_text = raw_val.or(raw_prev).unwrap_or_default();
         let open_file_target = match &row {
-            HistoryRowItem::Locale(item) => {
-                Some((None, item.file_path.clone(), item.entry_key.clone()))
-            }
+            HistoryRowItem::Locale(item) => Some((
+                None,
+                item.locale.clone(),
+                item.file_path.clone(),
+                item.entry_key.clone(),
+            )),
             HistoryRowItem::WorkspaceLocale(ws) => Some((
                 Some(ws.project_root.clone()),
+                ws.item.locale.clone(),
                 ws.item.file_path.clone(),
                 ws.item.entry_key.clone(),
             )),
             HistoryRowItem::Glossary(_) => None,
         };
+        let show_locale_badge = matches!(
+            &self.scope,
+            HistoryScope::Locale { locale: None, .. }
+                | HistoryScope::Workspace { locale: None, .. }
+        );
+        let item_locale_badge = show_locale_badge
+            .then(|| row.locale_tag().map(str::to_string))
+            .flatten();
         let view_entity = cx.entity().clone();
         let action_color = match row.action() {
             HistoryChangeAction::Added => cx.theme().green,
@@ -1597,6 +1729,18 @@ impl HistoryPanelView {
                         .gap_1()
                         .items_center()
                         .flex_shrink_0()
+                        .when_some(item_locale_badge, |el, loc| {
+                            el.child(
+                                div()
+                                    .px_1()
+                                    .rounded(px(3.))
+                                    .bg(cx.theme().secondary)
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(loc),
+                            )
+                        })
                         .child(
                             div()
                                 .text_xs()
@@ -1702,7 +1846,7 @@ fn build_row_context_menu(
     is_deleted: bool,
     revert_disabled: bool,
     can_compare: bool,
-    open_file_target: Option<(Option<PathBuf>, String, String)>,
+    open_file_target: Option<(Option<PathBuf>, String, String, String)>,
     copy_text: String,
 ) -> PopupMenu {
     let revert_label = if is_deleted {
@@ -1734,7 +1878,7 @@ fn build_row_context_menu(
                 });
             }),
     );
-    if let Some((project_root, rel_path, entry_key)) = open_file_target {
+    if let Some((project_root, locale, rel_path, entry_key)) = open_file_target {
         let view_open = view_entity.clone();
         menu = menu.item(
             PopupMenuItem::new(t(keys::HISTORY_CTX_OPEN_FILE))
@@ -1743,6 +1887,7 @@ fn build_row_context_menu(
                     view_open.update(cx, |_this, cx| {
                         cx.emit(HistoryPanelEvent::OpenFile {
                             project_root: project_root.clone(),
+                            locale: locale.clone(),
                             rel_path: rel_path.clone(),
                             entry_key: entry_key.clone(),
                         });
@@ -1800,7 +1945,7 @@ impl Render for HistoryPanelView {
             .border_color(cx.theme().border)
             .child(self.render_header(cx))
             .when(!matches!(self.scope, HistoryScope::None), |el| {
-                el.child(self.render_controls(cx))
+                el.child(self.render_controls(window, cx))
             })
             .child(if self.is_loading_initial {
                 v_flex()

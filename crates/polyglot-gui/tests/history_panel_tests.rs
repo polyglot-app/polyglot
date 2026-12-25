@@ -220,7 +220,7 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
             p.set_locale_history(
                 PathBuf::from("/tmp/demo"),
                 "Demo".to_string(),
-                "fr".to_string(),
+                Some("fr".to_string()),
                 vec!["en".to_string(), "fr".to_string()],
                 false,
                 sample_locale_items(),
@@ -377,7 +377,7 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
             p.set_workspace_history(
                 PathBuf::from("/tmp/ws"),
                 "Suite".to_string(),
-                "fr".to_string(),
+                Some("fr".to_string()),
                 vec!["en".to_string(), "fr".to_string()],
                 ws_items,
                 cx,
@@ -406,7 +406,7 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
                 HistoryScope::Locale {
                     project_root: PathBuf::from("/tmp/demo"),
                     project_name: "Demo".to_string(),
-                    locale: "fr".to_string(),
+                    locale: Some("fr".to_string()),
                     available_locales: vec!["en".to_string(), "fr".to_string()],
                     is_source: false,
                 },
@@ -421,7 +421,7 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
             p.set_locale_history_page(
                 PathBuf::from("/tmp/demo"),
                 "Demo".to_string(),
-                "fr".to_string(),
+                Some("fr".to_string()),
                 vec!["en".to_string(), "fr".to_string()],
                 false,
                 vec![all[0].clone()],
@@ -590,7 +590,7 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
         let panel = studio.read(cx).history_panel();
         assert!(matches!(
             panel.read(cx).scope(),
-            HistoryScope::Locale { locale, .. } if locale == "en"
+            HistoryScope::Locale { locale: None, .. }
         ));
         // Preloader is shown immediately while page 1 loads asynchronously off the UI thread.
         assert!(panel.read(cx).is_loading_initial());
@@ -665,7 +665,7 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
     // Select `fr` in the History locale dropdown, hide & re-show History, and verify `fr` is retained.
     cx.update_window(handle.into(), |_, window, cx| {
         let panel = studio.read(cx).history_panel();
-        panel.update(cx, |p, cx| p.select_locale("fr", window, cx));
+        panel.update(cx, |p, cx| p.select_locale(Some("fr"), window, cx));
         window.render_frame(cx);
     })
     .unwrap();
@@ -675,7 +675,7 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
         let panel = studio.read(cx).history_panel();
         assert!(matches!(
             panel.read(cx).scope(),
-            HistoryScope::Locale { locale, .. } if locale == "fr"
+            HistoryScope::Locale { locale, .. } if locale.as_deref() == Some("fr")
         ));
         studio.update(cx, |s, cx| {
             s.set_history_visible(false, cx);
@@ -690,7 +690,7 @@ fn studio_history_sidebar_shows_before_ai_adapts_scopes_and_reverts_on_disk(
         let panel = studio.read(cx).history_panel();
         assert!(matches!(
             panel.read(cx).scope(),
-            HistoryScope::Locale { locale, .. } if locale == "fr"
+            HistoryScope::Locale { locale, .. } if locale.as_deref() == Some("fr")
         ));
     })
     .unwrap();
@@ -726,7 +726,7 @@ fn history_panel_pinned_entry_key_auto_expands_shows_added_and_emits_clear(
             p.set_locale_history(
                 PathBuf::from("/tmp/proj"),
                 "Demo".to_string(),
-                "fr".to_string(),
+                Some("fr".to_string()),
                 vec!["en".to_string(), "fr".to_string()],
                 false,
                 sample_locale_items(),
@@ -767,7 +767,7 @@ fn history_panel_pinned_entry_key_auto_expands_shows_added_and_emits_clear(
             p.set_locale_history(
                 PathBuf::from("/tmp/proj"),
                 "Demo".to_string(),
-                "fr".to_string(),
+                Some("fr".to_string()),
                 vec!["en".to_string(), "fr".to_string()],
                 false,
                 single_added,
@@ -897,7 +897,7 @@ fn studio_open_message_history_filters_switches_locales_and_clears(cx: &mut Test
         assert_eq!(panel.read(cx).visible_row_count(), 2);
 
         // Switch locale to `fr`: pin stays active and shows `welcome`'s single initial Added commit.
-        panel.update(cx, |p, cx| p.select_locale("fr", window, cx));
+        panel.update(cx, |p, cx| p.select_locale(Some("fr"), window, cx));
         window.render_frame(cx);
     })
     .unwrap();
@@ -908,13 +908,13 @@ fn studio_open_message_history_filters_switches_locales_and_clears(cx: &mut Test
         let panel = studio.read(cx).history_panel();
         assert!(matches!(
             panel.read(cx).scope(),
-            HistoryScope::Locale { locale, .. } if locale == "fr"
+            HistoryScope::Locale { locale, .. } if locale.as_deref() == Some("fr")
         ));
         assert_eq!(panel.read(cx).pinned_entry_key(), Some("welcome"));
         assert_eq!(panel.read(cx).visible_row_count(), 1);
 
         // Switch back to `en` (hits cache) and then clear the search box to return to full history.
-        panel.update(cx, |p, cx| p.select_locale("en", window, cx));
+        panel.update(cx, |p, cx| p.select_locale(Some("en"), window, cx));
         window.render_frame(cx);
     })
     .unwrap();

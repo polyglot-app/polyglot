@@ -83,6 +83,8 @@ pub(crate) fn ensure_history_projection_tables(conn: &Connection) -> Result<(), 
             commit_message    TEXT,
             created_at        INTEGER NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS idx_locale_history_proj_order
+            ON locale_history_items (project_id, id DESC);
         CREATE INDEX IF NOT EXISTS idx_locale_history_proj_locale_order
             ON locale_history_items (project_id, locale, id DESC);
         CREATE INDEX IF NOT EXISTS idx_locale_history_proj_locale_kind
@@ -486,6 +488,17 @@ struct IndexedChangeRow {
     meta: ChangeRowMeta,
 }
 
+fn ensure_project_history_indexed(conn: &Connection, project_id: i64) -> Result<(), PolyglotError> {
+    let mut stmt = conn.prepare("SELECT locale FROM automerge_docs WHERE project_id = ?1")?;
+    let locales: Vec<String> = stmt
+        .query_map(params![project_id], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for loc in locales {
+        ensure_locale_doc_history_indexed(conn, project_id, &loc)?;
+    }
+    Ok(())
+}
+
 fn ensure_locale_doc_history_indexed(
     conn: &Connection,
     project_id: i64,
@@ -823,10 +836,12 @@ impl TranslationStore {
     /// Queries a single keyset-paginated page of locale history directly from the materialized
     /// `locale_history_items` SQLite table with SQL-side kind, `edited_only`, `entry_key` and
     /// substring search filtering (zero Automerge deserialization on the hot path).
+    ///
+    /// Pass `locale = None` to query across all languages in the project.
     pub fn query_locale_history_page(
         &self,
         project_id: i64,
-        locale: &str,
+        locale: Option<&str>,
         query: &LocaleHistoryQuery,
     ) -> Result<LocaleHistoryPage, PolyglotError> {
         if query.page_size == 0 {
@@ -837,7 +852,10 @@ impl TranslationStore {
                 has_more: false,
             });
         }
-        ensure_locale_doc_history_indexed(&self.conn, project_id, locale)?;
+        match locale {
+            Some(loc) => ensure_locale_doc_history_indexed(&self.conn, project_id, loc)?,
+            None => ensure_project_history_indexed(&self.conn, project_id)?,
+        }
 
         let mut sql = String::from(
             "SELECT h.id, h.project_id, h.change_hash, h.locale, h.file_path,
@@ -846,12 +864,14 @@ impl TranslationStore {
                     h.author_person_id, h.author_label, h.actor_id,
                     h.commit_message, h.created_at
              FROM locale_history_items h
-             WHERE h.project_id = ? AND h.locale = ?",
+             WHERE h.project_id = ?",
         );
-        let mut bind_values: Vec<rusqlite::types::Value> = vec![
-            rusqlite::types::Value::Integer(project_id),
-            rusqlite::types::Value::Text(locale.to_string()),
-        ];
+        let mut bind_values: Vec<rusqlite::types::Value> =
+            vec![rusqlite::types::Value::Integer(project_id)];
+        if let Some(loc) = locale {
+            sql.push_str(" AND h.locale = ?");
+            bind_values.push(rusqlite::types::Value::Text(loc.to_string()));
+        }
         build_locale_history_where(query, &mut sql, &mut bind_values);
         sql.push_str(" ORDER BY h.id DESC LIMIT ?");
         bind_values.push(rusqlite::types::Value::Integer(
@@ -881,11 +901,11 @@ impl TranslationStore {
     }
 
     /// Queries a single keyset-paginated page of workspace-wide locale history across all
-    /// `project_ids` in a single indexed SQLite query.
+    /// `project_ids` in a single indexed SQLite query. Pass `locale = None` for all languages.
     pub fn query_workspace_history_page(
         &self,
         project_ids: &[i64],
-        locale: &str,
+        locale: Option<&str>,
         query: &LocaleHistoryQuery,
     ) -> Result<WorkspaceHistoryPage, PolyglotError> {
         if query.page_size == 0 || project_ids.is_empty() {
@@ -896,7 +916,10 @@ impl TranslationStore {
             });
         }
         for &pid in project_ids {
-            ensure_locale_doc_history_indexed(&self.conn, pid, locale)?;
+            match locale {
+                Some(loc) => ensure_locale_doc_history_indexed(&self.conn, pid, loc)?,
+                None => ensure_project_history_indexed(&self.conn, pid)?,
+            }
         }
 
         let mut sql = String::from(
@@ -916,8 +939,11 @@ impl TranslationStore {
             sql.push('?');
             bind_values.push(rusqlite::types::Value::Integer(pid));
         }
-        sql.push_str(") AND h.locale = ?");
-        bind_values.push(rusqlite::types::Value::Text(locale.to_string()));
+        sql.push(')');
+        if let Some(loc) = locale {
+            sql.push_str(" AND h.locale = ?");
+            bind_values.push(rusqlite::types::Value::Text(loc.to_string()));
+        }
         build_locale_history_where(query, &mut sql, &mut bind_values);
         sql.push_str(" ORDER BY h.id DESC LIMIT ?");
         bind_values.push(rusqlite::types::Value::Integer(

@@ -1243,7 +1243,7 @@ fn materialized_history_query_filters_paginates_backfills_and_reads_full_truncat
     let msg_page = store
         .query_locale_history_page(
             sync.project_id,
-            "en",
+            Some("en"),
             &polyglot_lib::LocaleHistoryQuery {
                 kinds: Some(vec![HistoryItemKind::Message]),
                 edited_only: true,
@@ -1263,7 +1263,7 @@ fn materialized_history_query_filters_paginates_backfills_and_reads_full_truncat
     let note_page = store
         .query_locale_history_page(
             sync.project_id,
-            "en",
+            Some("en"),
             &polyglot_lib::LocaleHistoryQuery {
                 kinds: Some(vec![HistoryItemKind::Note]),
                 edited_only: true,
@@ -1295,7 +1295,7 @@ fn materialized_history_query_filters_paginates_backfills_and_reads_full_truncat
     let doc_page = store
         .query_locale_history_page(
             sync.project_id,
-            "en",
+            Some("en"),
             &polyglot_lib::LocaleHistoryQuery {
                 kinds: Some(vec![HistoryItemKind::Document]),
                 edited_only: true,
@@ -1330,7 +1330,7 @@ fn materialized_history_query_filters_paginates_backfills_and_reads_full_truncat
     let doc_page2 = store
         .query_locale_history_page(
             sync.project_id,
-            "en",
+            Some("en"),
             &polyglot_lib::LocaleHistoryQuery {
                 kinds: Some(vec![HistoryItemKind::Document]),
                 edited_only: true,
@@ -1349,7 +1349,7 @@ fn materialized_history_query_filters_paginates_backfills_and_reads_full_truncat
     let search_page = store
         .query_locale_history_page(
             sync.project_id,
-            "en",
+            Some("en"),
             &polyglot_lib::LocaleHistoryQuery {
                 kinds: None,
                 edited_only: false,
@@ -1367,7 +1367,7 @@ fn materialized_history_query_filters_paginates_backfills_and_reads_full_truncat
     let ws_page = store
         .query_workspace_history_page(
             &[sync.project_id],
-            "en",
+            None,
             &polyglot_lib::LocaleHistoryQuery {
                 kinds: Some(vec![HistoryItemKind::Note]),
                 edited_only: true,
@@ -1393,7 +1393,7 @@ fn materialized_history_query_filters_paginates_backfills_and_reads_full_truncat
     let backfilled = store
         .query_locale_history_page(
             sync.project_id,
-            "en",
+            Some("en"),
             &polyglot_lib::LocaleHistoryQuery {
                 kinds: Some(vec![HistoryItemKind::Note]),
                 edited_only: true,

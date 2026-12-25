@@ -258,7 +258,7 @@ pub struct PolyglotStudio {
     history_diff_modal_open: bool,
     show_history: bool,
     history_panel_width: f32,
-    history_selected_locales: HashMap<HistoryLocaleKey, String>,
+    history_selected_locales: HashMap<HistoryLocaleKey, Option<String>>,
     toolbar_search_input: Entity<InputState>,
     toolbar_search_focused: bool,
     toolbar_search_open: bool,
