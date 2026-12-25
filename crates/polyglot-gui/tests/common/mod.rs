@@ -16,6 +16,7 @@ pub fn open_studio_window(
 ) -> (WindowHandle<Root>, Entity<PolyglotStudio>) {
     cx.update(|cx| {
         polyglot_gui::init_gui_kit(cx);
+        polyglot_gui::set_window_registry_isolated(true, cx);
         polyglot_gui::app_menu::init_app_menu(false, false, &[], cx);
     });
     let mut studio = None;

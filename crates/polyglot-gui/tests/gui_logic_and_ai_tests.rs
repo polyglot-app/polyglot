@@ -2067,6 +2067,7 @@ mod lib_tests {
     fn window_registry_switching_and_tooltips(cx: &mut TestAppContext) {
         cx.update(|cx| {
             polyglot_gui::init_gui_kit(cx);
+            polyglot_gui::set_window_registry_isolated(true, cx);
             assert!(window_menu_entries(cx).is_empty());
             // Calling switch/focus with no windows is a safe no-op
             switch_to_next_window(cx);

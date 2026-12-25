@@ -611,6 +611,21 @@ pub fn switch_to_next_window(cx: &mut App) {
     }
 }
 
+/// Enables or disables isolated mode for subsequent [`open_new_studio_window`] calls
+/// (used by headless tests so new windows do not spawn OS filesystem watchers or touch
+/// the user's real SQLite database).
+#[cfg(debug_assertions)]
+pub fn set_window_registry_isolated(isolated: bool, cx: &mut App) {
+    if cx.has_global::<WindowRegistry>() {
+        cx.global_mut::<WindowRegistry>().isolated_mode = isolated;
+    } else {
+        cx.set_global(WindowRegistry {
+            isolated_mode: isolated,
+            ..WindowRegistry::default()
+        });
+    }
+}
+
 /// Opens a new empty `PolyglotStudio` window (starting at the launch screen) cascaded slightly
 /// from existing windows.
 pub fn open_new_studio_window(cx: &mut App) {
