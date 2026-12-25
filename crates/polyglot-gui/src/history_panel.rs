@@ -86,8 +86,10 @@ pub struct WorkspaceHistoryItem {
 /// Filter tab selection for locale history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistoryFilter {
-    /// Show messages, Fluent attributes and Fluent terms (default).
+    /// Show all messages, comments, documents and notes (default).
     #[default]
+    All,
+    /// Show messages, Fluent attributes and Fluent terms.
     Messages,
     /// Show entry-level translator comments and file-level resource comments.
     Comments,
@@ -95,8 +97,6 @@ pub enum HistoryFilter {
     Documents,
     /// Show locale-specific message and document note edits.
     Notes,
-    /// Show all messages, comments, documents and notes.
-    All,
 }
 
 impl HistoryFilter {
@@ -465,7 +465,7 @@ impl HistoryPanelView {
         });
         Self {
             scope: HistoryScope::None,
-            filter: HistoryFilter::Messages,
+            filter: HistoryFilter::All,
             edited_only: true,
             locale_select,
             synced_locale_select: None,
@@ -1370,11 +1370,11 @@ impl HistoryPanelView {
         );
 
         let selected_filter_ix = match self.filter {
-            HistoryFilter::Messages => 0,
-            HistoryFilter::Comments => 1,
-            HistoryFilter::Documents => 2,
-            HistoryFilter::Notes => 3,
-            HistoryFilter::All => 4,
+            HistoryFilter::All => 0,
+            HistoryFilter::Messages => 1,
+            HistoryFilter::Comments => 2,
+            HistoryFilter::Documents => 3,
+            HistoryFilter::Notes => 4,
         };
 
         let tabs_row = if show_locale_filters {
@@ -1389,15 +1389,23 @@ impl HistoryPanelView {
                         .selected_index(selected_filter_ix)
                         .on_click(cx.listener(|this, ix: &usize, _window, cx| {
                             let filter = match *ix {
-                                1 => HistoryFilter::Comments,
-                                2 => HistoryFilter::Documents,
-                                3 => HistoryFilter::Notes,
-                                4 => HistoryFilter::All,
-                                _ => HistoryFilter::Messages,
+                                1 => HistoryFilter::Messages,
+                                2 => HistoryFilter::Comments,
+                                3 => HistoryFilter::Documents,
+                                4 => HistoryFilter::Notes,
+                                _ => HistoryFilter::All,
                             };
                             this.set_filter(filter, cx);
                             cx.emit(HistoryPanelEvent::SetFilter(filter));
                         }))
+                        .child(
+                            Tab::new()
+                                .accessibility_id("history.filter.all")
+                                .aria_label(t(keys::HISTORY_FILTER_ALL))
+                                .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_ALL)))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                .label(t(keys::HISTORY_FILTER_ALL)),
+                        )
                         .child(
                             Tab::new()
                                 .accessibility_id("history.filter.messages")
@@ -1429,14 +1437,6 @@ impl HistoryPanelView {
                                 .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_NOTES)))
                                 .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .label(t(keys::HISTORY_FILTER_NOTES)),
-                        )
-                        .child(
-                            Tab::new()
-                                .accessibility_id("history.filter.all")
-                                .aria_label(t(keys::HISTORY_FILTER_ALL))
-                                .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_ALL)))
-                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                .label(t(keys::HISTORY_FILTER_ALL)),
                         )
                         .suffix(show_all_toggle),
                 )

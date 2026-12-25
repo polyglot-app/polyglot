@@ -455,9 +455,15 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if ev.keystroke.key.as_str() == "escape" {
+        let key = ev.keystroke.key.as_str();
+        let mods = ev.keystroke.modifiers;
+        if key == "escape" && !mods.platform && !mods.control && !mods.alt {
             cx.stop_propagation();
             self.cancel_editing_file_note(cx);
+            self.source_editor.update(cx, |ed, cx| ed.focus(window, cx));
+        } else if key == "s" && (mods.platform || mods.control) && !mods.alt && !mods.shift {
+            cx.stop_propagation();
+            self.save_editing_file_note(false, window, cx);
             self.source_editor.update(cx, |ed, cx| ed.focus(window, cx));
         }
     }

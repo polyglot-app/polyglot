@@ -422,7 +422,12 @@ impl Render for PolyglotStudio {
                 this.open_or_download_sandbox(false, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SaveFile, window, cx| {
-                this.save_active_source_file(window, cx);
+                if this.editing_file_note.is_some() {
+                    this.save_editing_file_note(false, window, cx);
+                    this.source_editor.update(cx, |ed, cx| ed.focus(window, cx));
+                } else {
+                    this.save_active_source_file(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &CloseProjectTab, window, cx| {
                 if let Some(ix) = this.model.active_project_ix {
@@ -1323,7 +1328,7 @@ impl PolyglotStudio {
             history_revert_task: None,
             history_request_gen: 0,
             history_edited_only: true,
-            history_filter: crate::history_panel::HistoryFilter::Messages,
+            history_filter: crate::history_panel::HistoryFilter::All,
             history_search_query: String::new(),
             history_entry_key_filter: None,
             history_cursor: None,
