@@ -1,5 +1,7 @@
 use super::*;
-use crate::editor_notes::{EditEditorNote, FileNoteCard, FileNoteTarget, Mf2LineIndex};
+use crate::editor_notes::{
+    DeleteEditorNote, EditEditorNote, FileNoteCard, FileNoteTarget, Mf2LineIndex,
+};
 use gpui_kit::ScrollEvent;
 use gpui_kit::component::input::{default_context_menu, spelling_context_menu};
 
@@ -185,7 +187,7 @@ impl PolyglotStudio {
     }
 
     pub(super) fn clear_active_file_notes(&mut self, cx: &mut Context<Self>) {
-        self.file_notes_mf2_index = Mf2LineIndex::default();
+        *self.file_notes_mf2_index.borrow_mut() = Mf2LineIndex::default();
         self.file_notes_cards.clear();
         self.editing_file_note = None;
         self.file_note_input = None;
@@ -222,9 +224,9 @@ impl PolyglotStudio {
         };
 
         if let ActiveNoteFileKind::Mf2 { ref index, .. } = kind {
-            self.file_notes_mf2_index = index.clone();
+            *self.file_notes_mf2_index.borrow_mut() = index.clone();
         } else {
-            self.file_notes_mf2_index = Mf2LineIndex::default();
+            *self.file_notes_mf2_index.borrow_mut() = Mf2LineIndex::default();
         }
 
         let db_path = self.db_path.clone();
@@ -304,21 +306,26 @@ impl PolyglotStudio {
 
         let (target, initial_body) = match kind {
             ActiveNoteFileKind::Mf2 { index, .. } => {
-                self.file_notes_mf2_index = index;
-                let Some((key, decl_row)) = self.file_notes_mf2_index.resolve_row(row) else {
+                *self.file_notes_mf2_index.borrow_mut() = index;
+                let resolved = self
+                    .file_notes_mf2_index
+                    .borrow()
+                    .resolve_row(row)
+                    .map(|(k, r)| (k.to_string(), r));
+                let Some((key, decl_row)) = resolved else {
                     return;
                 };
                 let existing_body = self
                     .file_notes_cards
                     .iter()
-                    .find(
-                        |c| matches!(&c.target, FileNoteTarget::Message { key: k, .. } if k == key),
-                    )
+                    .find(|c| {
+                        matches!(&c.target, FileNoteTarget::Message { key: k, .. } if k == &key)
+                    })
                     .map(|c| c.body.clone())
                     .unwrap_or_default();
                 (
                     FileNoteTarget::Message {
-                        key: key.to_string(),
+                        key,
                         declaration_row: decl_row,
                     },
                     existing_body,
@@ -382,6 +389,61 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    pub(super) fn delete_file_note_for_context_row(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = self
+            .context_menu_note_row
+            .get()
+            .unwrap_or_else(|| self.source_editor.read(cx).cursor_position().line as usize);
+        self.delete_file_note_for_row(row, window, cx);
+    }
+
+    /// Deletes any existing note on `row` (for `.mf2`, resolves multiline message rows to the
+    /// message's declaration line).
+    pub fn delete_file_note_for_row(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let resolved_row = self
+            .file_notes_mf2_index
+            .borrow()
+            .resolve_row(row)
+            .map(|(_, decl)| decl)
+            .unwrap_or(row);
+        let Some(target) = self
+            .file_notes_cards
+            .iter()
+            .find(|c| c.row == resolved_row)
+            .map(|c| c.target.clone())
+        else {
+            return;
+        };
+        self.delete_file_note_target(target, window, cx);
+    }
+
+    /// Deletes `target` immediately from Automerge + SQLite + FTS5 and refreshes the Notes rail.
+    pub(super) fn delete_file_note_target(
+        &mut self,
+        target: FileNoteTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .editing_file_note
+            .as_ref()
+            .is_some_and(|t| t.slot_key() == target.slot_key())
+        {
+            self.editing_file_note = None;
+            self.file_note_input = None;
+        }
+        self.persist_file_note_target(target, String::new(), window, cx);
+    }
+
     /// Saves (or deletes when `force_delete == true` or trimmed text is empty) the currently
     /// edited File Editor note to Automerge + SQLite without modifying source files on disk.
     pub fn save_editing_file_note(
@@ -402,7 +464,16 @@ impl PolyglotStudio {
                 .unwrap_or_default()
         };
         self.file_note_input = None;
+        self.persist_file_note_target(target, body, window, cx);
+    }
 
+    fn persist_file_note_target(
+        &mut self,
+        target: FileNoteTarget,
+        body: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(proj) = self.model.active_project() else {
             return;
         };
@@ -471,6 +542,7 @@ impl PolyglotStudio {
         let editor_state = self.source_editor.clone();
         let ctx_row_cell = self.context_menu_note_row.clone();
         let gutter_rows = self.file_note_gutter_rows.clone();
+        let mf2_index = self.file_notes_mf2_index.clone();
         let can_note = !is_ai_locked
             && self.model.active_file().is_some_and(|p| {
                 !p.file_name()
@@ -495,13 +567,20 @@ impl PolyglotStudio {
                     .and_then(|hit| hit.row)
                     .unwrap_or_else(|| state.cursor_position().line as usize);
                 ctx_row_cell.set(Some(row));
-                let has_existing = gutter_rows.borrow().contains(&row);
-                let label = if has_existing {
-                    t(keys::EDITOR_CTX_EDIT_NOTE)
+                let resolved_row = mf2_index
+                    .borrow()
+                    .resolve_row(row)
+                    .map(|(_, decl)| decl)
+                    .unwrap_or(row);
+                let has_existing = gutter_rows.borrow().contains(&resolved_row);
+                if has_existing {
+                    menu.separator()
+                        .menu(t(keys::EDITOR_CTX_EDIT_NOTE), Box::new(EditEditorNote))
+                        .menu(t(keys::EDITOR_CTX_DELETE_NOTE), Box::new(DeleteEditorNote))
                 } else {
-                    t(keys::EDITOR_CTX_ADD_NOTE)
-                };
-                menu.separator().menu(label, Box::new(EditEditorNote))
+                    menu.separator()
+                        .menu(t(keys::EDITOR_CTX_ADD_NOTE), Box::new(EditEditorNote))
+                }
             });
 
         let show_rail = self.is_file_notes_open();
@@ -561,10 +640,12 @@ impl PolyglotStudio {
 
         // Compute vertically aligned top positions with collision stacking so adjacent notes
         // never overlap while staying synchronized with the editor's single scrollbar.
+        // Note: `scroll_y` from `EditorState::scroll_y_f64()` is `<= 0.0` (more negative when
+        // scrolled further down), so we ADD `scroll_y` to shift rows upward into the viewport.
         let mut positioned: Vec<(f32, FileNoteCard, bool)> = Vec::with_capacity(items.len());
-        let mut min_next_y = 8.0_f32;
+        let mut min_next_y = f32::NEG_INFINITY;
         for (card, is_editing) in items {
-            let desired_y = (card.row as f32 * line_height) - scroll_y + 8.0;
+            let desired_y = (card.row as f32 * line_height) + scroll_y + 8.0;
             let top_y = desired_y.max(min_next_y);
             let est_h = if is_editing {
                 NOTE_CARD_EDIT_HEIGHT_PX
@@ -573,7 +654,9 @@ impl PolyglotStudio {
                 NOTE_CARD_MIN_HEIGHT_PX + extra_lines * 16.0
             };
             min_next_y = top_y + est_h + NOTE_CARD_GAP_PX;
-            positioned.push((top_y, card, is_editing));
+            if top_y + est_h >= -40.0 {
+                positioned.push((top_y, card, is_editing));
+            }
         }
 
         v_flex()
@@ -590,8 +673,8 @@ impl PolyglotStudio {
             .overflow_hidden()
             .on_scroll(move |ev: &ScrollEvent, _window, cx| {
                 let delta_y = match ev.delta {
-                    gpui_kit::ScrollDelta::Pixels(p) => -f32::from(p.y) as f64,
-                    gpui_kit::ScrollDelta::Lines(l) => -(l.y as f64) * 24.0,
+                    gpui_kit::ScrollDelta::Pixels(p) => f32::from(p.y) as f64,
+                    gpui_kit::ScrollDelta::Lines(l) => (l.y as f64) * 24.0,
                 };
                 if delta_y.abs() > 0.01 {
                     editor_for_wheel.update(cx, |ed, cx| {
@@ -724,7 +807,11 @@ impl PolyglotStudio {
 
         let target_click = card.target.clone();
         let body_click = card.body.clone();
-        v_flex()
+        let target_delete = card.target.clone();
+        let studio_ctx = cx.entity().clone();
+        let target_ctx = card.target.clone();
+        let body_ctx = card.body.clone();
+        let card_el = v_flex()
             .id(("editor-note-card", ix))
             .test_support()
             .accessibility_id(format!("editor.notes-rail.card.{ix}"))
@@ -759,17 +846,46 @@ impl PolyglotStudio {
                     .gap_1()
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_xs()
                             .font_semibold()
                             .text_color(cx.theme().info)
                             .truncate()
                             .child(SharedString::from(card.label)),
                     )
-                    .child(
-                        Icon::new(IconName::Pencil)
-                            .size_3()
-                            .text_color(cx.theme().muted_foreground),
-                    ),
+                    .when(!is_ai_locked, |row| {
+                        row.child(
+                            h_flex()
+                                .items_center()
+                                .gap_0p5()
+                                .child(
+                                    Icon::new(IconName::Pencil)
+                                        .size_3()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                                .child(with_tooltip(
+                                    ("editor-note-card-del-tip", ix),
+                                    t(keys::TOOLTIP_EDITOR_NOTE_DELETE),
+                                    Button::new(("editor-note-card-del-btn", ix))
+                                        .accessibility_id(format!(
+                                            "editor.notes-rail.card.{ix}.delete"
+                                        ))
+                                        .accessibility_label(t(keys::TOOLTIP_EDITOR_NOTE_DELETE))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(IconName::Trash)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.delete_file_note_target(
+                                                target_delete.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -777,7 +893,51 @@ impl PolyglotStudio {
                     .text_xs()
                     .text_color(cx.theme().foreground)
                     .child(SharedString::from(card.body)),
-            )
-            .into_any_element()
+            );
+
+        if is_ai_locked {
+            card_el.into_any_element()
+        } else {
+            card_el
+                .context_menu(move |menu, _window, _cx| {
+                    build_editor_note_card_context_menu(
+                        menu,
+                        studio_ctx.clone(),
+                        target_ctx.clone(),
+                        body_ctx.clone(),
+                    )
+                })
+                .into_any_element()
+        }
     }
+}
+
+fn build_editor_note_card_context_menu(
+    menu: gpui_kit::component::menu::PopupMenu,
+    studio: Entity<PolyglotStudio>,
+    target: FileNoteTarget,
+    body: String,
+) -> gpui_kit::component::menu::PopupMenu {
+    let studio_edit = studio.clone();
+    let target_edit = target.clone();
+    menu.item(
+        gpui_kit::component::menu::PopupMenuItem::new(t(keys::EDITOR_CTX_EDIT_NOTE))
+            .icon(IconName::Pencil)
+            .on_click(move |_, window, cx| {
+                studio_edit.update(cx, |s, cx| {
+                    s.start_editing_file_note_target(target_edit.clone(), body.clone(), window, cx);
+                });
+            }),
+    )
+    .separator()
+    .item(
+        gpui_kit::component::menu::PopupMenuItem::new(t(keys::EDITOR_CTX_DELETE_NOTE))
+            .icon(IconName::Trash)
+            .danger()
+            .on_click(move |_, window, cx| {
+                studio.update(cx, |s, cx| {
+                    s.delete_file_note_target(target.clone(), window, cx);
+                });
+            }),
+    )
 }

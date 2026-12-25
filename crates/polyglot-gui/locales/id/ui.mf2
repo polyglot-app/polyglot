@@ -1309,3 +1309,5 @@ editor-note-placeholder = Tambahkan catatan…
 editor-note-delete-btn = Hapus
 editor-note-save-btn = Simpan
 editor-note-cancel-btn = Batal
+editor-ctx-delete-note = Hapus catatan
+tooltip-editor-note-delete = Hapus catatan

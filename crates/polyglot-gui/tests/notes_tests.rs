@@ -241,11 +241,46 @@ fn message_editor_inline_note_editing_disclosure_and_file_editor_notes_rail(
             assert!(p.is_editing_note());
             p.cancel_inline_edit(window, cx);
             assert!(!p.is_editing_note());
+            p.delete_locale_note("en", cx);
+            assert_eq!(p.locale_note("en"), None);
         });
         window.render_frame(cx);
     })
     .unwrap();
     cx.run_until_parked();
+
+    // 5. File editor delete_file_note_for_row deletes note from a multiline `.mf2` body line.
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.jump_to_span_in_source_editor(
+                &polyglot_lib::SpanInfo {
+                    file: Some(en_mf2.clone()),
+                    line: Some(1),
+                    column: Some(1),
+                    byte_range: None,
+                },
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            // Row 3 is inside `items` multiline plural body -> resolves to row 1.
+            s.delete_file_note_for_row(3, window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(studio.read(cx).file_note_gutter_rows().is_empty());
+    })
+    .unwrap();
 
     // Original `.mf2` file on disk was never modified by note operations.
     assert_eq!(std::fs::read_to_string(&en_mf2).unwrap(), en_src);

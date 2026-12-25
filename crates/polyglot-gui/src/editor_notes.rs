@@ -16,6 +16,8 @@ gpui_kit::actions!(
     [
         /// Opens the inline note editor for the right-clicked line in the File Editor.
         EditEditorNote,
+        /// Deletes the existing note for the right-clicked message or line in the File Editor.
+        DeleteEditorNote,
     ]
 );
 

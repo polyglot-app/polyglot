@@ -748,6 +748,33 @@ impl MessageEditorPanel {
         self.expanded_note_locales.contains(locale)
     }
 
+    /// Deletes the cached note for `locale` and emits `SaveLocaleNote` with an empty body.
+    pub fn delete_locale_note(&mut self, locale: &str, cx: &mut Context<Self>) {
+        if self.editing_locale.as_deref() == Some(locale)
+            && self.editing_mode == MessageEditMode::Note
+        {
+            self.editing_locale = None;
+            self.editing_mode = MessageEditMode::Message;
+            self.edit_input = None;
+            self.edit_sub = None;
+            self.edit_diagnostic = None;
+        }
+        self.locale_notes.remove(locale);
+        self.expanded_note_locales.remove(locale);
+        if let Some(ix) = self.locale_index(locale) {
+            self.list_state.remeasure_items(ix..ix + 1);
+        }
+        if let Some(key) = self.snapshot.as_ref().map(|s| s.key.clone()) {
+            cx.emit(MessageEditorPanelEvent::SaveLocaleNote {
+                project_ix: self.project_ix,
+                key,
+                locale: locale.to_string(),
+                body: String::new(),
+            });
+        }
+        cx.notify();
+    }
+
     /// Toggles the `<details>` note disclosure for `locale` and remeasures its row.
     pub fn toggle_note_expanded(&mut self, locale: &str, cx: &mut Context<Self>) {
         if !self.expanded_note_locales.remove(locale) {
@@ -2137,6 +2164,8 @@ impl MessageEditorPanel {
         };
         let loc_toggle = locale.to_string();
         let loc_edit = locale.to_string();
+        let loc_ctx = locale.to_string();
+        let panel_ctx = cx.entity().clone();
         let preview_line = note_body
             .lines()
             .find(|l| !l.trim().is_empty())
@@ -2145,6 +2174,7 @@ impl MessageEditorPanel {
             .to_string();
 
         v_flex()
+            .id(("message-editor-note-wrap", ix))
             .w_full()
             .pt_1()
             .mt_0p5()
@@ -2153,6 +2183,9 @@ impl MessageEditorPanel {
             .gap_1()
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
+            })
+            .context_menu(move |menu, _window, _cx| {
+                build_locale_note_context_menu(menu, panel_ctx.clone(), loc_ctx.clone())
             })
             .child(
                 h_flex()
@@ -2229,6 +2262,35 @@ impl MessageEditorPanel {
             })
             .into_any_element()
     }
+}
+
+fn build_locale_note_context_menu(
+    menu: PopupMenu,
+    panel_entity: Entity<MessageEditorPanel>,
+    locale: String,
+) -> PopupMenu {
+    let panel_edit = panel_entity.clone();
+    let loc_edit = locale.clone();
+    menu.item(
+        PopupMenuItem::new(t(keys::CTX_EDIT_NOTES))
+            .icon(IconName::Pencil)
+            .on_click(move |_, window, cx| {
+                panel_edit.update(cx, |panel, cx| {
+                    panel.start_editing_note(&loc_edit, window, cx);
+                });
+            }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new(t(keys::EDITOR_CTX_DELETE_NOTE))
+            .icon(IconName::Trash)
+            .danger()
+            .on_click(move |_, _window, cx| {
+                panel_entity.update(cx, |panel, cx| {
+                    panel.delete_locale_note(&locale, cx);
+                });
+            }),
+    )
 }
 
 fn build_source_locale_row_context_menu(

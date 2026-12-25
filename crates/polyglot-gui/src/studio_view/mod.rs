@@ -359,7 +359,7 @@ pub struct PolyglotStudio {
     source_save_task: Option<Task<()>>,
     file_note_gutter_rows: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<usize>>>,
     _file_note_decorations: gpui_kit::component::input::LineDecorationCollection,
-    file_notes_mf2_index: crate::editor_notes::Mf2LineIndex,
+    file_notes_mf2_index: std::rc::Rc<std::cell::RefCell<crate::editor_notes::Mf2LineIndex>>,
     file_notes_cards: Vec<crate::editor_notes::FileNoteCard>,
     file_notes_open: bool,
     editing_file_note: Option<crate::editor_notes::FileNoteTarget>,
@@ -500,6 +500,11 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(
                 |this, _: &crate::editor_notes::EditEditorNote, window, cx| {
                     this.open_file_note_editor_for_context_row(window, cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::editor_notes::DeleteEditorNote, window, cx| {
+                    this.delete_file_note_for_context_row(window, cx);
                 },
             ))
             .on_action(cx.listener(|this, _: &NextProjectTab, window, cx| {
@@ -1012,6 +1017,11 @@ impl PolyglotStudio {
         });
 
         let sub = cx.subscribe_in(&source_editor, window, Self::on_source_editor_event);
+        let source_editor_observe_sub = cx.observe(&source_editor, |this, _, cx| {
+            if this.is_file_notes_open() {
+                cx.notify();
+            }
+        });
         let config_sub = cx.subscribe_in(&config_editor, window, Self::on_config_editor_event);
         let ws_config_sub = cx.subscribe_in(
             &workspace_config_editor,
@@ -1329,7 +1339,9 @@ impl PolyglotStudio {
             source_save_task: None,
             file_note_gutter_rows,
             _file_note_decorations: file_note_decorations,
-            file_notes_mf2_index: crate::editor_notes::Mf2LineIndex::default(),
+            file_notes_mf2_index: std::rc::Rc::new(std::cell::RefCell::new(
+                crate::editor_notes::Mf2LineIndex::default(),
+            )),
             file_notes_cards: Vec::new(),
             file_notes_open: false,
             editing_file_note: None,
@@ -1343,6 +1355,7 @@ impl PolyglotStudio {
             active_extension_modal: None,
             _subscriptions: vec![
                 sub,
+                source_editor_observe_sub,
                 config_sub,
                 ws_config_sub,
                 summary_sub,
