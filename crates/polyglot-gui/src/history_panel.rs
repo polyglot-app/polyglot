@@ -1557,22 +1557,6 @@ impl HistoryPanelView {
             self.scope,
             HistoryScope::Locale { .. } | HistoryScope::Workspace { .. }
         );
-        let show_all = !self.edited_only;
-        let show_all_toggle = with_tooltip(
-            "history.filter.show-all.tip",
-            t(keys::TOOLTIP_HISTORY_FILTER_SHOW_ALL),
-            Button::new("history.filter.show-all")
-                .accessibility_id("history.filter.show-all")
-                .accessibility_label(t(keys::HISTORY_FILTER_SHOW_ALL))
-                .xsmall()
-                .label(t(keys::HISTORY_FILTER_SHOW_ALL))
-                .map(|b| if show_all { b.primary() } else { b.ghost() })
-                .on_click(cx.listener(|this, _ev, _window, cx| {
-                    let next = !this.edited_only;
-                    this.set_edited_only(next, cx);
-                    cx.emit(HistoryPanelEvent::SetEditedOnly(next));
-                })),
-        );
 
         let selected_filter_ix = match self.filter {
             HistoryFilter::All | HistoryFilter::Comments => 0,
@@ -1582,7 +1566,7 @@ impl HistoryPanelView {
             HistoryFilter::Terms => 4,
         };
 
-        let tabs_row = if show_locale_filters {
+        let tabs_row = show_locale_filters.then(|| {
             div()
                 .id("history-filter-tabs-wrap")
                 .test_support()
@@ -1642,18 +1626,10 @@ impl HistoryPanelView {
                                 .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_TERMS)))
                                 .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .label(t(keys::HISTORY_FILTER_TERMS)),
-                        )
-                        .suffix(show_all_toggle),
+                        ),
                 )
                 .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_end()
-                .child(show_all_toggle)
-                .into_any_element()
-        };
+        });
 
         let search_focused = self
             .search_input
@@ -1716,7 +1692,7 @@ impl HistoryPanelView {
             .gap_2()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(tabs_row)
+            .children(tabs_row)
             .child(filter_bar)
     }
 
