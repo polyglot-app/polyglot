@@ -1312,3 +1312,10 @@ settings-auto-save-on-leave-label = Enregistrer automatiquement les fichiers en 
 settings-auto-save-on-leave-desc = Enregistrer automatiquement les modifications non sauvegardées lors du changement de fichier ou de la fermeture d'un onglet sans demander confirmation.
 dialog-unsaved-file-title = Modifications non enregistrées
 dialog-unsaved-file-body = Vous avez des modifications non enregistrées dans « {$file} ». Voulez-vous les enregistrer avant de quitter ?
+
+summary-ctx-show-document-history = Afficher l'historique du document
+summary-ctx-delete-document = Supprimer le document
+dialog-delete-document-title = Supprimer le document
+dialog-delete-document-body = Supprimer « {$path} » de tous les dossiers de langue dans « {$project} » ?
+dialog-delete-document-btn = Supprimer le document
+tooltip-dialog-delete-document = Supprimer définitivement ce document de tous les dossiers de langue du projet

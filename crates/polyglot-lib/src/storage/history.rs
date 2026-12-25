@@ -556,6 +556,65 @@ impl TranslationStore {
         Ok(items)
     }
 
+    /// Extracts the complete newest-first history for a single plain-text document (`rel_path`)
+    /// in `(project_id, locale)` without running full-document diffs across unrelated items.
+    pub fn list_locale_document_history(
+        &self,
+        project_id: i64,
+        locale: &str,
+        rel_path: &str,
+    ) -> Result<Vec<LocaleHistoryItem>, PolyglotError> {
+        let doc_row: Option<(i64, Vec<u8>)> = self
+            .conn
+            .query_row(
+                "SELECT id, doc_snapshot FROM automerge_docs WHERE project_id = ?1 AND locale = ?2",
+                params![project_id, locale],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((doc_id, snapshot)) = doc_row else {
+            return Ok(Vec::new());
+        };
+
+        let rows = load_locale_change_rows(&self.conn, doc_id)?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let hashes = parse_change_hashes(&rows)?;
+        let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
+        let full_doc = LocaleDoc::load_from_parts(&snapshot, &all_bytes)?;
+
+        let mut per_commit: Vec<Vec<LocaleHistoryItem>> = Vec::new();
+        let mut prev_doc: Option<DocumentDocValue> = None;
+
+        for (idx, meta) in rows.iter().enumerate() {
+            let heads = &hashes[idx..=idx];
+            let docs_id = full_doc.section_map_at("documents", heads)?;
+            let curr_doc =
+                full_doc.read_document_in_section_at(docs_id.as_ref(), rel_path, heads)?;
+            let mut commit_items = Vec::new();
+            diff_single_document(
+                rel_path,
+                prev_doc.as_ref(),
+                curr_doc.as_ref(),
+                meta,
+                locale,
+                &mut commit_items,
+            );
+            if !commit_items.is_empty() {
+                per_commit.push(commit_items);
+            }
+            prev_doc = curr_doc;
+        }
+
+        let mut items = Vec::with_capacity(per_commit.iter().map(Vec::len).sum());
+        for batch in per_commit.into_iter().rev() {
+            items.extend(batch);
+        }
+        Ok(items)
+    }
+
     /// Reads the current live value for a locale item (document, message, comment or resource
     /// comment) from the latest Automerge state for historical-vs-current diff comparisons.
     pub fn read_current_locale_item_value(

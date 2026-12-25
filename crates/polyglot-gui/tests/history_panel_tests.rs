@@ -1321,3 +1321,89 @@ fn source_editor_explicit_save_and_auto_save_on_leave_setting(cx: &mut TestAppCo
     assert!(!*proceeded_false.lock().unwrap());
     assert_eq!(std::fs::read_to_string(&doc_path).unwrap(), saved_v3);
 }
+
+#[gpui_kit::test]
+fn summary_document_context_menu_shows_history_and_deletes_document(cx: &mut TestAppContext) {
+    let tmp = TempFolder::new("summary-doc-ctx-menu");
+    let root = tmp.path();
+
+    let cfg = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "DocCtxMenu".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    let fr_mf2 = root.join("locales/fr/ui.mf2");
+    let en_doc = root.join("locales/en/docs/guide.md");
+    let fr_doc = root.join("locales/fr/docs/guide.md");
+    std::fs::create_dir_all(en_doc.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(fr_doc.parent().unwrap()).unwrap();
+    std::fs::write(&en_mf2, "hello = Hello\n").unwrap();
+    std::fs::write(&fr_mf2, "hello = Bonjour\n").unwrap();
+    std::fs::write(&en_doc, "# Guide v1\n").unwrap();
+    std::fs::write(&fr_doc, "# Guide FR v1\n").unwrap();
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+
+    let db_path = root.join(".polyglot-test-db").join("polyglot.db");
+    {
+        let mut store = TranslationStore::open_at(&db_path).unwrap();
+        store.sync_project_from_disk(root, &cfg).unwrap();
+        store
+            .upsert_document_and_materialize(
+                root,
+                &cfg,
+                "en",
+                "docs/guide.md",
+                "# Guide v2\n",
+                TranslationOrigin::Human,
+            )
+            .unwrap();
+    }
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1400.0), px(900.0)), vec![root.to_path_buf()]);
+
+    // 1. Show document history opens History sidebar on Documents tab pinned to `docs/guide.md`.
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+            s.open_document_history(None, "docs/guide.md".to_string(), None, window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = studio.read(cx).history_panel();
+        assert_eq!(panel.read(cx).filter(), HistoryFilter::Documents);
+        assert_eq!(panel.read(cx).pinned_entry_key(), Some("docs/guide.md"));
+        assert!(panel.read(cx).visible_row_count() >= 2);
+    })
+    .unwrap();
+
+    // 2. Delete document confirmation dialog deletes the document across all locale folders.
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_delete_document_dialog(None, "docs/guide.md".to_string(), window, cx);
+        });
+        window.render_frame(cx);
+        window.click("delete-document-confirm-btn", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    assert!(!en_doc.exists());
+    assert!(!fr_doc.exists());
+}

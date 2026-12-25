@@ -1280,3 +1280,10 @@ settings-auto-save-on-leave-label = Simpan otomatis berkas saat berpindah
 settings-auto-save-on-leave-desc = Simpan otomatis perubahan berkas yang belum disimpan saat berpindah berkas atau menutup tab tanpa menanyakan konfirmasi.
 dialog-unsaved-file-title = Perubahan belum disimpan
 dialog-unsaved-file-body = Anda memiliki perubahan yang belum disimpan di "{$file}". Apakah Anda ingin menyimpannya sebelum berpindah?
+
+summary-ctx-show-document-history = Tampilkan riwayat dokumen
+summary-ctx-delete-document = Hapus dokumen
+dialog-delete-document-title = Hapus Dokumen
+dialog-delete-document-body = Hapus "{$path}" dari semua folder bahasa di "{$project}"?
+dialog-delete-document-btn = Hapus Dokumen
+tooltip-dialog-delete-document = Hapus permanen dokumen ini dari semua folder bahasa dalam proyek

@@ -65,6 +65,17 @@ pub enum ProjectSummaryEvent {
         key: String,
         locale: Option<String>,
     },
+    /// Open the History sidebar filtered to a specific document path (and optional locale).
+    ShowDocumentHistory {
+        project_ix: Option<usize>,
+        rel_path: String,
+        locale: Option<String>,
+    },
+    /// Delete a plain-text document across all locale folders in the project (after confirmation).
+    DeleteDocument {
+        project_ix: Option<usize>,
+        rel_path: String,
+    },
     /// Add the message's source text to the project's Protected Terms glossary,
     /// creating the glossary if it does not exist yet.
     DoNotTranslate {
@@ -2961,6 +2972,9 @@ impl ProjectSummaryView {
             doc.source_locale.clone()
         };
         let row_rel = doc.rel_path.clone();
+        let ctx_summary_view = cx.entity().clone();
+        let ctx_open_locale = open_locale.clone();
+        let ctx_rel_path = doc.rel_path.clone();
         let row_tip = tf(
             keys::TOOLTIP_SUMMARY_DOC_OPEN_SOURCE,
             &[("path", doc.rel_path.as_str().into())],
@@ -3140,6 +3154,15 @@ impl ProjectSummaryView {
                         ))
                     }),
             )
+            .context_menu(move |menu, _window, _cx| {
+                build_summary_doc_row_context_menu(
+                    menu,
+                    ctx_summary_view.clone(),
+                    project_ix,
+                    ctx_open_locale.clone(),
+                    ctx_rel_path.clone(),
+                )
+            })
     }
 
     fn render_header_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -4341,6 +4364,61 @@ fn wrap_stale_doc_chip_context_menu(
     } else {
         chip.into_any_element()
     }
+}
+
+fn build_summary_doc_row_context_menu(
+    menu: PopupMenu,
+    summary_view: Entity<ProjectSummaryView>,
+    project_ix: Option<usize>,
+    open_locale: String,
+    rel_path: String,
+) -> PopupMenu {
+    let view_edit = summary_view.clone();
+    let rel_edit = rel_path.clone();
+    let view_history = summary_view.clone();
+    let rel_history = rel_path.clone();
+    let view_delete = summary_view;
+    let rel_delete = rel_path;
+    menu.item(
+        PopupMenuItem::new(t(keys::SUMMARY_CTX_EDIT_MESSAGE))
+            .icon(IconName::Pencil)
+            .on_click(move |_, _window, cx| {
+                view_edit.update(cx, |_, cx| {
+                    cx.emit(ProjectSummaryEvent::OpenDocument {
+                        project_ix,
+                        locale: open_locale.clone(),
+                        rel_path: rel_edit.clone(),
+                    });
+                });
+            }),
+    )
+    .item(
+        PopupMenuItem::new(t(keys::SUMMARY_CTX_SHOW_DOCUMENT_HISTORY))
+            .icon(IconName::Undo2)
+            .on_click(move |_, _window, cx| {
+                view_history.update(cx, |_, cx| {
+                    cx.emit(ProjectSummaryEvent::ShowDocumentHistory {
+                        project_ix,
+                        rel_path: rel_history.clone(),
+                        locale: None,
+                    });
+                });
+            }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new(t(keys::SUMMARY_CTX_DELETE_DOCUMENT))
+            .icon(IconName::Trash)
+            .danger()
+            .on_click(move |_, _window, cx| {
+                view_delete.update(cx, |_, cx| {
+                    cx.emit(ProjectSummaryEvent::DeleteDocument {
+                        project_ix,
+                        rel_path: rel_delete.clone(),
+                    });
+                });
+            }),
+    )
 }
 
 fn build_summary_doc_locale_chip_context_menu(

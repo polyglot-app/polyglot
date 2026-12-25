@@ -70,6 +70,7 @@ pub(super) enum HistoryRefreshRequest {
         available_locales: Vec<String>,
         is_source: bool,
         entry_key: String,
+        is_document: bool,
     },
 }
 
@@ -448,15 +449,22 @@ pub(super) fn load_history_page_from_store(
             available_locales,
             is_source,
             entry_key,
+            is_document,
         } => {
             let items = store
                 .get_project_by_root(&project_root)
                 .ok()
                 .flatten()
                 .and_then(|rec| {
-                    store
-                        .list_locale_entry_history(rec.id, &locale, &entry_key)
-                        .ok()
+                    if is_document {
+                        store
+                            .list_locale_document_history(rec.id, &locale, &entry_key)
+                            .ok()
+                    } else {
+                        store
+                            .list_locale_entry_history(rec.id, &locale, &entry_key)
+                            .ok()
+                    }
                 })
                 .unwrap_or_default();
             HistoryPageResult {
@@ -521,12 +529,54 @@ impl PolyglotStudio {
             self.history_selected_locales
                 .insert(HistoryLocaleKey::Project(project_root.clone()), loc);
         }
-        self.history_entry_key_filter = Some((project_root, key.clone()));
+        self.history_entry_key_filter = Some((project_root, key.clone(), false));
         self.show_history = true;
         let locked = self.is_active_project_ai_locked();
         self.history_panel.update(cx, |panel, cx| {
             panel.set_readonly(locked, cx);
+            if panel.filter() == crate::history_panel::HistoryFilter::Documents {
+                panel.set_filter(crate::history_panel::HistoryFilter::Messages, cx);
+            }
             panel.set_pinned_entry_key(Some(key), window, cx);
+        });
+        self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
+        self.sync_app_menus(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Opens the History & Time Travel sidebar filtered to a specific plain-text document
+    /// (`rel_path`) and optional locale, switching to the Documents tab and using the fast
+    /// single-document Automerge query path.
+    pub fn open_document_history(
+        &mut self,
+        project_ix: Option<usize>,
+        rel_path: String,
+        locale: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(proj_ix) else {
+            return;
+        };
+        let project_root = proj.root_dir.clone();
+        if let Some(loc) = locale
+            && (proj.config.project.locales.contains(&loc)
+                || proj.config.project.source_locale == loc)
+        {
+            self.history_selected_locales
+                .insert(HistoryLocaleKey::Project(project_root.clone()), loc);
+        }
+        self.history_entry_key_filter = Some((project_root, rel_path.clone(), true));
+        self.show_history = true;
+        let locked = self.is_active_project_ai_locked();
+        self.history_panel.update(cx, |panel, cx| {
+            panel.set_readonly(locked, cx);
+            panel.set_filter(crate::history_panel::HistoryFilter::Documents, cx);
+            panel.set_pinned_entry_key(Some(rel_path), window, cx);
         });
         self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
         self.sync_app_menus(cx);
@@ -576,7 +626,7 @@ impl PolyglotStudio {
     }
 
     pub(super) fn current_history_refresh_request(&self) -> HistoryRefreshRequest {
-        if let Some((ref pinned_root, ref entry_key)) = self.history_entry_key_filter
+        if let Some((ref pinned_root, ref entry_key, is_document)) = self.history_entry_key_filter
             && let Some(proj) = self
                 .model
                 .projects
@@ -600,6 +650,7 @@ impl PolyglotStudio {
                 locale: active_locale,
                 available_locales: proj.config.project.locales.clone(),
                 entry_key: entry_key.clone(),
+                is_document,
             };
         }
 
@@ -634,7 +685,7 @@ impl PolyglotStudio {
     }
 
     pub(super) fn remember_history_locale_for_current_scope(&mut self, locale: String) {
-        if let Some((ref pinned_root, _)) = self.history_entry_key_filter {
+        if let Some((ref pinned_root, _, _)) = self.history_entry_key_filter {
             self.history_selected_locales
                 .insert(HistoryLocaleKey::Project(pinned_root.clone()), locale);
             return;
@@ -831,7 +882,7 @@ impl PolyglotStudio {
             return;
         }
         if reason == HistoryRefreshReason::Navigation
-            && let Some((ref pinned_root, _)) = self.history_entry_key_filter
+            && let Some((ref pinned_root, _, _)) = self.history_entry_key_filter
         {
             let still_in_context = if let Some(ws_ix) = self.model.active_workspace_summary_ix {
                 self.model
@@ -1305,7 +1356,7 @@ impl PolyglotStudio {
                     let filter_key = self
                         .history_entry_key_filter
                         .as_ref()
-                        .map(|(_, k)| k.clone());
+                        .map(|(_, k, _)| k.clone());
                     self.cache_history_page(&page, edited_only, filter_key.as_deref());
                     self.apply_history_page(page, false, cx);
                 }
@@ -1410,7 +1461,7 @@ impl PolyglotStudio {
                     let filter_key = self
                         .history_entry_key_filter
                         .as_ref()
-                        .map(|(_, k)| k.clone());
+                        .map(|(_, k, _)| k.clone());
                     self.cache_history_page(&page, edited_only, filter_key.as_deref());
                     self.apply_history_page(page, false, cx);
                 }

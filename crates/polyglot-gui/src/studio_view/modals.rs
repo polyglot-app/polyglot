@@ -4,6 +4,38 @@ pub(super) type StudioProceedFn =
     Box<dyn FnOnce(&mut PolyglotStudio, &mut Window, &mut Context<PolyglotStudio>)>;
 pub(super) type DeferredStudioAction = std::rc::Rc<std::cell::RefCell<Option<StudioProceedFn>>>;
 
+fn remove_document_files_for_project(
+    root_dir: &Path,
+    config: &polyglot_lib::PolyglotConfig,
+    rel_path: &str,
+) -> Vec<PathBuf> {
+    let source_root = root_dir.join(&config.project.source_dir);
+    let mut locales: Vec<String> = config.project.locales.clone();
+    if !locales
+        .iter()
+        .any(|l| l.eq_ignore_ascii_case(&config.project.source_locale))
+    {
+        locales.push(config.project.source_locale.clone());
+    }
+    let mut removed = Vec::new();
+    for locale in locales {
+        let candidate = source_root.join(&locale).join(rel_path);
+        if candidate.is_file() {
+            match std::fs::remove_file(&candidate) {
+                Ok(()) => removed.push(candidate),
+                Err(err) => {
+                    warn!(
+                        error = %err,
+                        path = %candidate.display(),
+                        "failed to delete document file"
+                    );
+                }
+            }
+        }
+    }
+    removed
+}
+
 pub(super) struct MessageEditorNeighbors {
     pub(super) prev: Option<(Option<usize>, String)>,
     pub(super) next: Option<(Option<usize>, String)>,
@@ -858,6 +890,158 @@ impl PolyglotStudio {
         if let Some(f) = proceed {
             f(self, window, cx);
         }
+    }
+
+    /// Opens a confirmation dialog before deleting a plain-text document (`rel_path`) across all
+    /// locale folders in the project.
+    pub fn open_delete_document_dialog(
+        &mut self,
+        project_ix: Option<usize>,
+        rel_path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_proj_ix) else {
+            return;
+        };
+        if self.is_project_ai_running(&proj.config_path) {
+            return;
+        }
+        let project_name = proj.config.project.name.clone();
+        let studio_entity = cx.entity().clone();
+        let body = tf(
+            keys::DIALOG_DELETE_DOCUMENT_BODY,
+            &[
+                ("path", rel_path.as_str().into()),
+                ("project", project_name.as_str().into()),
+            ],
+        );
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_delete = studio_entity.clone();
+            let rel_delete = rel_path.clone();
+            dialog
+                .title(t(keys::DIALOG_DELETE_DOCUMENT_TITLE))
+                .w(px(440.))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(body.clone()),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "delete-document-cancel-tip",
+                            t(keys::TOOLTIP_DIALOG_CANCEL),
+                            Button::new("delete-document-cancel-btn")
+                                .accessibility_id("dialog.delete-document.cancel")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "delete-document-confirm-tip",
+                            t(keys::TOOLTIP_DIALOG_DELETE_DOCUMENT),
+                            Button::new("delete-document-confirm-btn")
+                                .accessibility_id("dialog.delete-document.confirm")
+                                .accessibility_label(t(keys::DIALOG_DELETE_DOCUMENT_BTN))
+                                .small()
+                                .danger()
+                                .label(t(keys::DIALOG_DELETE_DOCUMENT_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    studio_delete.update(cx, |s, cx| {
+                                        s.delete_summary_document(
+                                            Some(target_proj_ix),
+                                            &rel_delete,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )),
+                )
+        });
+    }
+
+    /// Deletes a plain-text document (`rel_path`) across all locale folders in the target project,
+    /// clears editor state if open, reloads the project tree and summary view, schedules document
+    /// compilation and syncs the deletion to SQLite/Automerge.
+    pub fn delete_summary_document(
+        &mut self,
+        project_ix: Option<usize>,
+        rel_path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let removed_paths = match self.model.projects.get(target_proj_ix) {
+            Some(proj) => remove_document_files_for_project(&proj.root_dir, &proj.config, rel_path),
+            None => return,
+        };
+        if removed_paths.is_empty() {
+            return;
+        }
+        if self
+            .pending_source_save
+            .as_ref()
+            .is_some_and(|(p, _, _)| removed_paths.contains(p))
+        {
+            self.pending_source_save = None;
+            self.source_save_task = None;
+        }
+        if let Some(proj) = self.model.projects.get_mut(target_proj_ix)
+            && proj
+                .active_file
+                .as_ref()
+                .is_some_and(|p| removed_paths.contains(p))
+        {
+            proj.active_file = None;
+            proj.active_doc = None;
+        }
+
+        let _ = self.model.reload_project(target_proj_ix);
+        if let Some(proj) = self.model.projects.get(target_proj_ix) {
+            let root_dir = proj.root_dir.clone();
+            let config = proj.config.clone();
+            let config_path = proj.config_path.clone();
+            if let Ok(catalog) = polyglot_lib::load_catalog(&root_dir, &config) {
+                let store = self.open_translation_store().ok();
+                let fresh_status =
+                    glossary::compute_status_with_store(store.as_ref(), &root_dir, &catalog);
+                self.model
+                    .status_cache
+                    .insert(canonical_config_key(&config_path), fresh_status.clone());
+                if let Some(proj_mut) = self.model.projects.get_mut(target_proj_ix) {
+                    proj_mut.status_summary = Some(fresh_status);
+                }
+            }
+        }
+
+        self.refresh_tree(cx);
+        self.sync_project_summary_view(false, window, cx);
+        self.schedule_compile_with_scope(
+            target_proj_ix,
+            CompileScope::Documents,
+            Duration::ZERO,
+            window,
+            cx,
+        );
+        self.schedule_db_sync(&[target_proj_ix], window, cx);
+        cx.notify();
     }
 
     /// Opens a confirmation dialog before deleting `key` from all language files in the project.

@@ -1185,6 +1185,25 @@ impl PolyglotStudio {
             } => {
                 self.open_message_history(*project_ix, key.clone(), locale.clone(), window, cx);
             }
+            ProjectSummaryEvent::ShowDocumentHistory {
+                project_ix,
+                rel_path,
+                locale,
+            } => {
+                self.open_document_history(
+                    *project_ix,
+                    rel_path.clone(),
+                    locale.clone(),
+                    window,
+                    cx,
+                );
+            }
+            ProjectSummaryEvent::DeleteDocument {
+                project_ix,
+                rel_path,
+            } => {
+                self.open_delete_document_dialog(*project_ix, rel_path.clone(), window, cx);
+            }
             ProjectSummaryEvent::DoNotTranslate {
                 project_ix,
                 key,

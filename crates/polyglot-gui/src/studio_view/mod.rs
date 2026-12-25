@@ -342,7 +342,9 @@ pub struct PolyglotStudio {
     history_revert_task: Option<Task<()>>,
     history_request_gen: u64,
     history_edited_only: bool,
-    history_entry_key_filter: Option<(PathBuf, String)>,
+    /// When set, pins the History sidebar to a single key in a specific project (either a
+    /// message key when `is_document == false` or a document relative path when `is_document == true`).
+    history_entry_key_filter: Option<(PathBuf, String, bool)>,
     history_cursor: Option<HistoryPaginationCursor>,
     history_page_cache: Vec<CachedHistoryPage>,
     sandbox_progress: SandboxProgress,

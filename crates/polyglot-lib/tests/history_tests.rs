@@ -1108,3 +1108,63 @@ fn line_diff_and_current_value_lookup_and_catalog_overrides() {
             .contains("hello = Hello")
     );
 }
+
+#[test]
+fn list_locale_document_history_tracks_single_document_across_edits_and_deletions() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let cfg = make_config(SourceFormat::IcuV2, &["en"]);
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    let guide_path = root.join("locales/en/docs/guide.md");
+    let other_path = root.join("locales/en/docs/other.md");
+    std::fs::create_dir_all(guide_path.parent().unwrap()).unwrap();
+    std::fs::write(&en_mf2, "hello = Hello\n").unwrap();
+    std::fs::write(&guide_path, "# Guide v1\n").unwrap();
+    std::fs::write(&other_path, "# Other v1\n").unwrap();
+
+    let mut store = TranslationStore::open_in_memory().unwrap();
+    let sync = store.sync_project_from_disk(root, &cfg).unwrap();
+
+    // Modify both documents and then delete `docs/guide.md`.
+    store
+        .upsert_document_and_materialize(
+            root,
+            &cfg,
+            "en",
+            "docs/other.md",
+            "# Other v2\n",
+            TranslationOrigin::Human,
+        )
+        .unwrap();
+    store
+        .upsert_document_and_materialize(
+            root,
+            &cfg,
+            "en",
+            "docs/guide.md",
+            "# Guide v2\n",
+            TranslationOrigin::Human,
+        )
+        .unwrap();
+    std::fs::remove_file(&guide_path).unwrap();
+    store.sync_project_from_disk(root, &cfg).unwrap();
+
+    let items = store
+        .list_locale_document_history(sync.project_id, "en", "docs/guide.md")
+        .unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(items.iter().all(|i| i.kind == HistoryItemKind::Document));
+    assert!(items.iter().all(|i| i.entry_key == "docs/guide.md"));
+    assert_eq!(items[0].action, HistoryChangeAction::Deleted);
+    assert_eq!(items[0].previous_value.as_deref(), Some("# Guide v2\n"));
+    assert_eq!(items[1].action, HistoryChangeAction::Modified);
+    assert_eq!(items[1].value.as_deref(), Some("# Guide v2\n"));
+    assert_eq!(items[2].action, HistoryChangeAction::Added);
+    assert_eq!(items[2].value.as_deref(), Some("# Guide v1\n"));
+
+    // Non-existent locale returns empty list cleanly.
+    let missing_loc = store
+        .list_locale_document_history(sync.project_id, "fr", "docs/guide.md")
+        .unwrap();
+    assert!(missing_loc.is_empty());
+}

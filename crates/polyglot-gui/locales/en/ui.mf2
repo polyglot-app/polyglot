@@ -1236,3 +1236,10 @@ settings-auto-save-on-leave-label = Auto-save files when navigating away
 settings-auto-save-on-leave-desc = Automatically save unsaved file edits when switching files or closing a tab instead of prompting.
 dialog-unsaved-file-title = Unsaved changes
 dialog-unsaved-file-body = You have unsaved changes in "{$file}". Would you like to save them before leaving?
+
+summary-ctx-show-document-history = Show document history
+summary-ctx-delete-document = Delete document
+dialog-delete-document-title = Delete Document
+dialog-delete-document-body = Delete "{$path}" from all language folders in "{$project}"?
+dialog-delete-document-btn = Delete Document
+tooltip-dialog-delete-document = Permanently delete this document from all language folders in the project
