@@ -1432,12 +1432,8 @@ impl HistoryPanelView {
         let kind_label = kind_badge_label(row.kind());
         let raw_val = row.value().map(str::to_string);
         let raw_prev = row.previous_value().map(str::to_string);
-        let preview_val = raw_val
-            .as_deref()
-            .map(|v| format_row_preview(row.kind(), v));
-        let prev_val = raw_prev
-            .as_deref()
-            .map(|v| format_row_preview(row.kind(), v));
+        let preview_val = raw_val.as_deref().map(format_row_preview);
+        let prev_val = raw_prev.as_deref().map(format_row_preview);
         let is_deleted = row.action() == HistoryChangeAction::Deleted;
         let copy_text = raw_val.or(raw_prev).unwrap_or_default();
         let open_file_target = match &row {
@@ -1558,6 +1554,7 @@ impl HistoryPanelView {
                 el.child(
                     div()
                         .w_full()
+                        .min_w_0()
                         .when(!is_child, |d| d.text_sm().font_medium())
                         .when(is_child, |d| d.text_xs())
                         .text_color(cx.theme().foreground)
@@ -1569,6 +1566,7 @@ impl HistoryPanelView {
                 el.child(
                     div()
                         .w_full()
+                        .min_w_0()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .line_through()
@@ -1793,14 +1791,15 @@ fn kind_badge_label(kind: HistoryItemKind) -> String {
     }
 }
 
-fn format_row_preview(kind: HistoryItemKind, raw: &str) -> String {
-    if kind != HistoryItemKind::Document {
-        return raw.to_string();
-    }
-    let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = collapsed.chars();
+fn format_row_preview(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let mut lines = trimmed.lines();
+    let first_line = lines.next().unwrap_or("").trim_end();
+    let has_more_lines = lines.any(|l| !l.trim().is_empty());
+    let mut chars = first_line.chars();
     let snippet: String = chars.by_ref().take(160).collect();
-    if chars.next().is_some() {
+    let truncated = chars.next().is_some();
+    if (has_more_lines || truncated) && !snippet.ends_with('…') {
         format!("{snippet}…")
     } else {
         snippet
