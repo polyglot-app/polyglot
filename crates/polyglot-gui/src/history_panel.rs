@@ -1370,11 +1370,10 @@ impl HistoryPanelView {
         );
 
         let selected_filter_ix = match self.filter {
-            HistoryFilter::All => 0,
+            HistoryFilter::All | HistoryFilter::Comments => 0,
             HistoryFilter::Messages => 1,
-            HistoryFilter::Comments => 2,
-            HistoryFilter::Documents => 3,
-            HistoryFilter::Notes => 4,
+            HistoryFilter::Documents => 2,
+            HistoryFilter::Notes => 3,
         };
 
         let tabs_row = if show_locale_filters {
@@ -1390,9 +1389,8 @@ impl HistoryPanelView {
                         .on_click(cx.listener(|this, ix: &usize, _window, cx| {
                             let filter = match *ix {
                                 1 => HistoryFilter::Messages,
-                                2 => HistoryFilter::Comments,
-                                3 => HistoryFilter::Documents,
-                                4 => HistoryFilter::Notes,
+                                2 => HistoryFilter::Documents,
+                                3 => HistoryFilter::Notes,
                                 _ => HistoryFilter::All,
                             };
                             this.set_filter(filter, cx);
@@ -1413,14 +1411,6 @@ impl HistoryPanelView {
                                 .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_MESSAGES)))
                                 .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .label(t(keys::HISTORY_FILTER_MESSAGES)),
-                        )
-                        .child(
-                            Tab::new()
-                                .accessibility_id("history.filter.comments")
-                                .aria_label(t(keys::HISTORY_FILTER_COMMENTS))
-                                .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_COMMENTS)))
-                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                .label(t(keys::HISTORY_FILTER_COMMENTS)),
                         )
                         .child(
                             Tab::new()
