@@ -142,7 +142,7 @@ fn render_xaml_value(
             let slot = positional
                 .first()
                 .and_then(|a| a.primary_var_name())
-                .map(&var_slot)
+                .map(var_slot)
                 .unwrap_or(0);
             format!("{{{slot}}}")
         }
