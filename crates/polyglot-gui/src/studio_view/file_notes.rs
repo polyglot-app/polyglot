@@ -159,13 +159,12 @@ fn load_notes_for_active_file(
     }
 }
 
+type NotedTargetSet = HashSet<(Option<usize>, String)>;
+
 fn load_noted_targets_batch(
     db_path: Option<&Path>,
     targets: Vec<(Option<usize>, PathBuf)>,
-) -> (
-    HashSet<(Option<usize>, String)>,
-    HashSet<(Option<usize>, String)>,
-) {
+) -> (NotedTargetSet, NotedTargetSet) {
     let store = match db_path {
         Some(p) => TranslationStore::open_at(p).ok(),
         None => TranslationStore::open_default().ok(),

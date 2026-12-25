@@ -2130,16 +2130,16 @@ impl MessageEditorPanel {
                         cx.theme().foreground
                     })
                     .child(SharedString::from(display_text)),
-            )
-            .when_some(
-                self.locale_notes
-                    .get(&entry.locale)
-                    .filter(|n| !n.trim().is_empty())
-                    .cloned(),
-                |this, note_body| {
-                    this.child(self.render_locale_note_disclosure(ix, &entry.locale, note_body, cx))
-                },
             );
+        let note_body = self
+            .locale_notes
+            .get(&entry.locale)
+            .filter(|n| !n.trim().is_empty())
+            .cloned();
+        let has_note = note_body.is_some();
+        let row = row.when_some(note_body, |this, note_body| {
+            this.child(self.render_locale_note_disclosure(ix, &entry.locale, note_body, cx))
+        });
 
         let panel_entity = cx.entity().clone();
         let row_locale = entry.locale.clone();
@@ -2159,17 +2159,38 @@ impl MessageEditorPanel {
                     is_identical_approved,
                     is_stale_entry,
                     can_translate_row,
+                    has_note,
                 )
             })
             .into_any_element()
         } else {
-            row.context_menu(move |menu, _window, _cx| {
+            let target_locales: Vec<String> = self
+                .snapshot
+                .as_ref()
+                .map(|s| {
+                    s.locales
+                        .iter()
+                        .filter(|e| !e.is_source)
+                        .map(|e| e.locale.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let can_translate_all = self.ai_available
+                && !self.is_translating_current()
+                && !target_locales.is_empty()
+                && !self.has_edit_error();
+            row.context_menu(move |menu, window, cx| {
                 build_source_locale_row_context_menu(
                     menu,
                     panel_entity.clone(),
                     row_proj_ix,
                     row_key.clone(),
                     row_locale.clone(),
+                    target_locales.clone(),
+                    can_translate_all,
+                    has_note,
+                    window,
+                    cx,
                 )
             })
             .into_any_element()
@@ -2189,9 +2210,8 @@ impl MessageEditorPanel {
             IconName::ChevronRight
         };
         let loc_toggle = locale.to_string();
+        let loc_edit_card = locale.to_string();
         let loc_edit = locale.to_string();
-        let loc_ctx = locale.to_string();
-        let panel_ctx = cx.entity().clone();
         let preview_line = note_body
             .lines()
             .find(|l| !l.trim().is_empty())
@@ -2209,9 +2229,6 @@ impl MessageEditorPanel {
             .gap_1()
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
-            })
-            .context_menu(move |menu, _window, _cx| {
-                build_locale_note_context_menu(menu, panel_ctx.clone(), loc_ctx.clone())
             })
             .child(
                 h_flex()
@@ -2252,6 +2269,12 @@ impl MessageEditorPanel {
             .when(expanded, |col| {
                 col.child(
                     h_flex()
+                        .id(("message-editor-note-body", ix))
+                        .test_support()
+                        .accessibility_id(format!("message-editor-panel.note-body.{locale}"))
+                        .aria_label(t(keys::CTX_EDIT_NOTES))
+                        .tooltip(text_tooltip(t(keys::CTX_EDIT_NOTES)))
+                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                         .w_full()
                         .items_start()
                         .justify_between()
@@ -2260,6 +2283,12 @@ impl MessageEditorPanel {
                         .py_1p5()
                         .rounded(cx.theme().radius)
                         .bg(cx.theme().info.opacity(0.08))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(cx.theme().info.opacity(0.14)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.start_editing_note(&loc_edit_card, window, cx);
+                        }))
                         .child(
                             div()
                                 .flex_1()
@@ -2290,81 +2319,111 @@ impl MessageEditorPanel {
     }
 }
 
-fn build_locale_note_context_menu(
-    menu: PopupMenu,
-    panel_entity: Entity<MessageEditorPanel>,
-    locale: String,
-) -> PopupMenu {
-    let panel_edit = panel_entity.clone();
-    let loc_edit = locale.clone();
-    menu.item(
-        PopupMenuItem::new(t(keys::CTX_EDIT_NOTES))
-            .icon(IconName::Pencil)
-            .on_click(move |_, window, cx| {
-                panel_edit.update(cx, |panel, cx| {
-                    panel.start_editing_note(&loc_edit, window, cx);
-                });
-            }),
-    )
-    .separator()
-    .item(
-        PopupMenuItem::new(t(keys::EDITOR_CTX_DELETE_NOTE))
-            .icon(IconName::Trash)
-            .danger()
-            .on_click(move |_, _window, cx| {
-                panel_entity.update(cx, |panel, cx| {
-                    panel.delete_locale_note(&locale, cx);
-                });
-            }),
-    )
-}
-
-fn build_source_locale_row_context_menu(
+fn append_locale_row_common_context_menu(
     menu: PopupMenu,
     panel_entity: Entity<MessageEditorPanel>,
     project_ix: Option<usize>,
     key: String,
     locale: String,
+    has_note: bool,
 ) -> PopupMenu {
     let panel_goto = panel_entity.clone();
     let key_goto = key.clone();
     let loc_goto = locale.clone();
     let panel_note = panel_entity.clone();
     let loc_note = locale.clone();
-    menu.item(
-        PopupMenuItem::new(t(keys::SUMMARY_CTX_GO_TO_MESSAGE))
-            .icon(IconName::FileText)
-            .on_click(move |_, _window, cx| {
-                panel_goto.update(cx, |_, cx| {
-                    cx.emit(MessageEditorPanelEvent::GoToMessageInFile {
-                        project_ix,
-                        key: key_goto.clone(),
-                        locale: loc_goto.clone(),
+    let panel_hist = panel_entity.clone();
+    let loc_hist = locale.clone();
+    let note_label = if has_note {
+        t(keys::CTX_EDIT_NOTES)
+    } else {
+        t(keys::CTX_ADD_NOTES)
+    };
+    let note_icon = if has_note {
+        IconName::Pencil
+    } else {
+        IconName::MessageSquareText
+    };
+    let menu = menu
+        .item(
+            PopupMenuItem::new(t(keys::SUMMARY_CTX_GO_TO_MESSAGE))
+                .icon(IconName::FileText)
+                .on_click(move |_, _window, cx| {
+                    panel_goto.update(cx, |_, cx| {
+                        cx.emit(MessageEditorPanelEvent::GoToMessageInFile {
+                            project_ix,
+                            key: key_goto.clone(),
+                            locale: loc_goto.clone(),
+                        });
                     });
-                });
-            }),
-    )
-    .item(
-        PopupMenuItem::new(t(keys::CTX_EDIT_NOTES))
-            .icon(IconName::FileText)
-            .on_click(move |_, window, cx| {
-                panel_note.update(cx, |panel, cx| {
-                    panel.start_editing_note(&loc_note, window, cx);
-                });
-            }),
-    )
-    .item(
-        PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
-            .icon(IconName::Undo2)
-            .on_click(move |_, _window, cx| {
-                panel_entity.update(cx, |_, cx| {
-                    cx.emit(MessageEditorPanelEvent::ShowMessageHistory {
-                        project_ix,
-                        key: key.clone(),
-                        locale: Some(locale.clone()),
+                }),
+        )
+        .item(
+            PopupMenuItem::new(note_label)
+                .icon(note_icon)
+                .on_click(move |_, window, cx| {
+                    panel_note.update(cx, |panel, cx| {
+                        panel.start_editing_note(&loc_note, window, cx);
                     });
-                });
-            }),
+                }),
+        )
+        .item(
+            PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
+                .icon(IconName::Undo2)
+                .on_click(move |_, _window, cx| {
+                    panel_hist.update(cx, |_, cx| {
+                        cx.emit(MessageEditorPanelEvent::ShowMessageHistory {
+                            project_ix,
+                            key: key.clone(),
+                            locale: Some(loc_hist.clone()),
+                        });
+                    });
+                }),
+        );
+    if has_note {
+        menu.separator().item(
+            PopupMenuItem::new(t(keys::CTX_DELETE_NOTES))
+                .icon(IconName::Trash)
+                .danger()
+                .on_click(move |_, _window, cx| {
+                    panel_entity.update(cx, |panel, cx| {
+                        panel.delete_locale_note(&locale, cx);
+                    });
+                }),
+        )
+    } else {
+        menu
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_source_locale_row_context_menu(
+    menu: PopupMenu,
+    panel_entity: Entity<MessageEditorPanel>,
+    project_ix: Option<usize>,
+    key: String,
+    locale: String,
+    target_locales: Vec<String>,
+    can_translate_all: bool,
+    has_note: bool,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let menu = append_translate_all_and_language_menu(
+        menu,
+        panel_entity.clone(),
+        target_locales,
+        can_translate_all,
+        window,
+        cx,
+    );
+    append_locale_row_common_context_menu(
+        menu.separator(),
+        panel_entity,
+        project_ix,
+        key,
+        locale,
+        has_note,
     )
 }
 
@@ -2379,6 +2438,7 @@ fn build_target_locale_row_context_menu(
     is_identical_approved: bool,
     is_stale_entry: bool,
     can_translate_row: bool,
+    has_note: bool,
 ) -> PopupMenu {
     if is_stale_entry {
         let panel_up = panel_entity.clone();
@@ -2427,59 +2487,21 @@ fn build_target_locale_row_context_menu(
                 }),
         );
     }
-    let panel_goto = panel_entity.clone();
-    let key_goto = key.clone();
-    let loc_goto = locale.clone();
-    let panel_hist = panel_entity.clone();
-    let loc_hist = locale.clone();
-    let panel_note = panel_entity.clone();
-    let loc_note = locale.clone();
-    menu.item(
-        PopupMenuItem::new(t(keys::MESSAGE_EDITOR_CTX_TRANSLATE))
-            .icon(IconName::Sparkles)
-            .disabled(!can_translate_row)
-            .on_click(move |_, window, cx| {
-                panel_entity.update(cx, |panel, cx| {
-                    panel.request_translate_targets(vec![locale.clone()], window, cx);
-                });
-            }),
-    )
-    .separator()
-    .item(
-        PopupMenuItem::new(t(keys::SUMMARY_CTX_GO_TO_MESSAGE))
-            .icon(IconName::FileText)
-            .on_click(move |_, _window, cx| {
-                panel_goto.update(cx, |_, cx| {
-                    cx.emit(MessageEditorPanelEvent::GoToMessageInFile {
-                        project_ix,
-                        key: key_goto.clone(),
-                        locale: loc_goto.clone(),
+    let panel_translate = panel_entity.clone();
+    let loc_translate = locale.clone();
+    let menu = menu
+        .item(
+            PopupMenuItem::new(t(keys::MESSAGE_EDITOR_CTX_TRANSLATE))
+                .icon(IconName::Sparkles)
+                .disabled(!can_translate_row)
+                .on_click(move |_, window, cx| {
+                    panel_translate.update(cx, |panel, cx| {
+                        panel.request_translate_targets(vec![loc_translate.clone()], window, cx);
                     });
-                });
-            }),
-    )
-    .item(
-        PopupMenuItem::new(t(keys::CTX_EDIT_NOTES))
-            .icon(IconName::FileText)
-            .on_click(move |_, window, cx| {
-                panel_note.update(cx, |panel, cx| {
-                    panel.start_editing_note(&loc_note, window, cx);
-                });
-            }),
-    )
-    .item(
-        PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
-            .icon(IconName::Undo2)
-            .on_click(move |_, _window, cx| {
-                panel_hist.update(cx, |_, cx| {
-                    cx.emit(MessageEditorPanelEvent::ShowMessageHistory {
-                        project_ix,
-                        key: key.clone(),
-                        locale: Some(loc_hist.clone()),
-                    });
-                });
-            }),
-    )
+                }),
+        )
+        .separator();
+    append_locale_row_common_context_menu(menu, panel_entity, project_ix, key, locale, has_note)
 }
 
 fn reclassify_target_statuses(snapshot: &mut MessagePreviewSnapshot) {
@@ -2726,12 +2748,9 @@ fn status_badge_style(status: PreviewLocaleStatus, cx: &App) -> (String, Hsla) {
     crate::status_badge_style(MessageStatusBadge::from(status), cx)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_message_editor_context_menu(
+fn append_translate_all_and_language_menu(
     menu: PopupMenu,
     panel_entity: Entity<MessageEditorPanel>,
-    project_ix: Option<usize>,
-    message_key: Option<String>,
     target_locales: Vec<String>,
     can_translate: bool,
     window: &mut Window,
@@ -2750,8 +2769,7 @@ fn build_message_editor_context_menu(
                 });
             }),
     );
-    let panel_loc_sub = panel_entity.clone();
-    let menu = if !can_translate {
+    if !can_translate {
         menu.item(
             PopupMenuItem::new(t(keys::MESSAGE_EDITOR_CTX_TRANSLATE_LANGUAGE))
                 .icon(IconName::Languages)
@@ -2764,10 +2782,31 @@ fn build_message_editor_context_menu(
             window,
             cx,
             move |sub, _window, _cx| {
-                build_translate_language_submenu(sub, panel_loc_sub.clone(), &target_locales)
+                build_translate_language_submenu(sub, panel_entity.clone(), &target_locales)
             },
         )
-    };
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_message_editor_context_menu(
+    menu: PopupMenu,
+    panel_entity: Entity<MessageEditorPanel>,
+    project_ix: Option<usize>,
+    message_key: Option<String>,
+    target_locales: Vec<String>,
+    can_translate: bool,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let menu = append_translate_all_and_language_menu(
+        menu,
+        panel_entity.clone(),
+        target_locales,
+        can_translate,
+        window,
+        cx,
+    );
     let has_key = message_key.is_some();
     menu.separator().item(
         PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
