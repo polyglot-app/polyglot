@@ -9,7 +9,7 @@ use crate::ai::prompts_store::{
 };
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, t};
-use crate::with_tooltip;
+use crate::{PanelTitleBar, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
@@ -528,67 +528,56 @@ impl PromptsEditorView {
             PromptsEditorMode::Markdown => 1,
         };
 
-        h_flex()
-            .h(px(36.))
-            .px_2p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        PanelTitleBar::new("prompts-editor-title-bar")
+            .test_support()
             .bg(cx.theme().tab_bar)
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .min_w_0()
+            .left(
+                Icon::new(IconName::Bot)
+                    .size_3p5()
+                    .flex_shrink_0()
+                    .text_color(cx.theme().primary),
+            )
+            .left(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::PROMPTS_EDITOR_TITLE)),
+            )
+            .left(
+                div()
+                    .text_xs()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(cx.theme().muted_foreground)
+                    .truncate()
+                    .child(active_tab.file_label()),
+            )
+            .left(
+                TabBar::new("prompts-file-tabs")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(tab_ix)
+                    .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                        let tab = if *ix == 1 {
+                            PromptsEditorTab::QuickPrompts
+                        } else {
+                            PromptsEditorTab::System
+                        };
+                        this.set_active_tab(tab, window, cx);
+                    }))
                     .child(
-                        Icon::new(IconName::Bot)
-                            .size_3p5()
-                            .flex_shrink_0()
-                            .text_color(cx.theme().primary),
+                        Tab::new()
+                            .accessibility_id("prompts.tab.system")
+                            .label(t(keys::PROMPTS_TAB_SYSTEM)),
                     )
                     .child(
-                        div()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(t(keys::PROMPTS_EDITOR_TITLE)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(active_tab.file_label()),
-                    )
-                    .child(
-                        TabBar::new("prompts-file-tabs")
-                            .segmented()
-                            .xsmall()
-                            .selected_index(tab_ix)
-                            .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                let tab = if *ix == 1 {
-                                    PromptsEditorTab::QuickPrompts
-                                } else {
-                                    PromptsEditorTab::System
-                                };
-                                this.set_active_tab(tab, window, cx);
-                            }))
-                            .child(
-                                Tab::new()
-                                    .accessibility_id("prompts.tab.system")
-                                    .label(t(keys::PROMPTS_TAB_SYSTEM)),
-                            )
-                            .child(
-                                Tab::new()
-                                    .accessibility_id("prompts.tab.quick")
-                                    .label(t(keys::PROMPTS_TAB_QUICK)),
-                            ),
+                        Tab::new()
+                            .accessibility_id("prompts.tab.quick")
+                            .label(t(keys::PROMPTS_TAB_QUICK)),
                     ),
             )
-            .child(self.render_header_actions(mode_ix, active_tab, cx))
+            .right(self.render_header_actions(mode_ix, active_tab, cx))
+            .build(cx)
     }
 
     fn render_header_actions(

@@ -20,14 +20,11 @@ impl PolyglotStudio {
             .size_full()
             .bg(cx.theme().sidebar)
             .child(
-                h_flex()
-                    .h(px(PANEL_HEADER_HEIGHT_PX))
-                    .px_2p5()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .items_center()
-                    .gap_1p5()
-                    .child(
+                PanelTitleBar::new("ai-chat-title-bar")
+                    .test_support()
+                    .left_gap(px(6.0))
+                    .right_gap(px(2.0))
+                    .left(
                         Icon::new(IconName::Bot)
                             .size_3p5()
                             .flex_shrink_0()
@@ -37,7 +34,7 @@ impl PolyglotStudio {
                                 cx.theme().muted_foreground
                             }),
                     )
-                    .child(div().flex_1().min_w_0().child(
+                    .left(div().flex_1().min_w_0().child(
                         if has_project && self.ai_models_loading {
                             h_flex()
                                 .items_center()
@@ -73,78 +70,70 @@ impl PolyglotStudio {
                                 .into_any_element()
                         },
                     ))
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_0p5()
-                            .child(with_tooltip(
-                                "ai-edit-prompts-tip",
-                                t(keys::TOOLTIP_AI_EDIT_PROMPTS),
-                                Button::new("ai-edit-prompts-btn")
-                                    .accessibility_id("ai.edit-prompts")
-                                    .accessibility_label(t(keys::TOOLTIP_AI_EDIT_PROMPTS))
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::File)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_prompts_editor(
-                                            PromptsEditorTab::System,
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                            ))
-                            .child(with_tooltip(
-                                "ai-open-keys-tip",
-                                t(keys::TOOLTIP_AI_OPEN_KEYS),
-                                Button::new("ai-open-keys-btn")
-                                    .accessibility_id("ai.open-keys")
-                                    .accessibility_label(t(keys::TOOLTIP_AI_OPEN_KEYS))
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::KeyRound)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_settings_dialog(2, window, cx);
-                                    })),
-                            ))
-                            .child(with_tooltip(
-                                "ai-refresh-models-tip",
-                                t(keys::TOOLTIP_AI_REFRESH_MODELS),
-                                Button::new("ai-refresh-models-btn")
-                                    .accessibility_id("ai.refresh-models")
-                                    .accessibility_label(t(keys::TOOLTIP_AI_REFRESH_MODELS))
-                                    .xsmall()
-                                    .ghost()
-                                    .disabled(!has_project || is_auto_translating)
-                                    .icon(IconName::RefreshCw)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.refresh_ai_models(window, cx);
-                                    })),
-                            ))
-                            .when(has_project && !is_empty_conversation, |row| {
-                                row.child(with_tooltip(
-                                    "clear-ai-chat-tip",
-                                    t(keys::TOOLTIP_AI_CLEAR_CHAT),
-                                    Button::new("clear-ai-chat-btn")
-                                        .accessibility_id("ai.clear-chat")
-                                        .xsmall()
-                                        .ghost()
-                                        .disabled(is_auto_translating)
-                                        .label(t(keys::AI_CHAT_CLEAR_BTN))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.clear_chat(window, cx);
-                                        })),
-                                ))
-                            })
-                            .child(self.panel_close_button(
-                                "close-ai-chat-btn",
-                                "ai.close",
-                                t(keys::TOOLTIP_AI_CLOSE),
-                                |this, cx| this.set_ai_chat_visible(false, cx),
-                                cx,
-                            )),
-                    ),
+                    .right(with_tooltip(
+                        "ai-edit-prompts-tip",
+                        t(keys::TOOLTIP_AI_EDIT_PROMPTS),
+                        Button::new("ai-edit-prompts-btn")
+                            .accessibility_id("ai.edit-prompts")
+                            .accessibility_label(t(keys::TOOLTIP_AI_EDIT_PROMPTS))
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::File)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_prompts_editor(PromptsEditorTab::System, window, cx);
+                            })),
+                    ))
+                    .right(with_tooltip(
+                        "ai-open-keys-tip",
+                        t(keys::TOOLTIP_AI_OPEN_KEYS),
+                        Button::new("ai-open-keys-btn")
+                            .accessibility_id("ai.open-keys")
+                            .accessibility_label(t(keys::TOOLTIP_AI_OPEN_KEYS))
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::KeyRound)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_settings_dialog(2, window, cx);
+                            })),
+                    ))
+                    .right(with_tooltip(
+                        "ai-refresh-models-tip",
+                        t(keys::TOOLTIP_AI_REFRESH_MODELS),
+                        Button::new("ai-refresh-models-btn")
+                            .accessibility_id("ai.refresh-models")
+                            .accessibility_label(t(keys::TOOLTIP_AI_REFRESH_MODELS))
+                            .xsmall()
+                            .ghost()
+                            .disabled(!has_project || is_auto_translating)
+                            .icon(IconName::RefreshCw)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.refresh_ai_models(window, cx);
+                            })),
+                    ))
+                    .right_when(has_project && !is_empty_conversation, || {
+                        with_tooltip(
+                            "clear-ai-chat-tip",
+                            t(keys::TOOLTIP_AI_CLEAR_CHAT),
+                            Button::new("clear-ai-chat-btn")
+                                .accessibility_id("ai.clear-chat")
+                                .xsmall()
+                                .ghost()
+                                .disabled(is_auto_translating)
+                                .label(t(keys::AI_CHAT_CLEAR_BTN))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.clear_chat(window, cx);
+                                })),
+                        )
+                        .into_any_element()
+                    })
+                    .right(self.panel_close_button(
+                        "close-ai-chat-btn",
+                        "ai.close",
+                        t(keys::TOOLTIP_AI_CLOSE),
+                        |this, cx| this.set_ai_chat_visible(false, cx),
+                        cx,
+                    ))
+                    .build(cx),
             )
             .child(self.render_ai_chat_list_body(
                 has_project,

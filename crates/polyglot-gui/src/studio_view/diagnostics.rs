@@ -197,40 +197,31 @@ impl PolyglotStudio {
             .min_w_0()
             .bg(cx.theme().sidebar)
             .child(
-                h_flex()
-                    .px_3()
-                    .py_1p5()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .items_center()
-                    .justify_between()
-                    .child(
+                PanelTitleBar::new("diagnostics-title-bar")
+                    .test_support()
+                    .left(
                         div()
                             .text_xs()
                             .font_semibold()
                             .text_color(cx.theme().muted_foreground)
                             .child(t(keys::DIAGNOSTICS_HEADING)),
                     )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(Tag::danger().small().outline().child(tf(
-                                keys::DIAGNOSTICS_ERROR_COUNT,
-                                &[("count", err_count.into())],
-                            )))
-                            .child(Tag::warning().small().outline().child(tf(
-                                keys::DIAGNOSTICS_WARNING_COUNT,
-                                &[("count", warn_count.into())],
-                            )))
-                            .child(self.panel_close_button(
-                                "close-diagnostics-btn",
-                                "diagnostics.close",
-                                t(keys::TOOLTIP_DIAGNOSTICS_CLOSE),
-                                |this, cx| this.set_diagnostics_visible(false, cx),
-                                cx,
-                            )),
-                    ),
+                    .right(Tag::danger().small().outline().child(tf(
+                        keys::DIAGNOSTICS_ERROR_COUNT,
+                        &[("count", err_count.into())],
+                    )))
+                    .right(Tag::warning().small().outline().child(tf(
+                        keys::DIAGNOSTICS_WARNING_COUNT,
+                        &[("count", warn_count.into())],
+                    )))
+                    .right(self.panel_close_button(
+                        "close-diagnostics-btn",
+                        "diagnostics.close",
+                        t(keys::TOOLTIP_DIAGNOSTICS_CLOSE),
+                        |this, cx| this.set_diagnostics_visible(false, cx),
+                        cx,
+                    ))
+                    .build(cx),
             )
             .child(self.render_diagnostics_list_body(diagnostics, last_err, project_root, cx))
     }

@@ -2,7 +2,7 @@
 //! with interactive variable experimentation.
 
 use crate::i18n::{keys, t, tf};
-use crate::{MessageStatusBadge, status_chip, text_tooltip, with_tooltip};
+use crate::{MessageStatusBadge, PanelTitleBar, status_chip, text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -1286,122 +1286,101 @@ impl MessageEditorPanel {
             .map(|s| s.key.clone())
             .unwrap_or_default();
 
-        h_flex()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        Icon::new(IconName::Pencil)
-                            .size_3p5()
-                            .text_color(cx.theme().primary),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(cx.theme().muted_foreground)
-                            .flex_shrink_0()
-                            .child(t(keys::PREVIEW_MODAL_TITLE)),
-                    )
-                    .child(
-                        div()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .truncate()
-                            .child(SharedString::from(key_text)),
-                    )
-                    .when(self.has_unsaved_changes(), |this| {
-                        this.child(status_chip(
-                            t(keys::PREVIEW_UNSAVED_BADGE),
-                            cx.theme().warning,
-                            cx,
-                        ))
-                    }),
+        PanelTitleBar::new("message-editor-title-bar")
+            .test_support()
+            .left(
+                Icon::new(IconName::Pencil)
+                    .size_3p5()
+                    .text_color(cx.theme().primary),
             )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1p5()
+            .left(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
                     .flex_shrink_0()
-                    .when(
-                        self.can_undo_ai_translation() && !self.is_translating_current(),
-                        |this| {
-                            this.child(with_tooltip(
-                                "message-editor-undo-tip",
-                                t(keys::TOOLTIP_MESSAGE_EDITOR_UNDO_TRANSLATION),
-                                Button::new("message-editor-undo-btn")
-                                    .accessibility_id("message-editor-panel.undo-translation")
-                                    .accessibility_label(t(
-                                        keys::MESSAGE_EDITOR_UNDO_TRANSLATION_BTN,
-                                    ))
-                                    .outline()
-                                    .xsmall()
-                                    .icon(IconName::Undo2)
-                                    .label(t(keys::MESSAGE_EDITOR_UNDO_TRANSLATION_BTN))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.request_undo_translation(cx);
-                                    })),
-                            ))
-                        },
-                    )
-                    .when(self.has_prev_message, |this| {
-                        this.child(with_tooltip(
-                            "message-preview-prev-tip",
-                            t(keys::TOOLTIP_PREVIEW_PREV_MESSAGE),
-                            Button::new("message-preview-prev-btn")
-                                .accessibility_id("message-editor-panel.prev-message")
-                                .accessibility_label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
-                                .outline()
-                                .xsmall()
-                                .icon(IconName::ChevronLeft)
-                                .label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
-                                .disabled(self.has_edit_error())
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.request_prev_message(window, cx);
-                                })),
-                        ))
-                    })
-                    .child(with_tooltip(
-                        "message-preview-next-tip",
-                        t(keys::TOOLTIP_PREVIEW_NEXT_MESSAGE),
-                        Button::new("message-preview-next-btn")
-                            .accessibility_id("message-editor-panel.next-message")
-                            .accessibility_label(t(keys::PREVIEW_NEXT_MESSAGE_BTN))
+                    .child(t(keys::PREVIEW_MODAL_TITLE)),
+            )
+            .left(
+                div()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .truncate()
+                    .child(SharedString::from(key_text)),
+            )
+            .left_when(self.has_unsaved_changes(), || {
+                status_chip(t(keys::PREVIEW_UNSAVED_BADGE), cx.theme().warning, cx)
+                    .into_any_element()
+            })
+            .right_when(
+                self.can_undo_ai_translation() && !self.is_translating_current(),
+                || {
+                    with_tooltip(
+                        "message-editor-undo-tip",
+                        t(keys::TOOLTIP_MESSAGE_EDITOR_UNDO_TRANSLATION),
+                        Button::new("message-editor-undo-btn")
+                            .accessibility_id("message-editor-panel.undo-translation")
+                            .accessibility_label(t(keys::MESSAGE_EDITOR_UNDO_TRANSLATION_BTN))
                             .outline()
                             .xsmall()
-                            .label(t(keys::PREVIEW_NEXT_MESSAGE_BTN))
-                            .icon(IconName::ChevronRight)
-                            .disabled(!self.has_next_message || self.has_edit_error())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.request_next_message(window, cx);
-                            })),
-                    ))
-                    .child(with_tooltip(
-                        "message-preview-close-tip",
-                        t(keys::TOOLTIP_MODAL_CLOSE),
-                        Button::new("message-preview-close-btn")
-                            .accessibility_id("message-editor-panel.close")
-                            .accessibility_label(t(keys::TOOLTIP_MODAL_CLOSE))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::X)
+                            .icon(IconName::Undo2)
+                            .label(t(keys::MESSAGE_EDITOR_UNDO_TRANSLATION_BTN))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.close(cx);
+                                this.request_undo_translation(cx);
                             })),
-                    )),
+                    )
+                    .into_any_element()
+                },
             )
+            .right_when(self.has_prev_message, || {
+                with_tooltip(
+                    "message-preview-prev-tip",
+                    t(keys::TOOLTIP_PREVIEW_PREV_MESSAGE),
+                    Button::new("message-preview-prev-btn")
+                        .accessibility_id("message-editor-panel.prev-message")
+                        .accessibility_label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
+                        .outline()
+                        .xsmall()
+                        .icon(IconName::ChevronLeft)
+                        .label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
+                        .disabled(self.has_edit_error())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.request_prev_message(window, cx);
+                        })),
+                )
+                .into_any_element()
+            })
+            .right(with_tooltip(
+                "message-preview-next-tip",
+                t(keys::TOOLTIP_PREVIEW_NEXT_MESSAGE),
+                Button::new("message-preview-next-btn")
+                    .accessibility_id("message-editor-panel.next-message")
+                    .accessibility_label(t(keys::PREVIEW_NEXT_MESSAGE_BTN))
+                    .outline()
+                    .xsmall()
+                    .label(t(keys::PREVIEW_NEXT_MESSAGE_BTN))
+                    .icon(IconName::ChevronRight)
+                    .disabled(!self.has_next_message || self.has_edit_error())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.request_next_message(window, cx);
+                    })),
+            ))
+            .right(with_tooltip(
+                "message-preview-close-tip",
+                t(keys::TOOLTIP_MODAL_CLOSE),
+                Button::new("message-preview-close-btn")
+                    .accessibility_id("message-editor-panel.close")
+                    .accessibility_label(t(keys::TOOLTIP_MODAL_CLOSE))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close(cx);
+                    })),
+            ))
+            .build(cx)
     }
 
     fn render_schema_section(&self, cx: &mut Context<Self>) -> impl IntoElement {

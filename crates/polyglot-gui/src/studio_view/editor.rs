@@ -1218,7 +1218,7 @@ impl PolyglotStudio {
             .when(is_ai_running, |col| {
                 col.child(
                     h_flex()
-                        .h(px(PANEL_HEADER_HEIGHT_PX))
+                        .h(rems(crate::PANEL_TITLE_BAR_HEIGHT_REMS))
                         .px_3()
                         .border_b_1()
                         .border_color(cx.theme().primary.opacity(0.35))
@@ -1476,56 +1476,40 @@ impl PolyglotStudio {
             .is_some_and(|p| p.is_configured && p.config_error.is_none());
         let active_proj_ix = self.model.active_project_ix;
 
-        h_flex()
-            .w_full()
-            .px_4()
-            .py_2p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .min_w_0()
-                    .child(
-                        Icon::new(IconName::FileCog)
-                            .size_4()
-                            .text_color(cx.theme().primary),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(t(keys::CONFIG_EDITOR_TITLE)),
-                    )
-                    .child(Tag::secondary().small().outline().child("polyglot.toml")),
+        PanelTitleBar::new("project-config-title-bar")
+            .test_support()
+            .right_gap(px(8.0))
+            .left(
+                Icon::new(IconName::FileCog)
+                    .size_4()
+                    .text_color(cx.theme().primary),
             )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(self.render_config_mode_tabs(config_mode, cx))
-                    .child(with_tooltip(
-                        "project-config-close-tip",
-                        t(keys::TOOLTIP_CONFIG_CLOSE),
-                        Button::new("project-config-close-btn")
-                            .accessibility_id("config.close")
-                            .accessibility_label(t(keys::WS_CONFIG_CLOSE_BTN))
-                            .xsmall()
-                            .ghost()
-                            .icon(IconName::X)
-                            .disabled(!can_close)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if let Some(proj_ix) = active_proj_ix {
-                                    this.open_project_overview(proj_ix, window, cx);
-                                }
-                            })),
-                    )),
+            .left(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::CONFIG_EDITOR_TITLE)),
             )
+            .left(Tag::secondary().small().outline().child("polyglot.toml"))
+            .right(self.render_config_mode_tabs(config_mode, cx))
+            .right(with_tooltip(
+                "project-config-close-tip",
+                t(keys::TOOLTIP_CONFIG_CLOSE),
+                Button::new("project-config-close-btn")
+                    .accessibility_id("config.close")
+                    .accessibility_label(t(keys::WS_CONFIG_CLOSE_BTN))
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::X)
+                    .disabled(!can_close)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(proj_ix) = active_proj_ix {
+                            this.open_project_overview(proj_ix, window, cx);
+                        }
+                    })),
+            ))
+            .build(cx)
     }
 
     pub(super) fn render_config_mode_tabs(

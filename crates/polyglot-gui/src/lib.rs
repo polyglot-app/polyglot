@@ -30,6 +30,8 @@ pub mod import_wizard_modal;
 pub mod logging;
 /// Live message preview modal with interactive variable inputs.
 pub mod message_editor_panel;
+/// Shared consistent-height title bar for all docked panels and split editors.
+pub mod panel_title_bar;
 /// Multi-step modal for project-scoped actions such as creating files, adding languages or adding targets.
 pub mod project_action_modal;
 #[doc(hidden)]
@@ -60,6 +62,7 @@ pub mod workspace_model;
 /// Re-export of `gpui_kit` so downstream extension crates (such as Polyglot Pro) always share
 /// the exact same GPUI types without duplicating the dependency.
 pub use gpui_kit;
+pub use panel_title_bar::{PANEL_TITLE_BAR_HEIGHT_REMS, PanelTitleBar};
 
 pub use extension::{
     AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionSettingsTab,

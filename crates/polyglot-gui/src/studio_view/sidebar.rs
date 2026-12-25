@@ -735,7 +735,7 @@ impl PolyglotStudio {
             .when(watcher_paused, |col| {
                 col.child(
                     h_flex()
-                        .h(px(PANEL_HEADER_HEIGHT_PX))
+                        .h(rems(crate::PANEL_TITLE_BAR_HEIGHT_REMS))
                         .px_2p5()
                         .border_b_1()
                         .border_color(cx.theme().warning.opacity(0.35))

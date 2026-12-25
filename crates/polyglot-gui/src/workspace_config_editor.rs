@@ -3,7 +3,7 @@
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
 use crate::i18n::{keys, t};
 use crate::settings::ConfigEditorMode;
-use crate::{text_tooltip, with_tooltip};
+use crate::{PanelTitleBar, text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
@@ -365,83 +365,67 @@ impl WorkspaceConfigEditorView {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "polyglot.toml".to_string());
 
-        h_flex()
-            .w_full()
-            .px_4()
-            .py_2p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .min_w_0()
-                    .child(
-                        Icon::new(IconName::Boxes)
-                            .size_4()
-                            .text_color(cx.theme().primary),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(t(keys::WS_CONFIG_EDITOR_TITLE)),
-                    )
-                    .child(Tag::secondary().small().outline().child(short_path)),
+        PanelTitleBar::new("ws-config-title-bar")
+            .test_support()
+            .right_gap(px(8.0))
+            .left(
+                Icon::new(IconName::Boxes)
+                    .size_4()
+                    .text_color(cx.theme().primary),
             )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        TabBar::new("ws-config-mode-tabs")
-                            .segmented()
-                            .xsmall()
-                            .selected_index(selected_ix)
-                            .child(
-                                Tab::new()
-                                    .accessibility_id("workspace-config.mode.gui")
-                                    .aria_label(t(keys::CONFIG_MODE_GUI))
-                                    .tooltip(text_tooltip(t(keys::TOOLTIP_CONFIG_MODE_GUI)))
-                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                    .label(t(keys::CONFIG_MODE_GUI)),
-                            )
-                            .child(
-                                Tab::new()
-                                    .accessibility_id("workspace-config.mode.toml")
-                                    .aria_label(t(keys::CONFIG_MODE_TOML))
-                                    .tooltip(text_tooltip(t(keys::TOOLTIP_CONFIG_MODE_TOML)))
-                                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
-                                    .label(t(keys::CONFIG_MODE_TOML)),
-                            )
-                            .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                let next = if *ix == 0 {
-                                    ConfigEditorMode::Gui
-                                } else {
-                                    ConfigEditorMode::Toml
-                                };
-                                this.set_mode(next, window, cx);
-                            })),
-                    )
-                    .child(with_tooltip(
-                        "ws-config-close-tip",
-                        t(keys::TOOLTIP_WS_CONFIG_CLOSE),
-                        Button::new("ws-config-close-btn")
-                            .accessibility_id("workspace-config.close")
-                            .accessibility_label(t(keys::WS_CONFIG_CLOSE_BTN))
-                            .xsmall()
-                            .ghost()
-                            .icon(IconName::X)
-                            .disabled(self.load_error.is_some() || self.validation_error.is_some())
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(WorkspaceConfigEditorEvent::Close);
-                            })),
-                    )),
+            .left(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::WS_CONFIG_EDITOR_TITLE)),
             )
+            .left(Tag::secondary().small().outline().child(short_path))
+            .right(
+                TabBar::new("ws-config-mode-tabs")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(selected_ix)
+                    .child(
+                        Tab::new()
+                            .accessibility_id("workspace-config.mode.gui")
+                            .aria_label(t(keys::CONFIG_MODE_GUI))
+                            .tooltip(text_tooltip(t(keys::TOOLTIP_CONFIG_MODE_GUI)))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                            .label(t(keys::CONFIG_MODE_GUI)),
+                    )
+                    .child(
+                        Tab::new()
+                            .accessibility_id("workspace-config.mode.toml")
+                            .aria_label(t(keys::CONFIG_MODE_TOML))
+                            .tooltip(text_tooltip(t(keys::TOOLTIP_CONFIG_MODE_TOML)))
+                            .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                            .label(t(keys::CONFIG_MODE_TOML)),
+                    )
+                    .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                        let next = if *ix == 0 {
+                            ConfigEditorMode::Gui
+                        } else {
+                            ConfigEditorMode::Toml
+                        };
+                        this.set_mode(next, window, cx);
+                    })),
+            )
+            .right(with_tooltip(
+                "ws-config-close-tip",
+                t(keys::TOOLTIP_WS_CONFIG_CLOSE),
+                Button::new("ws-config-close-btn")
+                    .accessibility_id("workspace-config.close")
+                    .accessibility_label(t(keys::WS_CONFIG_CLOSE_BTN))
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::X)
+                    .disabled(self.load_error.is_some() || self.validation_error.is_some())
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(WorkspaceConfigEditorEvent::Close);
+                    })),
+            ))
+            .build(cx)
     }
 
     fn render_error_banner(

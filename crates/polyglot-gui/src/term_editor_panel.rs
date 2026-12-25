@@ -2,7 +2,7 @@
 
 use crate::glossary_view::{GlossaryScopeLocales, collect_scope_target_locales};
 use crate::i18n::{keys, t, tf};
-use crate::with_tooltip;
+use crate::{PanelTitleBar, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -558,91 +558,73 @@ impl TermEditorPanel {
         let save_enabled = dirty && self.can_save(cx);
         let kind = self.glossary.as_ref().map(|g| g.kind);
 
-        h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .px_4()
-            .py_2p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        PanelTitleBar::new("term-editor-title-bar")
+            .test_support()
             .bg(cx.theme().secondary.opacity(0.25))
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(t(keys::TERM_EDITOR_TITLE)),
-                    )
-                    .when_some(kind, |row, k| row.child(Self::render_kind_tag(k))),
+            .left(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::TERM_EDITOR_TITLE)),
             )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1p5()
-                    .flex_shrink_0()
-                    .child(with_tooltip(
-                        "term-editor-prev-tip",
-                        t(keys::TOOLTIP_TERM_EDITOR_PREV),
-                        Button::new("term-editor-prev-btn")
-                            .accessibility_id("term-editor-panel.prev")
-                            .accessibility_label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
-                            .outline()
-                            .xsmall()
-                            .label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
-                            .disabled(!self.has_prev)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.trigger_prev(cx);
-                            })),
-                    ))
-                    .child(with_tooltip(
-                        "term-editor-next-tip",
-                        t(keys::TOOLTIP_TERM_EDITOR_NEXT),
-                        Button::new("term-editor-next-btn")
-                            .accessibility_id("term-editor-panel.next")
-                            .accessibility_label(t(keys::PREVIEW_NEXT_MESSAGE_BTN))
-                            .outline()
-                            .xsmall()
-                            .label(t(keys::PREVIEW_NEXT_MESSAGE_BTN))
-                            .disabled(!self.has_next)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.trigger_next(cx);
-                            })),
-                    ))
-                    .child(with_tooltip(
-                        "term-editor-save-tip",
-                        t(keys::TOOLTIP_TERM_EDITOR_SAVE),
-                        Button::new("term-editor-save-btn")
-                            .accessibility_id("term-editor-panel.save")
-                            .accessibility_label(t(keys::GLOSSARY_EDIT_SAVE_BTN))
-                            .primary()
-                            .xsmall()
-                            .label(t(keys::GLOSSARY_EDIT_SAVE_BTN))
-                            .disabled(!save_enabled)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.trigger_save(cx);
-                            })),
-                    ))
-                    .child(with_tooltip(
-                        "term-editor-close-tip",
-                        t(keys::TOOLTIP_TERM_EDITOR_CLOSE),
-                        Button::new("term-editor-close-btn")
-                            .accessibility_id("term-editor-panel.close")
-                            .accessibility_label(t(keys::TOOLTIP_TERM_EDITOR_CLOSE))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Close)
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(TermEditorPanelEvent::Closed);
-                            })),
-                    )),
-            )
+            .left_when_some(kind, |k| Self::render_kind_tag(k).into_any_element())
+            .right(with_tooltip(
+                "term-editor-prev-tip",
+                t(keys::TOOLTIP_TERM_EDITOR_PREV),
+                Button::new("term-editor-prev-btn")
+                    .accessibility_id("term-editor-panel.prev")
+                    .accessibility_label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
+                    .outline()
+                    .xsmall()
+                    .label(t(keys::PREVIEW_PREV_MESSAGE_BTN))
+                    .disabled(!self.has_prev)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.trigger_prev(cx);
+                    })),
+            ))
+            .right(with_tooltip(
+                "term-editor-next-tip",
+                t(keys::TOOLTIP_TERM_EDITOR_NEXT),
+                Button::new("term-editor-next-btn")
+                    .accessibility_id("term-editor-panel.next")
+                    .accessibility_label(t(keys::PREVIEW_NEXT_MESSAGE_BTN))
+                    .outline()
+                    .xsmall()
+                    .label(t(keys::PREVIEW_NEXT_MESSAGE_BTN))
+                    .disabled(!self.has_next)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.trigger_next(cx);
+                    })),
+            ))
+            .right(with_tooltip(
+                "term-editor-save-tip",
+                t(keys::TOOLTIP_TERM_EDITOR_SAVE),
+                Button::new("term-editor-save-btn")
+                    .accessibility_id("term-editor-panel.save")
+                    .accessibility_label(t(keys::GLOSSARY_EDIT_SAVE_BTN))
+                    .primary()
+                    .xsmall()
+                    .label(t(keys::GLOSSARY_EDIT_SAVE_BTN))
+                    .disabled(!save_enabled)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.trigger_save(cx);
+                    })),
+            ))
+            .right(with_tooltip(
+                "term-editor-close-tip",
+                t(keys::TOOLTIP_TERM_EDITOR_CLOSE),
+                Button::new("term-editor-close-btn")
+                    .accessibility_id("term-editor-panel.close")
+                    .accessibility_label(t(keys::TOOLTIP_TERM_EDITOR_CLOSE))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Close)
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(TermEditorPanelEvent::Closed);
+                    })),
+            ))
+            .build(cx)
             .into_any_element()
     }
 

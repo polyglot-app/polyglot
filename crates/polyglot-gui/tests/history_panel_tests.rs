@@ -927,3 +927,103 @@ fn studio_open_message_history_filters_switches_locales_and_clears(cx: &mut Test
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn panel_title_bars_align_and_scale_consistently_across_font_sizes(cx: &mut TestAppContext) {
+    let tmp = TempFolder::new("panel-title-bar-parity");
+    let root = tmp.path();
+
+    let cfg = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "TitleBarParity".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    let en_file = root.join("locales/en/ui.mf2");
+    let fr_file = root.join("locales/fr/ui.mf2");
+    std::fs::create_dir_all(en_file.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(fr_file.parent().unwrap()).unwrap();
+    std::fs::write(&en_file, "welcome = Welcome\n").unwrap();
+    std::fs::write(&fr_file, "welcome = Bienvenue\n").unwrap();
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1600.0), px(960.0)), vec![root.to_path_buf()]);
+
+    // Open Message Editor, History, AI Assistant and Diagnostics simultaneously.
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.open_message_editor(Some(0), "welcome", window, cx);
+            s.set_history_visible(true, cx);
+            s.set_ai_chat_visible(true, cx);
+            s.set_diagnostics_visible(true, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let mut height_at_default = px(0.0);
+    cx.update_window(handle.into(), |_, window, cx| {
+        polyglot_gui::themes::apply_base_font_size(
+            polyglot_gui::settings::DEFAULT_BASE_FONT_SIZE,
+            Some(window),
+            cx,
+        );
+        window.render_frame(cx);
+
+        let msg_bar = window.find("message-editor-title-bar").bounds();
+        let hist_bar = window.find("history-title-bar").bounds();
+        let ai_bar = window.find("ai-chat-title-bar").bounds();
+        let diag_bar = window.find("diagnostics-title-bar").bounds();
+
+        assert_eq!(msg_bar.size.height, hist_bar.size.height);
+        assert_eq!(hist_bar.size.height, ai_bar.size.height);
+        assert_eq!(ai_bar.size.height, diag_bar.size.height);
+        assert_eq!(msg_bar.origin.y, hist_bar.origin.y);
+        assert_eq!(hist_bar.origin.y, ai_bar.origin.y);
+        height_at_default = msg_bar.size.height;
+    })
+    .unwrap();
+
+    // Scale base font size up to MAX_BASE_FONT_SIZE (22px): all title bars grow together and stay equal.
+    cx.update_window(handle.into(), |_, window, cx| {
+        polyglot_gui::themes::apply_base_font_size(
+            polyglot_gui::settings::MAX_BASE_FONT_SIZE,
+            Some(window),
+            cx,
+        );
+        window.render_frame(cx);
+
+        let msg_bar = window.find("message-editor-title-bar").bounds();
+        let hist_bar = window.find("history-title-bar").bounds();
+        let ai_bar = window.find("ai-chat-title-bar").bounds();
+        let diag_bar = window.find("diagnostics-title-bar").bounds();
+
+        assert!(
+            msg_bar.size.height > height_at_default,
+            "expected PanelTitleBar height to scale up at 22px font size"
+        );
+        assert_eq!(msg_bar.size.height, hist_bar.size.height);
+        assert_eq!(hist_bar.size.height, ai_bar.size.height);
+        assert_eq!(ai_bar.size.height, diag_bar.size.height);
+        assert_eq!(msg_bar.origin.y, hist_bar.origin.y);
+        assert_eq!(hist_bar.origin.y, ai_bar.origin.y);
+
+        // Restore default font size so other tests in the process start clean.
+        polyglot_gui::themes::apply_base_font_size(
+            polyglot_gui::settings::DEFAULT_BASE_FONT_SIZE,
+            Some(window),
+            cx,
+        );
+    })
+    .unwrap();
+}

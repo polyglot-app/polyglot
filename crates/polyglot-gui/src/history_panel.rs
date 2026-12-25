@@ -2,7 +2,7 @@
 
 use crate::config_editor::LocaleOption;
 use crate::i18n::{keys, t};
-use crate::with_tooltip;
+use crate::{PanelTitleBar, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -1067,50 +1067,37 @@ impl HistoryPanelView {
                 })),
         );
 
-        h_flex()
-            .w_full()
-            .px_3()
-            .py_2()
-            .items_center()
-            .justify_between()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .min_w_0()
-                    .child(
-                        Icon::new(IconName::Undo2)
-                            .xsmall()
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(t(keys::HISTORY_PANEL_TITLE)),
-                    )
-                    .when(!subtitle.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .truncate()
-                                .child(subtitle),
-                        )
-                    }),
+        PanelTitleBar::new("history-title-bar")
+            .test_support()
+            .right_gap(px(4.0))
+            .left(
+                Icon::new(IconName::Undo2)
+                    .xsmall()
+                    .text_color(cx.theme().muted_foreground),
             )
-            .child(
-                h_flex()
-                    .gap_1()
-                    .items_center()
-                    .when(self.is_busy, |el| {
-                        el.child(Spinner::new().xsmall().color(cx.theme().primary))
-                    })
-                    .child(close_btn),
+            .left(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(t(keys::HISTORY_PANEL_TITLE)),
             )
+            .left_when(!subtitle.is_empty(), || {
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .truncate()
+                    .child(subtitle)
+                    .into_any_element()
+            })
+            .right_when(self.is_busy, || {
+                Spinner::new()
+                    .xsmall()
+                    .color(cx.theme().primary)
+                    .into_any_element()
+            })
+            .right(close_btn)
+            .build(cx)
     }
 
     fn sync_locale_select_if_needed(&mut self, window: &mut Window, cx: &mut Context<Self>) {

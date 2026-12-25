@@ -175,7 +175,8 @@ const DEFAULT_HISTORY_PANEL_WIDTH: f32 = 320.0;
 
 const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
 
-const PANEL_HEADER_HEIGHT_PX: f32 = 36.0;
+use crate::PanelTitleBar;
+use gpui_kit::rems;
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../../icons/logo.png");
 
@@ -1427,7 +1428,8 @@ impl PolyglotStudio {
         });
     }
 
-    fn set_diagnostics_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    /// Shows or hides the bottom diagnostics panel and updates menu checkmarks and persisted layout.
+    pub fn set_diagnostics_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.show_diagnostics = visible;
         self.sync_app_menus(cx);
         self.persist_session(cx);
