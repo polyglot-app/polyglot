@@ -532,6 +532,7 @@ impl PolyglotStudio {
             self.schedule_history_refresh(history::HistoryRefreshReason::ExplicitControl, cx);
         }
         self.reload_active_file_notes(cx);
+        self.refresh_summary_noted_targets(cx);
     }
 
     pub(super) fn go_to_message_in_locale_file(

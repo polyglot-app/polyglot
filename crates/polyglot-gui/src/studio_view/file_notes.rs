@@ -159,6 +159,35 @@ fn load_notes_for_active_file(
     }
 }
 
+fn load_noted_targets_batch(
+    db_path: Option<&Path>,
+    targets: Vec<(Option<usize>, PathBuf)>,
+) -> (
+    HashSet<(Option<usize>, String)>,
+    HashSet<(Option<usize>, String)>,
+) {
+    let store = match db_path {
+        Some(p) => TranslationStore::open_at(p).ok(),
+        None => TranslationStore::open_default().ok(),
+    };
+    let mut msgs = HashSet::new();
+    let mut docs = HashSet::new();
+    let Some(store) = store else {
+        return (msgs, docs);
+    };
+    for (proj_ix, root_dir) in targets {
+        let Ok(Some(rec)) = store.get_project_by_root(&root_dir) else {
+            continue;
+        };
+        let Ok((m, d)) = store.list_noted_target_keys(rec.id) else {
+            continue;
+        };
+        msgs.extend(m.into_iter().map(|k| (proj_ix, k)));
+        docs.extend(d.into_iter().map(|p| (proj_ix, p)));
+    }
+    (msgs, docs)
+}
+
 impl PolyglotStudio {
     /// Returns the sorted list of 0-based rows currently marked with note gutter icons.
     pub fn file_note_gutter_rows(&self) -> Vec<usize> {
@@ -187,6 +216,48 @@ impl PolyglotStudio {
             self.file_note_input = None;
         }
         cx.notify();
+    }
+
+    /// Asynchronously loads `(project_ix, key/rel_path)` sets of messages and documents that
+    /// have notes in any locale and updates [`ProjectSummaryView`] in O(1) without UI-thread I/O.
+    pub(super) fn refresh_summary_noted_targets(&self, cx: &mut Context<Self>) {
+        let targets: Vec<(Option<usize>, PathBuf)> =
+            if let Some(ws_ix) = self.model.active_workspace_summary_ix {
+                self.model
+                    .workspace_member_project_indices(ws_ix)
+                    .into_iter()
+                    .filter_map(|ix| {
+                        self.model
+                            .projects
+                            .get(ix)
+                            .map(|p| (Some(ix), p.root_dir.clone()))
+                    })
+                    .collect()
+            } else if let Some(proj) = self.model.active_project() {
+                vec![(None, proj.root_dir.clone())]
+            } else {
+                Vec::new()
+            };
+
+        let summary = self.project_summary.clone();
+        if targets.is_empty() {
+            summary.update(cx, |view, cx| {
+                view.set_noted_targets(HashSet::new(), HashSet::new(), cx);
+            });
+            return;
+        }
+        let db_path = self.db_path.clone();
+        cx.spawn(async move |_this, cx| {
+            let (msg_keys, doc_paths) = cx
+                .background_spawn(
+                    async move { load_noted_targets_batch(db_path.as_deref(), targets) },
+                )
+                .await;
+            summary.update(cx, |view, cx| {
+                view.set_noted_targets(msg_keys, doc_paths, cx);
+            });
+        })
+        .detach();
     }
 
     pub(super) fn clear_active_file_notes(&mut self, cx: &mut Context<Self>) {
@@ -598,6 +669,7 @@ impl PolyglotStudio {
                     );
                 }
                 studio.reload_active_file_notes(cx);
+                studio.refresh_summary_noted_targets(cx);
             });
         })
         .detach();

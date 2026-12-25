@@ -10,7 +10,7 @@ use crate::storage::sync::{load_or_create_locale_doc, persist_locale_doc_commit}
 use crate::storage::{TranslationStore, now_epoch_ms};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use uuid::Uuid;
 
@@ -174,6 +174,37 @@ pub(crate) fn reanchor_sqlite_document_notes(
 }
 
 impl TranslationStore {
+    /// Returns `(noted_message_keys, noted_document_paths)` across all locales for `project_id`
+    /// using a single indexed `SELECT DISTINCT` query.
+    pub fn list_noted_target_keys(
+        &self,
+        project_id: i64,
+    ) -> Result<(HashSet<String>, HashSet<String>), PolyglotError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT target_kind, target_key
+             FROM locale_notes
+             WHERE project_id = ?1",
+        )?;
+        let mut messages = HashSet::new();
+        let mut documents = HashSet::new();
+        let rows = stmt.query_map(params![project_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (kind, key) = row?;
+            match kind.as_str() {
+                "message" => {
+                    messages.insert(key);
+                }
+                "document" => {
+                    documents.insert(key);
+                }
+                _ => {}
+            }
+        }
+        Ok((messages, documents))
+    }
+
     /// Returns all locale notes attached to `entry_key` in `project_id`, keyed by locale tag.
     pub fn list_message_notes_for_key(
         &self,

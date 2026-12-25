@@ -1009,6 +1009,7 @@ impl PolyglotStudio {
             );
         });
         self.sync_message_editor_with_filters(window, cx);
+        self.refresh_summary_noted_targets(cx);
     }
 
     pub(super) fn sync_workspace_summary_view(
@@ -1054,6 +1055,7 @@ impl PolyglotStudio {
             view.set_has_protected_glossary(has_protected);
             view.sync_workspace(ws_name, ws_root, slices, reset_filters, window, cx);
         });
+        self.refresh_summary_noted_targets(cx);
         self.sync_message_editor_with_filters(window, cx);
 
         for proj_ix in to_compile {

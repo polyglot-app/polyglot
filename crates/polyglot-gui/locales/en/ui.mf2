@@ -1268,3 +1268,4 @@ editor-note-cancel-btn = Cancel
 editor-ctx-delete-note = Delete note
 tooltip-editor-note-delete = Delete note
 editor-ctx-open-message-editor = Open in message editor
+tooltip-summary-has-notes = Has notes

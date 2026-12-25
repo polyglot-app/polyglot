@@ -335,6 +335,8 @@ pub struct ProjectSummaryView {
     locale_filter_anchor: Option<String>,
     locales_expanded: bool,
     has_protected_glossary: bool,
+    noted_message_keys: HashSet<(Option<usize>, String)>,
+    noted_document_paths: HashSet<(Option<usize>, String)>,
     selected_messages: HashSet<(Option<usize>, String)>,
     selection_anchor: Option<(Option<usize>, String)>,
     _subscriptions: Vec<Subscription>,
@@ -381,10 +383,44 @@ impl ProjectSummaryView {
             locale_filter_anchor: None,
             locales_expanded: true,
             has_protected_glossary: false,
+            noted_message_keys: HashSet::new(),
+            noted_document_paths: HashSet::new(),
             selected_messages: HashSet::new(),
             selection_anchor: None,
             _subscriptions: vec![search_sub],
         }
+    }
+
+    /// Updates the cached sets of `(project_ix, key/rel_path)` items that have notes in any
+    /// locale. No-ops without notifying when the sets are unchanged.
+    pub fn set_noted_targets(
+        &mut self,
+        messages: HashSet<(Option<usize>, String)>,
+        documents: HashSet<(Option<usize>, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.noted_message_keys == messages && self.noted_document_paths == documents {
+            return;
+        }
+        self.noted_message_keys = messages;
+        self.noted_document_paths = documents;
+        cx.notify();
+    }
+
+    fn has_message_note(&self, project_ix: Option<usize>, key: &str) -> bool {
+        if self.noted_message_keys.is_empty() {
+            return false;
+        }
+        self.noted_message_keys
+            .contains(&(project_ix, key.to_string()))
+    }
+
+    fn has_document_note(&self, project_ix: Option<usize>, rel_path: &str) -> bool {
+        if self.noted_document_paths.is_empty() {
+            return false;
+        }
+        self.noted_document_paths
+            .contains(&(project_ix, rel_path.to_string()))
     }
 
     /// Returns the currently selected `(project_ix, key)` message identifiers.
@@ -1449,6 +1485,26 @@ impl ProjectSummaryView {
                                                 .text_color(cx.theme().muted_foreground)
                                                 .flex_shrink_0()
                                                 .child(SharedString::from(loc_text)),
+                                        )
+                                    })
+                                    .when(self.has_message_note(project_ix, &item.key), |row| {
+                                        row.child(
+                                            div()
+                                                .id(("summary-item-note-icon", ix))
+                                                .accessibility_id(format!(
+                                                    "summary.item.{ix}.has-notes"
+                                                ))
+                                                .aria_label(t(keys::TOOLTIP_SUMMARY_HAS_NOTES))
+                                                .tooltip(text_tooltip(t(
+                                                    keys::TOOLTIP_SUMMARY_HAS_NOTES,
+                                                )))
+                                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                                .flex_shrink_0()
+                                                .child(
+                                                    Icon::new(IconName::MessageSquareText)
+                                                        .size_3p5()
+                                                        .text_color(cx.theme().info),
+                                                ),
                                         )
                                     }),
                             )
@@ -3052,7 +3108,25 @@ impl ProjectSummaryView {
                                     .xsmall()
                                     .outline()
                                     .child(doc.format.display_name()),
-                            ),
+                            )
+                            .when(self.has_document_note(project_ix, &doc.rel_path), |row| {
+                                row.child(
+                                    div()
+                                        .id(("summary-doc-item-note-icon", ix))
+                                        .accessibility_id(format!(
+                                            "summary.doc.item.{ix}.has-notes"
+                                        ))
+                                        .aria_label(t(keys::TOOLTIP_SUMMARY_HAS_NOTES))
+                                        .tooltip(text_tooltip(t(keys::TOOLTIP_SUMMARY_HAS_NOTES)))
+                                        .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                        .flex_shrink_0()
+                                        .child(
+                                            Icon::new(IconName::MessageSquareText)
+                                                .size_3p5()
+                                                .text_color(cx.theme().info),
+                                        ),
+                                )
+                            }),
                     )
                     .when(!visible_locales.is_empty(), |col| {
                         let doc_rel = doc.rel_path.clone();

@@ -1344,3 +1344,4 @@ editor-note-cancel-btn = Annuler
 editor-ctx-delete-note = Supprimer la note
 tooltip-editor-note-delete = Supprimer la note
 editor-ctx-open-message-editor = Ouvrir dans l'éditeur de messages
+tooltip-summary-has-notes = Contient des notes
