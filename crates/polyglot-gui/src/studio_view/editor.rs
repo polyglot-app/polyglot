@@ -35,6 +35,55 @@ pub(super) fn format_language_notification_label(tag: &str) -> String {
         .unwrap_or_else(|| tag.to_string())
 }
 
+fn run_live_in_memory_check(
+    root_dir: &Path,
+    config: &polyglot_lib::PolyglotConfig,
+    db_path: Option<&Path>,
+    check_path: PathBuf,
+    check_text: String,
+) -> Result<polyglot_lib::BuildReport, polyglot_lib::PolyglotError> {
+    let mut overrides = HashMap::new();
+    overrides.insert(check_path, check_text);
+    let catalog = polyglot_lib::load_catalog_for_scope_with_overrides(
+        root_dir,
+        config,
+        CompileScope::Messages,
+        &overrides,
+    )?;
+    let store = match db_path {
+        Some(p) => TranslationStore::open_at(p).ok(),
+        None => TranslationStore::open_default().ok(),
+    };
+    let protected = store
+        .as_ref()
+        .and_then(|s| s.protected_term_matcher_for_project(root_dir).ok())
+        .unwrap_or_default();
+    let terminology = store
+        .as_ref()
+        .and_then(|s| s.terminology_identical_matcher_for_project(root_dir).ok())
+        .unwrap_or_default();
+    let approved = store
+        .as_ref()
+        .and_then(|s| s.list_approved_identical(root_dir).ok())
+        .map(polyglot_lib::ApprovedIdenticalMatcher::from_map)
+        .unwrap_or_default();
+    let stale = store
+        .as_ref()
+        .and_then(|s| s.list_stale_entries(root_dir).ok())
+        .map(polyglot_lib::StaleEntriesMatcher::from_set)
+        .unwrap_or_default();
+    polyglot_lib::compile_catalog_for_scope_with_matchers(
+        config,
+        &catalog,
+        None,
+        CompileScope::Messages,
+        &protected,
+        &terminology,
+        &approved,
+        &stale,
+    )
+}
+
 impl PolyglotStudio {
     pub(super) fn reload_active_editor_if_modified(
         &mut self,
@@ -801,55 +850,18 @@ impl PolyglotStudio {
         };
 
         let text = state.read(cx).value().to_string();
-        if self
+        let unchanged = self
             .last_synced_source_text
             .as_ref()
-            .is_some_and(|(p, prev)| p == &active_file && prev == &text)
-        {
-            return;
-        }
-        self.last_synced_source_text = Some((active_file.clone(), text.clone()));
-
-        if active_file
-            .file_name()
-            .is_some_and(|n| n == "polyglot.toml")
-        {
-            self.last_self_save = Some((active_file.clone(), Instant::now()));
-            if let Err(err) = self.model.save_file(&active_file, &text) {
-                error!(error = %err, file = %active_file.display(), "auto-save failed");
-                if let Some(proj) = self.model.projects.get_mut(project_ix) {
-                    proj.last_compile_error = Some(err.to_string());
-                    proj.status = CompileStatus::Errors(1);
-                }
-                cx.notify();
-                return;
-            }
-            if let Err(err) = self.model.reload_project(project_ix) {
-                if let Some(proj) = self.model.projects.get_mut(project_ix) {
-                    proj.last_compile_error = Some(err.to_string());
-                    proj.status = CompileStatus::Errors(1);
-                }
-                cx.notify();
-                return;
-            }
-            self.refresh_tree(cx);
-            self.rebuild_watchers(window, cx);
-            if self
-                .model
-                .projects
-                .get(project_ix)
-                .is_some_and(|p| p.is_configured)
+            .is_some_and(|(p, saved)| p == &active_file && saved == &text);
+        if unchanged {
+            self.pending_source_save = None;
+            self.source_save_task = None;
+            if let Some(proj) = self.model.projects.get_mut(project_ix)
+                && proj.is_configured
+                && matches!(proj.status, CompileStatus::Dirty)
             {
-                if let Some(proj) = self.model.projects.get_mut(project_ix) {
-                    proj.status = CompileStatus::Dirty;
-                }
-                self.schedule_compile(
-                    project_ix,
-                    Duration::from_millis(COMPILE_DEBOUNCE_MS),
-                    window,
-                    cx,
-                );
-                self.schedule_db_sync(&[project_ix], window, cx);
+                proj.status = CompileStatus::UpToDate;
             }
             cx.notify();
             return;
@@ -860,46 +872,32 @@ impl PolyglotStudio {
         {
             proj.status = CompileStatus::Dirty;
         }
-        self.schedule_debounced_source_save(active_file, text, project_ix, window, cx);
+        self.pending_source_save = Some((active_file.clone(), text.clone(), project_ix));
+        self.schedule_live_source_check(active_file, text, project_ix, window, cx);
         cx.notify();
     }
 
-    pub(super) fn flush_pending_source_save(&mut self) {
-        self.source_save_task = None;
-        let Some((path, text, _proj_ix)) = self.pending_source_save.take() else {
-            return;
-        };
-        self.last_self_save = Some((path.clone(), Instant::now()));
-        if let Err(err) = write_text_file_atomic(&path, &text) {
-            error!(error = %err, file = %path.display(), "failed to flush pending source save");
-        }
+    /// Returns the raw text source editor state entity (for inspection in tests).
+    pub fn source_editor(&self) -> Entity<EditorState> {
+        self.source_editor.clone()
     }
 
-    pub(super) fn schedule_debounced_source_save(
-        &mut self,
-        path: PathBuf,
-        text: String,
-        project_ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.pending_source_save = Some((path, text, project_ix));
-        self.source_save_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(SOURCE_SAVE_DEBOUNCE_MS))
-                .await;
-            let pending = this
-                .update(cx, |studio, _| {
-                    let item = studio.pending_source_save.take()?;
-                    studio.last_self_save = Some((item.0.clone(), Instant::now()));
-                    Some(item)
-                })
-                .ok()
-                .flatten();
-            let Some((save_path, save_text, proj_ix)) = pending else {
-                return;
-            };
-            let write_path = save_path.clone();
+    /// Returns `true` when the raw text editor has unsaved changes.
+    pub fn has_unsaved_source_file(&self) -> bool {
+        self.pending_source_save.is_some()
+    }
+
+    /// Saves any unsaved edits in the active raw text editor to disk, triggers compilation and
+    /// syncs the SQLite/Automerge store (creating a single clean history commit).
+    pub fn save_active_source_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.source_save_task = None;
+        let Some((save_path, save_text, proj_ix)) = self.pending_source_save.take() else {
+            return;
+        };
+        self.last_self_save = Some((save_path.clone(), Instant::now()));
+        self.last_synced_source_text = Some((save_path.clone(), save_text.clone()));
+        let write_path = save_path.clone();
+        cx.spawn_in(window, async move |this, cx| {
             let write_res = cx
                 .background_executor()
                 .spawn(async move { write_text_file_atomic(&write_path, &save_text) })
@@ -907,7 +905,258 @@ impl PolyglotStudio {
             let _ = this.update_in(cx, |studio, window, cx| {
                 studio.finish_debounced_source_save(save_path, proj_ix, write_res, window, cx);
             });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Guards navigation away from the raw text editor when unsaved changes exist.
+    ///
+    /// When `settings.auto_save_on_leave` is `true` (default), saves the file automatically and
+    /// proceeds immediately. When `false`, opens a Save / Discard / Cancel confirmation dialog.
+    pub fn guard_unsaved_source_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_proceed: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some((ref dirty_path, _, _)) = self.pending_source_save else {
+            on_proceed(self, window, cx);
+            return;
+        };
+        if self.settings.auto_save_on_leave {
+            self.save_active_source_file(window, cx);
+            on_proceed(self, window, cx);
+            return;
+        }
+        let file_name = dirty_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        let body = tf(
+            keys::DIALOG_UNSAVED_FILE_BODY,
+            &[("file", file_name.as_str().into())],
+        );
+        let studio_entity = cx.entity().clone();
+        let action: modals::DeferredStudioAction =
+            std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(on_proceed))));
+
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let studio_discard = studio_entity.clone();
+            let action_discard = action.clone();
+            let studio_save = studio_entity.clone();
+            let action_save = action.clone();
+            dialog
+                .title(t(keys::DIALOG_UNSAVED_FILE_TITLE))
+                .w(px(440.))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(body.clone()),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(with_tooltip(
+                            "unsaved-file-cancel-tip",
+                            t(keys::TOOLTIP_DIALOG_CANCEL),
+                            Button::new("unsaved-file-cancel-btn")
+                                .accessibility_id("dialog.unsaved-file.cancel")
+                                .accessibility_label(t(keys::DIALOG_CANCEL_BTN))
+                                .small()
+                                .outline()
+                                .label(t(keys::DIALOG_CANCEL_BTN))
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "unsaved-file-discard-tip",
+                            t(keys::TOOLTIP_DIALOG_UNSAVED_MESSAGE_DISCARD),
+                            Button::new("unsaved-file-discard-btn")
+                                .accessibility_id("dialog.unsaved-file.discard")
+                                .accessibility_label(t(keys::DIALOG_UNSAVED_MESSAGE_DISCARD_BTN))
+                                .small()
+                                .danger()
+                                .label(t(keys::DIALOG_UNSAVED_MESSAGE_DISCARD_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    let proceed = action_discard.borrow_mut().take();
+                                    studio_discard.update(cx, |s, cx| {
+                                        s.confirm_unsaved_source_discard(proceed, window, cx);
+                                    });
+                                }),
+                        ))
+                        .child(with_tooltip(
+                            "unsaved-file-save-tip",
+                            t(keys::TOOLTIP_DIALOG_UNSAVED_MESSAGE_SAVE),
+                            Button::new("unsaved-file-save-btn")
+                                .accessibility_id("dialog.unsaved-file.save")
+                                .accessibility_label(t(keys::DIALOG_UNSAVED_MESSAGE_SAVE_BTN))
+                                .small()
+                                .primary()
+                                .label(t(keys::DIALOG_UNSAVED_MESSAGE_SAVE_BTN))
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    let proceed = action_save.borrow_mut().take();
+                                    studio_save.update(cx, |s, cx| {
+                                        s.confirm_unsaved_source_save(proceed, window, cx);
+                                    });
+                                }),
+                        )),
+                )
+        });
+    }
+
+    fn confirm_unsaved_source_discard(
+        &mut self,
+        proceed: Option<modals::StudioProceedFn>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_source_save = None;
+        self.source_save_task = None;
+        if let Some(f) = proceed {
+            f(self, window, cx);
+        }
+    }
+
+    fn confirm_unsaved_source_save(
+        &mut self,
+        proceed: Option<modals::StudioProceedFn>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_active_source_file(window, cx);
+        if let Some(f) = proceed {
+            f(self, window, cx);
+        }
+    }
+
+    pub(super) fn flush_pending_source_save(&mut self) {
+        self.source_save_task = None;
+        let Some((path, text, _proj_ix)) = self.pending_source_save.take() else {
+            return;
+        };
+        if !self.settings.auto_save_on_leave {
+            return;
+        }
+        self.last_self_save = Some((path.clone(), Instant::now()));
+        self.last_synced_source_text = Some((path.clone(), text.clone()));
+        if let Err(err) = write_text_file_atomic(&path, &text) {
+            error!(error = %err, file = %path.display(), "failed to flush pending source save");
+        }
+    }
+
+    pub(super) fn schedule_live_source_check(
+        &mut self,
+        path: PathBuf,
+        text: String,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Plain-text documents do not produce message compiler diagnostics on keystroke.
+        if PlainTextFormat::is_plain_text_path(&path) {
+            self.source_save_task = None;
+            return;
+        }
+        let is_config = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("polyglot.toml"));
+        let Some(proj) = self.model.projects.get(project_ix) else {
+            return;
+        };
+        if !is_config && !proj.is_configured {
+            return;
+        }
+        let root_dir = proj.root_dir.clone();
+        let config = proj.config.clone();
+        let db_path = self.db_path.clone();
+
+        self.source_save_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(SOURCE_SAVE_DEBOUNCE_MS))
+                .await;
+
+            if is_config {
+                let err_msg = polyglot_lib::PolyglotConfig::from_toml_str(&text, &path)
+                    .err()
+                    .map(|e| e.to_string());
+                let _ = this.update(cx, |studio, cx| {
+                    studio.apply_live_config_check(project_ix, err_msg, cx);
+                });
+                return;
+            }
+
+            let check_path = path.clone();
+            let check_text = text.clone();
+            let check_res = cx
+                .background_executor()
+                .spawn(async move {
+                    run_live_in_memory_check(
+                        &root_dir,
+                        &config,
+                        db_path.as_deref(),
+                        check_path,
+                        check_text,
+                    )
+                })
+                .await;
+
+            let _ = this.update(cx, |studio, cx| {
+                studio.apply_live_source_check_result(project_ix, check_res, cx);
+            });
         }));
+    }
+
+    fn apply_live_config_check(
+        &mut self,
+        project_ix: usize,
+        err_msg: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(proj) = self.model.projects.get_mut(project_ix) {
+            proj.config_error = err_msg;
+        }
+        cx.notify();
+    }
+
+    fn apply_live_source_check_result(
+        &mut self,
+        project_ix: usize,
+        check_res: Result<polyglot_lib::BuildReport, polyglot_lib::PolyglotError>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(proj) = self.model.projects.get_mut(project_ix) {
+            match check_res {
+                Ok(report) => {
+                    let err_count = report.error_count();
+                    let warn_count = report.warning_count();
+                    proj.last_compile_error = None;
+                    proj.report = Some(report);
+                    proj.status = if err_count > 0 {
+                        CompileStatus::Errors(err_count)
+                    } else if warn_count > 0 {
+                        CompileStatus::Warnings(warn_count)
+                    } else if self.pending_source_save.is_some() {
+                        CompileStatus::Dirty
+                    } else {
+                        CompileStatus::UpToDate
+                    };
+                }
+                Err(err) => {
+                    proj.last_compile_error = Some(err.to_string());
+                    proj.status = CompileStatus::Errors(1);
+                }
+            }
+        }
+        cx.notify();
     }
 
     pub(super) fn finish_debounced_source_save(
@@ -927,6 +1176,22 @@ impl PolyglotStudio {
             cx.notify();
             return;
         }
+        let is_config = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("polyglot.toml"));
+        if is_config {
+            if let Err(err) = self.model.reload_project(project_ix) {
+                if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                    proj.last_compile_error = Some(err.to_string());
+                    proj.status = CompileStatus::Errors(1);
+                }
+                cx.notify();
+                return;
+            }
+            self.refresh_tree(cx);
+            self.rebuild_watchers(window, cx);
+        }
         if let Some(proj) = self
             .model
             .projects
@@ -936,11 +1201,7 @@ impl PolyglotStudio {
             let is_plain_text = PlainTextFormat::is_plain_text_path(&path);
             let scope = if is_plain_text {
                 CompileScope::Documents
-            } else if path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case("polyglot.toml"))
-            {
+            } else if is_config {
                 CompileScope::All
             } else {
                 CompileScope::Messages
@@ -1442,6 +1703,29 @@ impl PolyglotStudio {
                             .flex_none()
                             .items_center()
                             .gap_1p5()
+                            .when(
+                                !is_output && !is_ai_locked && self.pending_source_save.is_some(),
+                                |row| {
+                                    row.child(crate::status_chip(
+                                        t(keys::PREVIEW_UNSAVED_BADGE),
+                                        cx.theme().warning,
+                                        cx,
+                                    ))
+                                    .child(with_tooltip(
+                                        "source-editor-save-tip",
+                                        t(keys::TOOLTIP_EDITOR_SAVE),
+                                        Button::new("source-editor-save-btn")
+                                            .accessibility_id("editor.save")
+                                            .accessibility_label(t(keys::EDITOR_SAVE_BTN))
+                                            .primary()
+                                            .xsmall()
+                                            .label(t(keys::EDITOR_SAVE_BTN))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.save_active_source_file(window, cx);
+                                            })),
+                                    ))
+                                },
+                            )
                             .when(is_ai_locked && !is_output, |row| {
                                 row.child(
                                     Tag::warning()

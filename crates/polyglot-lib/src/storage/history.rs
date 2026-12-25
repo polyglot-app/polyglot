@@ -118,6 +118,148 @@ pub struct GlossaryHistoryItem {
     pub value: Option<String>,
 }
 
+/// Kind of line in a unified historical-vs-current diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffLineKind {
+    /// Unchanged line present in both versions.
+    Context,
+    /// Line present only in the newer/current version.
+    Added,
+    /// Line present only in the older/historical version.
+    Removed,
+}
+
+/// Single line entry produced by [`compute_line_diff`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffLine {
+    /// Whether this line is unchanged context, added or removed.
+    pub kind: DiffLineKind,
+    /// 1-based line number in the older (historical) text, if present.
+    pub old_line: Option<usize>,
+    /// 1-based line number in the newer (current) text, if present.
+    pub new_line: Option<usize>,
+    /// Line content without trailing newline.
+    pub text: String,
+}
+
+/// Computes a line-level diff transforming `old_text` (historical) into `new_text` (current).
+pub fn compute_line_diff(old_text: &str, new_text: &str) -> Vec<DiffLine> {
+    let old_lines: Vec<&str> = old_text.lines().collect();
+    let new_lines: Vec<&str> = new_text.lines().collect();
+
+    let mut prefix = 0;
+    while prefix < old_lines.len()
+        && prefix < new_lines.len()
+        && old_lines[prefix] == new_lines[prefix]
+    {
+        prefix += 1;
+    }
+
+    let mut suffix = 0;
+    while suffix < old_lines.len() - prefix
+        && suffix < new_lines.len() - prefix
+        && old_lines[old_lines.len() - 1 - suffix] == new_lines[new_lines.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let mut out = Vec::with_capacity(old_lines.len().max(new_lines.len()));
+    for (i, line) in old_lines[..prefix].iter().enumerate() {
+        out.push(DiffLine {
+            kind: DiffLineKind::Context,
+            old_line: Some(i + 1),
+            new_line: Some(i + 1),
+            text: (*line).to_string(),
+        });
+    }
+
+    let old_mid = &old_lines[prefix..old_lines.len() - suffix];
+    let new_mid = &new_lines[prefix..new_lines.len() - suffix];
+    diff_middle_lines(old_mid, new_mid, prefix, &mut out);
+
+    let old_tail_start = old_lines.len() - suffix;
+    let new_tail_start = new_lines.len() - suffix;
+    for i in 0..suffix {
+        out.push(DiffLine {
+            kind: DiffLineKind::Context,
+            old_line: Some(old_tail_start + i + 1),
+            new_line: Some(new_tail_start + i + 1),
+            text: old_lines[old_tail_start + i].to_string(),
+        });
+    }
+    out
+}
+
+fn diff_middle_lines(old_mid: &[&str], new_mid: &[&str], offset: usize, out: &mut Vec<DiffLine>) {
+    let n = old_mid.len();
+    let m = new_mid.len();
+    if n == 0 && m == 0 {
+        return;
+    }
+    if n.saturating_mul(m) > 2_000_000 {
+        for (i, line) in old_mid.iter().enumerate() {
+            out.push(DiffLine {
+                kind: DiffLineKind::Removed,
+                old_line: Some(offset + i + 1),
+                new_line: None,
+                text: (*line).to_string(),
+            });
+        }
+        for (j, line) in new_mid.iter().enumerate() {
+            out.push(DiffLine {
+                kind: DiffLineKind::Added,
+                old_line: None,
+                new_line: Some(offset + j + 1),
+                text: (*line).to_string(),
+            });
+        }
+        return;
+    }
+
+    let cols = m + 1;
+    let mut dp = vec![0u32; (n + 1) * cols];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i * cols + j] = if old_mid[i] == new_mid[j] {
+                dp[(i + 1) * cols + (j + 1)] + 1
+            } else {
+                dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+            };
+        }
+    }
+
+    let (mut i, mut j) = (0, 0);
+    while i < n || j < m {
+        if i < n && j < m && old_mid[i] == new_mid[j] {
+            out.push(DiffLine {
+                kind: DiffLineKind::Context,
+                old_line: Some(offset + i + 1),
+                new_line: Some(offset + j + 1),
+                text: old_mid[i].to_string(),
+            });
+            i += 1;
+            j += 1;
+        } else if i < n && (j == m || dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
+            out.push(DiffLine {
+                kind: DiffLineKind::Removed,
+                old_line: Some(offset + i + 1),
+                new_line: None,
+                text: old_mid[i].to_string(),
+            });
+            i += 1;
+        } else {
+            out.push(DiffLine {
+                kind: DiffLineKind::Added,
+                old_line: None,
+                new_line: Some(offset + j + 1),
+                text: new_mid[j].to_string(),
+            });
+            j += 1;
+        }
+    }
+}
+
 /// Formats a Unix epoch millisecond timestamp as a concise human-readable UTC date/time
 /// string (`YYYY-MM-DD HH:MM`) for history lists and CLI output.
 pub fn format_history_timestamp(epoch_ms: i64) -> String {
@@ -412,6 +554,54 @@ impl TranslationStore {
             items.extend(batch);
         }
         Ok(items)
+    }
+
+    /// Reads the current live value for a locale item (document, message, comment or resource
+    /// comment) from the latest Automerge state for historical-vs-current diff comparisons.
+    pub fn read_current_locale_item_value(
+        &self,
+        project_id: i64,
+        locale: &str,
+        entry_key: &str,
+        kind: HistoryItemKind,
+    ) -> Result<Option<String>, PolyglotError> {
+        let doc_row: Option<(i64, Vec<u8>)> = self
+            .conn
+            .query_row(
+                "SELECT id, doc_snapshot FROM automerge_docs WHERE project_id = ?1 AND locale = ?2",
+                params![project_id, locale],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((doc_id, snapshot)) = doc_row else {
+            return Ok(None);
+        };
+        let rows = load_locale_change_rows(&self.conn, doc_id)?;
+        let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
+        let live_doc = LocaleDoc::load_from_parts(&snapshot, &all_bytes)?;
+        match kind {
+            HistoryItemKind::Message => Ok(live_doc
+                .read_messages()?
+                .get(entry_key)
+                .map(|e| e.body.clone())),
+            HistoryItemKind::Comment => Ok(live_doc
+                .read_messages()?
+                .get(entry_key)
+                .and_then(|e| e.comment.clone())),
+            HistoryItemKind::ResourceComment => Ok(live_doc
+                .read_files()?
+                .get(entry_key)
+                .filter(|f| !f.resource_comments.is_empty())
+                .map(|f| f.resource_comments.join("\n"))),
+            HistoryItemKind::Document => Ok(live_doc
+                .read_documents()?
+                .get(entry_key)
+                .map(|d| d.content.clone())),
+            HistoryItemKind::Attribute
+            | HistoryItemKind::Term
+            | HistoryItemKind::GlossaryTerm
+            | HistoryItemKind::GlossaryTranslation => Ok(None),
+        }
     }
 
     /// Extracts a single page of up to `page_size` newest-first glossary history items, resuming

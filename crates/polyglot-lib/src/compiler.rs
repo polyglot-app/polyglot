@@ -267,17 +267,29 @@ pub fn load_catalog_for_scope(
     config: &PolyglotConfig,
     scope: CompileScope,
 ) -> Result<ProjectCatalog, PolyglotError> {
+    load_catalog_for_scope_with_overrides(
+        project_root,
+        config,
+        scope,
+        &std::collections::HashMap::new(),
+    )
+}
+
+/// Loads only the source unit(s) specified by `scope` synchronously, substituting any
+/// in-memory unsaved file contents from `overrides` instead of reading those paths from disk.
+pub fn load_catalog_for_scope_with_overrides(
+    project_root: &Path,
+    config: &PolyglotConfig,
+    scope: CompileScope,
+    overrides: &std::collections::HashMap<PathBuf, String>,
+) -> Result<ProjectCatalog, PolyglotError> {
     let mut raw_by_locale: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
     if scope.includes_messages() {
         let files_by_locale = discover_source_files(project_root, config)?;
         for (loc, paths) in &files_by_locale {
             let mut list = Vec::with_capacity(paths.len());
             for path in paths {
-                let content =
-                    std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
-                        path: path.clone(),
-                        source,
-                    })?;
+                let content = read_with_override(path, overrides)?;
                 list.push((path.clone(), content));
             }
             raw_by_locale.insert(loc.to_string(), list);
@@ -298,11 +310,7 @@ pub fn load_catalog_for_scope(
                 let Some(format) = PlainTextFormat::from_path(path) else {
                     continue;
                 };
-                let content =
-                    std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
-                        path: path.clone(),
-                        source,
-                    })?;
+                let content = read_with_override(path, overrides)?;
                 let rel = plain_text_relative_path(&source_root, &loc_str, path);
                 let rel_key = normalize_posix_path(&rel);
                 resource.documents.insert(
@@ -318,6 +326,25 @@ pub fn load_catalog_for_scope(
     }
 
     Ok(catalog)
+}
+
+fn read_with_override(
+    path: &Path,
+    overrides: &std::collections::HashMap<PathBuf, String>,
+) -> Result<String, PolyglotError> {
+    if let Some(in_mem) = overrides.get(path) {
+        return Ok(in_mem.clone());
+    }
+    if !overrides.is_empty()
+        && let Ok(canon) = std::fs::canonicalize(path)
+        && let Some(in_mem) = overrides.get(&canon)
+    {
+        return Ok(in_mem.clone());
+    }
+    std::fs::read_to_string(path).map_err(|source| PolyglotError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 /// Loads and parses all configured source files in a project asynchronously using Tokio.

@@ -1223,3 +1223,16 @@ settings-general-ai-transcript-open-folder = Open folder
 tooltip-settings-general-ai-transcript-logging = Toggle daily JSONL logging of AI prompts and responses
 tooltip-settings-general-ai-transcript-retention = Number of days to keep daily AI transcript files (0 = keep forever)
 tooltip-settings-general-ai-transcript-open-folder = Open the AI transcripts folder in your file manager
+
+# History Diff Modal & Explicit Source Editor Save
+history-ctx-compare-current = Compare with current…
+history-diff-title = Compare with current
+history-diff-current-label = Current
+history-diff-identical = This historical version is identical to the current version.
+editor-save-btn = Save
+tooltip-editor-save = Save file changes
+menu-save = Save
+settings-auto-save-on-leave-label = Auto-save files when navigating away
+settings-auto-save-on-leave-desc = Automatically save unsaved file edits when switching files or closing a tab instead of prompting.
+dialog-unsaved-file-title = Unsaved changes
+dialog-unsaved-file-body = You have unsaved changes in "{$file}". Would you like to save them before leaving?

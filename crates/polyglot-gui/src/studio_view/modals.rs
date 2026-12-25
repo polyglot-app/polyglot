@@ -1,8 +1,8 @@
 use super::*;
 
-type StudioProceedFn =
+pub(super) type StudioProceedFn =
     Box<dyn FnOnce(&mut PolyglotStudio, &mut Window, &mut Context<PolyglotStudio>)>;
-type DeferredStudioAction = std::rc::Rc<std::cell::RefCell<Option<StudioProceedFn>>>;
+pub(super) type DeferredStudioAction = std::rc::Rc<std::cell::RefCell<Option<StudioProceedFn>>>;
 
 pub(super) struct MessageEditorNeighbors {
     pub(super) prev: Option<(Option<usize>, String)>,

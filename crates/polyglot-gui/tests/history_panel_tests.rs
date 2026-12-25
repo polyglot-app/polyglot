@@ -4,7 +4,9 @@ mod common;
 
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, Window, px, size};
+use gpui_kit::{
+    AppContext as _, Context, Entity, TestAppContext, VisualTestContext, Window, px, size,
+};
 use polyglot_gui::history_panel::{
     HistoryFilter, HistoryPanelEvent, HistoryPanelView, HistoryScope, WorkspaceHistoryItem,
 };
@@ -1117,4 +1119,205 @@ fn studio_document_history_tab_lists_and_reverts_markdown_document(cx: &mut Test
 
     let on_disk = std::fs::read_to_string(&doc_path).unwrap();
     assert_eq!(on_disk, "# Guide v1\n\nInitial multi-line content.\n");
+}
+
+#[gpui_kit::test]
+fn history_diff_modal_compares_document_and_reverts_on_disk(cx: &mut TestAppContext) {
+    let tmp = TempFolder::new("history-diff-modal");
+    let root = tmp.path();
+
+    let cfg = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "DiffModal".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string()],
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    let doc_path = root.join("locales/en/docs/guide.md");
+    std::fs::create_dir_all(doc_path.parent().unwrap()).unwrap();
+    std::fs::write(&en_mf2, "hello = Hello\n").unwrap();
+    std::fs::write(&doc_path, "# Guide\nOld line\nFooter\n").unwrap();
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+
+    let db_path = root.join(".polyglot-test-db").join("polyglot.db");
+    {
+        let mut store = TranslationStore::open_at(&db_path).unwrap();
+        store.sync_project_from_disk(root, &cfg).unwrap();
+        store
+            .upsert_document_and_materialize(
+                root,
+                &cfg,
+                "en",
+                "docs/guide.md",
+                "# Guide\nNew line\nFooter\n",
+                TranslationOrigin::Human,
+            )
+            .unwrap();
+    }
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1400.0), px(900.0)), vec![root.to_path_buf()]);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+            s.set_history_visible(true, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        let panel = studio.read(cx).history_panel();
+        panel.update(cx, |p, cx| {
+            p.set_filter(HistoryFilter::Documents, cx);
+            p.toggle_group_at_row(0, cx);
+            p.trigger_compare_row(1, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(studio.read(cx).is_history_diff_modal_open());
+        let modal = studio.read(cx).history_diff_modal();
+        assert_eq!(modal.read(cx).change_counts(), (1, 1));
+        assert_eq!(modal.read(cx).diff_line_count(), 4);
+
+        modal.update(cx, |m, cx| m.trigger_revert(cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!studio.read(cx).is_history_diff_modal_open());
+    })
+    .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(&doc_path).unwrap(),
+        "# Guide\nOld line\nFooter\n"
+    );
+}
+
+#[gpui_kit::test]
+fn source_editor_explicit_save_and_auto_save_on_leave_setting(cx: &mut TestAppContext) {
+    let tmp = TempFolder::new("explicit-save-docs");
+    let root = tmp.path();
+
+    let cfg = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "ExplicitSave".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string()],
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    let doc_path = root.join("locales/en/docs/notes.md");
+    std::fs::create_dir_all(doc_path.parent().unwrap()).unwrap();
+    std::fs::write(&en_mf2, "hello = Hello\n").unwrap();
+    std::fs::write(&doc_path, "# Notes v1\n").unwrap();
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1400.0), px(900.0)), vec![root.to_path_buf()]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+    // Open `docs/notes.md` and type into the source editor: disk should NOT be written yet.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.jump_to_span(
+                &polyglot_lib::SpanInfo {
+                    file: Some(doc_path.clone()),
+                    line: None,
+                    column: None,
+                    byte_range: None,
+                },
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+    });
+    vcx.simulate_input("v2 ");
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(studio.read(cx).has_unsaved_source_file());
+    });
+    assert_eq!(std::fs::read_to_string(&doc_path).unwrap(), "# Notes v1\n");
+
+    // Explicit save writes to disk and clears dirty state.
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.save_active_source_file(window, cx);
+        });
+        window.render_frame(cx);
+        assert!(!studio.read(cx).has_unsaved_source_file());
+    });
+    vcx.run_until_parked();
+    let saved_v2 = std::fs::read_to_string(&doc_path).unwrap();
+    assert!(saved_v2.contains("v2 "));
+
+    // With `auto_save_on_leave = true` (default), guard_unsaved_source_editor saves and proceeds.
+    let proceeded = Arc::new(Mutex::new(false));
+    let proceeded_a = Arc::clone(&proceeded);
+    vcx.simulate_input("v3 ");
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.guard_unsaved_source_editor(window, cx, move |_, _, _| {
+                *proceeded_a.lock().unwrap() = true;
+            });
+        });
+        window.render_frame(cx);
+    });
+    vcx.run_until_parked();
+    assert!(*proceeded.lock().unwrap());
+    let saved_v3 = std::fs::read_to_string(&doc_path).unwrap();
+    assert!(saved_v3.contains("v3 "));
+
+    // With `auto_save_on_leave = false`, guard_unsaved_source_editor opens confirmation dialog
+    // instead of immediately proceeding or writing to disk.
+    let proceeded_false = Arc::new(Mutex::new(false));
+    let proceeded_b = Arc::clone(&proceeded_false);
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_auto_save_on_leave(false, cx);
+        });
+        window.render_frame(cx);
+    });
+    vcx.simulate_input("v4 ");
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.guard_unsaved_source_editor(window, cx, move |_, _, _| {
+                *proceeded_b.lock().unwrap() = true;
+            });
+        });
+        window.render_frame(cx);
+    });
+    vcx.run_until_parked();
+    assert!(!*proceeded_false.lock().unwrap());
+    assert_eq!(std::fs::read_to_string(&doc_path).unwrap(), saved_v3);
 }

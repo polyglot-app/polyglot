@@ -994,3 +994,117 @@ fn document_history_tracks_edits_deletions_pagination_and_reverts() {
         .unwrap_err();
     assert!(err.to_string().contains("did not exist"));
 }
+
+#[test]
+fn line_diff_and_current_value_lookup_and_catalog_overrides() {
+    use polyglot_lib::{
+        CompileScope, DiffLineKind, compute_line_diff, load_catalog_for_scope_with_overrides,
+    };
+
+    // Identical texts -> all Context lines.
+    let same = compute_line_diff("line 1\nline 2\n", "line 1\nline 2\n");
+    assert_eq!(same.len(), 2);
+    assert!(same.iter().all(|l| l.kind == DiffLineKind::Context));
+
+    // Additions, deletions and context.
+    let diff = compute_line_diff(
+        "# Title\nOld paragraph\nFooter\n",
+        "# Title\nNew paragraph\nExtra line\nFooter\n",
+    );
+    assert_eq!(diff[0].kind, DiffLineKind::Context);
+    assert_eq!(diff[0].text, "# Title");
+    assert!(
+        diff.iter()
+            .any(|l| l.kind == DiffLineKind::Removed && l.text == "Old paragraph")
+    );
+    assert!(
+        diff.iter()
+            .any(|l| l.kind == DiffLineKind::Added && l.text == "New paragraph")
+    );
+    assert!(
+        diff.iter()
+            .any(|l| l.kind == DiffLineKind::Added && l.text == "Extra line")
+    );
+    assert_eq!(diff.last().unwrap().kind, DiffLineKind::Context);
+    assert_eq!(diff.last().unwrap().text, "Footer");
+
+    // Current value lookup + in-memory catalog overrides.
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let cfg = make_config(SourceFormat::IcuV2, &["en"]);
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    let doc_path = root.join("locales/en/docs/readme.md");
+    std::fs::create_dir_all(doc_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &en_mf2,
+        "### Header comment\n# Greeting note\nhello = Hello\n",
+    )
+    .unwrap();
+    std::fs::write(&doc_path, "# Readme\nBody\n").unwrap();
+
+    let mut store = TranslationStore::open_in_memory().unwrap();
+    let sync = store.sync_project_from_disk(root, &cfg).unwrap();
+    assert_eq!(
+        store
+            .read_current_locale_item_value(
+                sync.project_id,
+                "en",
+                "hello",
+                HistoryItemKind::Message
+            )
+            .unwrap()
+            .as_deref(),
+        Some("Hello")
+    );
+    assert_eq!(
+        store
+            .read_current_locale_item_value(
+                sync.project_id,
+                "en",
+                "hello",
+                HistoryItemKind::Comment
+            )
+            .unwrap()
+            .as_deref(),
+        Some("Greeting note")
+    );
+    assert_eq!(
+        store
+            .read_current_locale_item_value(
+                sync.project_id,
+                "en",
+                "docs/readme.md",
+                HistoryItemKind::Document
+            )
+            .unwrap()
+            .as_deref(),
+        Some("# Readme\nBody\n")
+    );
+    assert_eq!(
+        store
+            .read_current_locale_item_value(
+                sync.project_id,
+                "de",
+                "hello",
+                HistoryItemKind::Message
+            )
+            .unwrap(),
+        None
+    );
+
+    // Override `ui.mf2` in memory with broken MF2 syntax without modifying disk.
+    let mut overrides = std::collections::HashMap::new();
+    overrides.insert(en_mf2.clone(), "hello = {{ broken\n".to_string());
+    let cat = load_catalog_for_scope_with_overrides(root, &cfg, CompileScope::Messages, &overrides)
+        .unwrap();
+    assert!(
+        !cat.diagnostics.is_empty(),
+        "expected syntax diagnostic from in-memory override"
+    );
+    // Disk file remains untouched.
+    assert!(
+        std::fs::read_to_string(&en_mf2)
+            .unwrap()
+            .contains("hello = Hello")
+    );
+}

@@ -4,10 +4,10 @@ use crate::command_palette::{
     FOCUS_SEARCH_SHORTCUT, IMPORT_GLOSSARY_SHORTCUT, IMPORT_PROJECT_SHORTCUT,
     NEW_GLOSSARY_SHORTCUT, NEW_PROJECT_SHORTCUT, NEW_SOURCE_FILE_SHORTCUT, NEW_WINDOW_SHORTCUT,
     NEXT_PROJECT_TAB_SHORTCUT, OPEN_PROJECT_SHORTCUT, OPEN_SETTINGS_SHORTCUT,
-    PREV_PROJECT_TAB_SHORTCUT, REMOVE_STALE_KEYS_SHORTCUT, SHOW_PROJECT_SHORTCUT,
-    SWITCH_WINDOW_SHORTCUT, SYNC_MISSING_KEYS_SHORTCUT, TOGGLE_AI_ASSISTANT_SHORTCUT,
-    TOGGLE_DIAGNOSTICS_SHORTCUT, TOGGLE_EDITOR_SHORTCUT, TOGGLE_HISTORY_PANEL_SHORTCUT,
-    TOGGLE_SIDEBAR_SHORTCUT, UPDATE_TRANSLATIONS_SHORTCUT,
+    PREV_PROJECT_TAB_SHORTCUT, REMOVE_STALE_KEYS_SHORTCUT, SAVE_FILE_SHORTCUT,
+    SHOW_PROJECT_SHORTCUT, SWITCH_WINDOW_SHORTCUT, SYNC_MISSING_KEYS_SHORTCUT,
+    TOGGLE_AI_ASSISTANT_SHORTCUT, TOGGLE_DIAGNOSTICS_SHORTCUT, TOGGLE_EDITOR_SHORTCUT,
+    TOGGLE_HISTORY_PANEL_SHORTCUT, TOGGLE_SIDEBAR_SHORTCUT, UPDATE_TRANSLATIONS_SHORTCUT,
 };
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -31,6 +31,8 @@ gpui_kit::actions!(
         ExportArchive,
         /// Imports a Polyglot ZIP archive into a destination folder and opens it.
         ImportArchive,
+        /// Saves unsaved changes in the active text editor file.
+        SaveFile,
         /// Opens or downloads the built-in sandbox workspace.
         OpenSandbox,
         /// Closes the active project tab.
@@ -138,6 +140,7 @@ pub fn init_app_menu(
         KeyBinding::new(OPEN_PROJECT_SHORTCUT, OpenProject, None),
         KeyBinding::new(NEW_PROJECT_SHORTCUT, NewProject, None),
         KeyBinding::new(IMPORT_PROJECT_SHORTCUT, ImportProject, None),
+        KeyBinding::new(SAVE_FILE_SHORTCUT, SaveFile, None),
         KeyBinding::new(CLOSE_PROJECT_TAB_SHORTCUT, CloseProjectTab, None),
         KeyBinding::new(CLOSE_WINDOW_SHORTCUT, CloseWindow, None),
         KeyBinding::new(BUILD_PROJECT_SHORTCUT, BuildProject, None),
@@ -320,6 +323,7 @@ pub fn set_app_menus_with_panels(
                     MenuItem::action(t(keys::MENU_IMPORT_ARCHIVE), ImportArchive),
                 ])),
                 MenuItem::separator(),
+                MenuItem::action(t(keys::MENU_SAVE), SaveFile),
                 MenuItem::action(t(keys::MENU_CLOSE_PROJECT_TAB), CloseProjectTab),
                 MenuItem::action(t(keys::MENU_CLOSE_WINDOW), CloseWindow),
             ],

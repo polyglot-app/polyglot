@@ -1267,3 +1267,16 @@ settings-general-ai-transcript-open-folder = Buka folder
 tooltip-settings-general-ai-transcript-logging = Aktifkan atau nonaktifkan pencatatan JSONL harian untuk prompt dan respons AI
 tooltip-settings-general-ai-transcript-retention = Jumlah hari penyimpanan berkas transkrip AI harian (0 = simpan selamanya)
 tooltip-settings-general-ai-transcript-open-folder = Buka folder transkrip AI di pengelola berkas Anda
+
+# Modal Perbandingan Riwayat & Simpan Eksplisit
+history-ctx-compare-current = Bandingkan dengan saat ini…
+history-diff-title = Bandingkan dengan saat ini
+history-diff-current-label = Saat ini
+history-diff-identical = Versi riwayat ini sama persis dengan versi saat ini.
+editor-save-btn = Simpan
+tooltip-editor-save = Simpan perubahan berkas
+menu-save = Simpan
+settings-auto-save-on-leave-label = Simpan otomatis berkas saat berpindah
+settings-auto-save-on-leave-desc = Simpan otomatis perubahan berkas yang belum disimpan saat berpindah berkas atau menutup tab tanpa menanyakan konfirmasi.
+dialog-unsaved-file-title = Perubahan belum disimpan
+dialog-unsaved-file-body = Anda memiliki perubahan yang belum disimpan di "{$file}". Apakah Anda ingin menyimpannya sebelum berpindah?

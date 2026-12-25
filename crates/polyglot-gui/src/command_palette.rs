@@ -92,6 +92,8 @@ pub const NEW_WINDOW_SHORTCUT: &str = primary_shortcut!("n");
 pub const NEW_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-n");
 /// Shortcut to import localizations into a project.
 pub const IMPORT_PROJECT_SHORTCUT: &str = primary_shortcut!("shift-i");
+/// Shortcut to save unsaved changes in the active text editor file.
+pub const SAVE_FILE_SHORTCUT: &str = primary_shortcut!("s");
 /// Shortcut to close the active project tab.
 pub const CLOSE_PROJECT_TAB_SHORTCUT: &str = primary_shortcut!("w");
 /// Shortcut to close the current application window.

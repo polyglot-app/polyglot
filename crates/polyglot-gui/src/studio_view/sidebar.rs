@@ -512,6 +512,30 @@ impl PolyglotStudio {
 
     /// Handles clicking a tree row. Preserves expansion state across all projects so multiple
     /// projects can remain expanded simultaneously, while focusing the clicked item's project
+    fn should_intercept_tree_click_for_unsaved(
+        &mut self,
+        kind: &TreeNodeKind,
+        node_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((ref dirty_path, _, _)) = self.pending_source_save else {
+            return false;
+        };
+        if matches!(kind, TreeNodeKind::SourceFile { path, .. } if path == dirty_path) {
+            return false;
+        }
+        if self.settings.auto_save_on_leave {
+            self.save_active_source_file(window, cx);
+            return false;
+        }
+        let id_owned = node_id.to_string();
+        self.guard_unsaved_source_editor(window, cx, move |studio, window, cx| {
+            let _ = studio.on_tree_item_activated(&id_owned, window, cx);
+        });
+        true
+    }
+
     /// and keeping the top project tabs in sync.
     pub(super) fn on_tree_item_activated(
         &mut self,
@@ -522,6 +546,9 @@ impl PolyglotStudio {
         let Some(kind) = self.node_meta.get(node_id).cloned() else {
             return false;
         };
+        if self.should_intercept_tree_click_for_unsaved(&kind, node_id, window, cx) {
+            return true;
+        }
         let mut stop_propagation = false;
         match kind {
             TreeNodeKind::WorkspaceRoot { workspace_ix } => {

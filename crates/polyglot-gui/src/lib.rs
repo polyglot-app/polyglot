@@ -20,6 +20,8 @@ pub mod glossary_view;
 pub mod glossary_wizard_modal;
 #[doc(hidden)]
 pub mod highlighter;
+/// Centered modal dialog comparing a historical revision against the current version.
+pub mod history_diff_modal;
 /// Right-hand History & Time Travel sidebar operating at the locale or glossary level.
 pub mod history_panel;
 #[doc(hidden)]

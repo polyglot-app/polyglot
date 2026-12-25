@@ -498,19 +498,22 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.flush_pending_source_save();
         if self.model.active_project_ix == Some(proj_ix) {
             return;
         }
-        if self.model.select_project(proj_ix).is_some() {
-            self.activate_project_ui_with_tree(proj_ix, false, window, cx);
-            self.persist_session(cx);
-            if self.model.active_project().is_some_and(|p| {
-                p.is_configured && p.report.is_none() && !self.is_project_ai_running(&p.config_path)
-            }) {
-                self.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
+        self.guard_unsaved_source_editor(window, cx, move |studio, window, cx| {
+            if studio.model.select_project(proj_ix).is_some() {
+                studio.activate_project_ui_with_tree(proj_ix, false, window, cx);
+                studio.persist_session(cx);
+                if studio.model.active_project().is_some_and(|p| {
+                    p.is_configured
+                        && p.report.is_none()
+                        && !studio.is_project_ai_running(&p.config_path)
+                }) {
+                    studio.schedule_compile(proj_ix, Duration::from_millis(10), window, cx);
+                }
             }
-        }
+        });
     }
 
     pub(super) fn close_current_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -543,11 +546,15 @@ impl PolyglotStudio {
         if editor_targets_proj {
             self.guard_unsaved_message_editor(window, cx, move |studio, window, cx| {
                 studio.close_message_editor_panel_unchecked(window, cx);
-                studio.close_project_tab_unchecked(proj_ix, window, cx);
+                studio.guard_unsaved_source_editor(window, cx, move |studio, window, cx| {
+                    studio.close_project_tab_unchecked(proj_ix, window, cx);
+                });
             });
             return;
         }
-        self.close_project_tab_unchecked(proj_ix, window, cx);
+        self.guard_unsaved_source_editor(window, cx, move |studio, window, cx| {
+            studio.close_project_tab_unchecked(proj_ix, window, cx);
+        });
     }
 
     fn close_project_tab_unchecked(

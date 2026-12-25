@@ -38,9 +38,9 @@ pub use glossary_sync::{
     GlossarySyncReport, load_protected_terms_from_disk, load_terminology_identical_from_disk,
 };
 pub use history::{
-    GlossaryHistoryItem, GlossaryHistoryPage, HistoryChangeAction, HistoryItemKind,
-    HistoryPageCursor, LocaleHistoryItem, LocaleHistoryPage, RevertResult,
-    format_history_timestamp,
+    DiffLine, DiffLineKind, GlossaryHistoryItem, GlossaryHistoryPage, HistoryChangeAction,
+    HistoryItemKind, HistoryPageCursor, LocaleHistoryItem, LocaleHistoryPage, RevertResult,
+    compute_line_diff, format_history_timestamp,
 };
 pub use identity::{PersonRecord, TeamMemberRecord, TeamRecord, TeamRole, detect_os_display_name};
 pub use person_doc::{PERSON_DOC_SCHEMA_VERSION, PersonDoc, PersonProfileSnapshot};

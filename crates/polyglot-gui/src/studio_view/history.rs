@@ -192,6 +192,26 @@ impl HistorySnapshot {
     }
 }
 
+pub(super) fn load_current_history_item_text(
+    db_path: Option<&Path>,
+    root: &Path,
+    locale: &str,
+    entry_key: &str,
+    kind: polyglot_lib::HistoryItemKind,
+) -> String {
+    let Ok(store) = open_store_for_path(db_path) else {
+        return String::new();
+    };
+    let Ok(Some(rec)) = store.get_project_by_root(root) else {
+        return String::new();
+    };
+    store
+        .read_current_locale_item_value(rec.id, locale, entry_key, kind)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
 pub(super) fn open_store_for_path(
     db_path: Option<&Path>,
 ) -> std::result::Result<TranslationStore, polyglot_lib::PolyglotError> {
@@ -984,6 +1004,33 @@ impl PolyglotStudio {
             } => {
                 self.open_history_source_file(project_root.as_deref(), rel_path, window, cx);
             }
+            HistoryPanelEvent::CompareWithCurrent {
+                project_root,
+                locale,
+                entry_key,
+                attribute_name,
+                kind,
+                change_hash_hex,
+                created_at,
+                author_label,
+                historical_value,
+                restore_deleted_previous,
+            } => {
+                self.open_history_diff_modal(
+                    project_root.clone(),
+                    locale.clone(),
+                    entry_key.clone(),
+                    attribute_name.clone(),
+                    *kind,
+                    change_hash_hex.clone(),
+                    *created_at,
+                    author_label.clone(),
+                    historical_value.clone(),
+                    *restore_deleted_previous,
+                    window,
+                    cx,
+                );
+            }
             HistoryPanelEvent::RevertLocaleItem {
                 project_root,
                 locale,
@@ -1023,6 +1070,132 @@ impl PolyglotStudio {
                 );
             }
         }
+    }
+
+    /// Returns the history diff modal entity for inspection in tests.
+    pub fn history_diff_modal(&self) -> Entity<HistoryDiffModal> {
+        self.history_diff_modal.clone()
+    }
+
+    /// Returns `true` when the history diff comparison modal is open.
+    pub fn is_history_diff_modal_open(&self) -> bool {
+        self.history_diff_modal_open
+    }
+
+    pub(super) fn on_history_diff_modal_event(
+        &mut self,
+        _modal: &Entity<HistoryDiffModal>,
+        event: &HistoryDiffModalEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            HistoryDiffModalEvent::Close => {
+                self.history_diff_modal_open = false;
+                cx.notify();
+            }
+            HistoryDiffModalEvent::Revert(target) => {
+                self.history_diff_modal_open = false;
+                self.spawn_locale_history_revert(
+                    target.project_root.clone(),
+                    target.locale.clone(),
+                    target.entry_key.clone(),
+                    target.attribute_name.clone(),
+                    target.kind,
+                    target.change_hash_hex.clone(),
+                    target.restore_deleted_previous,
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_history_diff_modal(
+        &mut self,
+        project_root: Option<PathBuf>,
+        locale: String,
+        entry_key: String,
+        attribute_name: Option<String>,
+        kind: polyglot_lib::HistoryItemKind,
+        change_hash_hex: String,
+        created_at: i64,
+        author_label: String,
+        historical_value: String,
+        restore_deleted_previous: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let proj_ix = project_root
+            .as_deref()
+            .and_then(|root| self.model.projects.iter().position(|p| p.root_dir == root))
+            .or(self.model.active_project_ix);
+        let Some(proj_ix) = proj_ix else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(proj_ix) else {
+            return;
+        };
+        let root = proj.root_dir.clone();
+        let source_dir = proj.config.project.source_dir.clone();
+        let db_path = self.db_path.clone();
+        let readonly = self.is_active_project_ai_locked();
+
+        // If comparing a document that is currently open with unsaved edits, compare against the
+        // live unsaved buffer rather than the older DB snapshot.
+        let unsaved_override = if kind == polyglot_lib::HistoryItemKind::Document {
+            let expected_path = root.join(&source_dir).join(&locale).join(&entry_key);
+            self.pending_source_save
+                .as_ref()
+                .filter(|(p, _, _)| p == &expected_path)
+                .map(|(_, text, _)| text.clone())
+        } else {
+            None
+        };
+
+        cx.spawn_in(window, async move |this, cx| {
+            let current_text = if let Some(text) = unsaved_override {
+                text
+            } else {
+                let loc_bg = locale.clone();
+                let key_bg = entry_key.clone();
+                cx.background_spawn(async move {
+                    load_current_history_item_text(
+                        db_path.as_deref(),
+                        &root,
+                        &loc_bg,
+                        &key_bg,
+                        kind,
+                    )
+                })
+                .await
+            };
+
+            let target = HistoryDiffTarget {
+                project_root,
+                locale,
+                entry_key,
+                attribute_name,
+                kind,
+                change_hash_hex,
+                created_at,
+                author_label,
+                restore_deleted_previous,
+                historical_text: historical_value,
+                current_text,
+                readonly,
+            };
+            let _ = this.update_in(cx, |studio, window, cx| {
+                studio.history_diff_modal_open = true;
+                studio
+                    .history_diff_modal
+                    .update(cx, |modal, cx| modal.open(target, window, cx));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     #[allow(clippy::too_many_arguments)]

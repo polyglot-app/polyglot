@@ -1299,3 +1299,16 @@ settings-general-ai-transcript-open-folder = Ouvrir le dossier
 tooltip-settings-general-ai-transcript-logging = Activer ou désactiver la journalisation JSONL quotidienne des prompts et réponses IA
 tooltip-settings-general-ai-transcript-retention = Nombre de jours de conservation des fichiers de transcription IA (0 = illimité)
 tooltip-settings-general-ai-transcript-open-folder = Ouvrir le dossier des transcriptions IA dans votre gestionnaire de fichiers
+
+# Modale de comparaison d'historique et enregistrement explicite
+history-ctx-compare-current = Comparer avec l'actuel…
+history-diff-title = Comparer avec l'actuel
+history-diff-current-label = Actuel
+history-diff-identical = Cette version historique est identique à la version actuelle.
+editor-save-btn = Enregistrer
+tooltip-editor-save = Enregistrer les modifications du fichier
+menu-save = Enregistrer
+settings-auto-save-on-leave-label = Enregistrer automatiquement les fichiers en quittant
+settings-auto-save-on-leave-desc = Enregistrer automatiquement les modifications non sauvegardées lors du changement de fichier ou de la fermeture d'un onglet sans demander confirmation.
+dialog-unsaved-file-title = Modifications non enregistrées
+dialog-unsaved-file-body = Vous avez des modifications non enregistrées dans « {$file} ». Voulez-vous les enregistrer avant de quitter ?

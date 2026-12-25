@@ -350,6 +350,7 @@ fn defaults_to_system_and_polyglot_and_round_trips() {
         auto_translate_message_editor: true,
         auto_manage_terminology_loanwords: true,
         prefer_message_editor: false,
+        auto_save_on_leave: false,
         spellcheck_enabled: true,
         learned_spellcheck_words: Vec::new(),
         ai_max_tool_rounds: 128,

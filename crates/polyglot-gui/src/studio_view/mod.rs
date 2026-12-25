@@ -49,9 +49,10 @@ use crate::app_menu::{
     EnforceProtectedTerms, ExportArchive, ExtensionMenuAction, FocusSearch, ImportArchive,
     ImportGlossary, ImportProject, MenuPanelVisibility, MinimizeWindow, NewGlossary, NewProject,
     NewSourceFile, NextProjectTab, OpenAbout, OpenProject, OpenRecentProject, OpenSandbox,
-    OpenSettings, PrevProjectTab, RemoveStaleKeys, ShowProject, SyncMissingKeys, ToggleAiChatPanel,
-    ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleEditor, ToggleHistoryPanel, ToggleSidebar,
-    UpdateTranslations, ZoomWindow, abbreviate_home, set_app_menus_with_panels,
+    OpenSettings, PrevProjectTab, RemoveStaleKeys, SaveFile, ShowProject, SyncMissingKeys,
+    ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleEditor,
+    ToggleHistoryPanel, ToggleSidebar, UpdateTranslations, ZoomWindow, abbreviate_home,
+    set_app_menus_with_panels,
 };
 use crate::command_palette::{
     BUILD_PROJECT_SHORTCUT, COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView,
@@ -68,6 +69,7 @@ use crate::extension::{
 use crate::glossary_view::{GlossaryScopeLocales, GlossaryView, GlossaryViewEvent};
 use crate::glossary_wizard_modal::{GlossaryWizardEvent, GlossaryWizardModal};
 use crate::highlighter::{PolyglotLanguage, polyglot_highlighter_factory};
+use crate::history_diff_modal::{HistoryDiffModal, HistoryDiffModalEvent, HistoryDiffTarget};
 use crate::history_panel::{HistoryPanelEvent, HistoryPanelView};
 use crate::i18n::{keys, source_format_label, t, target_format_label, tf};
 use crate::import_wizard_modal::{ImportWizardEvent, ImportWizardModal};
@@ -251,6 +253,8 @@ pub struct PolyglotStudio {
     glossary_wizard: Entity<GlossaryWizardModal>,
     glossary_wizard_open: bool,
     history_panel: Entity<HistoryPanelView>,
+    history_diff_modal: Entity<HistoryDiffModal>,
+    history_diff_modal_open: bool,
     show_history: bool,
     history_panel_width: f32,
     history_selected_locales: HashMap<HistoryLocaleKey, String>,
@@ -404,6 +408,9 @@ impl Render for PolyglotStudio {
             }))
             .on_action(cx.listener(|this, _: &OpenSandbox, window, cx| {
                 this.open_or_download_sandbox(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveFile, window, cx| {
+                this.save_active_source_file(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseProjectTab, window, cx| {
                 if let Some(ix) = this.model.active_project_ix {
@@ -577,6 +584,11 @@ impl Render for PolyglotStudio {
             .when(self.glossary_wizard_open, |root| {
                 root.child(
                     deferred(self.glossary_wizard.clone().into_any_element()).with_priority(10),
+                )
+            })
+            .when(self.history_diff_modal_open, |root| {
+                root.child(
+                    deferred(self.history_diff_modal.clone().into_any_element()).with_priority(10),
                 )
             })
             .when_some(
@@ -1096,6 +1108,12 @@ impl PolyglotStudio {
         let history_panel = cx.new(|cx| HistoryPanelView::new(window, cx));
         let history_panel_sub =
             cx.subscribe_in(&history_panel, window, Self::on_history_panel_event);
+        let history_diff_modal = cx.new(HistoryDiffModal::new);
+        let history_diff_modal_sub = cx.subscribe_in(
+            &history_diff_modal,
+            window,
+            Self::on_history_diff_modal_event,
+        );
         let toolbar_search_input = cx
             .new(|cx| InputState::new(window, cx).placeholder(t(keys::TOOLBAR_SEARCH_PLACEHOLDER)));
         let toolbar_search_sub = cx.subscribe_in(
@@ -1183,6 +1201,8 @@ impl PolyglotStudio {
             glossary_wizard,
             glossary_wizard_open: false,
             history_panel,
+            history_diff_modal,
+            history_diff_modal_open: false,
             show_history,
             history_panel_width,
             history_selected_locales: HashMap::new(),
@@ -1308,6 +1328,7 @@ impl PolyglotStudio {
                 term_editor_panel_sub,
                 glossary_wizard_sub,
                 history_panel_sub,
+                history_diff_modal_sub,
                 toolbar_search_sub,
                 prompts_editor_sub,
             ],

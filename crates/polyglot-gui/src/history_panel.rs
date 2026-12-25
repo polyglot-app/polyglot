@@ -152,6 +152,29 @@ pub enum HistoryPanelEvent {
         /// When `true` (deleted rows), restore from the commit immediately prior to deletion.
         restore_deleted_previous: bool,
     },
+    /// User chose to compare a historical locale item against the current version in a diff modal.
+    CompareWithCurrent {
+        /// Owning project root when opened from a workspace-wide history view.
+        project_root: Option<PathBuf>,
+        /// Locale tag.
+        locale: String,
+        /// Entry key or relative document path.
+        entry_key: String,
+        /// Optional Fluent attribute name.
+        attribute_name: Option<String>,
+        /// Item kind.
+        kind: HistoryItemKind,
+        /// Hex-encoded Automerge `ChangeHash`.
+        change_hash_hex: String,
+        /// Commit timestamp in Unix epoch milliseconds.
+        created_at: i64,
+        /// Author label of the historical commit.
+        author_label: String,
+        /// Historical value (or previous value when deleted).
+        historical_value: String,
+        /// When `true` (deleted rows), reverting restores the commit immediately prior to deletion.
+        restore_deleted_previous: bool,
+    },
     /// User chose to open the source file containing this history item.
     OpenFile {
         /// Owning project root when opening from a workspace-wide history view.
@@ -898,6 +921,57 @@ impl HistoryPanelView {
         cx.notify();
     }
 
+    /// Triggers a compare-with-current diff modal event for row `ix`.
+    pub fn trigger_compare_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(visible) = self.visible_rows.get(ix) else {
+            return;
+        };
+        let Some(item) = visible.item() else {
+            return;
+        };
+        let is_current_live = matches!(visible, VisibleHistoryRow::Primary { .. })
+            && item.action() != HistoryChangeAction::Deleted;
+        if is_current_live {
+            return;
+        }
+        let historical_value = item
+            .value()
+            .or_else(|| item.previous_value())
+            .unwrap_or_default()
+            .to_string();
+        match item {
+            HistoryRowItem::Locale(item) => {
+                cx.emit(HistoryPanelEvent::CompareWithCurrent {
+                    project_root: None,
+                    locale: item.locale.clone(),
+                    entry_key: item.entry_key.clone(),
+                    attribute_name: item.attribute_name.clone(),
+                    kind: item.kind,
+                    change_hash_hex: item.change_hash_hex.clone(),
+                    created_at: item.created_at,
+                    author_label: item.author_label.clone(),
+                    historical_value,
+                    restore_deleted_previous: item.action == HistoryChangeAction::Deleted,
+                });
+            }
+            HistoryRowItem::WorkspaceLocale(ws) => {
+                cx.emit(HistoryPanelEvent::CompareWithCurrent {
+                    project_root: Some(ws.project_root.clone()),
+                    locale: ws.item.locale.clone(),
+                    entry_key: ws.item.entry_key.clone(),
+                    attribute_name: ws.item.attribute_name.clone(),
+                    kind: ws.item.kind,
+                    change_hash_hex: ws.item.change_hash_hex.clone(),
+                    created_at: ws.item.created_at,
+                    author_label: ws.item.author_label.clone(),
+                    historical_value,
+                    restore_deleted_previous: ws.item.action == HistoryChangeAction::Deleted,
+                });
+            }
+            HistoryRowItem::Glossary(_) => {}
+        }
+    }
+
     /// Triggers a revert event for row `ix` (primary or expanded child; also invoked from context menu).
     pub fn trigger_revert_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.is_busy || self.readonly {
@@ -1385,6 +1459,7 @@ impl HistoryPanelView {
 
         let is_current_live = !is_child && !is_deleted;
         let revert_disabled = self.is_busy || self.readonly || is_current_live;
+        let can_compare = !is_current_live && !matches!(row, HistoryRowItem::Glossary(_));
         let primary_header = (!is_child).then(|| {
             h_flex()
                 .w_full()
@@ -1514,6 +1589,7 @@ impl HistoryPanelView {
                     ix,
                     is_deleted,
                     revert_disabled,
+                    can_compare,
                     open_file_target.clone(),
                     copy_text.clone(),
                 )
@@ -1522,12 +1598,14 @@ impl HistoryPanelView {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_row_context_menu(
     menu: PopupMenu,
     view_entity: Entity<HistoryPanelView>,
     ix: usize,
     is_deleted: bool,
     revert_disabled: bool,
+    can_compare: bool,
     open_file_target: Option<(Option<PathBuf>, String, String)>,
     copy_text: String,
 ) -> PopupMenu {
@@ -1536,8 +1614,21 @@ fn build_row_context_menu(
     } else {
         t(keys::HISTORY_CTX_REVERT)
     };
+    let view_cmp = view_entity.clone();
+    let mut menu = menu;
+    if can_compare {
+        menu = menu.item(
+            PopupMenuItem::new(t(keys::HISTORY_CTX_COMPARE_CURRENT))
+                .icon(IconName::Eye)
+                .on_click(move |_, _window, cx| {
+                    view_cmp.update(cx, |this, cx| {
+                        this.trigger_compare_row(ix, cx);
+                    });
+                }),
+        );
+    }
     let view_rev = view_entity.clone();
-    let mut menu = menu.item(
+    menu = menu.item(
         PopupMenuItem::new(revert_label)
             .icon(IconName::Undo2)
             .disabled(revert_disabled)

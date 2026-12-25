@@ -543,6 +543,10 @@ pub struct GuiSettings {
     /// (with the project summary split view) over the raw text editor.
     #[serde(default = "default_true")]
     pub prefer_message_editor: bool,
+    /// Whether unsaved file edits in the raw text editor are automatically saved when
+    /// navigating away (default `true`); when `false`, a confirmation dialog is shown.
+    #[serde(default = "default_true")]
+    pub auto_save_on_leave: bool,
     /// Whether native OS spell checking is enabled in the Message Editor.
     #[serde(default = "default_true")]
     pub spellcheck_enabled: bool,
@@ -587,6 +591,7 @@ impl Default for GuiSettings {
             auto_translate_message_editor: false,
             auto_manage_terminology_loanwords: false,
             prefer_message_editor: true,
+            auto_save_on_leave: true,
             spellcheck_enabled: true,
             learned_spellcheck_words: Vec::new(),
             ai_max_tool_rounds: crate::ai::MAX_TOOL_ROUNDS,

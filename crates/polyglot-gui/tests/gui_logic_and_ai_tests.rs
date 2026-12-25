@@ -1827,6 +1827,7 @@ mod settings_themes_search_menu_tests {
             auto_translate_message_editor: false,
             auto_manage_terminology_loanwords: false,
             prefer_message_editor: true,
+            auto_save_on_leave: true,
             spellcheck_enabled: true,
             learned_spellcheck_words: Vec::new(),
             ai_max_tool_rounds: 9999,

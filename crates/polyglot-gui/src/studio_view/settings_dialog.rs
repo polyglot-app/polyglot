@@ -671,6 +671,20 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    /// Enables or disables automatically saving unsaved file edits when navigating away.
+    pub fn set_auto_save_on_leave(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.auto_save_on_leave == enabled {
+            return;
+        }
+        self.settings.auto_save_on_leave = enabled;
+        if !self.is_persist_disabled()
+            && let Err(err) = self.settings.save()
+        {
+            warn!(error = %err, "failed to persist auto_save_on_leave setting");
+        }
+        cx.notify();
+    }
+
     /// Enables or disables native OS spell checking in the Message Editor.
     pub fn set_spellcheck_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.settings.spellcheck_enabled == enabled {
@@ -769,6 +783,7 @@ impl PolyglotStudio {
             auto_translate_message_editor,
             auto_manage_terminology_loanwords,
             prefer_message_editor,
+            auto_save_on_leave,
             spellcheck_enabled,
             ai_transcript_logging,
         ) = {
@@ -778,6 +793,7 @@ impl PolyglotStudio {
                 s.auto_translate_message_editor,
                 s.auto_manage_terminology_loanwords,
                 s.prefer_message_editor,
+                s.auto_save_on_leave,
                 s.spellcheck_enabled,
                 s.ai_transcript_logging,
             )
@@ -938,6 +954,11 @@ impl PolyglotStudio {
                     .child(Self::render_settings_prefer_message_editor_row(
                         studio,
                         prefer_message_editor,
+                        cx,
+                    ))
+                    .child(Self::render_settings_auto_save_on_leave_row(
+                        studio,
+                        auto_save_on_leave,
                         cx,
                     ))
                     .when(cfg!(feature = "spellcheck"), |col| {
@@ -1455,6 +1476,68 @@ impl PolyglotStudio {
                                 let enabled = *checked;
                                 studio_for_switch.update(cx, |studio, cx| {
                                     studio.set_prefer_message_editor(enabled, cx);
+                                });
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings_auto_save_on_leave_row(
+        studio: &Entity<Self>,
+        auto_save_on_leave: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let studio_for_switch = studio.clone();
+        let label = t(keys::SETTINGS_AUTO_SAVE_ON_LEAVE_LABEL);
+        let desc = t(keys::SETTINGS_AUTO_SAVE_ON_LEAVE_DESC);
+
+        h_flex()
+            .w_full()
+            .px_3()
+            .py_2p5()
+            .gap_4()
+            .items_center()
+            .justify_between()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .text_color(cx.theme().foreground)
+                            .child(label.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(desc.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .id("settings-general-auto-save-on-leave-wrap")
+                    .flex_shrink_0()
+                    .accessibility_id("settings.general.auto-save-on-leave")
+                    .tooltip(text_tooltip(desc))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .child(
+                        Switch::new("settings-general-auto-save-on-leave-switch")
+                            .accessibility_label(label)
+                            .small()
+                            .checked(auto_save_on_leave)
+                            .on_click(move |checked, _, cx| {
+                                let enabled = *checked;
+                                studio_for_switch.update(cx, |studio, cx| {
+                                    studio.set_auto_save_on_leave(enabled, cx);
                                 });
                             }),
                     ),
