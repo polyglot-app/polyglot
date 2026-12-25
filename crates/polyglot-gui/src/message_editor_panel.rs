@@ -764,6 +764,11 @@ impl MessageEditorPanel {
         self.locale_notes.get(locale).map(String::as_str)
     }
 
+    /// Returns `true` when the inline editor is currently editing a message or locale note.
+    pub fn is_editing(&self) -> bool {
+        self.editing_locale.is_some()
+    }
+
     /// Returns `true` when the inline editor is currently editing a locale note.
     pub fn is_editing_note(&self) -> bool {
         self.editing_locale.is_some() && self.editing_mode == MessageEditMode::Note
@@ -1504,7 +1509,7 @@ impl MessageEditorPanel {
         let mods = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
         if self.editing_locale.is_some()
-            && key == "enter"
+            && matches!(key, "enter" | "s")
             && (mods.platform || mods.control)
             && !mods.alt
             && !mods.shift

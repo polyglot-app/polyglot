@@ -425,6 +425,12 @@ impl Render for PolyglotStudio {
                 if this.editing_file_note.is_some() {
                     this.save_editing_file_note(false, window, cx);
                     this.source_editor.update(cx, |ed, cx| ed.focus(window, cx));
+                } else if this.message_editor_panel_open
+                    && this.message_editor_panel.read(cx).is_editing()
+                {
+                    this.message_editor_panel.update(cx, |panel, cx| {
+                        panel.save_editing(window, cx);
+                    });
                 } else {
                     this.save_active_source_file(window, cx);
                 }
