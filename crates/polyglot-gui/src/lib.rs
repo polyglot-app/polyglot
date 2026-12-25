@@ -12,6 +12,8 @@ pub mod config_editor;
 pub mod deep_link;
 /// Pure diagnostic grouping and row-flattening helpers for the Diagnostics panel.
 pub mod diagnostics_groups;
+/// File-editor locale notes gutter provider, `.mf2` line index and split-rail types.
+pub mod editor_notes;
 /// Extension traits, branding metadata and host-command bridge for commercial editions.
 pub mod extension;
 /// CAT glossary management view.

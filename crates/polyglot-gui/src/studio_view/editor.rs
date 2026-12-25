@@ -155,6 +155,7 @@ impl PolyglotStudio {
             });
             self.sync_config_editor_readonly(cx);
         }
+        self.reload_active_file_notes(cx);
         cx.notify();
     }
 
@@ -1214,6 +1215,7 @@ impl PolyglotStudio {
                 self.schedule_db_sync(&[project_ix], window, cx);
             }
         }
+        self.reload_active_file_notes(cx);
         cx.notify();
     }
 
@@ -1650,19 +1652,7 @@ impl PolyglotStudio {
                         })
                         .into_any_element()
                 } else if self.model.active_file().is_some() {
-                    div()
-                        .id("editor-source-wrap")
-                        .accessibility_id("editor.source")
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            Editor::new(&self.source_editor)
-                                .aria_label(t(keys::TOOLTIP_EDITOR_SOURCE))
-                                .readonly(is_ai_locked)
-                                .bordered(false)
-                                .size_full(),
-                        )
-                        .into_any_element()
+                    self.render_source_editor_with_notes(is_ai_locked, cx)
                 } else {
                     self.render_launch_view(cx)
                 },
@@ -1703,6 +1693,41 @@ impl PolyglotStudio {
                             .flex_none()
                             .items_center()
                             .gap_1p5()
+                            .when(
+                                !is_output
+                                    && self.model.active_file().is_some_and(|p| {
+                                        !p.file_name().is_some_and(|n| {
+                                            n.eq_ignore_ascii_case("polyglot.toml")
+                                        })
+                                    }),
+                                |row| {
+                                    let note_count = self.file_notes_cards.len();
+                                    let label = if note_count > 0 {
+                                        format!(
+                                            "{} ({note_count})",
+                                            t(keys::EDITOR_NOTES_TOGGLE_BTN)
+                                        )
+                                    } else {
+                                        t(keys::EDITOR_NOTES_TOGGLE_BTN)
+                                    };
+                                    row.child(with_tooltip(
+                                        "source-editor-notes-tip",
+                                        t(keys::TOOLTIP_EDITOR_NOTES_TOGGLE),
+                                        Button::new("source-editor-notes-btn")
+                                            .accessibility_id("editor.notes-toggle")
+                                            .accessibility_label(t(
+                                                keys::TOOLTIP_EDITOR_NOTES_TOGGLE,
+                                            ))
+                                            .xsmall()
+                                            .when(self.is_file_notes_open(), |b| b.primary())
+                                            .when(!self.is_file_notes_open(), |b| b.ghost())
+                                            .label(label)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_file_notes_pane(cx);
+                                            })),
+                                    ))
+                                },
+                            )
                             .when(
                                 !is_output && !is_ai_locked && self.pending_source_save.is_some(),
                                 |row| {

@@ -94,6 +94,17 @@ pub enum MessageEditorPanelEvent {
         /// Target locale tag.
         locale: String,
     },
+    /// Emitted when the user saves or clears a locale-specific note from inline note editing.
+    SaveLocaleNote {
+        /// Optional target project index when opened from a workspace summary.
+        project_ix: Option<usize>,
+        /// Message key being annotated.
+        key: String,
+        /// Locale tag whose note was updated.
+        locale: String,
+        /// New note text (empty / whitespace deletes the note).
+        body: String,
+    },
     /// Emitted when the user clicks Save to persist edited locale values and recompile.
     SaveLocaleEdits {
         /// Optional target project index when opened from a workspace summary.
@@ -150,6 +161,13 @@ struct VariableField {
     input: Entity<InputState>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum MessageEditMode {
+    #[default]
+    Message,
+    Note,
+}
+
 /// Docked editor split panel showing live-formatted previews of a message across all locales
 /// with click-to-edit inline value editing, instant single-message compiler checks, explicit
 /// Save, unsaved-change tracking and Next message navigation.
@@ -168,8 +186,11 @@ pub struct MessageEditorPanel {
     var_fields: Vec<VariableField>,
     list_state: ListState,
     editing_locale: Option<String>,
+    editing_mode: MessageEditMode,
     edit_input: Option<Entity<TextareaState>>,
     edit_sub: Option<Subscription>,
+    locale_notes: BTreeMap<String, String>,
+    expanded_note_locales: HashSet<String>,
     saved_values: BTreeMap<String, Option<String>>,
     saved_entries: BTreeMap<String, PreviewLocaleEntry>,
     dirty_locales: BTreeMap<String, String>,
@@ -216,8 +237,11 @@ impl MessageEditorPanel {
             var_fields: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
             editing_locale: None,
+            editing_mode: MessageEditMode::Message,
             edit_input: None,
             edit_sub: None,
+            locale_notes: BTreeMap::new(),
+            expanded_note_locales: HashSet::new(),
             saved_values: BTreeMap::new(),
             saved_entries: BTreeMap::new(),
             dirty_locales: BTreeMap::new(),
@@ -283,9 +307,12 @@ impl MessageEditorPanel {
         cx: &mut Context<Self>,
     ) {
         self.editing_locale = None;
+        self.editing_mode = MessageEditMode::Message;
         self.edit_input = None;
         self.edit_sub = None;
         self.edit_diagnostic = None;
+        self.locale_notes.clear();
+        self.expanded_note_locales.clear();
         self.undo_ai_translation = None;
         self.translation_error = None;
         self.translation_notice = None;
@@ -694,6 +721,120 @@ impl MessageEditorPanel {
         });
     }
 
+    /// Updates the cached locale-specific notes for the currently open message key.
+    pub fn set_locale_notes(&mut self, notes: BTreeMap<String, String>, cx: &mut Context<Self>) {
+        self.locale_notes = notes;
+        self.expanded_note_locales
+            .retain(|loc| self.locale_notes.contains_key(loc));
+        let count = self.visible_locale_indices.len();
+        if count > 0 {
+            self.list_state.remeasure_items(0..count);
+        }
+        cx.notify();
+    }
+
+    /// Returns the cached note text for `locale`, if any.
+    pub fn locale_note(&self, locale: &str) -> Option<&str> {
+        self.locale_notes.get(locale).map(String::as_str)
+    }
+
+    /// Returns `true` when the inline editor is currently editing a locale note.
+    pub fn is_editing_note(&self) -> bool {
+        self.editing_locale.is_some() && self.editing_mode == MessageEditMode::Note
+    }
+
+    /// Returns `true` when the `<details>` note disclosure for `locale` is expanded.
+    pub fn is_note_expanded(&self, locale: &str) -> bool {
+        self.expanded_note_locales.contains(locale)
+    }
+
+    /// Toggles the `<details>` note disclosure for `locale` and remeasures its row.
+    pub fn toggle_note_expanded(&mut self, locale: &str, cx: &mut Context<Self>) {
+        if !self.expanded_note_locales.remove(locale) {
+            self.expanded_note_locales.insert(locale.to_string());
+        }
+        if let Some(ix) = self.locale_index(locale) {
+            self.list_state.remeasure_items(ix..ix + 1);
+        }
+        cx.notify();
+    }
+
+    fn flush_or_guard_active_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.editing_mode == MessageEditMode::Note {
+            self.save_editing(window, cx);
+            return true;
+        }
+        self.sync_active_input_state(window, cx);
+        if self.has_edit_error() {
+            if let Some(ref input) = self.edit_input {
+                input.read(cx).focus_handle(cx).focus(window, cx);
+            }
+            cx.notify();
+            return false;
+        }
+        if self.has_unsaved_changes() {
+            self.save_editing(window, cx);
+        }
+        true
+    }
+
+    /// Switches `locale` into inline note-editing mode, reusing the same `edit_input` textarea
+    /// with a visual "Editing note" marker.
+    pub fn start_editing_note(
+        &mut self,
+        locale: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editing_locale.as_deref() == Some(locale)
+            && self.editing_mode == MessageEditMode::Note
+        {
+            return;
+        }
+        if self.editing_locale.is_some() && !self.flush_or_guard_active_edit(window, cx) {
+            return;
+        }
+        let prev_ix = self
+            .editing_locale
+            .as_deref()
+            .and_then(|l| self.locale_index(l));
+        let Some(entry_ix) = self.locale_index(locale) else {
+            return;
+        };
+        let initial_note = self.locale_notes.get(locale).cloned().unwrap_or_default();
+        let placeholder = tf(
+            keys::MESSAGE_EDITOR_NOTE_PLACEHOLDER,
+            &[("locale", locale.into())],
+        );
+        let end_offset = initial_note.len();
+        let input = cx.new(|cx| {
+            let mut state = TextareaState::new(window, cx).placeholder(placeholder);
+            state.set_value(initial_note.clone(), window, cx);
+            state.set_selected_range(end_offset..end_offset, cx);
+            state
+        });
+        input.read(cx).focus_handle(cx).focus(window, cx);
+
+        let loc_owned = locale.to_string();
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            move |this, state, event: &InputEvent, window, cx| {
+                this.on_edit_input_change(&loc_owned, state, event, window, cx);
+            },
+        );
+        self.editing_locale = Some(locale.to_string());
+        self.editing_mode = MessageEditMode::Note;
+        self.edit_input = Some(input);
+        self.edit_sub = Some(sub);
+        self.edit_diagnostic = None;
+        if let Some(p) = prev_ix {
+            self.list_state.remeasure_items(p..p + 1);
+        }
+        self.list_state.remeasure_items(entry_ix..entry_ix + 1);
+        cx.notify();
+    }
+
     /// Switches `locale` into inline value-only edit mode.
     ///
     /// When switching away from another actively edited locale:
@@ -706,8 +847,13 @@ impl MessageEditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.editing_locale.as_deref() == Some(locale) {
+        if self.editing_locale.as_deref() == Some(locale)
+            && self.editing_mode == MessageEditMode::Message
+        {
             return;
+        }
+        if self.editing_locale.is_some() && self.editing_mode == MessageEditMode::Note {
+            self.save_editing(window, cx);
         }
         let target_is_source = self
             .snapshot
@@ -773,6 +919,7 @@ impl MessageEditorPanel {
             },
         );
         self.editing_locale = Some(locale.to_string());
+        self.editing_mode = MessageEditMode::Message;
         self.edit_input = Some(input);
         self.edit_sub = Some(sub);
         self.edit_diagnostic = self
@@ -791,20 +938,24 @@ impl MessageEditorPanel {
         let Some(locale) = self.editing_locale.take() else {
             return;
         };
+        let was_note = self.editing_mode == MessageEditMode::Note;
+        self.editing_mode = MessageEditMode::Message;
         let prev_ix = self.locale_index(&locale);
-        self.dirty_locales.remove(&locale);
         let mut restored = false;
-        if let Some(saved) = self.saved_entries.get(&locale).cloned()
-            && let Some(snapshot) = self.snapshot.as_mut()
-            && let Some(entry) = snapshot.locales.iter_mut().find(|e| e.locale == locale)
-        {
-            let was_source = entry.is_source;
-            *entry = saved;
-            if was_source {
-                reclassify_target_statuses(snapshot);
+        if !was_note {
+            self.dirty_locales.remove(&locale);
+            if let Some(saved) = self.saved_entries.get(&locale).cloned()
+                && let Some(snapshot) = self.snapshot.as_mut()
+                && let Some(entry) = snapshot.locales.iter_mut().find(|e| e.locale == locale)
+            {
+                let was_source = entry.is_source;
+                *entry = saved;
+                if was_source {
+                    reclassify_target_statuses(snapshot);
+                }
+                snapshot.refresh_variables();
+                restored = true;
             }
-            snapshot.refresh_variables();
-            restored = true;
         }
         self.edit_input = None;
         self.edit_sub = None;
@@ -822,6 +973,41 @@ impl MessageEditorPanel {
     /// Saves all unsaved message edits (when there are no compiler errors), exits edit mode
     /// and emits [`MessageEditorPanelEvent::SaveLocaleEdits`].
     pub fn save_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_mode == MessageEditMode::Note {
+            let Some(locale) = self.editing_locale.take() else {
+                return;
+            };
+            self.editing_mode = MessageEditMode::Message;
+            let body = self
+                .edit_input
+                .take()
+                .map(|inp| inp.read(cx).value().to_string())
+                .unwrap_or_default();
+            self.edit_sub = None;
+            self.edit_diagnostic = None;
+            let trimmed = body.trim();
+            if trimmed.is_empty() {
+                self.locale_notes.remove(&locale);
+                self.expanded_note_locales.remove(&locale);
+            } else {
+                self.locale_notes.insert(locale.clone(), body.clone());
+                self.expanded_note_locales.insert(locale.clone());
+            }
+            if let Some(ix) = self.locale_index(&locale) {
+                self.list_state.remeasure_items(ix..ix + 1);
+            }
+            if let Some(key) = self.snapshot.as_ref().map(|s| s.key.clone()) {
+                cx.emit(MessageEditorPanelEvent::SaveLocaleNote {
+                    project_ix: self.project_ix,
+                    key,
+                    locale,
+                    body,
+                });
+            }
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return;
+        }
         self.sync_active_input_state(window, cx);
         if self.has_edit_error() {
             return;
@@ -910,9 +1096,12 @@ impl MessageEditorPanel {
             .as_deref()
             .and_then(|l| self.locale_index(l));
         self.editing_locale = None;
+        self.editing_mode = MessageEditMode::Message;
         self.edit_input = None;
         self.edit_sub = None;
         self.edit_diagnostic = None;
+        self.locale_notes.clear();
+        self.expanded_note_locales.clear();
         if let Some(p) = prev_ix {
             self.list_state.remeasure_items(p..p + 1);
         }
@@ -923,9 +1112,12 @@ impl MessageEditorPanel {
     pub fn discard_unsaved_changes(&mut self, cx: &mut Context<Self>) {
         self.dirty_locales.clear();
         self.editing_locale = None;
+        self.editing_mode = MessageEditMode::Message;
         self.edit_input = None;
         self.edit_sub = None;
         self.edit_diagnostic = None;
+        self.locale_notes.clear();
+        self.expanded_note_locales.clear();
         cx.notify();
     }
 
@@ -948,6 +1140,9 @@ impl MessageEditorPanel {
     }
 
     fn sync_active_input_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_mode == MessageEditMode::Note {
+            return;
+        }
         if let (Some(locale), Some(input)) = (self.editing_locale.clone(), self.edit_input.as_ref())
         {
             let current = input.read(cx).value().to_string();
@@ -1142,7 +1337,7 @@ impl MessageEditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(event, InputEvent::Change) {
+        if !matches!(event, InputEvent::Change) || self.editing_mode == MessageEditMode::Note {
             return;
         }
         let next = state.read(cx).value().to_string();
@@ -1661,9 +1856,26 @@ impl MessageEditorPanel {
         let is_dirty = self.dirty_locales.contains_key(&entry.locale);
 
         if is_editing && let Some(ref edit_input) = self.edit_input {
+            let is_note_edit = self.editing_mode == MessageEditMode::Note;
             let save_tip = t(keys::TOOLTIP_PREVIEW_EDIT_SAVE);
-            let edit_diag = self.edit_diagnostic.clone();
-            let has_error = self.has_edit_error();
+            let edit_diag = if is_note_edit {
+                None
+            } else {
+                self.edit_diagnostic.clone()
+            };
+            let has_error = !is_note_edit && self.has_edit_error();
+            let border_color = if has_error {
+                cx.theme().danger
+            } else if is_note_edit {
+                cx.theme().info
+            } else {
+                cx.theme().primary
+            };
+            let bg_color = if is_note_edit {
+                cx.theme().info.opacity(0.06)
+            } else {
+                cx.theme().primary.opacity(0.05)
+            };
             return v_flex()
                 .id(("message-preview-locale-row", ix))
                 .test_support()
@@ -1674,12 +1886,8 @@ impl MessageEditorPanel {
                 .gap_2()
                 .rounded(cx.theme().radius)
                 .border_1()
-                .border_color(if has_error {
-                    cx.theme().danger
-                } else {
-                    cx.theme().primary
-                })
-                .bg(cx.theme().primary.opacity(0.05))
+                .border_color(border_color)
+                .bg(bg_color)
                 .child(
                     h_flex()
                         .w_full()
@@ -1698,8 +1906,17 @@ impl MessageEditorPanel {
                                         .text_color(cx.theme().foreground)
                                         .child(SharedString::from(entry.locale.clone())),
                                 )
-                                .child(status_chip(status_label, status_color, cx))
-                                .when(is_dirty, |this| {
+                                .when(is_note_edit, |this| {
+                                    this.child(status_chip(
+                                        t(keys::MESSAGE_EDITOR_EDITING_NOTE_BADGE),
+                                        cx.theme().info,
+                                        cx,
+                                    ))
+                                })
+                                .when(!is_note_edit, |this| {
+                                    this.child(status_chip(status_label, status_color, cx))
+                                })
+                                .when(!is_note_edit && is_dirty, |this| {
                                     this.child(status_chip(
                                         t(keys::PREVIEW_UNSAVED_BADGE),
                                         cx.theme().warning,
@@ -1860,6 +2077,15 @@ impl MessageEditorPanel {
                         cx.theme().foreground
                     })
                     .child(SharedString::from(display_text)),
+            )
+            .when_some(
+                self.locale_notes
+                    .get(&entry.locale)
+                    .filter(|n| !n.trim().is_empty())
+                    .cloned(),
+                |this, note_body| {
+                    this.child(self.render_locale_note_disclosure(ix, &entry.locale, note_body, cx))
+                },
             );
 
         let panel_entity = cx.entity().clone();
@@ -1896,6 +2122,113 @@ impl MessageEditorPanel {
             .into_any_element()
         }
     }
+    fn render_locale_note_disclosure(
+        &self,
+        ix: usize,
+        locale: &str,
+        note_body: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let expanded = self.expanded_note_locales.contains(locale);
+        let chevron = if expanded {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        let loc_toggle = locale.to_string();
+        let loc_edit = locale.to_string();
+        let preview_line = note_body
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        v_flex()
+            .w_full()
+            .pt_1()
+            .mt_0p5()
+            .border_t_1()
+            .border_color(cx.theme().border.opacity(0.6))
+            .gap_1()
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(
+                h_flex()
+                    .id(("message-editor-note-toggle", ix))
+                    .test_support()
+                    .accessibility_id(format!("message-editor-panel.note-toggle.{locale}"))
+                    .aria_label(t(keys::TOOLTIP_MESSAGE_EDITOR_NOTE_TOGGLE))
+                    .tooltip(text_tooltip(t(keys::TOOLTIP_MESSAGE_EDITOR_NOTE_TOGGLE)))
+                    .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                    .w_full()
+                    .items_center()
+                    .gap_1p5()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(cx.theme().info)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_note_expanded(&loc_toggle, cx);
+                    }))
+                    .child(Icon::new(chevron).size_3().text_color(cx.theme().info))
+                    .child(
+                        div()
+                            .font_medium()
+                            .flex_shrink_0()
+                            .child(t(keys::MESSAGE_EDITOR_NOTE_TOGGLE)),
+                    )
+                    .when(!expanded && !preview_line.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(SharedString::from(preview_line)),
+                        )
+                    }),
+            )
+            .when(expanded, |col| {
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .justify_between()
+                        .gap_2()
+                        .px_2()
+                        .py_1p5()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().info.opacity(0.08))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(SharedString::from(note_body)),
+                        )
+                        .child(with_tooltip(
+                            ("message-editor-note-edit-tip", ix),
+                            t(keys::CTX_EDIT_NOTES),
+                            Button::new(("message-editor-note-edit-btn", ix))
+                                .accessibility_id(format!(
+                                    "message-editor-panel.note-edit.{locale}"
+                                ))
+                                .accessibility_label(t(keys::CTX_EDIT_NOTES))
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::Pencil)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.start_editing_note(&loc_edit, window, cx);
+                                })),
+                        )),
+                )
+            })
+            .into_any_element()
+    }
 }
 
 fn build_source_locale_row_context_menu(
@@ -1905,7 +2238,18 @@ fn build_source_locale_row_context_menu(
     key: String,
     locale: String,
 ) -> PopupMenu {
+    let panel_note = panel_entity.clone();
+    let loc_note = locale.clone();
     menu.item(
+        PopupMenuItem::new(t(keys::CTX_EDIT_NOTES))
+            .icon(IconName::FileText)
+            .on_click(move |_, window, cx| {
+                panel_note.update(cx, |panel, cx| {
+                    panel.start_editing_note(&loc_note, window, cx);
+                });
+            }),
+    )
+    .item(
         PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
             .icon(IconName::Undo2)
             .on_click(move |_, _window, cx| {
@@ -1981,6 +2325,8 @@ fn build_target_locale_row_context_menu(
     }
     let panel_hist = panel_entity.clone();
     let loc_hist = locale.clone();
+    let panel_note = panel_entity.clone();
+    let loc_note = locale.clone();
     menu.item(
         PopupMenuItem::new(t(keys::MESSAGE_EDITOR_CTX_TRANSLATE))
             .icon(IconName::Sparkles)
@@ -1992,6 +2338,15 @@ fn build_target_locale_row_context_menu(
             }),
     )
     .separator()
+    .item(
+        PopupMenuItem::new(t(keys::CTX_EDIT_NOTES))
+            .icon(IconName::FileText)
+            .on_click(move |_, window, cx| {
+                panel_note.update(cx, |panel, cx| {
+                    panel.start_editing_note(&loc_note, window, cx);
+                });
+            }),
+    )
     .item(
         PopupMenuItem::new(t(keys::CTX_SHOW_MESSAGE_HISTORY))
             .icon(IconName::Undo2)

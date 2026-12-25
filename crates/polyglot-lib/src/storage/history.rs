@@ -32,6 +32,8 @@ pub enum HistoryItemKind {
     ResourceComment,
     /// Plain-text document file (`documents.<rel_path>.content`, e.g. `.md` or `.txt`).
     Document,
+    /// Locale-specific collaborative note on a message or document line.
+    Note,
     /// Glossary term definition or metadata edit.
     GlossaryTerm,
     /// Glossary per-locale target translation edit.
@@ -408,6 +410,8 @@ enum LocaleTouchedSection {
     Message,
     File,
     Document,
+    MessageNote,
+    DocumentNote,
 }
 
 struct ChangeRowMeta {
@@ -504,6 +508,12 @@ impl TranslationStore {
                 touched.terms.retain(|k| allowed.terms.contains(k));
                 touched.files.retain(|k| allowed.files.contains(k));
                 touched.documents.retain(|k| allowed.documents.contains(k));
+                touched
+                    .message_notes
+                    .retain(|k| allowed.message_notes.contains(k));
+                touched
+                    .document_notes
+                    .retain(|k| allowed.document_notes.contains(k));
             }
             let next_cursor = extract_locale_commit_slice(
                 &full_doc, &touched, before, after, &rows[idx], locale, commit_end, key_offset,
@@ -764,6 +774,32 @@ impl TranslationStore {
                 return Ok((!comments.is_empty()).then(|| comments.join("\n")));
             }
             HistoryItemKind::Document => {}
+            HistoryItemKind::Note => {
+                let msg_body: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT body FROM locale_notes
+                         WHERE project_id = ?1 AND locale = ?2 AND target_kind = 'message' AND target_key = ?3",
+                        params![project_id, locale, entry_key],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if msg_body.is_some() {
+                    return Ok(msg_body);
+                }
+                let doc_body: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT body FROM locale_notes
+                         WHERE project_id = ?1 AND locale = ?2 AND target_kind = 'document'
+                           AND (target_key = ?3 OR id = ?3)
+                         LIMIT 1",
+                        params![project_id, locale, entry_key],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                return Ok(doc_body);
+            }
             HistoryItemKind::Attribute
             | HistoryItemKind::Term
             | HistoryItemKind::GlossaryTerm
@@ -1016,6 +1052,15 @@ impl TranslationStore {
                 &hist_doc,
                 short_hash,
             ),
+            HistoryItemKind::Note => self.revert_note(
+                project_root,
+                config,
+                locale,
+                entry_key,
+                attribute_name,
+                &hist_doc,
+                short_hash,
+            ),
             HistoryItemKind::Attribute
             | HistoryItemKind::Term
             | HistoryItemKind::GlossaryTerm
@@ -1250,6 +1295,50 @@ impl TranslationStore {
             materialized_paths: vec![out_path],
         })
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn revert_note(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        entry_key: &str,
+        attribute_name: Option<&str>,
+        hist_doc: &LocaleDoc,
+        short_hash: &str,
+    ) -> Result<RevertResult, PolyglotError> {
+        if let Some(note_id) = attribute_name {
+            let hist_notes = hist_doc.read_document_notes()?;
+            let Some(hist_note) = hist_notes.into_iter().find(|n| n.id == note_id) else {
+                return Err(PolyglotError::Storage(format!(
+                    "document note '{note_id}' did not exist at revision {short_hash}"
+                )));
+            };
+            self.upsert_document_note(
+                project_root,
+                config,
+                locale,
+                &hist_note.rel_path,
+                Some(note_id),
+                hist_note.line,
+                &hist_note.body,
+            )?;
+        } else {
+            let hist_notes = hist_doc.read_message_notes()?;
+            let Some(hist_note) = hist_notes.get(entry_key) else {
+                return Err(PolyglotError::Storage(format!(
+                    "message note '{entry_key}' did not exist at revision {short_hash}"
+                )));
+            };
+            self.upsert_message_note(project_root, config, locale, entry_key, &hist_note.body)?;
+        }
+        let project = self.sync_project_config(project_root, config)?;
+        let hash_hex = latest_locale_change_hex(&self.conn, project.id, locale)?;
+        Ok(RevertResult {
+            change_hash_hex: hash_hex,
+            materialized_paths: Vec::new(),
+        })
+    }
 }
 
 fn load_locale_change_rows(
@@ -1336,6 +1425,8 @@ fn collect_edited_locale_keys(
         edited.terms.extend(touched.terms);
         edited.files.extend(touched.files);
         edited.documents.extend(touched.documents);
+        edited.message_notes.extend(touched.message_notes);
+        edited.document_notes.extend(touched.document_notes);
     }
     edited
 }
@@ -1364,7 +1455,11 @@ fn extract_locale_commit_slice(
     page_size: usize,
     out: &mut Vec<LocaleHistoryItem>,
 ) -> Result<Option<HistoryPageCursor>, PolyglotError> {
-    let total_keys = touched.messages.len() + touched.files.len() + touched.documents.len();
+    let total_keys = touched.messages.len()
+        + touched.files.len()
+        + touched.documents.len()
+        + touched.message_notes.len()
+        + touched.document_notes.len();
     if key_offset >= total_keys {
         return Ok(None);
     }
@@ -1399,6 +1494,26 @@ fn extract_locale_commit_slice(
     } else {
         None
     };
+    let prev_msg_notes = if !touched.message_notes.is_empty() {
+        full_doc.section_map_at("message_notes", before)?
+    } else {
+        None
+    };
+    let curr_msg_notes = if !touched.message_notes.is_empty() {
+        full_doc.section_map_at("message_notes", after)?
+    } else {
+        None
+    };
+    let prev_doc_notes = if !touched.document_notes.is_empty() {
+        full_doc.section_map_at("document_notes", before)?
+    } else {
+        None
+    };
+    let curr_doc_notes = if !touched.document_notes.is_empty() {
+        full_doc.section_map_at("document_notes", after)?
+    } else {
+        None
+    };
 
     let mut ordered_keys: Vec<(LocaleTouchedSection, &str)> = Vec::with_capacity(total_keys);
     ordered_keys.extend(
@@ -1418,6 +1533,18 @@ fn extract_locale_commit_slice(
             .documents
             .iter()
             .map(|k| (LocaleTouchedSection::Document, k.as_str())),
+    );
+    ordered_keys.extend(
+        touched
+            .message_notes
+            .iter()
+            .map(|k| (LocaleTouchedSection::MessageNote, k.as_str())),
+    );
+    ordered_keys.extend(
+        touched
+            .document_notes
+            .iter()
+            .map(|k| (LocaleTouchedSection::DocumentNote, k.as_str())),
     );
 
     for (k_ix, (section, key)) in ordered_keys.iter().enumerate().skip(key_offset) {
@@ -1444,6 +1571,32 @@ fn extract_locale_commit_slice(
                 let prev = full_doc.read_document_in_section_at(prev_docs.as_ref(), key, before)?;
                 let curr = full_doc.read_document_in_section_at(curr_docs.as_ref(), key, after)?;
                 diff_single_document(key, prev.as_ref(), curr.as_ref(), meta, locale, out);
+            }
+            LocaleTouchedSection::MessageNote => {
+                let prev = full_doc.read_message_note_in_section_at(
+                    prev_msg_notes.as_ref(),
+                    key,
+                    before,
+                )?;
+                let curr = full_doc.read_message_note_in_section_at(
+                    curr_msg_notes.as_ref(),
+                    key,
+                    after,
+                )?;
+                diff_single_message_note(key, prev.as_ref(), curr.as_ref(), meta, locale, out);
+            }
+            LocaleTouchedSection::DocumentNote => {
+                let prev = full_doc.read_document_note_in_section_at(
+                    prev_doc_notes.as_ref(),
+                    key,
+                    before,
+                )?;
+                let curr = full_doc.read_document_note_in_section_at(
+                    curr_doc_notes.as_ref(),
+                    key,
+                    after,
+                )?;
+                diff_single_document_note(key, prev.as_ref(), curr.as_ref(), meta, locale, out);
             }
         }
         if out.len() >= page_size {
@@ -1711,6 +1864,114 @@ fn diff_single_document(
                 HistoryItemKind::Document,
                 HistoryChangeAction::Deleted,
                 Some(prev_doc.content.clone()),
+                None,
+            ));
+        }
+        (None, None) => {}
+    }
+}
+
+fn diff_single_message_note(
+    entry_key: &str,
+    prev: Option<&crate::storage::automerge_doc::MessageNoteDocValue>,
+    curr: Option<&crate::storage::automerge_doc::MessageNoteDocValue>,
+    meta: &ChangeRowMeta,
+    locale: &str,
+    out: &mut Vec<LocaleHistoryItem>,
+) {
+    match (prev, curr) {
+        (None, Some(curr_note)) => {
+            out.push(make_locale_item(
+                meta,
+                locale,
+                "",
+                entry_key,
+                None,
+                HistoryItemKind::Note,
+                HistoryChangeAction::Added,
+                None,
+                Some(curr_note.body.clone()),
+            ));
+        }
+        (Some(prev_note), Some(curr_note)) => {
+            if prev_note.body != curr_note.body {
+                out.push(make_locale_item(
+                    meta,
+                    locale,
+                    "",
+                    entry_key,
+                    None,
+                    HistoryItemKind::Note,
+                    HistoryChangeAction::Modified,
+                    Some(prev_note.body.clone()),
+                    Some(curr_note.body.clone()),
+                ));
+            }
+        }
+        (Some(prev_note), None) => {
+            out.push(make_locale_item(
+                meta,
+                locale,
+                "",
+                entry_key,
+                None,
+                HistoryItemKind::Note,
+                HistoryChangeAction::Deleted,
+                Some(prev_note.body.clone()),
+                None,
+            ));
+        }
+        (None, None) => {}
+    }
+}
+
+fn diff_single_document_note(
+    note_id: &str,
+    prev: Option<&crate::storage::automerge_doc::DocumentNoteDocValue>,
+    curr: Option<&crate::storage::automerge_doc::DocumentNoteDocValue>,
+    meta: &ChangeRowMeta,
+    locale: &str,
+    out: &mut Vec<LocaleHistoryItem>,
+) {
+    match (prev, curr) {
+        (None, Some(curr_note)) => {
+            out.push(make_locale_item(
+                meta,
+                locale,
+                &curr_note.rel_path,
+                &curr_note.rel_path,
+                Some(note_id.to_string()),
+                HistoryItemKind::Note,
+                HistoryChangeAction::Added,
+                None,
+                Some(curr_note.body.clone()),
+            ));
+        }
+        (Some(prev_note), Some(curr_note)) => {
+            if prev_note.body != curr_note.body {
+                out.push(make_locale_item(
+                    meta,
+                    locale,
+                    &curr_note.rel_path,
+                    &curr_note.rel_path,
+                    Some(note_id.to_string()),
+                    HistoryItemKind::Note,
+                    HistoryChangeAction::Modified,
+                    Some(prev_note.body.clone()),
+                    Some(curr_note.body.clone()),
+                ));
+            }
+        }
+        (Some(prev_note), None) => {
+            out.push(make_locale_item(
+                meta,
+                locale,
+                &prev_note.rel_path,
+                &prev_note.rel_path,
+                Some(note_id.to_string()),
+                HistoryItemKind::Note,
+                HistoryChangeAction::Deleted,
+                Some(prev_note.body.clone()),
                 None,
             ));
         }

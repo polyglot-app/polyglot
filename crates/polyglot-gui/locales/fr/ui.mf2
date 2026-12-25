@@ -1320,3 +1320,24 @@ dialog-delete-document-title = Supprimer le document
 dialog-delete-document-body = Supprimer « {$path} » de tous les dossiers de langue dans « {$project} » ?
 dialog-delete-document-btn = Supprimer le document
 tooltip-dialog-delete-document = Supprimer définitivement ce document de tous les dossiers de langue du projet
+
+# Notes par langue (Éditeur de messages, Éditeur de fichiers, Historique et Recherche)
+history-filter-notes = Notes
+tooltip-history-filter-notes = Afficher uniquement les modifications de notes
+history-badge-note = Note
+toolbar-search-type-note = Note
+ctx-edit-notes = Modifier les notes
+editor-ctx-edit-note = Modifier la note
+editor-ctx-add-note = Ajouter une note
+message-editor-editing-note-badge = Modification de la note
+message-editor-note-placeholder = Ajouter une note pour {$locale}…
+message-editor-note-toggle = Note
+tooltip-message-editor-note-toggle = Afficher ou masquer la note
+editor-notes-pane-title = Notes
+editor-notes-toggle-btn = Notes
+tooltip-editor-notes-toggle = Afficher ou masquer le panneau des notes
+editor-note-line-label = Ligne {$line}
+editor-note-placeholder = Ajouter une note…
+editor-note-delete-btn = Supprimer
+editor-note-save-btn = Enregistrer
+editor-note-cancel-btn = Annuler

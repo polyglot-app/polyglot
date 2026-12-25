@@ -640,6 +640,13 @@ impl TranslationStore {
             if let Some(val) = disk_docs.get(rel) {
                 report.files_ingested += 1;
                 locale_doc.upsert_document(rel, val)?;
+                crate::storage::notes::reanchor_sqlite_document_notes(
+                    &self.conn,
+                    project.id,
+                    locale,
+                    rel,
+                    &locale_doc,
+                )?;
                 let source_ref = format!("doc:{locale}:{rel}");
                 upsert_search_doc(
                     &self.conn,
@@ -654,6 +661,9 @@ impl TranslationStore {
         }
         for rel in &removed_paths {
             locale_doc.delete_document(rel)?;
+            crate::storage::notes::delete_sqlite_document_notes(
+                &self.conn, project.id, locale, rel,
+            )?;
             let source_ref = format!("doc:{locale}:{rel}");
             delete_search_doc(&self.conn, project.id, SearchDocType::Document, &source_ref)?;
         }
@@ -892,6 +902,13 @@ impl TranslationStore {
             origin: Some(origin.as_str().to_string()),
         };
         locale_doc.upsert_document(&normalized_rel, &doc_val)?;
+        crate::storage::notes::reanchor_sqlite_document_notes(
+            &self.conn,
+            project.id,
+            locale,
+            &normalized_rel,
+            &locale_doc,
+        )?;
         let source_ref = format!("doc:{locale}:{normalized_rel}");
         upsert_search_doc(
             &self.conn,
@@ -1580,15 +1597,21 @@ fn remove_deleted_file_entries(
     project_id: i64,
     file_id: i64,
 ) -> Result<(), PolyglotError> {
-    let mut stmt =
-        conn.prepare("SELECT id, entry_key FROM entries WHERE project_id = ?1 AND file_id = ?2")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, locale, entry_key FROM entries WHERE project_id = ?1 AND file_id = ?2",
+    )?;
     let rows = stmt.query_map(params![project_id, file_id], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
     })?;
     for row in rows {
-        let (entry_id, key) = row?;
+        let (entry_id, locale, key) = row?;
         doc.delete_message(&key)?;
         delete_entry_search_docs(conn, project_id, entry_id)?;
+        crate::storage::notes::delete_sqlite_message_note(conn, project_id, &locale, &key)?;
     }
     conn.execute("DELETE FROM entries WHERE file_id = ?1", params![file_id])?;
     delete_search_doc(
@@ -1628,6 +1651,11 @@ fn upsert_parsed_entries_sql(
         if !kept_keys.contains(&(old_kind.as_str(), old_key.as_str())) {
             delete_entry_search_docs(conn, project_id, old_id)?;
             conn.execute("DELETE FROM entries WHERE id = ?1", params![old_id])?;
+            if old_kind == "message" {
+                crate::storage::notes::delete_sqlite_message_note(
+                    conn, project_id, locale, &old_key,
+                )?;
+            }
         }
     }
 

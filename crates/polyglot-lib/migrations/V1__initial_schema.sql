@@ -263,6 +263,25 @@ CREATE TABLE annotations (
 CREATE INDEX idx_annotations_project_key
     ON annotations (project_id, entry_key, locale);
 
+-- Locale-specific collaborative notes attached to messages (1:1 per locale/message)
+-- or plain-text document lines (anchored by Automerge Cursor for P2P sync).
+CREATE TABLE locale_notes (
+    id                TEXT    PRIMARY KEY,
+    project_id        INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    locale            TEXT    NOT NULL,
+    target_kind       TEXT    NOT NULL CHECK (target_kind IN ('message', 'document')),
+    target_key        TEXT    NOT NULL,
+    line_number       INTEGER,
+    cursor_str        TEXT,
+    body              TEXT    NOT NULL,
+    author_person_id  TEXT    REFERENCES people(id) ON DELETE SET NULL,
+    author_label      TEXT    NOT NULL DEFAULT '',
+    updated_at        INTEGER NOT NULL
+);
+
+CREATE INDEX idx_locale_notes_lookup
+    ON locale_notes (project_id, locale, target_kind, target_key);
+
 -- Glossaries (CAT Protected Terms, Terminology and Forbidden Terms)
 CREATE TABLE glossaries (
     id             TEXT    PRIMARY KEY,
@@ -357,7 +376,7 @@ CREATE TABLE search_documents (
     doc_type    TEXT    NOT NULL CHECK (
         doc_type IN (
             'message', 'term', 'attribute', 'comment',
-            'resource_comment', 'annotation', 'glossary_term', 'document'
+            'resource_comment', 'annotation', 'glossary_term', 'document', 'note'
         )
     ),
     entry_key   TEXT    NOT NULL DEFAULT '',

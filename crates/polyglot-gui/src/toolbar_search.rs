@@ -129,6 +129,7 @@ fn doc_type_sort_order(doc_type: SearchDocType) -> u8 {
         SearchDocType::Annotation => 5,
         SearchDocType::GlossaryTerm => 6,
         SearchDocType::Document => 7,
+        SearchDocType::Note => 8,
     }
 }
 
@@ -175,6 +176,7 @@ pub fn icon_for_doc_type(doc_type: SearchDocType) -> IconName {
         SearchDocType::Annotation => IconName::Pencil,
         SearchDocType::GlossaryTerm => IconName::Lock,
         SearchDocType::Document => IconName::File,
+        SearchDocType::Note => IconName::Info,
     }
 }
 

@@ -12,6 +12,7 @@ pub mod glossary_io;
 pub mod glossary_sync;
 pub mod history;
 pub mod identity;
+pub mod notes;
 pub mod person_doc;
 pub mod search;
 pub mod sync;
@@ -24,7 +25,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use annotations::AnnotationRecord;
-pub use automerge_doc::{ChangeSummary, DocumentDocValue, EntryDocValue, FileDocMeta, LocaleDoc};
+pub use automerge_doc::{
+    ChangeSummary, DocumentDocValue, DocumentNoteDocValue, EntryDocValue, FileDocMeta, LocaleDoc,
+    MessageNoteDocValue,
+};
 pub use glossary::{
     GlossaryKind, GlossaryPromptSummary, GlossaryRecord, GlossaryScope, GlossaryTermRecord,
     GlossaryTermUpsert, GlossaryTranslationRecord,
@@ -43,6 +47,7 @@ pub use history::{
     compute_line_diff, format_history_timestamp,
 };
 pub use identity::{PersonRecord, TeamMemberRecord, TeamRecord, TeamRole, detect_os_display_name};
+pub use notes::{LocaleNoteRecord, NoteTargetKind};
 pub use person_doc::{PERSON_DOC_SCHEMA_VERSION, PersonDoc, PersonProfileSnapshot};
 pub use search::{SearchDocType, SearchHit};
 pub use sync::{

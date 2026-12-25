@@ -83,7 +83,7 @@ pub struct WorkspaceHistoryItem {
     pub item: LocaleHistoryItem,
 }
 
-/// Filter tab selection for locale history (structured to accommodate future `Notes`).
+/// Filter tab selection for locale history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistoryFilter {
     /// Show messages, Fluent attributes and Fluent terms (default).
@@ -93,7 +93,9 @@ pub enum HistoryFilter {
     Comments,
     /// Show plain-text document edits (`.md`, `.txt`).
     Documents,
-    /// Show all messages, comments and documents.
+    /// Show locale-specific message and document note edits.
+    Notes,
+    /// Show all messages, comments, documents and notes.
     All,
 }
 
@@ -110,6 +112,7 @@ impl HistoryFilter {
                 HistoryItemKind::Comment | HistoryItemKind::ResourceComment
             ),
             Self::Documents => matches!(kind, HistoryItemKind::Document),
+            Self::Notes => matches!(kind, HistoryItemKind::Note),
             Self::All => true,
         }
     }
@@ -1276,7 +1279,8 @@ impl HistoryPanelView {
             HistoryFilter::Messages => 0,
             HistoryFilter::Comments => 1,
             HistoryFilter::Documents => 2,
-            HistoryFilter::All => 3,
+            HistoryFilter::Notes => 3,
+            HistoryFilter::All => 4,
         };
 
         let tabs_row = if show_locale_filters {
@@ -1293,7 +1297,8 @@ impl HistoryPanelView {
                             let filter = match *ix {
                                 1 => HistoryFilter::Comments,
                                 2 => HistoryFilter::Documents,
-                                3 => HistoryFilter::All,
+                                3 => HistoryFilter::Notes,
+                                4 => HistoryFilter::All,
                                 _ => HistoryFilter::Messages,
                             };
                             this.set_filter(filter, cx);
@@ -1321,6 +1326,14 @@ impl HistoryPanelView {
                                 .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_DOCUMENTS)))
                                 .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .label(t(keys::HISTORY_FILTER_DOCUMENTS)),
+                        )
+                        .child(
+                            Tab::new()
+                                .accessibility_id("history.filter.notes")
+                                .aria_label(t(keys::HISTORY_FILTER_NOTES))
+                                .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_NOTES)))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                .label(t(keys::HISTORY_FILTER_NOTES)),
                         )
                         .child(
                             Tab::new()
@@ -1774,6 +1787,7 @@ fn kind_badge_label(kind: HistoryItemKind) -> String {
         HistoryItemKind::Comment => t(keys::HISTORY_KIND_COMMENT),
         HistoryItemKind::ResourceComment => t(keys::HISTORY_KIND_RESOURCE_COMMENT),
         HistoryItemKind::Document => t(keys::HISTORY_KIND_DOCUMENT),
+        HistoryItemKind::Note => t(keys::HISTORY_BADGE_NOTE),
         HistoryItemKind::GlossaryTerm => t(keys::HISTORY_KIND_GLOSSARY_TERM),
         HistoryItemKind::GlossaryTranslation => t(keys::HISTORY_KIND_GLOSSARY_TRANSLATION),
     }

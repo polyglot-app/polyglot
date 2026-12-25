@@ -477,7 +477,101 @@ impl PolyglotStudio {
                 summary.set_selected_message(project_ix, Some(key.to_string()), cx);
             }
         });
+        self.load_message_editor_notes(project_ix, key, window, cx);
         cx.notify();
+    }
+
+    pub(super) fn load_message_editor_notes(
+        &self,
+        project_ix: Option<usize>,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_proj_ix) else {
+            return;
+        };
+        let root_dir = proj.root_dir.clone();
+        let db_path = self.db_path.clone();
+        let key_owned = key.to_string();
+        let panel = self.message_editor_panel.clone();
+        cx.spawn_in(window, async move |_this, cx| {
+            let notes: std::collections::BTreeMap<String, String> = cx
+                .background_spawn(async move {
+                    let store = match db_path.as_deref() {
+                        Some(p) => TranslationStore::open_at(p).ok(),
+                        None => TranslationStore::open_default().ok(),
+                    };
+                    let Some(store) = store else {
+                        return std::collections::BTreeMap::new();
+                    };
+                    let Ok(Some(rec)) = store.get_project_by_root(&root_dir) else {
+                        return std::collections::BTreeMap::new();
+                    };
+                    store
+                        .list_message_notes_for_key(rec.id, &key_owned)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(loc, n)| (loc, n.body))
+                        .collect()
+                })
+                .await;
+            panel.update(cx, |p, cx| {
+                p.set_locale_notes(notes, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_note_save_refresh(&mut self, cx: &mut Context<Self>) {
+        self.invalidate_history_cache();
+        if self.show_history {
+            self.schedule_history_refresh(history::HistoryRefreshReason::ExplicitControl, cx);
+        }
+        self.reload_active_file_notes(cx);
+    }
+
+    pub(super) fn save_message_editor_note(
+        &mut self,
+        project_ix: Option<usize>,
+        key: String,
+        locale: String,
+        body: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        let Some(proj) = self.model.projects.get(target_proj_ix) else {
+            return;
+        };
+        let root_dir = proj.root_dir.clone();
+        let config = proj.config.clone();
+        let db_path = self.db_path.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    let mut store = match db_path.as_deref() {
+                        Some(p) => TranslationStore::open_at(p)?,
+                        None => TranslationStore::open_default()?,
+                    };
+                    store.upsert_message_note(&root_dir, &config, &locale, &key, &body)?;
+                    Ok::<_, polyglot_lib::PolyglotError>(())
+                })
+                .await;
+            if let Err(err) = res {
+                warn!(error = %err, "failed to persist locale message note");
+                return;
+            }
+            let _ = this.update_in(cx, |studio, _window, cx| {
+                studio.finish_note_save_refresh(cx);
+            });
+        })
+        .detach();
     }
 
     pub(super) fn sync_message_editor_auto_translate_flag(&mut self, cx: &mut Context<Self>) {
@@ -1515,6 +1609,21 @@ impl PolyglotStudio {
                 locale,
             } => {
                 self.mark_entry_up_to_date(*project_ix, key, locale, window, cx);
+            }
+            MessageEditorPanelEvent::SaveLocaleNote {
+                project_ix,
+                key,
+                locale,
+                body,
+            } => {
+                self.save_message_editor_note(
+                    *project_ix,
+                    key.clone(),
+                    locale.clone(),
+                    body.clone(),
+                    window,
+                    cx,
+                );
             }
             MessageEditorPanelEvent::SaveLocaleEdits {
                 project_ix,

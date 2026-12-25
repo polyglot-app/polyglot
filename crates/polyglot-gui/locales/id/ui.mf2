@@ -1288,3 +1288,24 @@ dialog-delete-document-title = Hapus Dokumen
 dialog-delete-document-body = Hapus "{$path}" dari semua folder bahasa di "{$project}"?
 dialog-delete-document-btn = Hapus Dokumen
 tooltip-dialog-delete-document = Hapus permanen dokumen ini dari semua folder bahasa dalam proyek
+
+# Catatan per bahasa (Editor Pesan, Editor File, Riwayat dan Pencarian)
+history-filter-notes = Catatan
+tooltip-history-filter-notes = Tampilkan hanya suntingan catatan
+history-badge-note = Catatan
+toolbar-search-type-note = Catatan
+ctx-edit-notes = Edit catatan
+editor-ctx-edit-note = Edit catatan
+editor-ctx-add-note = Tambah catatan
+message-editor-editing-note-badge = Mengedit catatan
+message-editor-note-placeholder = Tambahkan catatan untuk {$locale}…
+message-editor-note-toggle = Catatan
+tooltip-message-editor-note-toggle = Tampilkan atau sembunyikan catatan
+editor-notes-pane-title = Catatan
+editor-notes-toggle-btn = Catatan
+tooltip-editor-notes-toggle = Tampilkan atau sembunyikan panel catatan
+editor-note-line-label = Baris {$line}
+editor-note-placeholder = Tambahkan catatan…
+editor-note-delete-btn = Hapus
+editor-note-save-btn = Simpan
+editor-note-cancel-btn = Batal

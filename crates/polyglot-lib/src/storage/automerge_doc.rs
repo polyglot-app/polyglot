@@ -5,7 +5,8 @@ use crate::config::SourceFormat;
 use crate::error::PolyglotError;
 use automerge::transaction::Transactable;
 use automerge::{
-    AutoCommit, ChangeHash, ObjId, ObjType, PatchAction, Prop, ROOT, ReadDoc, ScalarValue, Value,
+    AutoCommit, ChangeHash, Cursor, ObjId, ObjType, PatchAction, Prop, ROOT, ReadDoc, ScalarValue,
+    Value,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -65,6 +66,54 @@ pub struct EntryDocValue {
     /// intentionally identical to the source text (e.g. loan words/cognates).
     #[serde(default)]
     pub approved_identical_source_hash: Option<i64>,
+}
+
+/// Locale-specific collaborative note attached 1:1 to a message under `message_notes.<key>`.
+///
+/// The `body` is stored as an Automerge [`ObjType::Text`] CRDT so concurrent edits from multiple
+/// peers merge character-by-character.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessageNoteDocValue {
+    /// UTF-8 note text stored as an Automerge `ObjType::Text` CRDT.
+    pub body: String,
+    /// Person UUID of the last editor, when recorded.
+    #[serde(default)]
+    pub author_person_id: Option<String>,
+    /// Display name of the last editor.
+    #[serde(default)]
+    pub author_label: String,
+    /// Last modification timestamp in Unix epoch milliseconds.
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// Locale-specific collaborative note attached to a line in a plain-text document under
+/// `document_notes.<id>`.
+///
+/// Stores both an Automerge [`Cursor`] anchored into `documents.<rel_path>.content` (so concurrent
+/// P2P edits above the line shift the note cleanly) and a fallback 0-based `line` number.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DocumentNoteDocValue {
+    /// Stable UUIDv4 identifier for the note.
+    pub id: String,
+    /// Relative path of the owning document (e.g. `"docs/guide.md"`).
+    pub rel_path: String,
+    /// 0-based line number in the document (resolved from `cursor` when available).
+    pub line: usize,
+    /// Serialized Automerge `Cursor` anchored to the line start in `documents.<rel_path>.content`.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// UTF-8 note text stored as an Automerge `ObjType::Text` CRDT.
+    pub body: String,
+    /// Person UUID of the last editor, when recorded.
+    #[serde(default)]
+    pub author_person_id: Option<String>,
+    /// Display name of the last editor.
+    #[serde(default)]
+    pub author_label: String,
+    /// Last modification timestamp in Unix epoch milliseconds.
+    #[serde(default)]
+    pub updated_at: i64,
 }
 
 /// Annotation payload stored under `annotations.<id>` in a locale Automerge document.
@@ -127,6 +176,8 @@ pub(crate) struct LocaleTouchedKeys {
     pub messages: IndexSet<String>,
     pub terms: IndexSet<String>,
     pub documents: IndexSet<String>,
+    pub message_notes: IndexSet<String>,
+    pub document_notes: IndexSet<String>,
 }
 
 /// Typed wrapper around `automerge::AutoCommit` for one `(project, locale)` document.
@@ -149,6 +200,10 @@ impl LocaleDoc {
         doc.put_object(ROOT, "terms", ObjType::Map)
             .map_err(am_err)?;
         doc.put_object(ROOT, "documents", ObjType::Map)
+            .map_err(am_err)?;
+        doc.put_object(ROOT, "message_notes", ObjType::Map)
+            .map_err(am_err)?;
+        doc.put_object(ROOT, "document_notes", ObjType::Map)
             .map_err(am_err)?;
         doc.put_object(ROOT, "annotations", ObjType::Map)
             .map_err(am_err)?;
@@ -196,10 +251,16 @@ impl LocaleDoc {
         self.upsert_entry("messages", id, entry)
     }
 
-    /// Removes a message entry from `messages`.
+    /// Removes a message entry from `messages` (and cascades to `message_notes.<id>`).
     pub fn delete_message(&mut self, id: &str) -> Result<(), PolyglotError> {
         let map_id = self.ensure_root_map("messages")?;
         self.doc.delete(&map_id, id).map_err(am_err)?;
+        if let Some((Value::Object(ObjType::Map), notes_id)) =
+            self.doc.get(ROOT, "message_notes").map_err(am_err)?
+            && self.doc.get(&notes_id, id).map_err(am_err)?.is_some()
+        {
+            self.doc.delete(&notes_id, id).map_err(am_err)?;
+        }
         Ok(())
     }
 
@@ -269,10 +330,321 @@ impl LocaleDoc {
         Ok(())
     }
 
-    /// Removes a plain-text document entry from `documents`.
+    /// Removes a plain-text document entry from `documents` (and cascades to its `document_notes`).
     pub fn delete_document(&mut self, rel_path: &str) -> Result<(), PolyglotError> {
         let docs_id = self.ensure_root_map("documents")?;
         self.doc.delete(&docs_id, rel_path).map_err(am_err)?;
+        self.delete_document_notes_for_path(rel_path)?;
+        Ok(())
+    }
+
+    /// Upserts a 1:1 collaborative note under `message_notes.<entry_key>`.
+    pub fn upsert_message_note(
+        &mut self,
+        entry_key: &str,
+        note: &MessageNoteDocValue,
+    ) -> Result<(), PolyglotError> {
+        let notes_id = self.ensure_root_map("message_notes")?;
+        let obj = self.ensure_child_map(&notes_id, entry_key)?;
+        self.put_or_update_crdt_text(&obj, "body", &note.body)?;
+        self.sync_optional_text(&obj, "author_person_id", note.author_person_id.as_deref())?;
+        self.put_or_update_text(&obj, "author_label", &note.author_label)?;
+        if read_i64(&self.doc, &obj, "updated_at") != Some(note.updated_at) {
+            self.doc
+                .put(&obj, "updated_at", note.updated_at)
+                .map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    /// Deletes a message note under `message_notes.<entry_key>`.
+    pub fn delete_message_note(&mut self, entry_key: &str) -> Result<(), PolyglotError> {
+        if let Some((Value::Object(ObjType::Map), notes_id)) =
+            self.doc.get(ROOT, "message_notes").map_err(am_err)?
+            && self
+                .doc
+                .get(&notes_id, entry_key)
+                .map_err(am_err)?
+                .is_some()
+        {
+            self.doc.delete(&notes_id, entry_key).map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    /// Anchors an Automerge [`Cursor`] to the start of 0-based `line` in
+    /// `documents.<rel_path>.content`, returning its serialized string representation.
+    pub fn anchor_document_line_cursor(
+        &self,
+        rel_path: &str,
+        line: usize,
+    ) -> Result<Option<String>, PolyglotError> {
+        let Some(text_id) = self.document_content_text_id(rel_path)? else {
+            return Ok(None);
+        };
+        let content = self.doc.text(&text_id).map_err(am_err)?;
+        let char_len = content.chars().count();
+        if char_len == 0 {
+            return Ok(None);
+        }
+        let char_idx = char_offset_for_line(&content, line).min(char_len - 1);
+        let cursor = self
+            .doc
+            .get_cursor(&text_id, char_idx, None)
+            .map_err(am_err)?;
+        Ok(Some(cursor.to_string()))
+    }
+
+    /// Resolves a serialized Automerge [`Cursor`] inside `documents.<rel_path>.content` back to
+    /// its current 0-based line number, falling back to `fallback_line` if unavailable.
+    pub fn resolve_document_cursor_line(
+        &self,
+        rel_path: &str,
+        cursor_str: Option<&str>,
+        fallback_line: usize,
+    ) -> Result<usize, PolyglotError> {
+        let Some(raw) = cursor_str else {
+            return Ok(fallback_line);
+        };
+        let Ok(cursor) = Cursor::try_from(raw) else {
+            return Ok(fallback_line);
+        };
+        let Some(text_id) = self.document_content_text_id(rel_path)? else {
+            return Ok(fallback_line);
+        };
+        let Ok(pos) = self.doc.get_cursor_position(&text_id, &cursor, None) else {
+            return Ok(fallback_line);
+        };
+        let content = self.doc.text(&text_id).map_err(am_err)?;
+        Ok(line_for_char_offset(&content, pos))
+    }
+
+    /// Upserts a document line note under `document_notes.<id>`.
+    pub fn upsert_document_note(
+        &mut self,
+        note: &DocumentNoteDocValue,
+    ) -> Result<(), PolyglotError> {
+        let notes_id = self.ensure_root_map("document_notes")?;
+        let obj = self.ensure_child_map(&notes_id, &note.id)?;
+        self.put_or_update_text(&obj, "rel_path", &note.rel_path)?;
+        let line_u64 = u64::try_from(note.line).unwrap_or(0);
+        if read_u64(&self.doc, &obj, "line") != Some(line_u64) {
+            self.doc.put(&obj, "line", line_u64).map_err(am_err)?;
+        }
+        self.sync_optional_text(&obj, "cursor", note.cursor.as_deref())?;
+        self.put_or_update_crdt_text(&obj, "body", &note.body)?;
+        self.sync_optional_text(&obj, "author_person_id", note.author_person_id.as_deref())?;
+        self.put_or_update_text(&obj, "author_label", &note.author_label)?;
+        if read_i64(&self.doc, &obj, "updated_at") != Some(note.updated_at) {
+            self.doc
+                .put(&obj, "updated_at", note.updated_at)
+                .map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    /// Deletes a single document note under `document_notes.<id>`.
+    pub fn delete_document_note(&mut self, note_id: &str) -> Result<(), PolyglotError> {
+        if let Some((Value::Object(ObjType::Map), notes_id)) =
+            self.doc.get(ROOT, "document_notes").map_err(am_err)?
+            && self.doc.get(&notes_id, note_id).map_err(am_err)?.is_some()
+        {
+            self.doc.delete(&notes_id, note_id).map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    /// Deletes all document notes belonging to `rel_path`.
+    pub fn delete_document_notes_for_path(&mut self, rel_path: &str) -> Result<(), PolyglotError> {
+        let Some((Value::Object(ObjType::Map), notes_id)) =
+            self.doc.get(ROOT, "document_notes").map_err(am_err)?
+        else {
+            return Ok(());
+        };
+        let to_remove: Vec<String> = self
+            .doc
+            .keys(&notes_id)
+            .filter_map(|key| {
+                let Ok(Some((Value::Object(ObjType::Map), obj))) = self.doc.get(&notes_id, &key)
+                else {
+                    return None;
+                };
+                if read_string(&self.doc, &obj, "rel_path").as_deref() == Some(rel_path) {
+                    Some(key)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for key in to_remove {
+            self.doc.delete(&notes_id, key).map_err(am_err)?;
+        }
+        Ok(())
+    }
+
+    /// Reads all message notes from the latest state of `message_notes`.
+    pub fn read_message_notes(
+        &self,
+    ) -> Result<IndexMap<String, MessageNoteDocValue>, PolyglotError> {
+        let mut out = IndexMap::new();
+        let Some((Value::Object(ObjType::Map), notes_id)) =
+            self.doc.get(ROOT, "message_notes").map_err(am_err)?
+        else {
+            return Ok(out);
+        };
+        for key in self.doc.keys(&notes_id) {
+            if let Some((Value::Object(ObjType::Map), obj)) =
+                self.doc.get(&notes_id, &key).map_err(am_err)?
+            {
+                let body = read_crdt_text(&self.doc, &obj, "body")?;
+                out.insert(
+                    key,
+                    MessageNoteDocValue {
+                        body,
+                        author_person_id: read_string(&self.doc, &obj, "author_person_id"),
+                        author_label: read_string(&self.doc, &obj, "author_label")
+                            .unwrap_or_default(),
+                        updated_at: read_i64(&self.doc, &obj, "updated_at").unwrap_or(0),
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    /// Reads all document notes from the latest state of `document_notes`, resolving each note's
+    /// Automerge `Cursor` against `documents.<rel_path>.content` to return live 0-based lines.
+    pub fn read_document_notes(&self) -> Result<Vec<DocumentNoteDocValue>, PolyglotError> {
+        let mut out = Vec::new();
+        let Some((Value::Object(ObjType::Map), notes_id)) =
+            self.doc.get(ROOT, "document_notes").map_err(am_err)?
+        else {
+            return Ok(out);
+        };
+        for key in self.doc.keys(&notes_id) {
+            if let Some((Value::Object(ObjType::Map), obj)) =
+                self.doc.get(&notes_id, &key).map_err(am_err)?
+            {
+                let rel_path = read_string(&self.doc, &obj, "rel_path").unwrap_or_default();
+                let fallback_line = read_u64(&self.doc, &obj, "line")
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(0);
+                let cursor = read_string(&self.doc, &obj, "cursor");
+                let resolved_line =
+                    self.resolve_document_cursor_line(&rel_path, cursor.as_deref(), fallback_line)?;
+                let body = read_crdt_text(&self.doc, &obj, "body")?;
+                out.push(DocumentNoteDocValue {
+                    id: key,
+                    rel_path,
+                    line: resolved_line,
+                    cursor,
+                    body,
+                    author_person_id: read_string(&self.doc, &obj, "author_person_id"),
+                    author_label: read_string(&self.doc, &obj, "author_label").unwrap_or_default(),
+                    updated_at: read_i64(&self.doc, &obj, "updated_at").unwrap_or(0),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Reads a single message note from a pre-resolved `"message_notes"` map at `heads`.
+    pub(crate) fn read_message_note_in_section_at(
+        &self,
+        section_id: Option<&ObjId>,
+        entry_key: &str,
+        heads: &[ChangeHash],
+    ) -> Result<Option<MessageNoteDocValue>, PolyglotError> {
+        let Some(section_id) = section_id else {
+            return Ok(None);
+        };
+        let Some((Value::Object(ObjType::Map), obj)) = self
+            .doc
+            .get_at(section_id, entry_key, heads)
+            .map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let body = read_crdt_text_at(&self.doc, &obj, "body", heads)?;
+        Ok(Some(MessageNoteDocValue {
+            body,
+            author_person_id: read_string_at(&self.doc, &obj, "author_person_id", heads),
+            author_label: read_string_at(&self.doc, &obj, "author_label", heads)
+                .unwrap_or_default(),
+            updated_at: read_i64_at(&self.doc, &obj, "updated_at", heads).unwrap_or(0),
+        }))
+    }
+
+    /// Reads a single document note from a pre-resolved `"document_notes"` map at `heads`.
+    pub(crate) fn read_document_note_in_section_at(
+        &self,
+        section_id: Option<&ObjId>,
+        note_id: &str,
+        heads: &[ChangeHash],
+    ) -> Result<Option<DocumentNoteDocValue>, PolyglotError> {
+        let Some(section_id) = section_id else {
+            return Ok(None);
+        };
+        let Some((Value::Object(ObjType::Map), obj)) = self
+            .doc
+            .get_at(section_id, note_id, heads)
+            .map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let rel_path = read_string_at(&self.doc, &obj, "rel_path", heads).unwrap_or_default();
+        let line = read_u64_at(&self.doc, &obj, "line", heads)
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(0);
+        let cursor = read_string_at(&self.doc, &obj, "cursor", heads);
+        let body = read_crdt_text_at(&self.doc, &obj, "body", heads)?;
+        Ok(Some(DocumentNoteDocValue {
+            id: note_id.to_string(),
+            rel_path,
+            line,
+            cursor,
+            body,
+            author_person_id: read_string_at(&self.doc, &obj, "author_person_id", heads),
+            author_label: read_string_at(&self.doc, &obj, "author_label", heads)
+                .unwrap_or_default(),
+            updated_at: read_i64_at(&self.doc, &obj, "updated_at", heads).unwrap_or(0),
+        }))
+    }
+
+    fn document_content_text_id(&self, rel_path: &str) -> Result<Option<ObjId>, PolyglotError> {
+        let Some((Value::Object(ObjType::Map), docs_id)) =
+            self.doc.get(ROOT, "documents").map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let Some((Value::Object(ObjType::Map), doc_obj)) =
+            self.doc.get(&docs_id, rel_path).map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        match self.doc.get(&doc_obj, "content").map_err(am_err)? {
+            Some((Value::Object(ObjType::Text), text_id)) => Ok(Some(text_id)),
+            _ => Ok(None),
+        }
+    }
+
+    fn put_or_update_crdt_text(
+        &mut self,
+        obj: &ObjId,
+        key: &str,
+        new_text: &str,
+    ) -> Result<(), PolyglotError> {
+        let text_id = match self.doc.get(obj, key).map_err(am_err)? {
+            Some((Value::Object(ObjType::Text), id)) => id,
+            _ => self
+                .doc
+                .put_object(obj, key, ObjType::Text)
+                .map_err(am_err)?,
+        };
+        let current = self.doc.text(&text_id).map_err(am_err)?;
+        if current != new_text {
+            self.doc.update_text(&text_id, new_text).map_err(am_err)?;
+        }
         Ok(())
     }
 
@@ -583,6 +955,12 @@ impl LocaleDoc {
                 }
                 "documents" => {
                     touched.documents.insert(key.to_string());
+                }
+                "message_notes" => {
+                    touched.message_notes.insert(key.to_string());
+                }
+                "document_notes" => {
+                    touched.document_notes.insert(key.to_string());
                 }
                 _ => {}
             }
@@ -1082,6 +1460,80 @@ fn read_i64_at(doc: &AutoCommit, obj: &ObjId, key: &str, heads: &[ChangeHash]) -
         },
         _ => None,
     }
+}
+
+fn read_u64(doc: &AutoCommit, obj: &ObjId, key: &str) -> Option<u64> {
+    match doc.get(obj, key).ok()?? {
+        (Value::Scalar(s), _) => match s.as_ref() {
+            ScalarValue::Uint(v) => Some(*v),
+            ScalarValue::Int(v) => u64::try_from(*v).ok(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn read_u64_at(doc: &AutoCommit, obj: &ObjId, key: &str, heads: &[ChangeHash]) -> Option<u64> {
+    match doc.get_at(obj, key, heads).ok()?? {
+        (Value::Scalar(s), _) => match s.as_ref() {
+            ScalarValue::Uint(v) => Some(*v),
+            ScalarValue::Int(v) => u64::try_from(*v).ok(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn read_crdt_text(doc: &AutoCommit, obj: &ObjId, key: &str) -> Result<String, PolyglotError> {
+    match doc.get(obj, key).map_err(am_err)? {
+        Some((Value::Object(ObjType::Text), text_id)) => doc.text(&text_id).map_err(am_err),
+        _ => Ok(read_string(doc, obj, key).unwrap_or_default()),
+    }
+}
+
+fn read_crdt_text_at(
+    doc: &AutoCommit,
+    obj: &ObjId,
+    key: &str,
+    heads: &[ChangeHash],
+) -> Result<String, PolyglotError> {
+    match doc.get_at(obj, key, heads).map_err(am_err)? {
+        Some((Value::Object(ObjType::Text), text_id)) => {
+            doc.text_at(&text_id, heads).map_err(am_err)
+        }
+        _ => Ok(read_string_at(doc, obj, key, heads).unwrap_or_default()),
+    }
+}
+
+fn char_offset_for_line(content: &str, target_line: usize) -> usize {
+    if target_line == 0 {
+        return 0;
+    }
+    let mut current_line = 0usize;
+    let mut char_idx = 0usize;
+    for ch in content.chars() {
+        char_idx += 1;
+        if ch == '\n' {
+            current_line += 1;
+            if current_line == target_line {
+                return char_idx;
+            }
+        }
+    }
+    char_idx
+}
+
+fn line_for_char_offset(content: &str, target_char_offset: usize) -> usize {
+    let mut line = 0usize;
+    for (idx, ch) in content.chars().enumerate() {
+        if idx >= target_char_offset {
+            break;
+        }
+        if ch == '\n' {
+            line += 1;
+        }
+    }
+    line
 }
 
 fn am_err(err: automerge::AutomergeError) -> PolyglotError {

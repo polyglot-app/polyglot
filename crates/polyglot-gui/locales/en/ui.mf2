@@ -1244,3 +1244,24 @@ dialog-delete-document-title = Delete Document
 dialog-delete-document-body = Delete "{$path}" from all language folders in "{$project}"?
 dialog-delete-document-btn = Delete Document
 tooltip-dialog-delete-document = Permanently delete this document from all language folders in the project
+
+# Locale-Specific Notes (Message Editor, File Editor, History & Search)
+history-filter-notes = Notes
+tooltip-history-filter-notes = Show only note edits
+history-badge-note = Note
+toolbar-search-type-note = Note
+ctx-edit-notes = Edit notes
+editor-ctx-edit-note = Edit note
+editor-ctx-add-note = Add note
+message-editor-editing-note-badge = Editing note
+message-editor-note-placeholder = Add a note for {$locale}…
+message-editor-note-toggle = Note
+tooltip-message-editor-note-toggle = Show or hide note
+editor-notes-pane-title = Notes
+editor-notes-toggle-btn = Notes
+tooltip-editor-notes-toggle = Show or hide notes pane
+editor-note-line-label = Line {$line}
+editor-note-placeholder = Add a note…
+editor-note-delete-btn = Delete
+editor-note-save-btn = Save
+editor-note-cancel-btn = Cancel

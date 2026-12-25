@@ -28,6 +28,8 @@ pub enum SearchDocType {
     GlossaryTerm,
     /// Localized plain-text source document (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`).
     Document,
+    /// Locale-specific translator note on a message or plain-text document line.
+    Note,
 }
 
 impl SearchDocType {
@@ -42,6 +44,7 @@ impl SearchDocType {
             Self::Annotation => "annotation",
             Self::GlossaryTerm => "glossary_term",
             Self::Document => "document",
+            Self::Note => "note",
         }
     }
 
@@ -56,6 +59,7 @@ impl SearchDocType {
             "annotation" => Some(Self::Annotation),
             "glossary_term" => Some(Self::GlossaryTerm),
             "document" => Some(Self::Document),
+            "note" => Some(Self::Note),
             _ => None,
         }
     }
@@ -480,7 +484,29 @@ fn resolve_hit_location(
         };
         return Ok(Some((path, Some(1))));
     }
-    if hit.source_ref.starts_with("annotation:") {
+    if let Some(note_id) = hit.source_ref.strip_prefix("note:doc:") {
+        let row: Option<(String, String, Option<i64>)> = conn
+            .query_row(
+                "SELECT locale, target_key, line_number FROM locale_notes WHERE id = ?1",
+                params![note_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        return Ok(row.map(|(loc, rel, line_num)| {
+            let nested = source_root.join(&loc).join(&rel);
+            let path = if nested.is_file() {
+                nested
+            } else {
+                source_root.join(&rel)
+            };
+            let one_based = line_num
+                .and_then(|n| usize::try_from(n).ok())
+                .map(|n| n + 1)
+                .unwrap_or(1);
+            (path, Some(one_based))
+        }));
+    }
+    if hit.source_ref.starts_with("annotation:") || hit.source_ref.starts_with("note:msg:") {
         let target_locale = if hit.locale.is_empty() {
             source_locale
         } else {

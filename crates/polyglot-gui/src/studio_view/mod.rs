@@ -5,6 +5,7 @@ mod context_menus;
 mod diagnostics;
 mod dialogs;
 mod editor;
+mod file_notes;
 mod glossary;
 mod history;
 mod modals;
@@ -356,6 +357,14 @@ pub struct PolyglotStudio {
     last_self_save: Option<(PathBuf, Instant)>,
     pending_source_save: Option<(PathBuf, String, usize)>,
     source_save_task: Option<Task<()>>,
+    file_note_gutter_rows: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<usize>>>,
+    _file_note_decorations: gpui_kit::component::input::LineDecorationCollection,
+    file_notes_mf2_index: crate::editor_notes::Mf2LineIndex,
+    file_notes_cards: Vec<crate::editor_notes::FileNoteCard>,
+    file_notes_open: bool,
+    editing_file_note: Option<crate::editor_notes::FileNoteTarget>,
+    file_note_input: Option<Entity<TextareaState>>,
+    context_menu_note_row: std::rc::Rc<std::cell::Cell<Option<usize>>>,
     window_id: u64,
     persist_empty_session: bool,
     launch_tip_index: usize,
@@ -488,6 +497,11 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &ToggleAiChatPanel, _, cx| {
                 this.set_ai_chat_visible(!this.show_ai_chat, cx);
             }))
+            .on_action(cx.listener(
+                |this, _: &crate::editor_notes::EditEditorNote, window, cx| {
+                    this.open_file_note_editor_for_context_row(window, cx);
+                },
+            ))
             .on_action(cx.listener(|this, _: &NextProjectTab, window, cx| {
                 this.select_adjacent_project_tab(1, window, cx);
             }))
@@ -935,6 +949,16 @@ impl PolyglotStudio {
             state.set_highlighter(PolyglotLanguage::PlainText.as_str(), cx);
             state
         });
+        let file_note_gutter_rows =
+            std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeSet::new()));
+        let file_note_decorations = source_editor.update(cx, |state, cx| {
+            state.create_line_decorations_collection(
+                std::rc::Rc::new(crate::editor_notes::NoteGutterProvider::new(
+                    file_note_gutter_rows.clone(),
+                )),
+                cx,
+            )
+        });
         let output_editor = cx.new(|cx| {
             let mut state =
                 EditorState::new(window, cx).default_value(t(keys::EDITOR_PLACEHOLDER_OUTPUT));
@@ -1303,6 +1327,14 @@ impl PolyglotStudio {
             last_self_save: None,
             pending_source_save: None,
             source_save_task: None,
+            file_note_gutter_rows,
+            _file_note_decorations: file_note_decorations,
+            file_notes_mf2_index: crate::editor_notes::Mf2LineIndex::default(),
+            file_notes_cards: Vec::new(),
+            file_notes_open: false,
+            editing_file_note: None,
+            file_note_input: None,
+            context_menu_note_row: std::rc::Rc::new(std::cell::Cell::new(None)),
             window_id,
             persist_empty_session: true,
             launch_tip_index: 0,
