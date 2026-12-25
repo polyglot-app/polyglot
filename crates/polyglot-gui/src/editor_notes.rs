@@ -18,6 +18,8 @@ gpui_kit::actions!(
         EditEditorNote,
         /// Deletes the existing note for the right-clicked message or line in the File Editor.
         DeleteEditorNote,
+        /// Opens the right-clicked `.mf2` message in the Project Summary + Message Editor view.
+        OpenInMessageEditor,
     ]
 );
 

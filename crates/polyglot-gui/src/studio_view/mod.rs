@@ -358,7 +358,6 @@ pub struct PolyglotStudio {
     pending_source_save: Option<(PathBuf, String, usize)>,
     source_save_task: Option<Task<()>>,
     file_note_gutter_rows: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<usize>>>,
-    _file_note_decorations: gpui_kit::component::input::LineDecorationCollection,
     file_notes_mf2_index: std::rc::Rc<std::cell::RefCell<crate::editor_notes::Mf2LineIndex>>,
     file_notes_cards: Vec<crate::editor_notes::FileNoteCard>,
     file_notes_open: bool,
@@ -505,6 +504,11 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(
                 |this, _: &crate::editor_notes::DeleteEditorNote, window, cx| {
                     this.delete_file_note_for_context_row(window, cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::editor_notes::OpenInMessageEditor, window, cx| {
+                    this.open_message_editor_for_context_row(window, cx);
                 },
             ))
             .on_action(cx.listener(|this, _: &NextProjectTab, window, cx| {
@@ -956,14 +960,6 @@ impl PolyglotStudio {
         });
         let file_note_gutter_rows =
             std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeSet::new()));
-        let file_note_decorations = source_editor.update(cx, |state, cx| {
-            state.create_line_decorations_collection(
-                std::rc::Rc::new(crate::editor_notes::NoteGutterProvider::new(
-                    file_note_gutter_rows.clone(),
-                )),
-                cx,
-            )
-        });
         let output_editor = cx.new(|cx| {
             let mut state =
                 EditorState::new(window, cx).default_value(t(keys::EDITOR_PLACEHOLDER_OUTPUT));
@@ -1338,7 +1334,6 @@ impl PolyglotStudio {
             pending_source_save: None,
             source_save_task: None,
             file_note_gutter_rows,
-            _file_note_decorations: file_note_decorations,
             file_notes_mf2_index: std::rc::Rc::new(std::cell::RefCell::new(
                 crate::editor_notes::Mf2LineIndex::default(),
             )),

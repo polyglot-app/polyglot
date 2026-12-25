@@ -534,6 +534,45 @@ impl PolyglotStudio {
         self.reload_active_file_notes(cx);
     }
 
+    pub(super) fn go_to_message_in_locale_file(
+        &mut self,
+        project_ix: Option<usize>,
+        locale: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_proj_ix) = project_ix.or(self.model.active_project_ix) else {
+            return;
+        };
+        if let Some(proj_ix) = project_ix {
+            self.focus_project_from_tree(proj_ix, false, window, cx);
+        }
+        self.model.clear_workspace_summary();
+        let Some(proj) = self.model.projects.get(target_proj_ix) else {
+            return;
+        };
+        let span = self
+            .message_editor_panel
+            .read(cx)
+            .locale_span(locale)
+            .filter(|s| s.file.is_some())
+            .or_else(|| {
+                proj.files_by_locale
+                    .iter()
+                    .find(|(loc, _)| loc.eq_ignore_ascii_case(locale))
+                    .and_then(|(_, files)| files.first())
+                    .map(|p| polyglot_lib::SpanInfo {
+                        file: Some(p.clone()),
+                        line: None,
+                        column: None,
+                        byte_range: None,
+                    })
+            });
+        if let Some(span) = span {
+            self.jump_to_span_in_source_editor(&span, window, cx);
+        }
+    }
+
     pub(super) fn save_message_editor_note(
         &mut self,
         project_ix: Option<usize>,
@@ -1609,6 +1648,13 @@ impl PolyglotStudio {
                 locale,
             } => {
                 self.mark_entry_up_to_date(*project_ix, key, locale, window, cx);
+            }
+            MessageEditorPanelEvent::GoToMessageInFile {
+                project_ix,
+                key: _,
+                locale,
+            } => {
+                self.go_to_message_in_locale_file(*project_ix, locale, window, cx);
             }
             MessageEditorPanelEvent::SaveLocaleNote {
                 project_ix,

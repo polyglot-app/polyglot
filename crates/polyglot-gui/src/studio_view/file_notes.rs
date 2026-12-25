@@ -1,12 +1,13 @@
 use super::*;
 use crate::editor_notes::{
     DeleteEditorNote, EditEditorNote, FileNoteCard, FileNoteTarget, Mf2LineIndex,
+    OpenInMessageEditor,
 };
 use gpui_kit::ScrollEvent;
 use gpui_kit::component::input::{default_context_menu, spelling_context_menu};
 
 const NOTE_BUBBLE_WIDTH_PX: f32 = 264.0;
-const NOTE_ICON_HEIGHT_PX: f32 = 24.0;
+const NOTE_ICON_HEIGHT_PX: f32 = 20.0;
 const NOTE_CARD_MIN_HEIGHT_PX: f32 = 58.0;
 const NOTE_CARD_EDIT_HEIGHT_PX: f32 = 136.0;
 const NOTE_CARD_GAP_PX: f32 = 6.0;
@@ -378,6 +379,19 @@ impl PolyglotStudio {
         cx.notify();
     }
 
+    fn handle_file_note_edit_key_down(
+        &mut self,
+        ev: &gpui_kit::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ev.keystroke.key.as_str() == "escape" {
+            cx.stop_propagation();
+            self.cancel_editing_file_note(cx);
+            self.source_editor.update(cx, |ed, cx| ed.focus(window, cx));
+        }
+    }
+
     /// Cancels editing the active File Editor note without saving.
     pub fn cancel_editing_file_note(&mut self, cx: &mut Context<Self>) {
         self.editing_file_note = None;
@@ -386,6 +400,62 @@ impl PolyglotStudio {
             self.file_notes_open = false;
         }
         cx.notify();
+    }
+
+    pub(super) fn open_message_editor_for_context_row(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = self
+            .context_menu_note_row
+            .get()
+            .unwrap_or_else(|| self.source_editor.read(cx).cursor_position().line as usize);
+        let Some(proj_ix) = self.model.active_project_ix else {
+            return;
+        };
+        let Some(active_path) = self.model.active_file().cloned() else {
+            return;
+        };
+        let is_mf2 = active_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("mf2"));
+        if !is_mf2 {
+            return;
+        }
+        // Refresh the `.mf2` line index from the live buffer in case lines shifted before save.
+        if let Some(proj) = self.model.projects.get(proj_ix)
+            && let Some(locale) = proj.locale_for_file(&active_path)
+        {
+            let text = self.source_editor.read(cx).value().to_string();
+            *self.file_notes_mf2_index.borrow_mut() =
+                build_mf2_line_index(&active_path, &locale, &text);
+        }
+        let Some((key, _)) = self
+            .file_notes_mf2_index
+            .borrow()
+            .resolve_row(row)
+            .map(|(k, r)| (k.to_string(), r))
+        else {
+            return;
+        };
+        self.guard_unsaved_source_editor(window, cx, move |studio, window, cx| {
+            studio.editing_ai_prompts = false;
+            studio.editing_workspace_config = false;
+            studio.model.clear_workspace_summary();
+            if let Some(proj) = studio.model.projects.get_mut(proj_ix) {
+                proj.set_active_project_summary();
+            }
+            studio.ensure_editor_visible(cx);
+            studio.sync_project_summary_view(false, window, cx);
+            studio.project_summary.update(cx, |summary, cx| {
+                summary.set_active_tab(crate::project_summary::SummaryTab::Messages, window, cx);
+            });
+            studio.open_message_editor(None, &key, window, cx);
+            studio.sync_tree_selection_to_active_doc(cx);
+            studio.persist_session(cx);
+        });
     }
 
     pub(super) fn delete_file_note_for_context_row(
@@ -547,6 +617,11 @@ impl PolyglotStudio {
                 !p.file_name()
                     .is_some_and(|n| n.eq_ignore_ascii_case("polyglot.toml"))
             });
+        let is_mf2_file = self.model.active_file().is_some_and(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("mf2"))
+        });
 
         let editor_el = Editor::new(&self.source_editor)
             .aria_label(t(keys::TOOLTIP_EDITOR_SOURCE))
@@ -558,27 +633,38 @@ impl PolyglotStudio {
                 let misspelling = state.context_menu_misspelling(cx);
                 let menu = spelling_context_menu(menu, misspelling.as_ref());
                 let menu = default_context_menu(menu, state.context_menu_capabilities());
-                if !can_note {
-                    return menu;
-                }
                 let row = state
                     .context_menu_hit()
                     .and_then(|hit| hit.row)
                     .unwrap_or_else(|| state.cursor_position().line as usize);
                 ctx_row_cell.set(Some(row));
-                let resolved_row = mf2_index
-                    .borrow()
-                    .resolve_row(row)
-                    .map(|(_, decl)| decl)
-                    .unwrap_or(row);
+                let mf2_match = if is_mf2_file {
+                    mf2_index.borrow().resolve_row(row).map(|(_, decl)| decl)
+                } else {
+                    None
+                };
+                let mut menu = menu;
+                let mut added_sep = false;
+                if mf2_match.is_some() {
+                    menu = menu.separator().menu(
+                        t(keys::EDITOR_CTX_OPEN_MESSAGE_EDITOR),
+                        Box::new(OpenInMessageEditor),
+                    );
+                    added_sep = true;
+                }
+                if !can_note {
+                    return menu;
+                }
+                let resolved_row = mf2_match.unwrap_or(row);
                 let has_existing = gutter_rows.borrow().contains(&resolved_row);
+                if !added_sep {
+                    menu = menu.separator();
+                }
                 if has_existing {
-                    menu.separator()
-                        .menu(t(keys::EDITOR_CTX_EDIT_NOTE), Box::new(EditEditorNote))
+                    menu.menu(t(keys::EDITOR_CTX_EDIT_NOTE), Box::new(EditEditorNote))
                         .menu(t(keys::EDITOR_CTX_DELETE_NOTE), Box::new(DeleteEditorNote))
                 } else {
-                    menu.separator()
-                        .menu(t(keys::EDITOR_CTX_ADD_NOTE), Box::new(EditEditorNote))
+                    menu.menu(t(keys::EDITOR_CTX_ADD_NOTE), Box::new(EditEditorNote))
                 }
             });
 
@@ -611,11 +697,8 @@ impl PolyglotStudio {
                 .line_height()
                 .map(f32::from)
                 .unwrap_or_else(|| (f32::from(cx.theme().font_size) * 1.45).max(18.0));
-            let viewport_h = editor_ref
-                .visible_row_range()
-                .map(|r| (r.len() as f32) * line_height)
-                .unwrap_or(480.0)
-                .max(180.0);
+            let bounds_h = f32::from(editor_ref.input_bounds().size.height);
+            let viewport_h = if bounds_h > 1.0 { bounds_h } else { 480.0 };
             let display_map = editor_ref.display_map();
             let mut rows =
                 std::collections::HashMap::with_capacity(self.file_notes_cards.len() + 1);
@@ -667,6 +750,7 @@ impl PolyglotStudio {
         }
 
         let bubbles_expanded = self.file_notes_open;
+        let top_padding = f32::from(gpui_kit::component::Size::Medium.input_py());
         let mut positioned: Vec<(f32, FileNoteCard, bool)> = Vec::with_capacity(items.len());
         let mut min_next_y = f32::NEG_INFINITY;
         for (card, is_editing) in items {
@@ -679,39 +763,58 @@ impl PolyglotStudio {
             } else {
                 NOTE_ICON_HEIGHT_PX
             };
-            let raw_y = (display_row as f32 * line_height) + scroll_y + 2.0;
+            let line_top = top_padding + (display_row as f32 * line_height) + scroll_y;
             let top_y = if is_editing {
                 let max_edit_y = (viewport_h - est_h - 12.0).max(8.0);
-                raw_y.clamp(8.0, max_edit_y)
+                line_top.clamp(8.0, max_edit_y)
             } else if bubbles_expanded {
-                let stacked = raw_y.max(min_next_y);
+                let stacked = line_top.max(min_next_y);
                 min_next_y = stacked + est_h + NOTE_CARD_GAP_PX;
-                if raw_y >= -10.0 && raw_y <= viewport_h && stacked + est_h > viewport_h - 8.0 {
-                    (viewport_h - est_h - 8.0).max(8.0)
-                } else {
-                    stacked
-                }
+                stacked
             } else {
-                raw_y
+                // Vertically center the compact speech-bubble icon inside its display row.
+                line_top + ((line_height - NOTE_ICON_HEIGHT_PX) * 0.5)
             };
             if is_editing || (top_y + est_h >= -40.0 && top_y <= viewport_h + 40.0) {
                 positioned.push((top_y, card, is_editing));
             }
         }
 
-        positioned
-            .into_iter()
-            .enumerate()
-            .map(|(ix, (top_y, card, is_editing))| {
-                if is_editing {
-                    self.render_editor_note_card(ix, top_y, card, true, is_ai_locked, cx)
-                } else if bubbles_expanded {
-                    self.render_editor_note_card(ix, top_y, card, false, is_ai_locked, cx)
-                } else {
-                    self.render_editor_note_icon_badge(ix, top_y, card, is_ai_locked, cx)
-                }
-            })
-            .collect()
+        // Partition so the actively-edited note card is emitted LAST and always paints on top
+        // of other floating note badges and bubbles.
+        let mut normal_els: Vec<AnyElement> = Vec::with_capacity(positioned.len());
+        let mut editing_els: Vec<AnyElement> = Vec::with_capacity(1);
+        for (ix, (top_y, card, is_editing)) in positioned.into_iter().enumerate() {
+            if is_editing {
+                editing_els.push(self.render_editor_note_card(
+                    ix,
+                    top_y,
+                    card,
+                    true,
+                    is_ai_locked,
+                    cx,
+                ));
+            } else if bubbles_expanded {
+                normal_els.push(self.render_editor_note_card(
+                    ix,
+                    top_y,
+                    card,
+                    false,
+                    is_ai_locked,
+                    cx,
+                ));
+            } else {
+                normal_els.push(self.render_editor_note_icon_badge(
+                    ix,
+                    top_y,
+                    card,
+                    is_ai_locked,
+                    cx,
+                ));
+            }
+        }
+        normal_els.extend(editing_els);
+        normal_els
     }
 
     fn render_editor_note_icon_badge(
@@ -739,8 +842,8 @@ impl PolyglotStudio {
             .absolute()
             .top(px(top_y))
             .right(px(NOTE_OVERLAY_RIGHT_PX))
+            .h(px(NOTE_ICON_HEIGHT_PX))
             .px_1p5()
-            .py_0p5()
             .items_center()
             .justify_center()
             .rounded(px(999.0))
@@ -823,6 +926,7 @@ impl PolyglotStudio {
                 .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                     cx.stop_propagation();
                 })
+                .capture_key_down(cx.listener(Self::handle_file_note_edit_key_down))
                 .on_scroll(move |ev: &ScrollEvent, _window, cx| {
                     forward_note_scroll_to_editor(&editor_for_wheel, ev, cx);
                 })

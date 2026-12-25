@@ -1311,3 +1311,4 @@ editor-note-save-btn = Simpan
 editor-note-cancel-btn = Batal
 editor-ctx-delete-note = Hapus catatan
 tooltip-editor-note-delete = Hapus catatan
+editor-ctx-open-message-editor = Buka di editor pesan

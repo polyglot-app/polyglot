@@ -94,6 +94,16 @@ pub enum MessageEditorPanelEvent {
         /// Target locale tag.
         locale: String,
     },
+    /// Emitted when the user chooses "Go to message" from a locale row's context menu to open
+    /// that locale's `.mf2` file in the File Editor at the message declaration line.
+    GoToMessageInFile {
+        /// Optional target project index when opened from a workspace summary.
+        project_ix: Option<usize>,
+        /// Message key (or `msg.attr`) to jump to.
+        key: String,
+        /// Locale tag whose file should be opened.
+        locale: String,
+    },
     /// Emitted when the user saves or clears a locale-specific note from inline note editing.
     SaveLocaleNote {
         /// Optional target project index when opened from a workspace summary.
@@ -731,6 +741,22 @@ impl MessageEditorPanel {
             self.list_state.remeasure_items(0..count);
         }
         cx.notify();
+    }
+
+    /// Returns the source [`SpanInfo`] of the currently open message in `locale`, if present.
+    pub fn locale_span(&self, locale: &str) -> Option<polyglot_lib::SpanInfo> {
+        let snap = self.snapshot.as_ref()?;
+        let base_key = snap.key.split('.').next().unwrap_or(&snap.key);
+        let entry = snap
+            .locales
+            .iter()
+            .find(|e| e.locale.eq_ignore_ascii_case(locale))?;
+        entry
+            .resource
+            .messages
+            .get(&snap.key)
+            .or_else(|| entry.resource.messages.get(base_key))
+            .map(|m| m.span.clone())
     }
 
     /// Returns the cached note text for `locale`, if any.
@@ -2300,9 +2326,25 @@ fn build_source_locale_row_context_menu(
     key: String,
     locale: String,
 ) -> PopupMenu {
+    let panel_goto = panel_entity.clone();
+    let key_goto = key.clone();
+    let loc_goto = locale.clone();
     let panel_note = panel_entity.clone();
     let loc_note = locale.clone();
     menu.item(
+        PopupMenuItem::new(t(keys::SUMMARY_CTX_GO_TO_MESSAGE))
+            .icon(IconName::FileText)
+            .on_click(move |_, _window, cx| {
+                panel_goto.update(cx, |_, cx| {
+                    cx.emit(MessageEditorPanelEvent::GoToMessageInFile {
+                        project_ix,
+                        key: key_goto.clone(),
+                        locale: loc_goto.clone(),
+                    });
+                });
+            }),
+    )
+    .item(
         PopupMenuItem::new(t(keys::CTX_EDIT_NOTES))
             .icon(IconName::FileText)
             .on_click(move |_, window, cx| {
@@ -2385,6 +2427,9 @@ fn build_target_locale_row_context_menu(
                 }),
         );
     }
+    let panel_goto = panel_entity.clone();
+    let key_goto = key.clone();
+    let loc_goto = locale.clone();
     let panel_hist = panel_entity.clone();
     let loc_hist = locale.clone();
     let panel_note = panel_entity.clone();
@@ -2400,6 +2445,19 @@ fn build_target_locale_row_context_menu(
             }),
     )
     .separator()
+    .item(
+        PopupMenuItem::new(t(keys::SUMMARY_CTX_GO_TO_MESSAGE))
+            .icon(IconName::FileText)
+            .on_click(move |_, _window, cx| {
+                panel_goto.update(cx, |_, cx| {
+                    cx.emit(MessageEditorPanelEvent::GoToMessageInFile {
+                        project_ix,
+                        key: key_goto.clone(),
+                        locale: loc_goto.clone(),
+                    });
+                });
+            }),
+    )
     .item(
         PopupMenuItem::new(t(keys::CTX_EDIT_NOTES))
             .icon(IconName::FileText)
