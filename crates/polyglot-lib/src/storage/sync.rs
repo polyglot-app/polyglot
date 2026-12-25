@@ -189,11 +189,18 @@ pub(crate) fn persist_locale_doc_commit(
     author_label: Option<&str>,
     message: Option<&str>,
 ) -> Result<Option<Vec<u8>>, PolyglotError> {
+    let prev_change_hash: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT change_hash FROM automerge_changes WHERE doc_id = ?1 ORDER BY id DESC LIMIT 1",
+            params![doc_id],
+            |r| r.get(0),
+        )
+        .optional()?;
     let Some(commit) = doc.commit_incremental(message)? else {
         return Ok(None);
     };
     let now = now_epoch_ms();
-    conn.execute(
+    let inserted = conn.execute(
         "INSERT OR IGNORE INTO automerge_changes (
             doc_id, change_hash, change_bytes, actor_id,
             author_person_id, author_label, message, created_at
@@ -209,6 +216,22 @@ pub(crate) fn persist_locale_doc_commit(
             now
         ],
     )?;
+    if inserted > 0 {
+        let change_id = conn.last_insert_rowid();
+        crate::storage::history::project_locale_commit_history(
+            conn,
+            doc_id,
+            change_id,
+            doc,
+            prev_change_hash.as_deref(),
+            &commit.change_hash,
+            &commit.actor_id,
+            author_person_id,
+            author_label,
+            message,
+            now,
+        )?;
+    }
 
     let next_count = current_change_count + 1;
     if next_count >= COMPACTION_THRESHOLD {

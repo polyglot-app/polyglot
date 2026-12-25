@@ -45,6 +45,8 @@ impl Drop for TempFolder {
 fn sample_locale_items() -> Vec<LocaleHistoryItem> {
     vec![
         LocaleHistoryItem {
+            row_id: 4,
+            is_truncated: false,
             change_hash_hex: "aa".repeat(32),
             created_at: 1_735_000_200_000,
             author_label: "Alice".to_string(),
@@ -61,6 +63,8 @@ fn sample_locale_items() -> Vec<LocaleHistoryItem> {
             value: Some("Salut !".to_string()),
         },
         LocaleHistoryItem {
+            row_id: 3,
+            is_truncated: false,
             change_hash_hex: "a1".repeat(32),
             created_at: 1_735_000_180_000,
             author_label: "Alice".to_string(),
@@ -77,6 +81,8 @@ fn sample_locale_items() -> Vec<LocaleHistoryItem> {
             value: Some("Bonjour !".to_string()),
         },
         LocaleHistoryItem {
+            row_id: 2,
+            is_truncated: false,
             change_hash_hex: "bb".repeat(32),
             created_at: 1_735_000_150_000,
             author_label: "Bob".to_string(),
@@ -93,6 +99,8 @@ fn sample_locale_items() -> Vec<LocaleHistoryItem> {
             value: Some("Friendly greeting".to_string()),
         },
         LocaleHistoryItem {
+            row_id: 1,
+            is_truncated: false,
             change_hash_hex: "cc".repeat(32),
             created_at: 1_735_000_100_000,
             author_label: "Alice".to_string(),
@@ -114,6 +122,8 @@ fn sample_locale_items() -> Vec<LocaleHistoryItem> {
 fn sample_glossary_items() -> Vec<GlossaryHistoryItem> {
     vec![
         GlossaryHistoryItem {
+            row_id: 3,
+            is_truncated: false,
             change_hash_hex: "dd".repeat(32),
             created_at: 1_735_000_300_000,
             author_label: "Carol".to_string(),
@@ -131,6 +141,8 @@ fn sample_glossary_items() -> Vec<GlossaryHistoryItem> {
             value: Some("Espace de travail".to_string()),
         },
         GlossaryHistoryItem {
+            row_id: 2,
+            is_truncated: false,
             change_hash_hex: "d1".repeat(32),
             created_at: 1_735_000_280_000,
             author_label: "Carol".to_string(),
@@ -148,6 +160,8 @@ fn sample_glossary_items() -> Vec<GlossaryHistoryItem> {
             value: Some("Espace".to_string()),
         },
         GlossaryHistoryItem {
+            row_id: 1,
+            is_truncated: false,
             change_hash_hex: "ee".repeat(32),
             created_at: 1_735_000_250_000,
             author_label: "Carol".to_string(),
@@ -729,6 +743,8 @@ fn history_panel_pinned_entry_key_auto_expands_shows_added_and_emits_clear(
 
     // Even when `edited_only` is true, a pinned single-Added message is still displayed.
     let single_added = vec![LocaleHistoryItem {
+        row_id: 10,
+        is_truncated: false,
         change_hash_hex: "ee".repeat(32),
         created_at: 1_735_000_050_000,
         author_label: "Alice".to_string(),

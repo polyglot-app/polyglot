@@ -127,6 +127,30 @@ impl HistoryDiffModal {
         lines: Vec<DiffLine>,
         cx: &mut Context<Self>,
     ) {
+        self.finish_loading_inner(generation, None, current_text, lines, cx);
+    }
+
+    /// Completes an in-flight background diff load when both the full historical text
+    /// (for a truncated preview row) and the current text were loaded off the UI thread.
+    pub fn finish_loading_with_historical(
+        &mut self,
+        generation: u64,
+        historical_text: String,
+        current_text: String,
+        lines: Vec<DiffLine>,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_loading_inner(generation, Some(historical_text), current_text, lines, cx);
+    }
+
+    fn finish_loading_inner(
+        &mut self,
+        generation: u64,
+        historical_text: Option<String>,
+        current_text: String,
+        lines: Vec<DiffLine>,
+        cx: &mut Context<Self>,
+    ) {
         if generation != self.load_generation {
             return;
         }
@@ -142,6 +166,9 @@ impl HistoryDiffModal {
         self.diff_lines = lines;
         self.list_state.reset(self.diff_lines.len());
         if let Some(target) = self.target.as_mut() {
+            if let Some(hist) = historical_text {
+                target.historical_text = hist;
+            }
             target.current_text = current_text;
         }
         cx.notify();

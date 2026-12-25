@@ -1190,3 +1190,223 @@ fn list_locale_document_history_tracks_single_document_across_edits_and_deletion
         .unwrap();
     assert!(missing_loc.is_empty());
 }
+
+#[test]
+fn materialized_history_query_filters_paginates_backfills_and_reads_full_truncated_values() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let cfg = make_config(SourceFormat::IcuV2, &["en"]);
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    let guide_path = root.join("locales/en/docs/guide.md");
+    std::fs::create_dir_all(guide_path.parent().unwrap()).unwrap();
+    std::fs::write(&en_mf2, "alpha = Alpha v1\nbeta = Beta untouched\n").unwrap();
+    std::fs::write(&guide_path, "# Guide v1\nSecond line v1\nThird line v1\n").unwrap();
+
+    let db_path = root.join("polyglot.db");
+    let mut store = TranslationStore::open_at(&db_path).unwrap();
+    let sync = store.sync_project_from_disk(root, &cfg).unwrap();
+
+    // Subsequent edits: message, document and note.
+    store
+        .upsert_entries(
+            root,
+            &cfg,
+            "en",
+            &[EntryUpsert {
+                key: "alpha".to_string(),
+                body: "Alpha v2".to_string(),
+                attributes: Default::default(),
+                comment: Some("Helpful note".to_string()),
+                file: Some("ui.mf2".to_string()),
+                approved_identical: false,
+            }],
+            TranslationOrigin::Human,
+            None,
+            Some("Edit alpha"),
+        )
+        .unwrap();
+    store
+        .upsert_document_and_materialize(
+            root,
+            &cfg,
+            "en",
+            "docs/guide.md",
+            "# Guide v2\nUpdated body line\nMore details\n",
+            TranslationOrigin::Human,
+        )
+        .unwrap();
+    store
+        .upsert_message_note(root, &cfg, "en", "alpha", "Line 1 of note\nLine 2 of note")
+        .unwrap();
+
+    // 1. Edited-only + Messages tab returns alpha v2 and alpha v1, omitting untouched beta.
+    let msg_page = store
+        .query_locale_history_page(
+            sync.project_id,
+            "en",
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: Some(vec![HistoryItemKind::Message]),
+                edited_only: true,
+                entry_key: None,
+                search_query: None,
+                before_row_id: None,
+                page_size: 50,
+            },
+        )
+        .unwrap();
+    assert_eq!(msg_page.items.len(), 2);
+    assert!(msg_page.items.iter().all(|i| i.entry_key == "alpha"));
+    assert_eq!(msg_page.items[0].value.as_deref(), Some("Alpha v2"));
+    assert_eq!(msg_page.items[1].value.as_deref(), Some("Alpha v1"));
+
+    // 2. Notes tab returns only the note with single-line preview + is_truncated = true.
+    let note_page = store
+        .query_locale_history_page(
+            sync.project_id,
+            "en",
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: Some(vec![HistoryItemKind::Note]),
+                edited_only: true,
+                entry_key: None,
+                search_query: None,
+                before_row_id: None,
+                page_size: 50,
+            },
+        )
+        .unwrap();
+    assert_eq!(note_page.items.len(), 1);
+    assert!(note_page.items[0].is_truncated);
+    assert_eq!(note_page.items[0].value.as_deref(), Some("Line 1 of note…"));
+
+    // 3. Lazy full historical read returns exact multi-line note and document text.
+    let full_note = store
+        .read_historical_locale_item_value(
+            sync.project_id,
+            "en",
+            "alpha",
+            None,
+            HistoryItemKind::Note,
+            &note_page.items[0].change_hash_hex,
+            false,
+        )
+        .unwrap();
+    assert_eq!(full_note.as_deref(), Some("Line 1 of note\nLine 2 of note"));
+
+    let doc_page = store
+        .query_locale_history_page(
+            sync.project_id,
+            "en",
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: Some(vec![HistoryItemKind::Document]),
+                edited_only: true,
+                entry_key: Some("docs/guide.md".to_string()),
+                search_query: None,
+                before_row_id: None,
+                page_size: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(doc_page.items.len(), 1);
+    assert!(doc_page.has_more);
+    assert!(doc_page.items[0].is_truncated);
+    assert_eq!(doc_page.items[0].value.as_deref(), Some("# Guide v2…"));
+    let full_doc = store
+        .read_historical_locale_item_value(
+            sync.project_id,
+            "en",
+            "docs/guide.md",
+            None,
+            HistoryItemKind::Document,
+            &doc_page.items[0].change_hash_hex,
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        full_doc.as_deref(),
+        Some("# Guide v2\nUpdated body line\nMore details\n")
+    );
+
+    // 4. Keyset pagination fetches page 2 accurately.
+    let doc_page2 = store
+        .query_locale_history_page(
+            sync.project_id,
+            "en",
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: Some(vec![HistoryItemKind::Document]),
+                edited_only: true,
+                entry_key: Some("docs/guide.md".to_string()),
+                search_query: None,
+                before_row_id: doc_page.next_before_row_id,
+                page_size: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(doc_page2.items.len(), 1);
+    assert!(!doc_page2.has_more);
+    assert_eq!(doc_page2.items[0].value.as_deref(), Some("# Guide v1…"));
+
+    // 5. Search query filters in SQL across all history.
+    let search_page = store
+        .query_locale_history_page(
+            sync.project_id,
+            "en",
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: None,
+                edited_only: false,
+                entry_key: None,
+                search_query: Some("untouched".to_string()),
+                before_row_id: None,
+                page_size: 50,
+            },
+        )
+        .unwrap();
+    assert_eq!(search_page.items.len(), 1);
+    assert_eq!(search_page.items[0].entry_key, "beta");
+
+    // 6. Workspace query aggregates cleanly in a single SQL query.
+    let ws_page = store
+        .query_workspace_history_page(
+            &[sync.project_id],
+            "en",
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: Some(vec![HistoryItemKind::Note]),
+                edited_only: true,
+                entry_key: None,
+                search_query: None,
+                before_row_id: None,
+                page_size: 50,
+            },
+        )
+        .unwrap();
+    assert_eq!(ws_page.items.len(), 1);
+    assert_eq!(ws_page.items[0].project_id, sync.project_id);
+
+    // 7. Automatic lazy backfill repopulates if locale_history_items was empty (pre-existing DB).
+    drop(store);
+    let raw_conn = rusqlite::Connection::open(&db_path).unwrap();
+    raw_conn
+        .execute("DELETE FROM locale_history_items", [])
+        .unwrap();
+    drop(raw_conn);
+
+    let store = TranslationStore::open_at(&db_path).unwrap();
+    let backfilled = store
+        .query_locale_history_page(
+            sync.project_id,
+            "en",
+            &polyglot_lib::LocaleHistoryQuery {
+                kinds: Some(vec![HistoryItemKind::Note]),
+                edited_only: true,
+                entry_key: None,
+                search_query: None,
+                before_row_id: None,
+                page_size: 50,
+            },
+        )
+        .unwrap();
+    assert_eq!(backfilled.items.len(), 1);
+    assert_eq!(
+        backfilled.items[0].value.as_deref(),
+        Some("Line 1 of note…")
+    );
+}

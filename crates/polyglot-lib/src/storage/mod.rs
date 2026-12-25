@@ -11,6 +11,7 @@ pub mod glossary_doc;
 pub mod glossary_io;
 pub mod glossary_sync;
 pub mod history;
+pub(crate) mod history_index;
 pub mod identity;
 pub mod notes;
 pub mod person_doc;
@@ -43,8 +44,9 @@ pub use glossary_sync::{
 };
 pub use history::{
     DiffLine, DiffLineKind, GlossaryHistoryItem, GlossaryHistoryPage, HistoryChangeAction,
-    HistoryItemKind, HistoryPageCursor, LocaleHistoryItem, LocaleHistoryPage, RevertResult,
-    compute_line_diff, format_history_timestamp,
+    HistoryItemKind, HistoryPageCursor, LocaleHistoryItem, LocaleHistoryPage, LocaleHistoryQuery,
+    RevertResult, WorkspaceHistoryItemRecord, WorkspaceHistoryPage, compute_line_diff,
+    format_history_preview, format_history_timestamp,
 };
 pub use identity::{PersonRecord, TeamMemberRecord, TeamRecord, TeamRole, detect_os_display_name};
 pub use notes::{LocaleNoteRecord, NoteTargetKind};
@@ -238,6 +240,7 @@ impl TranslationStore {
         embedded::migrations::runner()
             .run(&mut conn)
             .map_err(|err| PolyglotError::Storage(format!("migration failed: {err}")))?;
+        history::ensure_history_projection_tables(&conn)?;
 
         let local_person = identity::ensure_local_person(&conn)?;
         Ok(Self {

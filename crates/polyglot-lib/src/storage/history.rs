@@ -16,6 +16,14 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub use crate::storage::history_index::{
+    LocaleHistoryQuery, WorkspaceHistoryItemRecord, WorkspaceHistoryPage, format_history_preview,
+};
+pub(crate) use crate::storage::history_index::{
+    ensure_history_projection_tables, project_glossary_commit_history,
+    project_locale_commit_history,
+};
+
 /// Category of an item-level historical change (extensible for future `Note` support).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,6 +63,13 @@ pub enum HistoryChangeAction {
 /// Single item-level historical edit in a per-locale Automerge document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocaleHistoryItem {
+    /// Materialized SQLite row ID when loaded from `locale_history_items` (`0` for unindexed reads).
+    #[serde(default)]
+    pub row_id: i64,
+    /// `true` when `value` or `previous_value` is a single-line preview and the full text
+    /// should be loaded lazily via `read_historical_locale_item_value`.
+    #[serde(default)]
+    pub is_truncated: bool,
     /// Hex-encoded 32-byte Automerge `ChangeHash` of the commit.
     pub change_hash_hex: String,
     /// Commit timestamp in Unix epoch milliseconds.
@@ -88,6 +103,12 @@ pub struct LocaleHistoryItem {
 /// Single item-level historical edit in a glossary Automerge document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GlossaryHistoryItem {
+    /// Materialized SQLite row ID when loaded from `glossary_history_items` (`0` for unindexed reads).
+    #[serde(default)]
+    pub row_id: i64,
+    /// `true` when `value` or `previous_value` is a single-line preview.
+    #[serde(default)]
+    pub is_truncated: bool,
     /// Hex-encoded 32-byte Automerge `ChangeHash` of the commit.
     pub change_hash_hex: String,
     /// Commit timestamp in Unix epoch milliseconds.
@@ -390,6 +411,8 @@ pub struct LocaleHistoryPage {
     pub items: Vec<LocaleHistoryItem>,
     /// Cursor to pass to the next `list_locale_history_page` call, if more history remains.
     pub next_cursor: Option<HistoryPageCursor>,
+    /// Keyset pagination cursor (`row_id` of the last item) for `query_locale_history_page`.
+    pub next_before_row_id: Option<i64>,
     /// `true` when additional older history items exist beyond this page.
     pub has_more: bool,
 }
@@ -401,6 +424,8 @@ pub struct GlossaryHistoryPage {
     pub items: Vec<GlossaryHistoryItem>,
     /// Cursor to pass to the next `list_glossary_history_page` call, if more history remains.
     pub next_cursor: Option<HistoryPageCursor>,
+    /// Keyset pagination cursor (`row_id` of the last item) for `query_glossary_history_page`.
+    pub next_before_row_id: Option<i64>,
     /// `true` when additional older history items exist beyond this page.
     pub has_more: bool,
 }
@@ -414,14 +439,14 @@ enum LocaleTouchedSection {
     DocumentNote,
 }
 
-struct ChangeRowMeta {
-    change_hash: Vec<u8>,
-    change_bytes: Vec<u8>,
-    actor_id: String,
-    author_person_id: Option<String>,
-    author_label: String,
-    commit_message: Option<String>,
-    created_at: i64,
+pub(crate) struct ChangeRowMeta {
+    pub(crate) change_hash: Vec<u8>,
+    pub(crate) change_bytes: Vec<u8>,
+    pub(crate) actor_id: String,
+    pub(crate) author_person_id: Option<String>,
+    pub(crate) author_label: String,
+    pub(crate) commit_message: Option<String>,
+    pub(crate) created_at: i64,
 }
 
 fn parse_change_hashes(
@@ -455,6 +480,7 @@ impl TranslationStore {
             return Ok(LocaleHistoryPage {
                 items: Vec::new(),
                 next_cursor: cursor,
+                next_before_row_id: None,
                 has_more: false,
             });
         }
@@ -470,6 +496,7 @@ impl TranslationStore {
             return Ok(LocaleHistoryPage {
                 items: Vec::new(),
                 next_cursor: None,
+                next_before_row_id: None,
                 has_more: false,
             });
         };
@@ -479,6 +506,7 @@ impl TranslationStore {
             return Ok(LocaleHistoryPage {
                 items: Vec::new(),
                 next_cursor: None,
+                next_before_row_id: None,
                 has_more: false,
             });
         }
@@ -524,6 +552,7 @@ impl TranslationStore {
                     items,
                     has_more: next_cursor.is_some(),
                     next_cursor,
+                    next_before_row_id: None,
                 });
             }
             commit_end = idx;
@@ -533,6 +562,7 @@ impl TranslationStore {
         Ok(LocaleHistoryPage {
             items,
             next_cursor: None,
+            next_before_row_id: None,
             has_more: false,
         })
     }
@@ -839,6 +869,7 @@ impl TranslationStore {
             return Ok(GlossaryHistoryPage {
                 items: Vec::new(),
                 next_cursor: cursor,
+                next_before_row_id: None,
                 has_more: false,
             });
         }
@@ -857,6 +888,7 @@ impl TranslationStore {
             return Ok(GlossaryHistoryPage {
                 items: Vec::new(),
                 next_cursor: None,
+                next_before_row_id: None,
                 has_more: false,
             });
         };
@@ -867,6 +899,7 @@ impl TranslationStore {
             return Ok(GlossaryHistoryPage {
                 items: Vec::new(),
                 next_cursor: None,
+                next_before_row_id: None,
                 has_more: false,
             });
         }
@@ -914,6 +947,7 @@ impl TranslationStore {
                     items,
                     has_more: next_cursor.is_some(),
                     next_cursor,
+                    next_before_row_id: None,
                 });
             }
             commit_end = idx;
@@ -923,6 +957,7 @@ impl TranslationStore {
         Ok(GlossaryHistoryPage {
             items,
             next_cursor: None,
+            next_before_row_id: None,
             has_more: false,
         })
     }
@@ -1386,7 +1421,7 @@ fn map_change_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChangeRowMeta> {
     })
 }
 
-fn resolve_revert_target_hash<P: rusqlite::Params>(
+pub(crate) fn resolve_revert_target_hash<P: rusqlite::Params>(
     conn: &rusqlite::Connection,
     sql: &str,
     params: P,
@@ -1443,7 +1478,7 @@ fn collect_edited_glossary_terms(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn extract_locale_commit_slice(
+pub(crate) fn extract_locale_commit_slice(
     full_doc: &LocaleDoc,
     touched: &crate::storage::automerge_doc::LocaleTouchedKeys,
     before: &[automerge::ChangeHash],
@@ -1620,7 +1655,7 @@ fn extract_locale_commit_slice(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn extract_glossary_commit_slice(
+pub(crate) fn extract_glossary_commit_slice(
     full_doc: &crate::storage::glossary_doc::GlossaryDoc,
     touched: &indexmap::IndexSet<String>,
     before: &[automerge::ChangeHash],
@@ -1992,6 +2027,8 @@ fn make_locale_item(
     value: Option<String>,
 ) -> LocaleHistoryItem {
     LocaleHistoryItem {
+        row_id: 0,
+        is_truncated: false,
         change_hash_hex: bytes_to_hex(&meta.change_hash),
         created_at: meta.created_at,
         author_label: meta.author_label.clone(),
@@ -2176,6 +2213,8 @@ fn make_glossary_item(
     value: Option<String>,
 ) -> GlossaryHistoryItem {
     GlossaryHistoryItem {
+        row_id: 0,
+        is_truncated: false,
         change_hash_hex: bytes_to_hex(&meta.change_hash),
         created_at: meta.created_at,
         author_label: meta.author_label.clone(),
@@ -2194,7 +2233,7 @@ fn make_glossary_item(
     }
 }
 
-fn format_glossary_file_label(disk_path: Option<&str>) -> String {
+pub(crate) fn format_glossary_file_label(disk_path: Option<&str>) -> String {
     let Some(raw) = disk_path else {
         return "Global glossary".to_string();
     };

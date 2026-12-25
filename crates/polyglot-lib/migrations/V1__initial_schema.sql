@@ -413,3 +413,84 @@ CREATE TRIGGER search_documents_au AFTER UPDATE OF entry_key, content ON search_
     INSERT INTO search_index_fts(rowid, entry_key, content)
     VALUES (new.id, new.entry_key, new.content);
 END;
+
+-- Materialized item-level history projections (kept in sync atomically per Automerge commit,
+-- cleaned up via ON DELETE CASCADE and lazily backfilled for pre-existing or synced changes).
+CREATE TABLE locale_history_items (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id        INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    doc_id            INTEGER NOT NULL REFERENCES automerge_docs(id) ON DELETE CASCADE,
+    change_id         INTEGER NOT NULL REFERENCES automerge_changes(id) ON DELETE CASCADE,
+    change_hash       BLOB    NOT NULL,
+    locale            TEXT    NOT NULL,
+    file_path         TEXT    NOT NULL,
+    entry_key         TEXT    NOT NULL,
+    attribute_name    TEXT,
+    kind              TEXT    NOT NULL CHECK (
+        kind IN ('message', 'attribute', 'term', 'comment', 'resource_comment', 'document', 'note')
+    ),
+    action            TEXT    NOT NULL CHECK (
+        action IN ('added', 'modified', 'deleted')
+    ),
+    is_initial_commit INTEGER NOT NULL DEFAULT 0,
+    previous_preview  TEXT,
+    value_preview     TEXT,
+    is_truncated      INTEGER NOT NULL DEFAULT 0,
+    author_person_id  TEXT    REFERENCES people(id) ON DELETE SET NULL,
+    author_label      TEXT    NOT NULL DEFAULT '',
+    actor_id          TEXT    NOT NULL DEFAULT '',
+    commit_message    TEXT,
+    created_at        INTEGER NOT NULL
+);
+
+CREATE INDEX idx_locale_history_proj_locale_order
+    ON locale_history_items (project_id, locale, id DESC);
+
+CREATE INDEX idx_locale_history_proj_locale_kind
+    ON locale_history_items (project_id, locale, kind, id DESC);
+
+CREATE INDEX idx_locale_history_proj_locale_entry
+    ON locale_history_items (project_id, locale, entry_key, id DESC);
+
+CREATE INDEX idx_locale_history_change
+    ON locale_history_items (change_id);
+
+CREATE INDEX idx_locale_history_doc_change
+    ON locale_history_items (doc_id, change_id DESC);
+
+CREATE TABLE glossary_history_items (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    glossary_id       TEXT    NOT NULL REFERENCES glossaries(id) ON DELETE CASCADE,
+    change_id         INTEGER NOT NULL REFERENCES glossary_automerge_changes(id) ON DELETE CASCADE,
+    change_hash       BLOB    NOT NULL,
+    term_id           TEXT    NOT NULL,
+    term_label        TEXT    NOT NULL,
+    locale            TEXT,
+    kind              TEXT    NOT NULL CHECK (
+        kind IN ('glossary_term', 'glossary_translation')
+    ),
+    action            TEXT    NOT NULL CHECK (
+        action IN ('added', 'modified', 'deleted')
+    ),
+    is_initial_commit INTEGER NOT NULL DEFAULT 0,
+    previous_preview  TEXT,
+    value_preview     TEXT,
+    is_truncated      INTEGER NOT NULL DEFAULT 0,
+    author_person_id  TEXT    REFERENCES people(id) ON DELETE SET NULL,
+    author_label      TEXT    NOT NULL DEFAULT '',
+    actor_id          TEXT    NOT NULL DEFAULT '',
+    commit_message    TEXT,
+    created_at        INTEGER NOT NULL
+);
+
+CREATE INDEX idx_glossary_history_order
+    ON glossary_history_items (glossary_id, id DESC);
+
+CREATE INDEX idx_glossary_history_term
+    ON glossary_history_items (glossary_id, term_id, id DESC);
+
+CREATE INDEX idx_glossary_history_change
+    ON glossary_history_items (change_id);
+
+CREATE INDEX idx_glossary_history_glossary_change
+    ON glossary_history_items (glossary_id, change_id DESC);

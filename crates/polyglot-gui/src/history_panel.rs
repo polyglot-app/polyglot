@@ -100,6 +100,24 @@ pub enum HistoryFilter {
 }
 
 impl HistoryFilter {
+    /// Returns the matching [`HistoryItemKind`] values for SQL-side filtering (`None` for `All`).
+    pub fn to_locale_kinds(self) -> Option<Vec<HistoryItemKind>> {
+        match self {
+            Self::Messages => Some(vec![
+                HistoryItemKind::Message,
+                HistoryItemKind::Attribute,
+                HistoryItemKind::Term,
+            ]),
+            Self::Comments => Some(vec![
+                HistoryItemKind::Comment,
+                HistoryItemKind::ResourceComment,
+            ]),
+            Self::Documents => Some(vec![HistoryItemKind::Document]),
+            Self::Notes => Some(vec![HistoryItemKind::Note]),
+            Self::All => None,
+        }
+    }
+
     /// Returns `true` if `kind` matches this filter.
     pub fn matches_locale_kind(self, kind: HistoryItemKind) -> bool {
         match self {
@@ -175,7 +193,26 @@ pub enum HistoryPanelEvent {
         author_label: String,
         /// Historical value (or previous value when deleted).
         historical_value: String,
+        /// `true` when `historical_value` is a truncated preview that must be fetched in full.
+        is_truncated: bool,
         /// When `true` (deleted rows), reverting restores the commit immediately prior to deletion.
+        restore_deleted_previous: bool,
+    },
+    /// User chose to copy the full historical value of a truncated row.
+    CopyRowValue {
+        /// Owning project root when copied from a workspace-wide history view.
+        project_root: Option<PathBuf>,
+        /// Locale tag.
+        locale: String,
+        /// Entry key or relative document path.
+        entry_key: String,
+        /// Optional Fluent attribute name or document note ID.
+        attribute_name: Option<String>,
+        /// Item kind.
+        kind: HistoryItemKind,
+        /// Hex-encoded Automerge `ChangeHash`.
+        change_hash_hex: String,
+        /// When `true` (deleted rows), copy from the commit immediately prior to deletion.
         restore_deleted_previous: bool,
     },
     /// User chose to open the source file containing this history item.
@@ -189,6 +226,10 @@ pub enum HistoryPanelEvent {
     },
     /// Virtualized list scrolled near the bottom while older history pages remain available.
     LoadMore,
+    /// User switched the active category tab (`Messages`, `Comments`, `Documents`, `Notes`, `All`).
+    SetFilter(HistoryFilter),
+    /// User edited the search input query (host debounces and re-queries SQLite).
+    SetSearchQuery(String),
     /// User toggled the "Edited" filter (omit items with no subsequent edits).
     SetEditedOnly(bool),
     /// User edited or cleared the search input away from a pinned message key filter.
@@ -268,6 +309,14 @@ impl HistoryRowItem {
             Self::Locale(item) => item.previous_value.as_deref(),
             Self::WorkspaceLocale(ws) => ws.item.previous_value.as_deref(),
             Self::Glossary(item) => item.previous_value.as_deref(),
+        }
+    }
+
+    fn is_truncated(&self) -> bool {
+        match self {
+            Self::Locale(item) => item.is_truncated,
+            Self::WorkspaceLocale(ws) => ws.item.is_truncated,
+            Self::Glossary(item) => item.is_truncated,
         }
     }
 
@@ -409,6 +458,7 @@ impl HistoryPanelView {
                     this.auto_expand_pinned = false;
                     cx.emit(HistoryPanelEvent::ClearEntryKeyFilter);
                 }
+                cx.emit(HistoryPanelEvent::SetSearchQuery(this.search_query.clone()));
                 this.rebuild_filtered_rows();
                 cx.notify();
             }
@@ -954,6 +1004,7 @@ impl HistoryPanelView {
                     created_at: item.created_at,
                     author_label: item.author_label.clone(),
                     historical_value,
+                    is_truncated: item.is_truncated,
                     restore_deleted_previous: item.action == HistoryChangeAction::Deleted,
                 });
             }
@@ -968,10 +1019,53 @@ impl HistoryPanelView {
                     created_at: ws.item.created_at,
                     author_label: ws.item.author_label.clone(),
                     historical_value,
+                    is_truncated: ws.item.is_truncated,
                     restore_deleted_previous: ws.item.action == HistoryChangeAction::Deleted,
                 });
             }
             HistoryRowItem::Glossary(_) => {}
+        }
+    }
+
+    /// Triggers copying a row's full historical value (synchronously if untruncated, or via
+    /// [`HistoryPanelEvent::CopyRowValue`] when lazy full-text loading is required).
+    pub fn trigger_copy_row(&mut self, ix: usize, fallback_text: String, cx: &mut Context<Self>) {
+        let Some(visible) = self.visible_rows.get(ix) else {
+            return;
+        };
+        let Some(item) = visible.item() else {
+            return;
+        };
+        if !item.is_truncated() {
+            cx.write_to_clipboard(ClipboardItem::new_string(fallback_text));
+            return;
+        }
+        match item {
+            HistoryRowItem::Locale(item) => {
+                cx.emit(HistoryPanelEvent::CopyRowValue {
+                    project_root: None,
+                    locale: item.locale.clone(),
+                    entry_key: item.entry_key.clone(),
+                    attribute_name: item.attribute_name.clone(),
+                    kind: item.kind,
+                    change_hash_hex: item.change_hash_hex.clone(),
+                    restore_deleted_previous: item.action == HistoryChangeAction::Deleted,
+                });
+            }
+            HistoryRowItem::WorkspaceLocale(ws) => {
+                cx.emit(HistoryPanelEvent::CopyRowValue {
+                    project_root: Some(ws.project_root.clone()),
+                    locale: ws.item.locale.clone(),
+                    entry_key: ws.item.entry_key.clone(),
+                    attribute_name: ws.item.attribute_name.clone(),
+                    kind: ws.item.kind,
+                    change_hash_hex: ws.item.change_hash_hex.clone(),
+                    restore_deleted_previous: ws.item.action == HistoryChangeAction::Deleted,
+                });
+            }
+            HistoryRowItem::Glossary(_) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(fallback_text));
+            }
         }
     }
 
@@ -1302,6 +1396,7 @@ impl HistoryPanelView {
                                 _ => HistoryFilter::Messages,
                             };
                             this.set_filter(filter, cx);
+                            cx.emit(HistoryPanelEvent::SetFilter(filter));
                         }))
                         .child(
                             Tab::new()
@@ -1650,7 +1745,7 @@ fn build_row_context_menu(
             }),
     );
     if let Some((project_root, rel_path, entry_key)) = open_file_target {
-        let view_open = view_entity;
+        let view_open = view_entity.clone();
         menu = menu.item(
             PopupMenuItem::new(t(keys::HISTORY_CTX_OPEN_FILE))
                 .icon(IconName::FileText)
@@ -1669,7 +1764,9 @@ fn build_row_context_menu(
         PopupMenuItem::new(t(keys::HISTORY_CTX_COPY_VALUE))
             .icon(IconName::Copy)
             .on_click(move |_, _window, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                view_entity.update(cx, |this, cx| {
+                    this.trigger_copy_row(ix, copy_text.clone(), cx);
+                });
             }),
     )
 }

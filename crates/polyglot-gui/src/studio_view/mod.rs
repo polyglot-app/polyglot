@@ -343,6 +343,8 @@ pub struct PolyglotStudio {
     history_revert_task: Option<Task<()>>,
     history_request_gen: u64,
     history_edited_only: bool,
+    history_filter: crate::history_panel::HistoryFilter,
+    history_search_query: String,
     /// When set, pins the History sidebar to a single key in a specific project (either a
     /// message key when `is_document == false` or a document relative path when `is_document == true`).
     history_entry_key_filter: Option<(PathBuf, String, bool)>,
@@ -1321,6 +1323,8 @@ impl PolyglotStudio {
             history_revert_task: None,
             history_request_gen: 0,
             history_edited_only: true,
+            history_filter: crate::history_panel::HistoryFilter::Messages,
+            history_search_query: String::new(),
             history_entry_key_filter: None,
             history_cursor: None,
             history_page_cache: Vec::new(),
