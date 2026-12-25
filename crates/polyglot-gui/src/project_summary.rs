@@ -1,7 +1,7 @@
 //! Project-wide translation status overview rendered when a configured project is opened
 //! or when its project root is selected in the left workspace tree.
 
-use crate::i18n::{keys, source_format_label, t, tf};
+use crate::i18n::{keys, t, tf};
 use crate::scroll_memory::ScrollPositionMemory;
 use crate::workspace_model::CompileStatus;
 use crate::{
@@ -128,7 +128,6 @@ pub struct WorkspaceProjectGroup {
     project_ix: usize,
     project_name: String,
     project_root: PathBuf,
-    source_format: SourceFormat,
     source_locale: String,
     item_range: Range<usize>,
     doc_range: Range<usize>,
@@ -3169,7 +3168,6 @@ impl ProjectSummaryView {
                 )
                 .child(Tag::secondary().small().outline().child(projects_badge))
         } else {
-            let format_label = source_format_label(self.source_format);
             let source_badge = tf(
                 keys::SUMMARY_SOURCE_LOCALE_BADGE,
                 &[("locale", self.source_locale.as_str().into())],
@@ -3189,7 +3187,6 @@ impl ProjectSummaryView {
                         .text_color(cx.theme().foreground)
                         .child(SharedString::from(self.project_name.clone())),
                 )
-                .child(Tag::secondary().small().outline().child(format_label))
                 .child(Tag::secondary().small().outline().child(source_badge))
         };
 
@@ -3312,7 +3309,6 @@ impl ProjectSummaryView {
         else {
             return div().into_any_element();
         };
-        let format_label = source_format_label(group.source_format);
         let source_badge = tf(
             keys::SUMMARY_SOURCE_LOCALE_BADGE,
             &[("locale", group.source_locale.as_str().into())],
@@ -3341,7 +3337,6 @@ impl ProjectSummaryView {
                             .text_color(cx.theme().foreground)
                             .child(SharedString::from(group.project_name.clone())),
                     )
-                    .child(Tag::secondary().small().outline().child(format_label))
                     .when(!group.source_locale.is_empty(), |row| {
                         row.child(Tag::secondary().small().outline().child(source_badge))
                     }),
@@ -3513,7 +3508,6 @@ pub fn aggregate_workspace_slices(
             project_ix: slice.project_ix,
             project_name: slice.project_name.clone(),
             project_root: slice.project_root.clone(),
-            source_format: slice.source_format,
             source_locale: slice.source_locale.clone(),
             item_range: item_start..item_end,
             doc_range: doc_start..doc_end,
