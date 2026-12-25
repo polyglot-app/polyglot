@@ -1305,6 +1305,7 @@ history-ctx-compare-current = Comparer avec l'actuel…
 history-diff-title = Comparer avec l'actuel
 history-diff-current-label = Actuel
 history-diff-identical = Cette version historique est identique à la version actuelle.
+history-diff-loading = Chargement du diff…
 editor-save-btn = Enregistrer
 tooltip-editor-save = Enregistrer les modifications du fichier
 menu-save = Enregistrer

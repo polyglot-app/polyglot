@@ -194,70 +194,164 @@ pub fn compute_line_diff(old_text: &str, new_text: &str) -> Vec<DiffLine> {
 fn diff_middle_lines(old_mid: &[&str], new_mid: &[&str], offset: usize, out: &mut Vec<DiffLine>) {
     let n = old_mid.len();
     let m = new_mid.len();
-    if n == 0 && m == 0 {
+    if n == 0 {
+        emit_all_added(new_mid, offset, out);
         return;
     }
-    if n.saturating_mul(m) > 2_000_000 {
-        for (i, line) in old_mid.iter().enumerate() {
-            out.push(DiffLine {
-                kind: DiffLineKind::Removed,
-                old_line: Some(offset + i + 1),
-                new_line: None,
-                text: (*line).to_string(),
-            });
-        }
-        for (j, line) in new_mid.iter().enumerate() {
-            out.push(DiffLine {
-                kind: DiffLineKind::Added,
-                old_line: None,
-                new_line: Some(offset + j + 1),
-                text: (*line).to_string(),
-            });
-        }
+    if m == 0 {
+        emit_all_removed(old_mid, offset, out);
         return;
     }
 
-    let cols = m + 1;
-    let mut dp = vec![0u32; (n + 1) * cols];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            dp[i * cols + j] = if old_mid[i] == new_mid[j] {
-                dp[(i + 1) * cols + (j + 1)] + 1
-            } else {
-                dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
-            };
-        }
-    }
+    let (old_ids, new_ids) = intern_lines(old_mid, new_mid);
+    let max_d = (n + m).min(4_096);
+    let Some(trace) = myers_forward(&old_ids, &new_ids, max_d) else {
+        emit_all_removed(old_mid, offset, out);
+        emit_all_added(new_mid, offset, out);
+        return;
+    };
+    myers_backtrack(&trace, old_mid, new_mid, offset, out);
+}
 
-    let (mut i, mut j) = (0, 0);
-    while i < n || j < m {
-        if i < n && j < m && old_mid[i] == new_mid[j] {
-            out.push(DiffLine {
-                kind: DiffLineKind::Context,
-                old_line: Some(offset + i + 1),
-                new_line: Some(offset + j + 1),
-                text: old_mid[i].to_string(),
-            });
-            i += 1;
-            j += 1;
-        } else if i < n && (j == m || dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
-            out.push(DiffLine {
-                kind: DiffLineKind::Removed,
-                old_line: Some(offset + i + 1),
-                new_line: None,
-                text: old_mid[i].to_string(),
-            });
-            i += 1;
+fn emit_all_removed(old_mid: &[&str], offset: usize, out: &mut Vec<DiffLine>) {
+    for (i, line) in old_mid.iter().enumerate() {
+        out.push(DiffLine {
+            kind: DiffLineKind::Removed,
+            old_line: Some(offset + i + 1),
+            new_line: None,
+            text: (*line).to_string(),
+        });
+    }
+}
+
+fn emit_all_added(new_mid: &[&str], offset: usize, out: &mut Vec<DiffLine>) {
+    for (j, line) in new_mid.iter().enumerate() {
+        out.push(DiffLine {
+            kind: DiffLineKind::Added,
+            old_line: None,
+            new_line: Some(offset + j + 1),
+            text: (*line).to_string(),
+        });
+    }
+}
+
+fn intern_lines<'a>(old_mid: &[&'a str], new_mid: &[&'a str]) -> (Vec<u32>, Vec<u32>) {
+    let mut table: std::collections::HashMap<&'a str, u32> =
+        std::collections::HashMap::with_capacity(old_mid.len() + new_mid.len());
+    let mut next_id = 0u32;
+    let mut intern = |line: &'a str| -> u32 {
+        if let Some(&id) = table.get(line) {
+            id
         } else {
-            out.push(DiffLine {
-                kind: DiffLineKind::Added,
-                old_line: None,
-                new_line: Some(offset + j + 1),
-                text: new_mid[j].to_string(),
-            });
-            j += 1;
+            let id = next_id;
+            next_id = next_id.saturating_add(1);
+            table.insert(line, id);
+            id
+        }
+    };
+    let old_ids = old_mid.iter().map(|l| intern(l)).collect();
+    let new_ids = new_mid.iter().map(|l| intern(l)).collect();
+    (old_ids, new_ids)
+}
+
+fn myers_forward(a: &[u32], b: &[u32], max_d: usize) -> Option<Vec<Vec<usize>>> {
+    let n = a.len();
+    let m = b.len();
+    let mut v = vec![0usize; 2 * max_d + 1];
+    let mut trace: Vec<Vec<usize>> = Vec::new();
+    let offset = max_d as isize;
+
+    for d in 0..=max_d {
+        if d > 0 {
+            let prev_d = d - 1;
+            trace.push(v[(max_d - prev_d)..=(max_d + prev_d)].to_vec());
+        }
+        let d_isize = d as isize;
+        let mut k = -d_isize;
+        while k <= d_isize {
+            let idx = (k + offset) as usize;
+            let go_down = k == -d_isize || (k != d_isize && v[idx - 1] < v[idx + 1]);
+            let mut x = if go_down { v[idx + 1] } else { v[idx - 1] + 1 };
+            let mut y = (x as isize - k) as usize;
+            while x < n && y < m && a[x] == b[y] {
+                x += 1;
+                y += 1;
+            }
+            v[idx] = x;
+            if x >= n && y >= m {
+                return Some(trace);
+            }
+            k += 2;
         }
     }
+    None
+}
+
+fn myers_backtrack(
+    trace: &[Vec<usize>],
+    old_mid: &[&str],
+    new_mid: &[&str],
+    offset: usize,
+    out: &mut Vec<DiffLine>,
+) {
+    let mut rev_lines: Vec<DiffLine> = Vec::with_capacity(old_mid.len().max(new_mid.len()));
+    let mut x = old_mid.len();
+    let mut y = new_mid.len();
+
+    for d in (1..=trace.len()).rev() {
+        let prev_v = &trace[d - 1];
+        let prev_offset = (d - 1) as isize;
+        let d_isize = d as isize;
+        let k = x as isize - y as isize;
+        let go_down = k == -d_isize
+            || (k != d_isize
+                && prev_v[(k - 1 + prev_offset) as usize] < prev_v[(k + 1 + prev_offset) as usize]);
+        let prev_k = if go_down { k + 1 } else { k - 1 };
+        let prev_x = prev_v[(prev_k + prev_offset) as usize];
+        let prev_y = (prev_x as isize - prev_k) as usize;
+
+        while x > prev_x && y > prev_y {
+            x -= 1;
+            y -= 1;
+            rev_lines.push(DiffLine {
+                kind: DiffLineKind::Context,
+                old_line: Some(offset + x + 1),
+                new_line: Some(offset + y + 1),
+                text: old_mid[x].to_string(),
+            });
+        }
+        if x == prev_x && y > prev_y {
+            y -= 1;
+            rev_lines.push(DiffLine {
+                kind: DiffLineKind::Added,
+                old_line: None,
+                new_line: Some(offset + y + 1),
+                text: new_mid[y].to_string(),
+            });
+        } else if x > prev_x {
+            x -= 1;
+            rev_lines.push(DiffLine {
+                kind: DiffLineKind::Removed,
+                old_line: Some(offset + x + 1),
+                new_line: None,
+                text: old_mid[x].to_string(),
+            });
+        }
+    }
+
+    while x > 0 && y > 0 {
+        x -= 1;
+        y -= 1;
+        rev_lines.push(DiffLine {
+            kind: DiffLineKind::Context,
+            old_line: Some(offset + x + 1),
+            new_line: Some(offset + y + 1),
+            text: old_mid[x].to_string(),
+        });
+    }
+
+    rev_lines.reverse();
+    out.extend(rev_lines);
 }
 
 /// Formats a Unix epoch millisecond timestamp as a concise human-readable UTC date/time
@@ -616,7 +710,11 @@ impl TranslationStore {
     }
 
     /// Reads the current live value for a locale item (document, message, comment or resource
-    /// comment) from the latest Automerge state for historical-vs-current diff comparisons.
+    /// comment) for historical-vs-current diff comparisons.
+    ///
+    /// Uses O(1) indexed SQLite projections (`entries`, `source_files`, `search_documents`) first
+    /// to avoid replaying the full Automerge change log on every diff open, falling back to a
+    /// single-key Automerge read only when the projection row is absent.
     pub fn read_current_locale_item_value(
         &self,
         project_id: i64,
@@ -624,6 +722,54 @@ impl TranslationStore {
         entry_key: &str,
         kind: HistoryItemKind,
     ) -> Result<Option<String>, PolyglotError> {
+        match kind {
+            HistoryItemKind::Message => {
+                let row: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT raw_body FROM entries
+                         WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message' AND entry_key = ?3",
+                        params![project_id, locale, entry_key],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                return Ok(row);
+            }
+            HistoryItemKind::Comment => {
+                let row: Option<Option<String>> = self
+                    .conn
+                    .query_row(
+                        "SELECT comment FROM entries
+                         WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message' AND entry_key = ?3",
+                        params![project_id, locale, entry_key],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                return Ok(row.flatten());
+            }
+            HistoryItemKind::ResourceComment => {
+                let raw: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT resource_comments_json FROM source_files
+                         WHERE project_id = ?1 AND locale = ?2 AND rel_path = ?3",
+                        params![project_id, locale, entry_key],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let comments: Vec<String> = raw
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or_default();
+                return Ok((!comments.is_empty()).then(|| comments.join("\n")));
+            }
+            HistoryItemKind::Document => {}
+            HistoryItemKind::Attribute
+            | HistoryItemKind::Term
+            | HistoryItemKind::GlossaryTerm
+            | HistoryItemKind::GlossaryTranslation => return Ok(None),
+        }
+
         let doc_row: Option<(i64, Vec<u8>)> = self
             .conn
             .query_row(
@@ -638,29 +784,7 @@ impl TranslationStore {
         let rows = load_locale_change_rows(&self.conn, doc_id)?;
         let all_bytes: Vec<Vec<u8>> = rows.iter().map(|r| r.change_bytes.clone()).collect();
         let live_doc = LocaleDoc::load_from_parts(&snapshot, &all_bytes)?;
-        match kind {
-            HistoryItemKind::Message => Ok(live_doc
-                .read_messages()?
-                .get(entry_key)
-                .map(|e| e.body.clone())),
-            HistoryItemKind::Comment => Ok(live_doc
-                .read_messages()?
-                .get(entry_key)
-                .and_then(|e| e.comment.clone())),
-            HistoryItemKind::ResourceComment => Ok(live_doc
-                .read_files()?
-                .get(entry_key)
-                .filter(|f| !f.resource_comments.is_empty())
-                .map(|f| f.resource_comments.join("\n"))),
-            HistoryItemKind::Document => Ok(live_doc
-                .read_documents()?
-                .get(entry_key)
-                .map(|d| d.content.clone())),
-            HistoryItemKind::Attribute
-            | HistoryItemKind::Term
-            | HistoryItemKind::GlossaryTerm
-            | HistoryItemKind::GlossaryTranslation => Ok(None),
-        }
+        live_doc.read_document_content(entry_key)
     }
 
     /// Extracts a single page of up to `page_size` newest-first glossary history items, resuming

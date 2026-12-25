@@ -1028,6 +1028,28 @@ fn line_diff_and_current_value_lookup_and_catalog_overrides() {
     assert_eq!(diff.last().unwrap().kind, DiffLineKind::Context);
     assert_eq!(diff.last().unwrap().text, "Footer");
 
+    // Large document (2,500 lines) with scattered edits uses Myers O((N+M)D) instead of falling
+    // back to full remove+add dump.
+    let old_large: String = (0..2_500).map(|i| format!("Line {i}\n")).collect();
+    let new_large: String = (0..2_500)
+        .map(|i| match i {
+            10 => "Line 10 edited\n".to_string(),
+            2_490 => "Line 2490 edited\n".to_string(),
+            _ => format!("Line {i}\n"),
+        })
+        .collect();
+    let large_diff = compute_line_diff(&old_large, &new_large);
+    let added = large_diff
+        .iter()
+        .filter(|l| l.kind == DiffLineKind::Added)
+        .count();
+    let removed = large_diff
+        .iter()
+        .filter(|l| l.kind == DiffLineKind::Removed)
+        .count();
+    assert_eq!((added, removed), (2, 2));
+    assert_eq!(large_diff.len(), 2_502);
+
     // Current value lookup + in-memory catalog overrides.
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();

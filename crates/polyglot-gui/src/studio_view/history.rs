@@ -193,6 +193,23 @@ impl HistorySnapshot {
     }
 }
 
+pub(super) fn load_current_history_item_text_fast(
+    db_path: Option<&Path>,
+    root: &Path,
+    source_dir: &Path,
+    locale: &str,
+    entry_key: &str,
+    kind: polyglot_lib::HistoryItemKind,
+) -> String {
+    if kind == polyglot_lib::HistoryItemKind::Document {
+        let disk_path = root.join(source_dir).join(locale).join(entry_key);
+        if let Ok(raw) = std::fs::read_to_string(&disk_path) {
+            return raw.replace("\r\n", "\n");
+        }
+    }
+    load_current_history_item_text(db_path, root, locale, entry_key, kind)
+}
+
 pub(super) fn load_current_history_item_text(
     db_path: Option<&Path>,
     root: &Path,
@@ -1143,6 +1160,8 @@ impl PolyglotStudio {
         match event {
             HistoryDiffModalEvent::Close => {
                 self.history_diff_modal_open = false;
+                self.history_diff_modal
+                    .update(cx, |modal, _| modal.cancel_loading());
                 cx.notify();
             }
             HistoryDiffModalEvent::Revert(target) => {
@@ -1206,43 +1225,52 @@ impl PolyglotStudio {
             None
         };
 
-        cx.spawn_in(window, async move |this, cx| {
-            let current_text = if let Some(text) = unsaved_override {
-                text
-            } else {
-                let loc_bg = locale.clone();
-                let key_bg = entry_key.clone();
-                cx.background_spawn(async move {
-                    load_current_history_item_text(
-                        db_path.as_deref(),
-                        &root,
-                        &loc_bg,
-                        &key_bg,
-                        kind,
-                    )
-                })
-                .await
-            };
+        let pending_target = HistoryDiffTarget {
+            project_root,
+            locale: locale.clone(),
+            entry_key: entry_key.clone(),
+            attribute_name,
+            kind,
+            change_hash_hex,
+            created_at,
+            author_label,
+            restore_deleted_previous,
+            historical_text: historical_value.clone(),
+            current_text: String::new(),
+            readonly,
+        };
+        self.history_diff_modal_open = true;
+        let load_gen = self.history_diff_modal.update(cx, |modal, cx| {
+            modal.open_loading(pending_target, window, cx)
+        });
+        cx.notify();
 
-            let target = HistoryDiffTarget {
-                project_root,
-                locale,
-                entry_key,
-                attribute_name,
-                kind,
-                change_hash_hex,
-                created_at,
-                author_label,
-                restore_deleted_previous,
-                historical_text: historical_value,
-                current_text,
-                readonly,
-            };
-            let _ = this.update_in(cx, |studio, window, cx| {
-                studio.history_diff_modal_open = true;
-                studio
-                    .history_diff_modal
-                    .update(cx, |modal, cx| modal.open(target, window, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let (current_text, diff_lines) = cx
+                .background_spawn(async move {
+                    let current_text = unsaved_override.unwrap_or_else(|| {
+                        load_current_history_item_text_fast(
+                            db_path.as_deref(),
+                            &root,
+                            &source_dir,
+                            &locale,
+                            &entry_key,
+                            kind,
+                        )
+                    });
+                    let diff_lines =
+                        polyglot_lib::compute_line_diff(&historical_value, &current_text);
+                    (current_text, diff_lines)
+                })
+                .await;
+
+            let _ = this.update_in(cx, |studio, _window, cx| {
+                if !studio.history_diff_modal_open {
+                    return;
+                }
+                studio.history_diff_modal.update(cx, |modal, cx| {
+                    modal.finish_loading(load_gen, current_text, diff_lines, cx);
+                });
                 cx.notify();
             });
         })

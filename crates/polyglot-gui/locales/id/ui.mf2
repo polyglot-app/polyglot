@@ -1273,6 +1273,7 @@ history-ctx-compare-current = Bandingkan dengan saat ini…
 history-diff-title = Bandingkan dengan saat ini
 history-diff-current-label = Saat ini
 history-diff-identical = Versi riwayat ini sama persis dengan versi saat ini.
+history-diff-loading = Memuat diff…
 editor-save-btn = Simpan
 tooltip-editor-save = Simpan perubahan berkas
 menu-save = Simpan

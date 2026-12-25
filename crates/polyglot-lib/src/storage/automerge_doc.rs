@@ -419,6 +419,27 @@ impl LocaleDoc {
         self.read_entry_map("terms")
     }
 
+    /// Reads the text content of a single plain-text document under `documents.<rel_path>`.
+    pub fn read_document_content(&self, rel_path: &str) -> Result<Option<String>, PolyglotError> {
+        let Some((Value::Object(ObjType::Map), docs_id)) =
+            self.doc.get(ROOT, "documents").map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let Some((Value::Object(ObjType::Map), obj)) =
+            self.doc.get(&docs_id, rel_path).map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let content = match self.doc.get(&obj, "content").map_err(am_err)? {
+            Some((Value::Object(ObjType::Text), text_id)) => {
+                self.doc.text(&text_id).map_err(am_err)?
+            }
+            _ => read_string(&self.doc, &obj, "content").unwrap_or_default(),
+        };
+        Ok(Some(content))
+    }
+
     /// Reads all plain-text documents currently stored under `documents`.
     pub fn read_documents(&self) -> Result<IndexMap<String, DocumentDocValue>, PolyglotError> {
         let mut out = IndexMap::new();

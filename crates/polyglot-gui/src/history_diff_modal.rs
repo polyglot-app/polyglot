@@ -7,6 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
@@ -67,6 +68,8 @@ pub struct HistoryDiffModal {
     diff_lines: Vec<DiffLine>,
     added_count: usize,
     removed_count: usize,
+    loading: bool,
+    load_generation: u64,
     list_state: ListState,
     focus_handle: FocusHandle,
 }
@@ -87,13 +90,78 @@ impl HistoryDiffModal {
             diff_lines: Vec::new(),
             added_count: 0,
             removed_count: 0,
+            loading: false,
+            load_generation: 0,
             list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
             focus_handle: cx.focus_handle(),
         }
     }
 
+    /// Opens the modal immediately in a loading state while the current version and diff are
+    /// computed on a background thread. Returns a generation token to pass to
+    /// [`Self::finish_loading`].
+    pub fn open_loading(
+        &mut self,
+        target: HistoryDiffTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.load_generation = self.load_generation.wrapping_add(1);
+        self.loading = true;
+        self.diff_lines.clear();
+        self.added_count = 0;
+        self.removed_count = 0;
+        self.list_state.reset(0);
+        self.target = Some(target);
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+        self.load_generation
+    }
+
+    /// Completes an in-flight background diff load started by [`Self::open_loading`].
+    /// Ignores stale completions whose `generation` no longer matches.
+    pub fn finish_loading(
+        &mut self,
+        generation: u64,
+        current_text: String,
+        lines: Vec<DiffLine>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.load_generation {
+            return;
+        }
+        self.loading = false;
+        self.added_count = lines
+            .iter()
+            .filter(|l| l.kind == DiffLineKind::Added)
+            .count();
+        self.removed_count = lines
+            .iter()
+            .filter(|l| l.kind == DiffLineKind::Removed)
+            .count();
+        self.diff_lines = lines;
+        self.list_state.reset(self.diff_lines.len());
+        if let Some(target) = self.target.as_mut() {
+            target.current_text = current_text;
+        }
+        cx.notify();
+    }
+
+    /// Cancels any pending background diff load (called when the modal is dismissed).
+    pub fn cancel_loading(&mut self) {
+        self.load_generation = self.load_generation.wrapping_add(1);
+        self.loading = false;
+    }
+
+    /// Returns `true` while the modal is waiting for a background diff computation.
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
     /// Loads `target`, computes its line diff against `current_text` and focuses the modal.
     pub fn open(&mut self, target: HistoryDiffTarget, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_generation = self.load_generation.wrapping_add(1);
+        self.loading = false;
         let lines = compute_line_diff(&target.historical_text, &target.current_text);
         self.added_count = lines
             .iter()
@@ -125,7 +193,7 @@ impl HistoryDiffModal {
         let Some(target) = self.target.clone() else {
             return;
         };
-        if target.readonly || (self.added_count == 0 && self.removed_count == 0) {
+        if self.loading || target.readonly || (self.added_count == 0 && self.removed_count == 0) {
             return;
         }
         cx.emit(HistoryDiffModalEvent::Revert(Box::new(target)));
@@ -205,8 +273,9 @@ impl Render for HistoryDiffModal {
         let Some(target) = self.target.clone() else {
             return div().into_any_element();
         };
-        let is_identical = self.added_count == 0 && self.removed_count == 0;
-        let revert_disabled = target.readonly || is_identical;
+        let is_loading = self.loading;
+        let is_identical = !is_loading && self.added_count == 0 && self.removed_count == 0;
+        let revert_disabled = is_loading || target.readonly || is_identical;
         let revert_label = if target.restore_deleted_previous {
             t(keys::HISTORY_CTX_RESTORE_DELETED)
         } else {
@@ -355,7 +424,28 @@ impl Render for HistoryDiffModal {
                                     )),
                             ),
                     )
-                    .child(if is_identical {
+                    .child(if is_loading {
+                        v_flex()
+                            .id("history-diff-loading-state")
+                            .test_support()
+                            .accessibility_id("history.diff-modal.loading")
+                            .aria_label(t(keys::HISTORY_DIFF_LOADING))
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .px_6()
+                            .child(Spinner::new().small().color(cx.theme().primary))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t(keys::HISTORY_DIFF_LOADING)),
+                            )
+                            .into_any_element()
+                    } else if is_identical {
                         v_flex()
                             .flex_1()
                             .min_h_0()

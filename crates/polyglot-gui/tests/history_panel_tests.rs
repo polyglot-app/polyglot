@@ -1186,12 +1186,21 @@ fn history_diff_modal_compares_document_and_reverts_on_disk(cx: &mut TestAppCont
         window.render_frame(cx);
     })
     .unwrap();
+    // Modal opens immediately in loading state before the background diff task finishes.
+    cx.update_window(handle.into(), |_, window, cx| {
+        assert!(studio.read(cx).is_history_diff_modal_open());
+        let modal = studio.read(cx).history_diff_modal();
+        assert!(modal.read(cx).is_loading());
+        window.render_frame(cx);
+    })
+    .unwrap();
     cx.run_until_parked();
 
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(studio.read(cx).is_history_diff_modal_open());
         let modal = studio.read(cx).history_diff_modal();
+        assert!(!modal.read(cx).is_loading());
         assert_eq!(modal.read(cx).change_counts(), (1, 1));
         assert_eq!(modal.read(cx).diff_line_count(), 4);
 
