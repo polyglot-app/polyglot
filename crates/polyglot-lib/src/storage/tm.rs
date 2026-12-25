@@ -549,7 +549,8 @@ impl TranslationStore {
             return Ok(Vec::new());
         }
         let project = self.sync_project_config(project_root, config)?;
-        let canonical_locale = canonicalize_locale_tag(locale);
+        let validated_locale = crate::path_sandbox::validate_locale_segment(locale)?;
+        let canonical_locale = canonicalize_locale_tag(&validated_locale);
         let locale = canonical_locale.as_str();
         let (doc_row_id, mut locale_doc, change_count) =
             load_or_create_locale_doc(&self.conn, project.id, locale, project.source_format)?;
@@ -739,7 +740,8 @@ impl TranslationStore {
         author_label: Option<&str>,
     ) -> Result<(), PolyglotError> {
         let project = self.sync_project_config(project_root, config)?;
-        let canonical_locale = canonicalize_locale_tag(locale);
+        let validated_locale = crate::path_sandbox::validate_locale_segment(locale)?;
+        let canonical_locale = canonicalize_locale_tag(&validated_locale);
         let locale = canonical_locale.as_str();
         if locale == project.source_locale {
             return Err(PolyglotError::Storage(format!(
@@ -900,7 +902,8 @@ impl TranslationStore {
         entry_key: &str,
     ) -> Result<(), PolyglotError> {
         let project = self.sync_project_config(project_root, config)?;
-        let canonical_locale = canonicalize_locale_tag(locale);
+        let validated_locale = crate::path_sandbox::validate_locale_segment(locale)?;
+        let canonical_locale = canonicalize_locale_tag(&validated_locale);
         let locale = canonical_locale.as_str();
         if locale == project.source_locale {
             return Err(PolyglotError::Storage(format!(
@@ -1288,7 +1291,20 @@ fn resolve_target_rel_path(
     if let Some(explicit) = &u.file
         && !explicit.trim().is_empty()
     {
-        return Ok(explicit.clone());
+        let clean = crate::path_sandbox::validate_relative_path(explicit)?;
+        let allowed_exts = project.source_format.extensions();
+        let ext = clean.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if !allowed_exts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(ext))
+        {
+            return Err(PolyglotError::Storage(format!(
+                "invalid source file extension for '{}' (expected .{})",
+                explicit.trim(),
+                allowed_exts.join(", .")
+            )));
+        }
+        return Ok(clean.to_string_lossy().replace('\\', "/"));
     }
     let existing_in_locale: Option<String> = conn
         .query_row(

@@ -187,18 +187,21 @@ impl TranslationStore {
             return Ok(None);
         }
 
-        let Some(target_dir) = self.resolve_glossary_target_dir(&glossary)? else {
+        let Some((owner_root, target_dir)) = self.resolve_glossary_owner_and_dir(&glossary)? else {
             return Ok(None);
         };
+        let sandbox = crate::path_sandbox::PathSandbox::new(&owner_root)?;
 
         let target_path = self.choose_materialized_path(&glossary, &target_dir)?;
+        let safe_target =
+            sandbox.ensure_within_root(&target_path, crate::path_sandbox::SandboxMode::Write)?;
         let old_path = glossary.disk_path.as_deref().map(PathBuf::from);
         let terms = self.list_glossary_terms(glossary_id, None)?;
         let json = serialize_glossary_materialized_json(&glossary, &terms)?;
         let hash = fnv1a_hash_i64(json.as_bytes());
         let size_bytes = json.len() as i64;
-        let mtime_ms = write_file_atomic(&target_path, json.as_bytes())?;
-        let canon_target = canonicalize_project_root(&target_path);
+        let mtime_ms = write_file_atomic(&safe_target, json.as_bytes())?;
+        let canon_target = canonicalize_project_root(&safe_target);
 
         self.conn.execute(
             "UPDATE glossaries SET disk_path = ?1, disk_hash = ?2, disk_mtime_ms = ?3, disk_size = ?4
@@ -208,7 +211,9 @@ impl TranslationStore {
 
         if let Some(prev) = old_path {
             let prev_canon = canonicalize_project_root(&prev);
-            if prev_canon != canon_target {
+            if prev_canon != canon_target
+                && std::fs::symlink_metadata(&prev).is_ok_and(|meta| !meta.file_type().is_symlink())
+            {
                 let _ = std::fs::remove_file(&prev);
             }
         }
@@ -216,12 +221,14 @@ impl TranslationStore {
         Ok(Some(PathBuf::from(canon_target)))
     }
 
-    fn resolve_glossary_target_dir(
+    fn resolve_glossary_owner_and_dir(
         &self,
         glossary: &GlossaryRecord,
-    ) -> Result<Option<PathBuf>, PolyglotError> {
+    ) -> Result<Option<(PathBuf, PathBuf)>, PolyglotError> {
         if let Some(ws_root) = glossary.workspace_root.as_deref() {
-            return Ok(Some(resolve_workspace_glossaries_dir(Path::new(ws_root))));
+            let root = PathBuf::from(ws_root);
+            let dir = resolve_workspace_glossaries_dir(&root);
+            return Ok(Some((root, dir)));
         }
         let proj_root: Option<String> = self
             .conn
@@ -236,7 +243,11 @@ impl TranslationStore {
                 |row| row.get(0),
             )
             .optional()?;
-        Ok(proj_root.map(|root| resolve_project_glossaries_dir(Path::new(&root))))
+        Ok(proj_root.map(|root| {
+            let root_path = PathBuf::from(&root);
+            let dir = resolve_project_glossaries_dir(&root_path);
+            (root_path, dir)
+        }))
     }
 
     fn choose_materialized_path(

@@ -754,6 +754,7 @@ impl TranslationStore {
                 project_root.display()
             )));
         };
+        let sandbox = crate::path_sandbox::PathSandbox::new(project_root)?;
         let source_root = project_root.join(&config.project.source_dir);
         let files = load_all_source_files(&self.conn, project.id, locale_filter)?;
         let mut written = Vec::new();
@@ -761,6 +762,8 @@ impl TranslationStore {
         for sf in files {
             let out_path =
                 resolve_disk_path(&source_root, &sf.locale, &sf.rel_path, sf.is_flat_file);
+            let safe_out =
+                sandbox.ensure_within_root(&out_path, crate::path_sandbox::SandboxMode::Write)?;
             let content = render_source_file(&self.conn, &project, &sf)?;
             let hash = fnv1a_hash_i64(content.as_bytes());
             let size_bytes = content.len() as i64;
@@ -769,14 +772,14 @@ impl TranslationStore {
             // `sf.disk_hash` is LF-normalized, so a CRLF file with identical semantic content
             // whose on-disk `(mtime, size)` matches the last sync does not need rewriting.
             if sf.disk_hash == Some(hash)
-                && let Some((disk_mtime, disk_size)) = file_stat(&out_path)
+                && let Some((disk_mtime, disk_size)) = file_stat(&safe_out)
                 && sf.disk_mtime_ms == Some(disk_mtime)
                 && sf.disk_size == Some(disk_size)
             {
                 continue;
             }
 
-            let mtime = write_source_file_atomic(&out_path, content.as_bytes())?;
+            let mtime = write_source_file_atomic(&safe_out, content.as_bytes())?;
             self.conn.execute(
                 "UPDATE source_files
                  SET disk_hash = ?1, disk_mtime_ms = ?2, disk_size = ?3, updated_at = ?4
@@ -789,6 +792,7 @@ impl TranslationStore {
         materialize_locale_documents(
             &self.conn,
             project.id,
+            &sandbox,
             &source_root,
             config,
             locale_filter,
@@ -841,22 +845,22 @@ impl TranslationStore {
         author_label: Option<&str>,
         commit_message: Option<&str>,
     ) -> Result<PathBuf, PolyglotError> {
-        let normalized_rel = rel_path.trim().replace('\\', "/");
-        if normalized_rel.is_empty()
-            || normalized_rel.starts_with('/')
-            || normalized_rel
-                .split('/')
-                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
-        {
-            return Err(PolyglotError::Storage(format!(
-                "invalid relative document path: '{rel_path}'"
-            )));
-        }
+        let validated_locale = crate::path_sandbox::validate_locale_segment(locale)?;
+        let locale = validated_locale.as_str();
+        let clean_rel = crate::path_sandbox::validate_relative_path(rel_path).map_err(|_| {
+            PolyglotError::Storage(format!("invalid relative document path: '{rel_path}'"))
+        })?;
+        let normalized_rel = clean_rel.to_string_lossy().replace('\\', "/");
         let fmt = PlainTextFormat::from_path(Path::new(&normalized_rel)).ok_or_else(|| {
             PolyglotError::Storage(format!(
                 "unsupported plain-text document extension for '{normalized_rel}'"
             ))
         })?;
+        let sandbox = crate::path_sandbox::PathSandbox::new(project_root)?;
+        let source_root = project_root.join(&config.project.source_dir);
+        let out_path = resolve_disk_path(&source_root, locale, &normalized_rel, is_flat_file);
+        let safe_out =
+            sandbox.ensure_within_root(&out_path, crate::path_sandbox::SandboxMode::Write)?;
         let project = self.sync_project_config(project_root, config)?;
         let now = now_epoch_ms();
         let lf_content = content.replace("\r\n", "\n");
@@ -944,9 +948,7 @@ impl TranslationStore {
             let _ = refresh_document_states(&self.conn, &project, config, None)?;
         }
 
-        let source_root = project_root.join(&config.project.source_dir);
-        let out_path = resolve_disk_path(&source_root, locale, &normalized_rel, is_flat_file);
-        let _ = write_source_file_atomic(&out_path, lf_content.as_bytes())?;
+        let _ = write_source_file_atomic(&safe_out, lf_content.as_bytes())?;
         Ok(out_path)
     }
 
@@ -2308,6 +2310,7 @@ fn _default_span() -> SpanInfo {
 fn materialize_locale_documents(
     conn: &Connection,
     project_id: i64,
+    sandbox: &crate::path_sandbox::PathSandbox,
     source_root: &Path,
     config: &PolyglotConfig,
     locale_filter: Option<&str>,
@@ -2326,12 +2329,14 @@ fn materialize_locale_documents(
         for (rel_path, doc_val) in locale_doc.read_documents()? {
             let out_path =
                 resolve_disk_path(source_root, &loc_str, &rel_path, doc_val.is_flat_file);
-            let unchanged = std::fs::read_to_string(&out_path)
+            let safe_out =
+                sandbox.ensure_within_root(&out_path, crate::path_sandbox::SandboxMode::Write)?;
+            let unchanged = std::fs::read_to_string(&safe_out)
                 .is_ok_and(|existing| existing.replace("\r\n", "\n") == doc_val.content);
             if unchanged {
                 continue;
             }
-            let _ = write_source_file_atomic(&out_path, doc_val.content.as_bytes())?;
+            let _ = write_source_file_atomic(&safe_out, doc_val.content.as_bytes())?;
             written.push(out_path);
         }
     }

@@ -19,6 +19,8 @@ pub mod locales;
 pub mod lock;
 /// Source parsers and formatters for MF2 and Fluent files.
 pub mod parser;
+/// Strict filesystem path containment for project-scoped operations.
+pub mod path_sandbox;
 pub mod preview;
 /// Cross-reference resolution for message and term graphs.
 pub mod resolver;
@@ -75,6 +77,7 @@ pub use parser::{
     FormatFilesReport, delete_message_from_project_files, delete_message_from_source,
     format_mf2_source, format_project_files, format_source_str,
 };
+pub use path_sandbox::{PathSandbox, SandboxMode, validate_locale_segment, validate_relative_path};
 pub use preview::{
     MessagePreviewSnapshot, MessageVariableSpec, PreviewLocaleEntry, PreviewLocaleStatus,
     PreviewMessageDiagnostic, SingleMessageCheckResult, VariableKind, build_message_preview,

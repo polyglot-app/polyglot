@@ -138,12 +138,18 @@ pub fn discover_source_files(
     if !source_root.exists() {
         return Ok(by_locale);
     }
+    let sandbox = crate::path_sandbox::PathSandbox::new(project_root).ok();
 
     // 1. Check `<source_dir>/<locale>.<ext>` files
     for loc in &configured_locales {
         for ext in exts {
             let single_file = source_root.join(format!("{loc}.{ext}"));
-            if single_file.is_file() {
+            if single_file.is_file()
+                && sandbox.as_ref().is_none_or(|sb| {
+                    sb.ensure_within_root(&single_file, crate::path_sandbox::SandboxMode::Read)
+                        .is_ok()
+                })
+            {
                 by_locale.entry(loc.clone()).or_default().push(single_file);
             }
         }
@@ -152,7 +158,12 @@ pub fn discover_source_files(
     // 2. Check `<source_dir>/<locale>/**/*` directories
     for loc in &configured_locales {
         let loc_dir = source_root.join(loc.to_string());
-        if !loc_dir.is_dir() {
+        if !loc_dir.is_dir()
+            || sandbox.as_ref().is_some_and(|sb| {
+                sb.ensure_within_root(&loc_dir, crate::path_sandbox::SandboxMode::Read)
+                    .is_err()
+            })
+        {
             continue;
         }
         let mut found = Vec::new();
@@ -199,11 +210,17 @@ pub fn discover_plain_text_files(
     if !source_root.exists() {
         return Ok(by_locale);
     }
+    let sandbox = crate::path_sandbox::PathSandbox::new(project_root).ok();
 
     for loc in &configured_locales {
         for ext in PlainTextFormat::ALL_EXTENSIONS {
             let single_file = source_root.join(format!("{loc}.{ext}"));
-            if single_file.is_file() {
+            if single_file.is_file()
+                && sandbox.as_ref().is_none_or(|sb| {
+                    sb.ensure_within_root(&single_file, crate::path_sandbox::SandboxMode::Read)
+                        .is_ok()
+                })
+            {
                 by_locale.entry(loc.clone()).or_default().push(single_file);
             }
         }
@@ -211,7 +228,12 @@ pub fn discover_plain_text_files(
 
     for loc in &configured_locales {
         let loc_dir = source_root.join(loc.to_string());
-        if !loc_dir.is_dir() {
+        if !loc_dir.is_dir()
+            || sandbox.as_ref().is_some_and(|sb| {
+                sb.ensure_within_root(&loc_dir, crate::path_sandbox::SandboxMode::Read)
+                    .is_err()
+            })
+        {
             continue;
         }
         let mut found = Vec::new();

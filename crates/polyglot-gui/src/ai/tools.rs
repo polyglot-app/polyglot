@@ -4,15 +4,15 @@ use crate::i18n::{keys, t, tf};
 use crate::workspace_model::compile_and_write_for_scope_without_lock_async;
 use genai::chat::{Tool, ToolCall};
 use polyglot_lib::{
-    BuildReport, CompileScope, EntryUpsert, GlossaryKind, GlossaryTermUpsert, PlainTextFormat,
-    PolyglotConfig, SearchDocType, Severity, SourceFormat, StoredDocumentState, TranslationOrigin,
-    TranslationStateKind, TranslationStore, compile_project_for_scope_with_matchers,
-    compute_documents_status_with_states, discover_source_files, find_supported_locale,
-    format_history_timestamp, load_catalog_for_scope, parse_and_canonicalize_bcp47,
-    search_supported_locales,
+    BuildReport, CompileScope, EntryUpsert, GlossaryKind, GlossaryTermUpsert, PathSandbox,
+    PlainTextFormat, PolyglotConfig, SandboxMode, SearchDocType, Severity, SourceFormat,
+    StoredDocumentState, TranslationOrigin, TranslationStateKind, TranslationStore,
+    compile_project_for_scope_with_matchers, compute_documents_status_with_states,
+    discover_source_files, find_supported_locale, format_history_timestamp, load_catalog_for_scope,
+    parse_and_canonicalize_bcp47, search_supported_locales, validate_relative_path,
 };
 use serde_json::{Value, json};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Maximum allowed file size written by `write_source_file` (1 MiB).
 const MAX_WRITE_BYTES: usize = 1024 * 1024;
@@ -1413,6 +1413,16 @@ fn tool_add_locale(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         .iter()
         .any(|l| l.eq_ignore_ascii_case(&canonical));
 
+    let sandbox = match PathSandbox::new(&handle.root_dir) {
+        Ok(sb) => sb,
+        Err(err) => return error_outcome(summary, err.to_string()),
+    };
+    let safe_config_path = match sandbox.ensure_within_root(&handle.config_path, SandboxMode::Write)
+    {
+        Ok(p) => p,
+        Err(err) => return error_outcome(summary, err.to_string()),
+    };
+
     if !already_present {
         config.project.locales.push(canonical.clone());
         if let Err(err) = config.normalize_and_validate() {
@@ -1427,7 +1437,7 @@ fn tool_add_locale(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
                 return error_outcome(summary, format!("Failed to serialize polyglot.toml: {err}"));
             }
         };
-        if let Err(err) = std::fs::write(&handle.config_path, serialized) {
+        if let Err(err) = std::fs::write(&safe_config_path, serialized) {
             return error_outcome(summary, format!("Failed to write polyglot.toml: {err}"));
         }
     }
@@ -1444,7 +1454,11 @@ fn tool_add_locale(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
     });
     if !uses_single_file {
         let loc_dir = source_root.join(&canonical);
-        if let Err(err) = std::fs::create_dir_all(&loc_dir) {
+        let safe_loc_dir = match sandbox.ensure_within_root(&loc_dir, SandboxMode::Write) {
+            Ok(p) => p,
+            Err(err) => return error_outcome(summary, err.to_string()),
+        };
+        if let Err(err) = std::fs::create_dir_all(&safe_loc_dir) {
             return error_outcome(summary, format!("Failed to create locale directory: {err}"));
         }
     }
@@ -1602,7 +1616,12 @@ fn tool_read_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
     };
     let summary = tf(keys::AI_CHAT_TOOL_READ, &[("path", raw_path.into())]);
 
-    let full_path = match resolve_sandboxed_read_path(handle, raw_path) {
+    let config = match PolyglotConfig::load(&handle.config_path) {
+        Ok(c) => c,
+        Err(err) => return error_outcome(summary, format!("Failed to load polyglot.toml: {err}")),
+    };
+
+    let full_path = match resolve_sandboxed_read_path(handle, &config, raw_path) {
         Ok(p) => p,
         Err(err) => return error_outcome(summary, err),
     };
@@ -1662,12 +1681,27 @@ fn tool_write_source_file(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         Err(err) => return error_outcome(summary, err),
     };
 
-    // Validate polyglot.toml syntax and semantics before writing to disk.
-    if is_config && let Err(err) = PolyglotConfig::from_toml_str(content, &full_path) {
-        return error_outcome(
-            summary,
-            format!("Refused to write invalid polyglot.toml: {err}"),
-        );
+    // Validate polyglot.toml syntax, semantics and path containment before writing to disk.
+    if is_config {
+        let parsed = match PolyglotConfig::from_toml_str(content, &full_path) {
+            Ok(c) => c,
+            Err(err) => {
+                return error_outcome(
+                    summary,
+                    format!("Refused to write invalid polyglot.toml: {err}"),
+                );
+            }
+        };
+        let sandbox = match PathSandbox::new(&handle.root_dir) {
+            Ok(sb) => sb,
+            Err(err) => return error_outcome(summary, err.to_string()),
+        };
+        if let Err(err) = sandbox.validate_config_paths(&parsed) {
+            return error_outcome(
+                summary,
+                format!("Refused to write polyglot.toml with out-of-project path: {err}"),
+            );
+        }
     }
 
     if let Some(parent) = full_path.parent()
@@ -1742,6 +1776,25 @@ async fn tool_compile_project(handle: &ProjectHandle, args: &Value) -> ToolOutco
         },
         None => CompileScope::All,
     };
+    let config_for_sandbox = match PolyglotConfig::load(&handle.config_path) {
+        Ok(c) => c,
+        Err(err) => {
+            return error_outcome(
+                t(keys::AI_CHAT_TOOL_COMPILING),
+                format!("Failed to load polyglot.toml: {err}"),
+            );
+        }
+    };
+    let sandbox = match PathSandbox::new(&handle.root_dir) {
+        Ok(sb) => sb,
+        Err(err) => return error_outcome(t(keys::AI_CHAT_TOOL_COMPILING), err.to_string()),
+    };
+    if let Err(err) = sandbox.validate_config_paths(&config_for_sandbox) {
+        return error_outcome(
+            t(keys::AI_CHAT_TOOL_COMPILING),
+            format!("Refused to compile project with out-of-project path in polyglot.toml: {err}"),
+        );
+    }
     match compile_and_write_for_scope_without_lock_async(handle.config_path.clone(), scope, true)
         .await
     {
@@ -1972,6 +2025,9 @@ fn tool_upsert_translations(handle: &ProjectHandle, args: &Value) -> ToolOutcome
         Err(err) => return error_outcome(summary, err),
     };
     let summary = format!("Updated translations ({locale})");
+    if let Err(err) = validate_upsert_entry_files(handle, &config, &locale, &updates) {
+        return error_outcome(summary, err);
+    }
 
     match store.upsert_entries(
         &handle.root_dir,
@@ -2151,16 +2207,36 @@ fn tool_list_glossaries(handle: &ProjectHandle) -> ToolOutcome {
     }
 }
 
+fn verify_glossary_access(
+    store: &TranslationStore,
+    project_id: i64,
+    glossary_id: &str,
+) -> Result<(), String> {
+    let glossaries = store
+        .list_glossaries_for_project(project_id)
+        .map_err(|err| format!("Failed to verify glossary access: {err}"))?;
+    if glossaries.iter().any(|g| g.id == glossary_id) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Glossary '{glossary_id}' is not attached to this project"
+        ))
+    }
+}
+
 fn tool_get_glossary_terms(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
     let summary = "Loaded glossary terms".to_string();
     let Some(glossary_id) = args.get("glossary_id").and_then(Value::as_str) else {
         return error_outcome(summary, "Missing required parameter `glossary_id`");
     };
     let query = args.get("query").and_then(Value::as_str);
-    let (_, store, _) = match open_synced_store(handle) {
+    let (_, store, project_id) = match open_synced_store(handle) {
         Ok(v) => v,
         Err(err) => return error_outcome(summary, err),
     };
+    if let Err(err) = verify_glossary_access(&store, project_id, glossary_id) {
+        return error_outcome(summary, err);
+    }
     match store.list_glossary_terms(glossary_id, query) {
         Ok(terms) => ToolOutcome {
             content: json!({ "glossary_id": glossary_id, "terms": terms }).to_string(),
@@ -2228,10 +2304,13 @@ fn tool_upsert_glossary_terms(handle: &ProjectHandle, args: &Value) -> ToolOutco
         Ok(v) => v,
         Err(err) => return error_outcome(summary, format!("Invalid `terms` payload: {err}")),
     };
-    let (_, mut store, _) = match open_synced_store(handle) {
+    let (_, mut store, project_id) = match open_synced_store(handle) {
         Ok(v) => v,
         Err(err) => return error_outcome(summary, err),
     };
+    if let Err(err) = verify_glossary_access(&store, project_id, glossary_id) {
+        return error_outcome(summary, err);
+    }
     match store.upsert_glossary_terms(glossary_id, &upserts, Some("ai-assistant")) {
         Ok(saved) => ToolOutcome {
             content: json!({ "ok": true, "glossary_id": glossary_id, "saved_count": saved.len() })
@@ -2262,10 +2341,13 @@ fn tool_delete_glossary_terms(handle: &ProjectHandle, args: &Value) -> ToolOutco
                 .collect()
         })
         .unwrap_or_default();
-    let (_, mut store, _) = match open_synced_store(handle) {
+    let (_, mut store, project_id) = match open_synced_store(handle) {
         Ok(v) => v,
         Err(err) => return error_outcome(summary, err),
     };
+    if let Err(err) = verify_glossary_access(&store, project_id, glossary_id) {
+        return error_outcome(summary, err);
+    }
     match store.delete_glossary_terms(glossary_id, &terms, Some("ai-assistant")) {
         Ok(deleted) => ToolOutcome {
             content: json!({ "ok": true, "deleted_count": deleted }).to_string(),
@@ -2281,59 +2363,95 @@ fn tool_delete_glossary_terms(handle: &ProjectHandle, args: &Value) -> ToolOutco
     }
 }
 
-fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("Path cannot be empty".to_string());
-    }
-    let rel = Path::new(trimmed);
-    if rel.is_absolute() {
-        return Err(format!(
-            "Absolute path '{trimmed}' is not allowed; pass a path relative to the project root"
-        ));
-    }
-    let mut clean = PathBuf::new();
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(part) => clean.push(part),
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(format!(
-                    "Path '{trimmed}' escapes the project root and is not allowed"
-                ));
-            }
-        }
-    }
-    if clean.as_os_str().is_empty() {
-        return Err("Path cannot refer to the project root directory itself".to_string());
-    }
-    Ok(clean)
+fn is_project_config_rel(handle: &ProjectHandle, rel: &Path) -> bool {
+    rel == Path::new("polyglot.toml")
+        || handle
+            .config_path
+            .strip_prefix(&handle.root_dir)
+            .is_ok_and(|cfg_rel| cfg_rel == rel)
 }
 
-fn ensure_within_canonical_root(root_dir: &Path, target: &Path) -> Result<(), String> {
-    let canonical_root = std::fs::canonicalize(root_dir)
-        .map_err(|err| format!("Failed to resolve project root: {err}"))?;
+fn validate_source_dir_rel(config: &PolyglotConfig) -> Result<PathBuf, String> {
+    validate_relative_path(&display_rel_path(&config.project.source_dir))
+        .map_err(|err| format!("Invalid source_dir in polyglot.toml: {err}"))
+}
 
-    // Walk up until we find an existing ancestor and verify it stays inside canonical_root.
-    let mut probe = target.to_path_buf();
-    while !probe.exists() {
-        let Some(parent) = probe.parent() else {
-            return Err("Path escapes project root".to_string());
+fn validate_upsert_entry_files(
+    handle: &ProjectHandle,
+    config: &PolyglotConfig,
+    locale: &str,
+    updates: &[EntryUpsert],
+) -> Result<(), String> {
+    let sandbox = PathSandbox::new(&handle.root_dir).map_err(|e| e.to_string())?;
+    let source_dir_rel = validate_source_dir_rel(config)?;
+    let source_root = handle.root_dir.join(&source_dir_rel);
+    let allowed_exts = config.project.source_format.extensions();
+    let flat_ext = allowed_exts.first().copied().unwrap_or("mf2");
+
+    for entry in updates {
+        let Some(explicit) = entry
+            .file
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
         };
-        probe = parent.to_path_buf();
-    }
-    let canonical_probe = std::fs::canonicalize(&probe)
-        .map_err(|err| format!("Failed to resolve path ancestor: {err}"))?;
-    if !canonical_probe.starts_with(&canonical_root) {
-        return Err("Path resolves outside the project root via symlink".to_string());
+        let clean = validate_relative_path(explicit).map_err(|e| e.to_string())?;
+        let ext = clean.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if !allowed_exts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(ext))
+        {
+            return Err(format!(
+                "Entry file '{explicit}' does not match this project's source extension (.{})",
+                allowed_exts.join(", .")
+            ));
+        }
+        let is_flat = clean == Path::new(&format!("{locale}.{flat_ext}"));
+        let candidate = if is_flat {
+            source_root.join(&clean)
+        } else {
+            source_root.join(locale).join(&clean)
+        };
+        sandbox
+            .ensure_within_root(&candidate, SandboxMode::Write)
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-fn resolve_sandboxed_read_path(handle: &ProjectHandle, raw: &str) -> Result<PathBuf, String> {
-    let rel = validate_relative_path(raw)?;
-    let full = handle.root_dir.join(&rel);
-    ensure_within_canonical_root(&handle.root_dir, &full)?;
+fn resolve_sandboxed_read_path(
+    handle: &ProjectHandle,
+    config: &PolyglotConfig,
+    raw: &str,
+) -> Result<PathBuf, String> {
+    let rel = validate_relative_path(raw).map_err(|e| e.to_string())?;
+    let sandbox = PathSandbox::new(&handle.root_dir).map_err(|e| e.to_string())?;
+
+    if !is_project_config_rel(handle, &rel) {
+        let source_dir_rel = validate_source_dir_rel(config)?;
+        if !rel.starts_with(&source_dir_rel) {
+            return Err(format!(
+                "Reads are restricted to '{}' or 'polyglot.toml' (got '{raw}')",
+                display_rel_path(&source_dir_rel)
+            ));
+        }
+        let allowed_exts = config.project.source_format.extensions();
+        let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let matches_source = allowed_exts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(ext));
+        let matches_doc = PlainTextFormat::is_plain_text_path(&rel);
+        if !matches_source && !matches_doc {
+            return Err(format!(
+                "File '{raw}' is not a localization source file (.{}) or plain-text document",
+                allowed_exts.join(", .")
+            ));
+        }
+    }
+
+    let full = sandbox.resolve_read(raw).map_err(|e| e.to_string())?;
     if !full.is_file() {
         return Err(format!("File '{raw}' does not exist"));
     }
@@ -2345,23 +2463,17 @@ fn resolve_sandboxed_write_path(
     config: &PolyglotConfig,
     raw: &str,
 ) -> Result<(PathBuf, bool), String> {
-    let rel = validate_relative_path(raw)?;
-    let full = handle.root_dir.join(&rel);
-    ensure_within_canonical_root(&handle.root_dir, &full)?;
+    let rel = validate_relative_path(raw).map_err(|e| e.to_string())?;
+    let sandbox = PathSandbox::new(&handle.root_dir).map_err(|e| e.to_string())?;
+    let full = sandbox.resolve_write(raw).map_err(|e| e.to_string())?;
 
     // Allow editing polyglot.toml directly (validated before write).
-    if rel == Path::new("polyglot.toml")
-        || handle
-            .config_path
-            .strip_prefix(&handle.root_dir)
-            .is_ok_and(|cfg_rel| cfg_rel == rel)
-    {
+    if is_project_config_rel(handle, &rel) {
         return Ok((full, true));
     }
 
     // Otherwise, must live inside source_dir and match the project's source format extension.
-    let source_dir_rel = validate_relative_path(&display_rel_path(&config.project.source_dir))
-        .unwrap_or_else(|_| config.project.source_dir.clone());
+    let source_dir_rel = validate_source_dir_rel(config)?;
     if !rel.starts_with(&source_dir_rel) {
         return Err(format!(
             "Writes are restricted to '{}' or 'polyglot.toml' (got '{raw}')",
@@ -2389,15 +2501,9 @@ fn display_rel_path(path: &Path) -> String {
 }
 
 fn normalize_doc_rel_path(raw: &str) -> Result<String, String> {
-    let trimmed = raw.trim().replace('\\', "/");
-    if trimmed.is_empty()
-        || trimmed.starts_with('/')
-        || trimmed
-            .split('/')
-            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
-    {
-        return Err(format!("invalid relative document path: '{raw}'"));
-    }
+    let clean = validate_relative_path(raw)
+        .map_err(|_| format!("invalid relative document path: '{raw}'"))?;
+    let trimmed = display_rel_path(&clean);
     if PlainTextFormat::from_path(Path::new(&trimmed)).is_none() {
         return Err(format!(
             "unsupported plain-text document extension for '{trimmed}' (supported: {})",
@@ -2514,14 +2620,14 @@ fn tool_list_documents(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
 }
 
 fn tool_read_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
-    let locale = args
+    let raw_locale = args
         .get("locale")
         .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or("");
     let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
-    let summary = format!("Read document {locale}/{raw_path}");
-    if locale.is_empty() {
+    let summary = format!("Read document {raw_locale}/{raw_path}");
+    if raw_locale.is_empty() {
         return error_outcome(summary, "Missing required `locale` parameter.");
     }
     let rel_path = match normalize_doc_rel_path(raw_path) {
@@ -2532,8 +2638,26 @@ fn tool_read_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         Ok(c) => c,
         Err(err) => return error_outcome(summary, format!("Failed to load polyglot.toml: {err}")),
     };
-    let source_root = handle.root_dir.join(&config.project.source_dir);
-    let target_file = source_root.join(locale).join(&rel_path);
+    let locale = match resolve_configured_locale(&config, raw_locale) {
+        Ok(loc) => loc,
+        Err(err) => return error_outcome(summary, err),
+    };
+    let sandbox = match PathSandbox::new(&handle.root_dir) {
+        Ok(sb) => sb,
+        Err(err) => return error_outcome(summary, err.to_string()),
+    };
+    let source_dir_rel = match validate_source_dir_rel(&config) {
+        Ok(rel) => rel,
+        Err(err) => return error_outcome(summary, err),
+    };
+    let source_root = handle.root_dir.join(&source_dir_rel);
+    let target_file = match sandbox.ensure_within_root(
+        &source_root.join(&locale).join(&rel_path),
+        SandboxMode::Read,
+    ) {
+        Ok(p) => p,
+        Err(err) => return error_outcome(summary, err.to_string()),
+    };
     let target_content = std::fs::read_to_string(&target_file).ok();
     let is_source = locale.eq_ignore_ascii_case(&config.project.source_locale);
     let include_source = args
@@ -2541,10 +2665,13 @@ fn tool_read_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         .and_then(Value::as_bool)
         .unwrap_or(!is_source);
     let source_content = if include_source && !is_source {
-        let src_file = source_root
+        let src_candidate = source_root
             .join(&config.project.source_locale)
             .join(&rel_path);
-        std::fs::read_to_string(&src_file).ok()
+        match sandbox.ensure_within_root(&src_candidate, SandboxMode::Read) {
+            Ok(src_file) => std::fs::read_to_string(&src_file).ok(),
+            Err(err) => return error_outcome(summary, err.to_string()),
+        }
     } else {
         None
     };
@@ -2555,7 +2682,7 @@ fn tool_read_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         );
     }
     let stored_states = load_synced_document_states(handle, &config);
-    let stored = stored_states.get(&(locale.to_string(), rel_path.clone()));
+    let stored = stored_states.get(&(locale.clone(), rel_path.clone()));
     let state_str = if is_source {
         "translated"
     } else if target_content.is_none() {
@@ -2587,7 +2714,7 @@ fn tool_read_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
 }
 
 fn tool_write_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
-    let locale = args
+    let raw_locale = args
         .get("locale")
         .and_then(Value::as_str)
         .map(str::trim)
@@ -2595,12 +2722,12 @@ fn tool_write_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
     let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
     let Some(content) = args.get("content").and_then(Value::as_str) else {
         return error_outcome(
-            format!("Wrote document {locale}/{raw_path}"),
+            format!("Wrote document {raw_locale}/{raw_path}"),
             "Missing required `content` parameter.",
         );
     };
-    let summary = format!("Wrote document {locale}/{raw_path}");
-    if locale.is_empty() {
+    let summary = format!("Wrote document {raw_locale}/{raw_path}");
+    if raw_locale.is_empty() {
         return error_outcome(summary, "Missing required `locale` parameter.");
     }
     if content.len() > MAX_WRITE_BYTES {
@@ -2617,6 +2744,26 @@ fn tool_write_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         Ok(c) => c,
         Err(err) => return error_outcome(summary, format!("Failed to load polyglot.toml: {err}")),
     };
+    let locale = match resolve_configured_locale(&config, raw_locale) {
+        Ok(loc) => loc,
+        Err(err) => return error_outcome(summary, err),
+    };
+    let sandbox = match PathSandbox::new(&handle.root_dir) {
+        Ok(sb) => sb,
+        Err(err) => return error_outcome(summary, err.to_string()),
+    };
+    let source_dir_rel = match validate_source_dir_rel(&config) {
+        Ok(rel) => rel,
+        Err(err) => return error_outcome(summary, err),
+    };
+    let candidate = handle
+        .root_dir
+        .join(&source_dir_rel)
+        .join(&locale)
+        .join(&rel_path);
+    if let Err(err) = sandbox.ensure_within_root(&candidate, SandboxMode::Write) {
+        return error_outcome(summary, err.to_string());
+    }
     let mut store = match TranslationStore::open_default() {
         Ok(s) => s,
         Err(err) => {
@@ -2626,7 +2773,7 @@ fn tool_write_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
     let written_path = match store.upsert_document_and_materialize(
         &handle.root_dir,
         &config,
-        locale,
+        &locale,
         &rel_path,
         content,
         TranslationOrigin::Ai,
@@ -2645,7 +2792,7 @@ fn tool_write_document(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
         .ok()
         .flatten()
         .and_then(|p| store.load_document_states(p.id).ok())
-        .and_then(|mut map| map.remove(&(locale.to_string(), rel_path.clone())));
+        .and_then(|mut map| map.remove(&(locale.clone(), rel_path.clone())));
     let payload = json!({
         "ok": true,
         "locale": locale,
