@@ -8,13 +8,13 @@ members = [
 ]
 
 [workspace.package]
-version = "0.9.1"
+version = "0.9.4"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/polyglot-app/polyglot"
 
 [workspace.dependencies]
-polyglot-lib = { path = "crates/polyglot-lib", version = "0.9.1" }
+polyglot-lib = { path = "crates/polyglot-lib", version = "0.9.4" }
 polyglot-spellcheck = { path = "crates/polyglot-spellcheck" }
 
 # Fluent & locale handling
