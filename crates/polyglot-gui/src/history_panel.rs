@@ -83,7 +83,7 @@ pub struct WorkspaceHistoryItem {
     pub item: LocaleHistoryItem,
 }
 
-/// Filter pill selection for locale history (structured to accommodate future `Notes`).
+/// Filter tab selection for locale history (structured to accommodate future `Notes`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistoryFilter {
     /// Show messages, Fluent attributes and Fluent terms (default).
@@ -91,7 +91,9 @@ pub enum HistoryFilter {
     Messages,
     /// Show entry-level translator comments and file-level resource comments.
     Comments,
-    /// Show all messages and comments.
+    /// Show plain-text document edits (`.md`, `.txt`).
+    Documents,
+    /// Show all messages, comments and documents.
     All,
 }
 
@@ -107,6 +109,7 @@ impl HistoryFilter {
                 kind,
                 HistoryItemKind::Comment | HistoryItemKind::ResourceComment
             ),
+            Self::Documents => matches!(kind, HistoryItemKind::Document),
             Self::All => true,
         }
     }
@@ -1198,7 +1201,8 @@ impl HistoryPanelView {
         let selected_filter_ix = match self.filter {
             HistoryFilter::Messages => 0,
             HistoryFilter::Comments => 1,
-            HistoryFilter::All => 2,
+            HistoryFilter::Documents => 2,
+            HistoryFilter::All => 3,
         };
 
         let tabs_row = if show_locale_filters {
@@ -1214,7 +1218,8 @@ impl HistoryPanelView {
                         .on_click(cx.listener(|this, ix: &usize, _window, cx| {
                             let filter = match *ix {
                                 1 => HistoryFilter::Comments,
-                                2 => HistoryFilter::All,
+                                2 => HistoryFilter::Documents,
+                                3 => HistoryFilter::All,
                                 _ => HistoryFilter::Messages,
                             };
                             this.set_filter(filter, cx);
@@ -1234,6 +1239,14 @@ impl HistoryPanelView {
                                 .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_COMMENTS)))
                                 .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
                                 .label(t(keys::HISTORY_FILTER_COMMENTS)),
+                        )
+                        .child(
+                            Tab::new()
+                                .accessibility_id("history.filter.documents")
+                                .aria_label(t(keys::HISTORY_FILTER_DOCUMENTS))
+                                .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_DOCUMENTS)))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                .label(t(keys::HISTORY_FILTER_DOCUMENTS)),
                         )
                         .child(
                             Tab::new()
@@ -1330,13 +1343,16 @@ impl HistoryPanelView {
         let timestamp = format_history_timestamp(row.created_at());
         let action_label = action_badge_label(row.action());
         let kind_label = kind_badge_label(row.kind());
-        let preview_val = row.value().map(str::to_string);
-        let prev_val = row.previous_value().map(str::to_string);
+        let raw_val = row.value().map(str::to_string);
+        let raw_prev = row.previous_value().map(str::to_string);
+        let preview_val = raw_val
+            .as_deref()
+            .map(|v| format_row_preview(row.kind(), v));
+        let prev_val = raw_prev
+            .as_deref()
+            .map(|v| format_row_preview(row.kind(), v));
         let is_deleted = row.action() == HistoryChangeAction::Deleted;
-        let copy_text = preview_val
-            .clone()
-            .or_else(|| prev_val.clone())
-            .unwrap_or_default();
+        let copy_text = raw_val.or(raw_prev).unwrap_or_default();
         let open_file_target = match &row {
             HistoryRowItem::Locale(item) => {
                 Some((None, item.file_path.clone(), item.entry_key.clone()))
@@ -1666,7 +1682,22 @@ fn kind_badge_label(kind: HistoryItemKind) -> String {
         HistoryItemKind::Term => t(keys::HISTORY_KIND_TERM),
         HistoryItemKind::Comment => t(keys::HISTORY_KIND_COMMENT),
         HistoryItemKind::ResourceComment => t(keys::HISTORY_KIND_RESOURCE_COMMENT),
+        HistoryItemKind::Document => t(keys::HISTORY_KIND_DOCUMENT),
         HistoryItemKind::GlossaryTerm => t(keys::HISTORY_KIND_GLOSSARY_TERM),
         HistoryItemKind::GlossaryTranslation => t(keys::HISTORY_KIND_GLOSSARY_TRANSLATION),
+    }
+}
+
+fn format_row_preview(kind: HistoryItemKind, raw: &str) -> String {
+    if kind != HistoryItemKind::Document {
+        return raw.to_string();
+    }
+    let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let snippet: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() {
+        format!("{snippet}…")
+    } else {
+        snippet
     }
 }

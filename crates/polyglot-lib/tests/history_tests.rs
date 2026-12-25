@@ -870,3 +870,127 @@ fn list_locale_entry_history_tracks_single_key_across_edits_comments_and_deletio
             .is_empty()
     );
 }
+
+#[test]
+fn document_history_tracks_edits_deletions_pagination_and_reverts() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let cfg = make_config(SourceFormat::IcuV2, &["en", "fr"]);
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    let doc_path = root.join("locales/en/docs/welcome.md");
+    std::fs::create_dir_all(doc_path.parent().unwrap()).unwrap();
+    std::fs::write(&en_mf2, "hello = Hello\n").unwrap();
+    std::fs::write(&doc_path, "# Welcome v1\n\nFirst draft.\n").unwrap();
+
+    let mut store = TranslationStore::open_in_memory().unwrap();
+    let sync = store.sync_project_from_disk(root, &cfg).unwrap();
+
+    // Commit 1: edit document content via upsert_document_and_materialize.
+    store
+        .upsert_document_and_materialize(
+            root,
+            &cfg,
+            "en",
+            "docs/welcome.md",
+            "# Welcome v2\n\nSecond draft.\n",
+            TranslationOrigin::Human,
+        )
+        .unwrap();
+
+    // Commit 2: delete document from disk and sync.
+    std::fs::remove_file(&doc_path).unwrap();
+    store.sync_project_from_disk(root, &cfg).unwrap();
+
+    let all_items = store
+        .list_locale_history_items(sync.project_id, "en", 50)
+        .unwrap();
+    let doc_items: Vec<_> = all_items
+        .iter()
+        .filter(|i| i.kind == HistoryItemKind::Document)
+        .collect();
+    assert_eq!(doc_items.len(), 3);
+    assert_eq!(doc_items[0].entry_key, "docs/welcome.md");
+    assert_eq!(doc_items[0].action, HistoryChangeAction::Deleted);
+    assert_eq!(
+        doc_items[0].previous_value.as_deref(),
+        Some("# Welcome v2\n\nSecond draft.\n")
+    );
+    assert_eq!(doc_items[0].value, None);
+    assert_eq!(doc_items[1].action, HistoryChangeAction::Modified);
+    assert_eq!(
+        doc_items[1].value.as_deref(),
+        Some("# Welcome v2\n\nSecond draft.\n")
+    );
+    assert_eq!(doc_items[2].action, HistoryChangeAction::Added);
+    assert_eq!(
+        doc_items[2].value.as_deref(),
+        Some("# Welcome v1\n\nFirst draft.\n")
+    );
+
+    // Paginated history with `edited_only = true` includes edited document items and skips
+    // the untouched `hello` message from commit #0.
+    let edited_page = store
+        .list_locale_history_page(sync.project_id, "en", None, 50, true)
+        .unwrap();
+    assert_eq!(edited_page.items.len(), 3);
+    assert!(
+        edited_page
+            .items
+            .iter()
+            .all(|i| i.kind == HistoryItemKind::Document)
+    );
+
+    // Restore deleted document from the commit immediately prior to deletion (v2).
+    let restored = store
+        .revert_locale_history_item(
+            root,
+            &cfg,
+            "en",
+            "docs/welcome.md",
+            None,
+            HistoryItemKind::Document,
+            &doc_items[0].change_hash_hex,
+            true,
+        )
+        .unwrap();
+    assert!(restored.change_hash_hex.is_some());
+    assert_eq!(restored.materialized_paths, vec![doc_path.clone()]);
+    assert_eq!(
+        std::fs::read_to_string(&doc_path).unwrap(),
+        "# Welcome v2\n\nSecond draft.\n"
+    );
+
+    // Revert to v1.
+    let reverted = store
+        .revert_locale_history_item(
+            root,
+            &cfg,
+            "en",
+            "docs/welcome.md",
+            None,
+            HistoryItemKind::Document,
+            &doc_items[2].change_hash_hex,
+            false,
+        )
+        .unwrap();
+    assert!(reverted.change_hash_hex.is_some());
+    assert_eq!(
+        std::fs::read_to_string(&doc_path).unwrap(),
+        "# Welcome v1\n\nFirst draft.\n"
+    );
+
+    // Reverting a document that did not exist at the target revision returns an error.
+    let err = store
+        .revert_locale_history_item(
+            root,
+            &cfg,
+            "en",
+            "docs/nonexistent.md",
+            None,
+            HistoryItemKind::Document,
+            &doc_items[2].change_hash_hex,
+            false,
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("did not exist"));
+}

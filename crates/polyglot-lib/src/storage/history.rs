@@ -3,7 +3,9 @@
 
 use crate::config::PolyglotConfig;
 use crate::error::PolyglotError;
-use crate::storage::automerge_doc::{EntryDocValue, FileDocMeta, LocaleDoc, bytes_to_hex};
+use crate::storage::automerge_doc::{
+    DocumentDocValue, EntryDocValue, FileDocMeta, LocaleDoc, bytes_to_hex,
+};
 use crate::storage::glossary::{GlossaryTermUpsert, load_glossary_doc};
 use crate::storage::glossary_doc::GlossaryTermSnapshot;
 use crate::storage::sync::{load_or_create_locale_doc, persist_locale_doc_commit};
@@ -28,6 +30,8 @@ pub enum HistoryItemKind {
     Comment,
     /// File-level resource comments (`files.<rel_path>.resource_comments`).
     ResourceComment,
+    /// Plain-text document file (`documents.<rel_path>.content`, e.g. `.md` or `.txt`).
+    Document,
     /// Glossary term definition or metadata edit.
     GlossaryTerm,
     /// Glossary per-locale target translation edit.
@@ -167,6 +171,7 @@ pub struct GlossaryHistoryPage {
 enum LocaleTouchedSection {
     Message,
     File,
+    Document,
 }
 
 struct ChangeRowMeta {
@@ -262,6 +267,7 @@ impl TranslationStore {
                 touched.messages.retain(|k| allowed.messages.contains(k));
                 touched.terms.retain(|k| allowed.terms.contains(k));
                 touched.files.retain(|k| allowed.files.contains(k));
+                touched.documents.retain(|k| allowed.documents.contains(k));
             }
             let next_cursor = extract_locale_commit_slice(
                 &full_doc, &touched, before, after, &rows[idx], locale, commit_end, key_offset,
@@ -629,6 +635,14 @@ impl TranslationStore {
                 &hist_doc,
                 short_hash,
             ),
+            HistoryItemKind::Document => self.revert_document(
+                project_root,
+                config,
+                locale,
+                entry_key,
+                &hist_doc,
+                short_hash,
+            ),
             HistoryItemKind::Attribute
             | HistoryItemKind::Term
             | HistoryItemKind::GlossaryTerm
@@ -827,6 +841,42 @@ impl TranslationStore {
             materialized_paths: mat.files_written,
         })
     }
+
+    fn revert_document(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        rel_path: &str,
+        hist_doc: &LocaleDoc,
+        short_hash: &str,
+    ) -> Result<RevertResult, PolyglotError> {
+        let hist_docs = hist_doc.read_documents()?;
+        let Some(hist_entry) = hist_docs.get(rel_path) else {
+            return Err(PolyglotError::Storage(format!(
+                "document '{rel_path}' did not exist at revision {short_hash}"
+            )));
+        };
+        let msg = format!("Revert document {rel_path} to {short_hash}");
+        let author = self.local_person.display_name.clone();
+        let out_path = self.upsert_document_and_materialize_with_meta(
+            project_root,
+            config,
+            locale,
+            rel_path,
+            &hist_entry.content,
+            hist_entry.is_flat_file,
+            TranslationOrigin::Human,
+            Some(&author),
+            Some(&msg),
+        )?;
+        let project = self.sync_project_config(project_root, config)?;
+        let hash_hex = latest_locale_change_hex(&self.conn, project.id, locale)?;
+        Ok(RevertResult {
+            change_hash_hex: hash_hex,
+            materialized_paths: vec![out_path],
+        })
+    }
 }
 
 fn load_locale_change_rows(
@@ -912,6 +962,7 @@ fn collect_edited_locale_keys(
         edited.messages.extend(touched.messages);
         edited.terms.extend(touched.terms);
         edited.files.extend(touched.files);
+        edited.documents.extend(touched.documents);
     }
     edited
 }
@@ -940,7 +991,7 @@ fn extract_locale_commit_slice(
     page_size: usize,
     out: &mut Vec<LocaleHistoryItem>,
 ) -> Result<Option<HistoryPageCursor>, PolyglotError> {
-    let total_keys = touched.messages.len() + touched.files.len();
+    let total_keys = touched.messages.len() + touched.files.len() + touched.documents.len();
     if key_offset >= total_keys {
         return Ok(None);
     }
@@ -965,6 +1016,16 @@ fn extract_locale_commit_slice(
     } else {
         None
     };
+    let prev_docs = if !touched.documents.is_empty() {
+        full_doc.section_map_at("documents", before)?
+    } else {
+        None
+    };
+    let curr_docs = if !touched.documents.is_empty() {
+        full_doc.section_map_at("documents", after)?
+    } else {
+        None
+    };
 
     let mut ordered_keys: Vec<(LocaleTouchedSection, &str)> = Vec::with_capacity(total_keys);
     ordered_keys.extend(
@@ -978,6 +1039,12 @@ fn extract_locale_commit_slice(
             .files
             .iter()
             .map(|k| (LocaleTouchedSection::File, k.as_str())),
+    );
+    ordered_keys.extend(
+        touched
+            .documents
+            .iter()
+            .map(|k| (LocaleTouchedSection::Document, k.as_str())),
     );
 
     for (k_ix, (section, key)) in ordered_keys.iter().enumerate().skip(key_offset) {
@@ -999,6 +1066,11 @@ fn extract_locale_commit_slice(
                 let prev = full_doc.read_file_in_section_at(prev_files.as_ref(), key, before)?;
                 let curr = full_doc.read_file_in_section_at(curr_files.as_ref(), key, after)?;
                 diff_single_file_comments(key, prev.as_ref(), curr.as_ref(), meta, locale, out);
+            }
+            LocaleTouchedSection::Document => {
+                let prev = full_doc.read_document_in_section_at(prev_docs.as_ref(), key, before)?;
+                let curr = full_doc.read_document_in_section_at(curr_docs.as_ref(), key, after)?;
+                diff_single_document(key, prev.as_ref(), curr.as_ref(), meta, locale, out);
             }
         }
         if out.len() >= page_size {
@@ -1217,6 +1289,60 @@ fn diff_single_file_comments(
         prev_text,
         curr_text,
     ));
+}
+
+fn diff_single_document(
+    rel_path: &str,
+    prev: Option<&DocumentDocValue>,
+    curr: Option<&DocumentDocValue>,
+    meta: &ChangeRowMeta,
+    locale: &str,
+    out: &mut Vec<LocaleHistoryItem>,
+) {
+    match (prev, curr) {
+        (None, Some(curr_doc)) => {
+            out.push(make_locale_item(
+                meta,
+                locale,
+                rel_path,
+                rel_path,
+                None,
+                HistoryItemKind::Document,
+                HistoryChangeAction::Added,
+                None,
+                Some(curr_doc.content.clone()),
+            ));
+        }
+        (Some(prev_doc), Some(curr_doc)) => {
+            if prev_doc.content != curr_doc.content {
+                out.push(make_locale_item(
+                    meta,
+                    locale,
+                    rel_path,
+                    rel_path,
+                    None,
+                    HistoryItemKind::Document,
+                    HistoryChangeAction::Modified,
+                    Some(prev_doc.content.clone()),
+                    Some(curr_doc.content.clone()),
+                ));
+            }
+        }
+        (Some(prev_doc), None) => {
+            out.push(make_locale_item(
+                meta,
+                locale,
+                rel_path,
+                rel_path,
+                None,
+                HistoryItemKind::Document,
+                HistoryChangeAction::Deleted,
+                Some(prev_doc.content.clone()),
+                None,
+            ));
+        }
+        (None, None) => {}
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

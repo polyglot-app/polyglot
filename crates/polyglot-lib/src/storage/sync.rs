@@ -815,6 +815,32 @@ impl TranslationStore {
         content: &str,
         origin: crate::storage::TranslationOrigin,
     ) -> Result<PathBuf, PolyglotError> {
+        self.upsert_document_and_materialize_with_meta(
+            project_root,
+            config,
+            locale,
+            rel_path,
+            content,
+            false,
+            origin,
+            Some("document-upsert"),
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn upsert_document_and_materialize_with_meta(
+        &mut self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        rel_path: &str,
+        content: &str,
+        is_flat_file: bool,
+        origin: crate::storage::TranslationOrigin,
+        author_label: Option<&str>,
+        commit_message: Option<&str>,
+    ) -> Result<PathBuf, PolyglotError> {
         let normalized_rel = rel_path.trim().replace('\\', "/");
         if normalized_rel.is_empty()
             || normalized_rel.starts_with('/')
@@ -855,7 +881,7 @@ impl TranslationStore {
             load_or_create_locale_doc(&self.conn, project.id, locale, project.source_format)?;
         let doc_val = DocumentDocValue {
             kind: fmt.tag().to_string(),
-            is_flat_file: false,
+            is_flat_file,
             content: lf_content.clone(),
             source_hash_at_translation,
             updated_at: Some(now),
@@ -872,15 +898,16 @@ impl TranslationStore {
             &source_ref,
             &lf_content,
         )?;
-        let commit_msg = format!("Update document {normalized_rel} ({locale})");
+        let default_msg = format!("Update document {normalized_rel} ({locale})");
+        let commit_msg = commit_message.unwrap_or(default_msg.as_str());
         persist_locale_doc_commit(
             &self.conn,
             doc_row_id,
             &mut locale_doc,
             change_count,
             Some(&self.local_person.id),
-            Some("document-upsert"),
-            Some(&commit_msg),
+            author_label,
+            Some(commit_msg),
         )?;
 
         let state_str = if is_source {
@@ -918,7 +945,7 @@ impl TranslationStore {
         }
 
         let source_root = project_root.join(&config.project.source_dir);
-        let out_path = resolve_disk_path(&source_root, locale, &normalized_rel, false);
+        let out_path = resolve_disk_path(&source_root, locale, &normalized_rel, is_flat_file);
         let _ = write_source_file_atomic(&out_path, lf_content.as_bytes())?;
         Ok(out_path)
     }

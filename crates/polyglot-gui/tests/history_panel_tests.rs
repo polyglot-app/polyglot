@@ -1032,3 +1032,89 @@ fn panel_title_bars_align_and_scale_consistently_across_font_sizes(cx: &mut Test
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn studio_document_history_tab_lists_and_reverts_markdown_document(cx: &mut TestAppContext) {
+    let tmp = TempFolder::new("studio-doc-history");
+    let root = tmp.path();
+
+    let cfg = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "DocHistory".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string(), "fr".to_string()],
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    let doc_path = root.join("locales/en/docs/guide.md");
+    std::fs::create_dir_all(doc_path.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(root.join("locales/fr")).unwrap();
+    std::fs::write(&en_mf2, "hello = Hello\n").unwrap();
+    std::fs::write(&doc_path, "# Guide v1\n\nInitial multi-line content.\n").unwrap();
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+
+    let db_path = root.join(".polyglot-test-db").join("polyglot.db");
+    {
+        let mut store = TranslationStore::open_at(&db_path).unwrap();
+        store.sync_project_from_disk(root, &cfg).unwrap();
+        store
+            .upsert_document_and_materialize(
+                root,
+                &cfg,
+                "en",
+                "docs/guide.md",
+                "# Guide v2\n\nUpdated multi-line content.\n",
+                TranslationOrigin::Human,
+            )
+            .unwrap();
+    }
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1400.0), px(900.0)), vec![root.to_path_buf()]);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+            s.set_history_visible(true, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    // Switch to Documents tab: shows 1 grouped row for `docs/guide.md` (with 2 versions).
+    cx.update_window(handle.into(), |_, window, cx| {
+        let panel = studio.read(cx).history_panel();
+        panel.update(cx, |p, cx| {
+            p.set_filter(HistoryFilter::Documents, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(panel.read(cx).filter(), HistoryFilter::Documents);
+        assert_eq!(panel.read(cx).visible_row_count(), 1);
+
+        // Expand row 0 to reveal v1 at row 1, then revert row 1.
+        panel.update(cx, |p, cx| {
+            p.toggle_group_at_row(0, cx);
+        });
+        window.render_frame(cx);
+        assert!(panel.read(cx).is_row_expanded(0));
+        assert_eq!(panel.read(cx).visible_row_count(), 2);
+
+        panel.update(cx, |p, cx| {
+            p.trigger_revert_row(1, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let on_disk = std::fs::read_to_string(&doc_path).unwrap();
+    assert_eq!(on_disk, "# Guide v1\n\nInitial multi-line content.\n");
+}

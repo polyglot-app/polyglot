@@ -1028,10 +1028,12 @@ history-panel-title = Riwayat
 tooltip-history-close = Tutup bilah samping Riwayat
 history-filter-messages = Pesan
 history-filter-comments = Komentar
+history-filter-documents = Dokumen
 history-filter-all = Semua
 tooltip-history-filter-messages = Tampilkan perubahan pesan, istilah dan atribut
 tooltip-history-filter-comments = Tampilkan perubahan komentar penerjemah dan berkas
-tooltip-history-filter-all = Tampilkan semua pesan dan komentar
+tooltip-history-filter-documents = Tampilkan perubahan dokumen teks biasa
+tooltip-history-filter-all = Tampilkan semua pesan, komentar dan dokumen
 history-filter-show-all = Tampilkan semua
 tooltip-history-filter-show-all = Sertakan item tanpa perubahan lanjutan
 history-search-placeholder = Saring riwayat berdasarkan kunci, teks, berkas atau penulis…
@@ -1048,6 +1050,7 @@ history-kind-comment = Komentar
 
 # Loan word used in Indonesian for a file header comment.
 history-kind-resource-comment = Header
+history-kind-document = Dokumen
 history-kind-glossary-term = Istilah
 history-kind-glossary-translation = Terjemahan
 history-ctx-revert = Kembalikan ke versi ini

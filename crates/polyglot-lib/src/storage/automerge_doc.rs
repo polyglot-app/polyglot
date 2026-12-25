@@ -679,6 +679,51 @@ impl LocaleDoc {
         }))
     }
 
+    /// Reads a single plain-text document record from a pre-resolved `docs_id` map at `heads`
+    /// without scanning other documents or forking the Automerge document.
+    pub(crate) fn read_document_in_section_at(
+        &self,
+        docs_id: Option<&ObjId>,
+        rel_path: &str,
+        heads: &[ChangeHash],
+    ) -> Result<Option<DocumentDocValue>, PolyglotError> {
+        let Some(docs_id) = docs_id else {
+            return Ok(None);
+        };
+        let Some((Value::Object(ObjType::Map), obj)) =
+            self.doc.get_at(docs_id, rel_path, heads).map_err(am_err)?
+        else {
+            return Ok(None);
+        };
+        let kind = read_string_at(&self.doc, &obj, "kind", heads).unwrap_or_default();
+        let is_flat_file = match self
+            .doc
+            .get_at(&obj, "is_flat_file", heads)
+            .map_err(am_err)?
+        {
+            Some((Value::Scalar(s), _)) => matches!(s.as_ref(), ScalarValue::Boolean(true)),
+            _ => false,
+        };
+        let content = match self.doc.get_at(&obj, "content", heads).map_err(am_err)? {
+            Some((Value::Object(ObjType::Text), text_id)) => {
+                self.doc.text_at(&text_id, heads).map_err(am_err)?
+            }
+            _ => read_string_at(&self.doc, &obj, "content", heads).unwrap_or_default(),
+        };
+        let source_hash_at_translation =
+            read_i64_at(&self.doc, &obj, "source_hash_at_translation", heads);
+        let updated_at = read_i64_at(&self.doc, &obj, "updated_at", heads);
+        let origin = read_string_at(&self.doc, &obj, "origin", heads);
+        Ok(Some(DocumentDocValue {
+            kind,
+            is_flat_file,
+            content,
+            source_hash_at_translation,
+            updated_at,
+            origin,
+        }))
+    }
+
     fn upsert_entry(
         &mut self,
         section: &str,
