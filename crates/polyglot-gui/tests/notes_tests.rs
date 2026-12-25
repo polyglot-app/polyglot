@@ -285,3 +285,112 @@ fn message_editor_inline_note_editing_disclosure_and_file_editor_notes_rail(
     // Original `.mf2` file on disk was never modified by note operations.
     assert_eq!(std::fs::read_to_string(&en_mf2).unwrap(), en_src);
 }
+
+#[gpui_kit::test]
+fn scrolled_large_mf2_file_keeps_note_card_and_edit_card_visible_inside_rail(
+    cx: &mut TestAppContext,
+) {
+    let tmp = TempFolder::new("notes-scroll-bounds");
+    let root = tmp.path();
+
+    let cfg = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "ScrollNotes".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string()],
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    std::fs::create_dir_all(en_mf2.parent().unwrap()).unwrap();
+    let mut lines = String::new();
+    for i in 0..200 {
+        lines.push_str(&format!(
+            "msg-{i} = Message number {i} with enough text to test layout\n"
+        ));
+    }
+    std::fs::write(&en_mf2, &lines).unwrap();
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+
+    let db_path = root.join(".polyglot-test-db").join("polyglot.db");
+    {
+        let mut store = TranslationStore::open_at(&db_path).unwrap();
+        store.sync_project_from_disk(root, &cfg).unwrap();
+        store
+            .upsert_message_note(root, &cfg, "en", "msg-150", "Deep line note at 150")
+            .unwrap();
+    }
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1400.0), px(900.0)), vec![root.to_path_buf()]);
+
+    // Jump directly to line 151 (0-based row 150) so the editor scrolls deep into the file.
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.watch_database_at(db_path.clone(), window, cx);
+            s.jump_to_span_in_source_editor(
+                &polyglot_lib::SpanInfo {
+                    file: Some(en_mf2.clone()),
+                    line: Some(151),
+                    column: Some(1),
+                    byte_range: None,
+                },
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let rail = window.find("editor-notes-rail");
+        assert!(rail.visible(), "notes rail must be visible");
+        let rail_bounds = rail.bounds();
+        assert!(f32::from(rail_bounds.size.height) > 200.0);
+
+        let card = window.find(("editor-note-card", 0usize));
+        assert!(
+            card.visible(),
+            "note card at row 150 must be visible inside rail"
+        );
+        let card_bounds = card.bounds();
+        assert!(
+            card_bounds.origin.y >= rail_bounds.origin.y - px(20.0)
+                && card_bounds.origin.y < rail_bounds.bottom(),
+            "card y {:?} should be inside rail {:?}..{:?}",
+            card_bounds.origin.y,
+            rail_bounds.origin.y,
+            rail_bounds.bottom()
+        );
+
+        // Trigger "Add note" on row 152 and verify the edit card is visible inside the rail.
+        studio.update(cx, |s, cx| {
+            s.open_file_note_editor_for_row(152, window, cx);
+        });
+        window.render_frame(cx);
+        let edit_card = window.find(("editor-note-card-edit", 1usize));
+        assert!(
+            edit_card.visible(),
+            "edit card for Add note at row 152 must be visible"
+        );
+        let edit_bounds = edit_card.bounds();
+        assert!(
+            edit_bounds.origin.y >= rail_bounds.origin.y
+                && edit_bounds.origin.y < rail_bounds.bottom(),
+            "edit card y {:?} should be inside rail {:?}..{:?}",
+            edit_bounds.origin.y,
+            rail_bounds.origin.y,
+            rail_bounds.bottom()
+        );
+    })
+    .unwrap();
+}

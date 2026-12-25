@@ -599,8 +599,27 @@ impl PolyglotStudio {
     }
 
     fn render_editor_notes_rail(&self, is_ai_locked: bool, cx: &mut Context<Self>) -> AnyElement {
-        let scroll_y = self.source_editor.read(cx).scroll_y_f64() as f32;
-        let line_height = (f32::from(cx.theme().font_size) * 1.45).max(18.0);
+        let (scroll_y, line_height, display_rows) = {
+            let editor_ref = self.source_editor.read(cx);
+            let scroll_y = editor_ref.scroll_y_f64() as f32;
+            let line_height = editor_ref
+                .line_height()
+                .map(f32::from)
+                .unwrap_or_else(|| (f32::from(cx.theme().font_size) * 1.45).max(18.0));
+            let display_map = editor_ref.display_map();
+            let mut rows =
+                std::collections::HashMap::with_capacity(self.file_notes_cards.len() + 1);
+            for card in &self.file_notes_cards {
+                rows.entry(card.row)
+                    .or_insert_with(|| display_map.buffer_line_to_display_row(card.row));
+            }
+            if let Some(ref target) = self.editing_file_note {
+                let r = target.row();
+                rows.entry(r)
+                    .or_insert_with(|| display_map.buffer_line_to_display_row(r));
+            }
+            (scroll_y, line_height, rows)
+        };
         let editor_for_wheel = self.source_editor.clone();
 
         // Build combined list of saved cards + any brand-new note currently being created.
@@ -638,14 +657,19 @@ impl PolyglotStudio {
             items.sort_by_key(|(c, _)| c.row);
         }
 
-        // Compute vertically aligned top positions with collision stacking so adjacent notes
-        // never overlap while staying synchronized with the editor's single scrollbar.
-        // Note: `scroll_y` from `EditorState::scroll_y_f64()` is `<= 0.0` (more negative when
-        // scrolled further down), so we ADD `scroll_y` to shift rows upward into the viewport.
+        // Compute vertically aligned top positions using exact display rows (accounting for
+        // soft-wrapping and folds) and the editor's actual laid-out `line_height()`, with
+        // collision stacking so adjacent notes never overlap.
+        // `scroll_y` from `EditorState::scroll_y_f64()` is `<= 0.0`, so adding it shifts rows
+        // upward into the viewport.
         let mut positioned: Vec<(f32, FileNoteCard, bool)> = Vec::with_capacity(items.len());
         let mut min_next_y = f32::NEG_INFINITY;
         for (card, is_editing) in items {
-            let desired_y = (card.row as f32 * line_height) + scroll_y + 8.0;
+            let display_row = display_rows.get(&card.row).copied().unwrap_or(card.row);
+            let mut desired_y = (display_row as f32 * line_height) + scroll_y + 4.0;
+            if is_editing {
+                desired_y = desired_y.max(8.0);
+            }
             let top_y = desired_y.max(min_next_y);
             let est_h = if is_editing {
                 NOTE_CARD_EDIT_HEIGHT_PX
@@ -654,7 +678,7 @@ impl PolyglotStudio {
                 NOTE_CARD_MIN_HEIGHT_PX + extra_lines * 16.0
             };
             min_next_y = top_y + est_h + NOTE_CARD_GAP_PX;
-            if top_y + est_h >= -40.0 {
+            if is_editing || top_y + est_h >= -40.0 {
                 positioned.push((top_y, card, is_editing));
             }
         }
@@ -684,11 +708,14 @@ impl PolyglotStudio {
                 cx.stop_propagation();
             })
             .child(
-                div().relative().size_full().overflow_hidden().children(
-                    positioned
-                        .into_iter()
-                        .enumerate()
-                        .map(|(ix, (top_y, card, is_editing))| {
+                div()
+                    .relative()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .children(positioned.into_iter().enumerate().map(
+                        |(ix, (top_y, card, is_editing))| {
                             self.render_editor_note_card(
                                 ix,
                                 top_y,
@@ -697,8 +724,8 @@ impl PolyglotStudio {
                                 is_ai_locked,
                                 cx,
                             )
-                        }),
-                ),
+                        },
+                    )),
             )
             .into_any_element()
     }
