@@ -502,11 +502,19 @@ impl PolyglotStudio {
                 .accessibility_id("modal.archive-progress")
                 .absolute()
                 .inset_0()
+                .size_full()
+                .occlude()
                 .flex()
                 .items_center()
                 .justify_center()
                 .bg(gpui_kit::black().opacity(0.45))
                 .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_mouse_down(gpui_kit::MouseButton::Right, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_scroll(|_, _, cx| {
                     cx.stop_propagation();
                 })
                 .child(

@@ -225,6 +225,8 @@ impl Render for HistoryDiffModal {
             .test_support()
             .absolute()
             .inset_0()
+            .size_full()
+            .occlude()
             .flex()
             .items_center()
             .justify_center()
@@ -235,8 +237,15 @@ impl Render for HistoryDiffModal {
                 MouseButton::Left,
                 cx.listener(|_this, _ev: &MouseDownEvent, _window, cx| {
                     cx.emit(HistoryDiffModalEvent::Close);
+                    cx.stop_propagation();
                 }),
             )
+            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_scroll(|_, _, cx| {
+                cx.stop_propagation();
+            })
             .child(
                 v_flex()
                     .id("history-diff-modal-card")
@@ -254,6 +263,12 @@ impl Render for HistoryDiffModal {
                     .shadow_lg()
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_scroll(|_, _, cx| {
                         cx.stop_propagation();
                     })
                     .child(

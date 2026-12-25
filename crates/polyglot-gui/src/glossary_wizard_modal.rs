@@ -333,6 +333,7 @@ impl Render for GlossaryWizardModal {
             .on_key_down(cx.listener(Self::on_key_down))
             .absolute()
             .inset_0()
+            .size_full()
             .occlude()
             .flex()
             .items_center()
@@ -345,8 +346,12 @@ impl Render for GlossaryWizardModal {
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| {
                     cx.emit(GlossaryWizardEvent::Closed);
+                    cx.stop_propagation();
                 }),
             )
+            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                cx.stop_propagation();
+            })
             .child(
                 v_flex()
                     .id("glossary-wizard-modal")
