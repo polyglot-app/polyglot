@@ -215,11 +215,16 @@ fn standalone_history_panel_filters_searches_switches_scopes_and_emits_events(
         // Collapsed by default: `greeting` (2 versions -> 1 primary) + `save.tooltip` (1 primary) = 2 rows.
         assert_eq!(panel.read(cx).visible_row_count(), 2);
         assert!(!panel.read(cx).is_row_expanded(0));
-        assert!(window.find("history.filter.messages").visible());
-        assert!(window.find("history.filter.comments").visible());
-        assert!(window.find("history.filter.all").visible());
-        assert!(window.find("history.filter.edited-only").visible());
+        assert!(window.find("history-filter-tabs-wrap").visible());
+        assert!(window.find("history.filter.show-all").visible());
         assert!(window.find("history-locale-select").visible());
+        assert!(window.find("history-search-wrap").visible());
+
+        // Verify top-to-bottom control ordering: tabs -> language select -> search input.
+        let tabs_y = window.find("history-filter-tabs-wrap").bounds().origin.y;
+        let locale_y = window.find("history-locale-select").bounds().origin.y;
+        let search_y = window.find("history-search-wrap").bounds().origin.y;
+        assert!(tabs_y < locale_y && locale_y < search_y);
 
         // Expand `greeting` group -> reveals indented older version at row 1 (total 3 rows).
         panel.update(cx, |p, cx| p.toggle_group_at_row(0, cx));

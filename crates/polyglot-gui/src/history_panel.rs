@@ -2,7 +2,7 @@
 
 use crate::config_editor::LocaleOption;
 use crate::i18n::{keys, t};
-use crate::{PanelTitleBar, with_tooltip};
+use crate::{PanelTitleBar, text_tooltip, with_tooltip};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -11,6 +11,7 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -1139,7 +1140,7 @@ impl HistoryPanelView {
         }
     }
 
-    fn render_locale_switcher(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_locale_select(&self) -> Option<AnyElement> {
         let available_locales = match &self.scope {
             HistoryScope::Locale {
                 available_locales, ..
@@ -1154,53 +1155,39 @@ impl HistoryPanelView {
         }
         Some(
             div()
+                .id("history-locale-select")
+                .test_support()
+                .accessibility_id("history.locale-select")
                 .w_full()
-                .px_3()
-                .py_1p5()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .id("history-locale-select")
-                        .test_support()
-                        .accessibility_id("history.locale-select")
-                        .child(with_tooltip(
-                            "history-locale-select-tip",
-                            t(keys::TOOLTIP_HISTORY_LOCALE_SELECT),
-                            Select::new(&self.locale_select)
-                                .accessibility_label(t(keys::TOOLTIP_HISTORY_LOCALE_SELECT))
-                                .xsmall()
-                                .search_placeholder(t(
-                                    keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE_SEARCH,
-                                ))
-                                .menu_max_h(px(260.))
-                                .w_full(),
-                        )),
-                )
+                .child(with_tooltip(
+                    "history-locale-select-tip",
+                    t(keys::TOOLTIP_HISTORY_LOCALE_SELECT),
+                    Select::new(&self.locale_select)
+                        .accessibility_label(t(keys::TOOLTIP_HISTORY_LOCALE_SELECT))
+                        .xsmall()
+                        .search_placeholder(t(keys::CONFIG_EDITOR_FIELD_SOURCE_LOCALE_SEARCH))
+                        .menu_max_h(px(260.))
+                        .w_full(),
+                ))
                 .into_any_element(),
         )
     }
 
-    fn render_filter_and_search(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let show_locale_filters = matches!(
             self.scope,
             HistoryScope::Locale { .. } | HistoryScope::Workspace { .. }
         );
-        let edited_toggle = with_tooltip(
-            "history.filter.edited-only.tip",
-            t(keys::TOOLTIP_HISTORY_FILTER_EDITED_ONLY),
-            Button::new("history.filter.edited-only")
-                .accessibility_id("history.filter.edited-only")
-                .accessibility_label(t(keys::HISTORY_FILTER_EDITED_ONLY))
+        let show_all = !self.edited_only;
+        let show_all_toggle = with_tooltip(
+            "history.filter.show-all.tip",
+            t(keys::TOOLTIP_HISTORY_FILTER_SHOW_ALL),
+            Button::new("history.filter.show-all")
+                .accessibility_id("history.filter.show-all")
+                .accessibility_label(t(keys::HISTORY_FILTER_SHOW_ALL))
                 .xsmall()
-                .label(t(keys::HISTORY_FILTER_EDITED_ONLY))
-                .map(|b| {
-                    if self.edited_only {
-                        b.primary()
-                    } else {
-                        b.ghost()
-                    }
-                })
+                .label(t(keys::HISTORY_FILTER_SHOW_ALL))
+                .map(|b| if show_all { b.primary() } else { b.ghost() })
                 .on_click(cx.listener(|this, _ev, _window, cx| {
                     let next = !this.edited_only;
                     this.set_edited_only(next, cx);
@@ -1208,74 +1195,88 @@ impl HistoryPanelView {
                 })),
         );
 
+        let selected_filter_ix = match self.filter {
+            HistoryFilter::Messages => 0,
+            HistoryFilter::Comments => 1,
+            HistoryFilter::All => 2,
+        };
+
+        let tabs_row = if show_locale_filters {
+            div()
+                .id("history-filter-tabs-wrap")
+                .test_support()
+                .w_full()
+                .child(
+                    TabBar::new("history-filter-tabs")
+                        .underline()
+                        .xsmall()
+                        .selected_index(selected_filter_ix)
+                        .on_click(cx.listener(|this, ix: &usize, _window, cx| {
+                            let filter = match *ix {
+                                1 => HistoryFilter::Comments,
+                                2 => HistoryFilter::All,
+                                _ => HistoryFilter::Messages,
+                            };
+                            this.set_filter(filter, cx);
+                        }))
+                        .child(
+                            Tab::new()
+                                .accessibility_id("history.filter.messages")
+                                .aria_label(t(keys::HISTORY_FILTER_MESSAGES))
+                                .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_MESSAGES)))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                .label(t(keys::HISTORY_FILTER_MESSAGES)),
+                        )
+                        .child(
+                            Tab::new()
+                                .accessibility_id("history.filter.comments")
+                                .aria_label(t(keys::HISTORY_FILTER_COMMENTS))
+                                .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_COMMENTS)))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                .label(t(keys::HISTORY_FILTER_COMMENTS)),
+                        )
+                        .child(
+                            Tab::new()
+                                .accessibility_id("history.filter.all")
+                                .aria_label(t(keys::HISTORY_FILTER_ALL))
+                                .tooltip(text_tooltip(t(keys::TOOLTIP_HISTORY_FILTER_ALL)))
+                                .tooltip_show_delay(crate::TOOLTIP_SHOW_DELAY)
+                                .label(t(keys::HISTORY_FILTER_ALL)),
+                        )
+                        .suffix(show_all_toggle),
+                )
+                .into_any_element()
+        } else {
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_end()
+                .child(show_all_toggle)
+                .into_any_element()
+        };
+
         v_flex()
             .w_full()
             .px_3()
-            .py_2()
+            .pt_1()
+            .pb_2()
             .gap_2()
             .border_b_1()
             .border_color(cx.theme().border)
+            .child(tabs_row)
+            .children(self.render_locale_select())
             .child(
-                h_flex()
+                div()
+                    .id("history-search-wrap")
+                    .test_support()
                     .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap_1()
-                    .child(h_flex().gap_1().when(show_locale_filters, |el| {
-                        el.child(self.render_filter_pill(
-                            "history.filter.messages",
-                            keys::HISTORY_FILTER_MESSAGES,
-                            keys::TOOLTIP_HISTORY_FILTER_MESSAGES,
-                            HistoryFilter::Messages,
-                            cx,
-                        ))
-                        .child(self.render_filter_pill(
-                            "history.filter.comments",
-                            keys::HISTORY_FILTER_COMMENTS,
-                            keys::TOOLTIP_HISTORY_FILTER_COMMENTS,
-                            HistoryFilter::Comments,
-                            cx,
-                        ))
-                        .child(self.render_filter_pill(
-                            "history.filter.all",
-                            keys::HISTORY_FILTER_ALL,
-                            keys::TOOLTIP_HISTORY_FILTER_ALL,
-                            HistoryFilter::All,
-                            cx,
-                        ))
-                    }))
-                    .child(edited_toggle),
+                    .child(
+                        Input::new(&self.search_input)
+                            .accessibility_id("history.search-input")
+                            .xsmall()
+                            .cleanable(true),
+                    ),
             )
-            .child(
-                Input::new(&self.search_input)
-                    .accessibility_id("history.search-input")
-                    .xsmall()
-                    .cleanable(true),
-            )
-    }
-
-    fn render_filter_pill(
-        &self,
-        a11y_id: &'static str,
-        label_key: &'static str,
-        tooltip_key: &'static str,
-        filter: HistoryFilter,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let active = self.filter == filter;
-        with_tooltip(
-            SharedString::from(format!("{a11y_id}.tip")),
-            t(tooltip_key),
-            Button::new(SharedString::from(a11y_id))
-                .accessibility_id(a11y_id)
-                .accessibility_label(t(label_key))
-                .xsmall()
-                .label(t(label_key))
-                .map(|b| if active { b.primary() } else { b.ghost() })
-                .on_click(cx.listener(move |this, _ev, _window, cx| {
-                    this.set_filter(filter, cx);
-                })),
-        )
     }
 
     fn render_row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1593,9 +1594,8 @@ impl Render for HistoryPanelView {
             .border_l_1()
             .border_color(cx.theme().border)
             .child(self.render_header(cx))
-            .children(self.render_locale_switcher(cx))
             .when(!matches!(self.scope, HistoryScope::None), |el| {
-                el.child(self.render_filter_and_search(cx))
+                el.child(self.render_controls(cx))
             })
             .child(if self.is_loading_initial {
                 v_flex()

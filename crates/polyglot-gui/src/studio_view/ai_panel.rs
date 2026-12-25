@@ -9,11 +9,6 @@ impl PolyglotStudio {
         let is_empty_conversation = session.is_empty_conversation();
         let show_no_keys = has_project && !self.ai_models_loading && !self.ai_has_models;
         let controls_disabled = !has_project || show_no_keys || is_auto_translating;
-        let active_project_format = self
-            .model
-            .active_project()
-            .and_then(|p| p.draft.project.source_format)
-            .map(source_format_label);
         let quick_prompts = self.effective_quick_prompts_list();
 
         v_flex()
@@ -145,7 +140,6 @@ impl PolyglotStudio {
                     && !quick_prompts.is_empty(),
                 session.entries.len(),
                 quick_prompts,
-                active_project_format,
                 cx,
             ))
             .when(
@@ -350,7 +344,6 @@ impl PolyglotStudio {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_ai_chat_list_body(
         &self,
         has_project: bool,
@@ -358,7 +351,6 @@ impl PolyglotStudio {
         show_quick_prompts: bool,
         entry_count: usize,
         quick_prompts: Vec<QuickPromptItem>,
-        active_project_format: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if !has_project {
@@ -411,7 +403,6 @@ impl PolyglotStudio {
                     .child(
                         list(self.ai_chat_list_state.clone(), move |ix, _window, cx| {
                             let quick_prompts = Arc::clone(&quick_prompts);
-                            let active_project_format = active_project_format.clone();
                             view.update(cx, |this, cx| {
                                 this.render_virtual_ai_chat_row(
                                     ix,
@@ -419,7 +410,6 @@ impl PolyglotStudio {
                                     total_items,
                                     show_quick_prompts,
                                     &quick_prompts,
-                                    active_project_format.as_deref(),
                                     cx,
                                 )
                             })
@@ -431,7 +421,6 @@ impl PolyglotStudio {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_virtual_ai_chat_row(
         &self,
         ix: usize,
@@ -439,13 +428,12 @@ impl PolyglotStudio {
         total_items: usize,
         show_quick_prompts: bool,
         quick_prompts: &[QuickPromptItem],
-        active_project_format: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_first = ix == 0;
         let is_last = ix + 1 == total_items;
         let inner = if let Some(entry) = self.ai_session.entries.get(ix).cloned() {
-            self.render_chat_entry(ix, &entry, active_project_format, cx)
+            self.render_chat_entry(ix, &entry, cx)
         } else if show_quick_prompts && ix == entry_count {
             self.render_ai_quick_prompts(quick_prompts.to_vec(), cx)
                 .into_any_element()
@@ -461,13 +449,7 @@ impl PolyglotStudio {
             .into_any_element()
     }
 
-    pub(super) fn render_chat_entry(
-        &self,
-        ix: usize,
-        entry: &ChatEntry,
-        active_project_format: Option<&str>,
-        cx: &App,
-    ) -> AnyElement {
+    pub(super) fn render_chat_entry(&self, ix: usize, entry: &ChatEntry, cx: &App) -> AnyElement {
         match entry {
             ChatEntry::Welcome => v_flex()
                 .id(("chat-welcome", ix))
@@ -480,27 +462,18 @@ impl PolyglotStudio {
                 .child(
                     h_flex()
                         .items_center()
-                        .justify_between()
                         .gap_1p5()
                         .child(
-                            h_flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(
-                                    Icon::new(IconName::Bot)
-                                        .size_3()
-                                        .text_color(cx.theme().primary),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_semibold()
-                                        .child(t(keys::AI_CHAT_HEADING)),
-                                ),
+                            Icon::new(IconName::Bot)
+                                .size_3()
+                                .text_color(cx.theme().primary),
                         )
-                        .when_some(active_project_format.map(str::to_owned), |hdr, fmt| {
-                            hdr.child(Tag::secondary().small().outline().child(fmt))
-                        }),
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .child(t(keys::AI_CHAT_HEADING)),
+                        ),
                 )
                 .child(
                     div()
