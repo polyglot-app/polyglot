@@ -1134,6 +1134,13 @@ impl PolyglotStudio {
                 self.model.clear_workspace_summary();
                 self.jump_to_span(span, window, cx);
             }
+            ProjectSummaryEvent::GoToMessageInFile { project_ix, span } => {
+                if let Some(proj_ix) = *project_ix {
+                    self.focus_project_from_tree(proj_ix, false, window, cx);
+                }
+                self.model.clear_workspace_summary();
+                self.jump_to_span_in_source_editor(span, window, cx);
+            }
             ProjectSummaryEvent::OpenDocument {
                 project_ix,
                 locale,

@@ -1416,3 +1416,56 @@ fn summary_document_context_menu_shows_history_and_deletes_document(cx: &mut Tes
     assert!(!en_doc.exists());
     assert!(!fr_doc.exists());
 }
+
+#[gpui_kit::test]
+fn go_to_message_in_file_opens_source_editor_even_when_prefer_message_editor_is_enabled(
+    cx: &mut TestAppContext,
+) {
+    let tmp = TempFolder::new("goto-message-file");
+    let root = tmp.path();
+
+    let cfg = PolyglotConfig {
+        version: 1,
+        project: ProjectConfig {
+            name: "GoToMsg".to_string(),
+            source_format: SourceFormat::IcuV2,
+            source_locale: "en".to_string(),
+            locales: vec!["en".to_string()],
+            source_dir: PathBuf::from("locales"),
+            glossaries_dir: None,
+            include: Vec::new(),
+            strict: false,
+        },
+        targets: Vec::new(),
+    };
+    let en_mf2 = root.join("locales/en/ui.mf2");
+    std::fs::create_dir_all(en_mf2.parent().unwrap()).unwrap();
+    std::fs::write(&en_mf2, "first = One\nsecond = Two\n").unwrap();
+    std::fs::write(root.join("polyglot.toml"), cfg.to_toml_string().unwrap()).unwrap();
+
+    let (handle, studio) =
+        common::open_studio_window(cx, size(px(1400.0), px(900.0)), vec![root.to_path_buf()]);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_prefer_message_editor(true, cx);
+            s.jump_to_span_in_source_editor(
+                &polyglot_lib::SpanInfo {
+                    file: Some(en_mf2.clone()),
+                    line: Some(2),
+                    column: Some(1),
+                    byte_range: None,
+                },
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        let s = studio.read(cx);
+        assert!(!s.is_message_editor_panel_open());
+        let ed = s.source_editor();
+        assert_eq!(ed.read(cx).value().as_ref(), "first = One\nsecond = Two\n");
+        assert_eq!(ed.read(cx).cursor_position().line, 1);
+    })
+    .unwrap();
+}

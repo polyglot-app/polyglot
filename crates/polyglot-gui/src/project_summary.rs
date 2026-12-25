@@ -44,6 +44,12 @@ pub enum ProjectSummaryEvent {
         project_ix: Option<usize>,
         span: SpanInfo,
     },
+    /// Explicitly open the source/target file in the raw text editor and jump to the span's
+    /// definition line, bypassing `prefer_message_editor`.
+    GoToMessageInFile {
+        project_ix: Option<usize>,
+        span: SpanInfo,
+    },
     /// Open a localized plain-text document in the editor (falling back to source locale if missing).
     OpenDocument {
         project_ix: Option<usize>,
@@ -1663,7 +1669,7 @@ impl ProjectSummaryView {
                         .icon(IconName::FileText)
                         .on_click(move |_, _window, cx| {
                             view_goto.update(cx, |_, cx| {
-                                cx.emit(ProjectSummaryEvent::JumpToSpan {
+                                cx.emit(ProjectSummaryEvent::GoToMessageInFile {
                                     project_ix,
                                     span: span_goto.clone(),
                                 });
@@ -4320,7 +4326,7 @@ fn build_summary_locale_chip_context_menu(
             .icon(IconName::FileText)
             .on_click(move |_, _window, cx| {
                 v_goto.update(cx, |_, cx| {
-                    cx.emit(ProjectSummaryEvent::JumpToSpan {
+                    cx.emit(ProjectSummaryEvent::GoToMessageInFile {
                         project_ix,
                         span: jump_span.clone(),
                     });

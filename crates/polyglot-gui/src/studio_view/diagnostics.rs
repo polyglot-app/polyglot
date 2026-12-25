@@ -60,6 +60,27 @@ impl PolyglotStudio {
     /// view and the split Message Editor for that key. Otherwise loads the file into the text
     /// editor and positions the cursor at the span.
     pub fn jump_to_span(&mut self, span: &SpanInfo, window: &mut Window, cx: &mut Context<Self>) {
+        self.jump_to_span_inner(span, true, window, cx);
+    }
+
+    /// Always opens the given [`SpanInfo`] in the raw source file editor and positions the
+    /// cursor at the definition line, bypassing `prefer_message_editor`.
+    pub fn jump_to_span_in_source_editor(
+        &mut self,
+        span: &SpanInfo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.jump_to_span_inner(span, false, window, cx);
+    }
+
+    fn jump_to_span_inner(
+        &mut self,
+        span: &SpanInfo,
+        allow_message_editor: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(path) = self
             .model
             .active_project()
@@ -72,7 +93,8 @@ impl PolyglotStudio {
             warn!(path = %path.display(), "jump_to_span target file does not exist");
             return;
         }
-        if self.settings.prefer_message_editor
+        if allow_message_editor
+            && self.settings.prefer_message_editor
             && let Some(target_line) = span.line
             && self.try_jump_to_message_editor(&path, target_line, window, cx)
         {
