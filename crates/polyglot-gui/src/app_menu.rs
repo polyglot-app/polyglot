@@ -177,6 +177,26 @@ pub fn init_app_menu(
         KeyBinding::new("cmd-q", Quit, None),
     ]);
 
+    let ext_bindings: Vec<KeyBinding> = crate::extension::active_extension(cx)
+        .command_palette_items()
+        .into_iter()
+        .filter_map(|cmd| {
+            let shortcut = cmd.shortcut?;
+            if shortcut.trim().is_empty() {
+                return None;
+            }
+            let static_shortcut: &'static str = Box::leak(shortcut.into_boxed_str());
+            Some(KeyBinding::new(
+                static_shortcut,
+                ExtensionMenuAction { action_id: cmd.id },
+                None,
+            ))
+        })
+        .collect();
+    if !ext_bindings.is_empty() {
+        cx.bind_keys(ext_bindings);
+    }
+
     cx.on_action(|_: &NewWindow, cx| crate::open_new_studio_window(cx));
     cx.on_action(|_: &SwitchWindow, cx| crate::switch_to_next_window(cx));
     cx.on_action(|act: &FocusWindow, cx| crate::focus_window_by_id(act.window_id, cx));

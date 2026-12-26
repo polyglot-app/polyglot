@@ -170,7 +170,13 @@ pub(crate) fn load_or_create_locale_doc(
         return Ok(existing);
     }
 
-    let mut doc = LocaleDoc::new(source_format)?;
+    let mut doc = LocaleDoc::new_with_actor(source_format, [0u8; 16])?;
+    let mut local_actor = [1u8; 16];
+    let random = automerge::ActorId::random();
+    for (dst, src) in local_actor.iter_mut().zip(random.to_bytes()) {
+        *dst = *src;
+    }
+    doc.set_actor(local_actor);
     let (snapshot, heads) = doc.save_snapshot();
     let now = now_epoch_ms();
     conn.execute(
