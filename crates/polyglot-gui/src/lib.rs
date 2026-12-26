@@ -71,9 +71,10 @@ pub use gpui_kit;
 pub use panel_title_bar::{PANEL_TITLE_BAR_HEIGHT_REMS, PanelTitleBar};
 
 pub use extension::{
-    AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionSettingsTab,
-    HostCommand, NoopExtension, NotificationKind, SidebarFooterSlot, SidebarRowContext,
-    SidebarRowKind, StudioEvent, StudioExtension, StudioHost, install_extension,
+    AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionSearchHit,
+    ExtensionSearchQuery, ExtensionSettingsTab, HostCommand, NoopExtension, NotificationKind,
+    SidebarFooterSlot, SidebarRowContext, SidebarRowKind, StudioEvent, StudioExtension, StudioHost,
+    active_extension, install_extension,
 };
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::tooltip::{Tooltip, TooltipDefaults};
@@ -405,7 +406,25 @@ impl Drop for ProjectLockGuard {
                 }
             }
         }
+        let tx = project_lock_release_tx();
+        for key in &self.keys {
+            let _ = tx.send(key.clone());
+        }
     }
+}
+
+fn project_lock_release_tx() -> &'static tokio::sync::broadcast::Sender<PathBuf> {
+    static TX: OnceLock<tokio::sync::broadcast::Sender<PathBuf>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, _) = tokio::sync::broadcast::channel(64);
+        tx
+    })
+}
+
+/// Subscribes to notifications emitted whenever a [`ProjectLockGuard`] drops and releases its
+/// canonical project `polyglot.toml` path(s).
+pub fn subscribe_project_lock_released() -> tokio::sync::broadcast::Receiver<PathBuf> {
+    project_lock_release_tx().subscribe()
 }
 
 fn project_lock_table() -> &'static Mutex<HashMap<PathBuf, u64>> {
@@ -725,6 +744,9 @@ pub fn run_with_extension(brand: AppBrand, ext: Box<dyn StudioExtension>) {
     app.run(move |cx| {
         init_gui_kit(cx);
         install_extension(brand, ext, cx);
+        for link in deep_link::take_pending_deep_links() {
+            active_extension(cx).on_event(StudioEvent::DeepLink(link));
+        }
         cx.set_global(TooltipDefaults::new().with_show_delay(TOOLTIP_SHOW_DELAY));
         #[cfg(debug_assertions)]
         cx.set_global(WindowRegistry {

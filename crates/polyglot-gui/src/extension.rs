@@ -102,6 +102,9 @@ pub enum HostCommand {
     ReloadProject {
         /// Root directory of the project to reload.
         root_dir: PathBuf,
+        /// Optional list of keys touched by the remote sync so dirty editor buffers for unrelated
+        /// keys are preserved cleanly.
+        touched_keys: Option<Vec<String>>,
     },
     /// Opens the extension's modal/panel host slot with the given identifier.
     OpenModal {
@@ -151,6 +154,20 @@ impl StudioHost {
     pub fn reload_project(&self, root_dir: impl Into<PathBuf>) -> bool {
         self.send(HostCommand::ReloadProject {
             root_dir: root_dir.into(),
+            touched_keys: None,
+        })
+    }
+
+    /// Requests a targeted reload of `root_dir` naming the keys touched by remote sync so
+    /// unrelated unsaved editor buffers remain undisturbed.
+    pub fn reload_project_keys(
+        &self,
+        root_dir: impl Into<PathBuf>,
+        touched_keys: Vec<String>,
+    ) -> bool {
+        self.send(HostCommand::ReloadProject {
+            root_dir: root_dir.into(),
+            touched_keys: Some(touched_keys),
         })
     }
 
@@ -203,6 +220,40 @@ pub enum StudioEvent {
         /// Stable identifier of the triggered action.
         action_id: String,
     },
+    /// Emitted when a `polyglot://` deep link is received on cold or warm launch.
+    DeepLink(crate::deep_link::DeepLink),
+}
+
+/// Query passed to [`StudioExtension::search_extension_documents`] when the user types in the
+/// toolbar FTS5 search bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtensionSearchQuery {
+    /// Trimmed user search text.
+    pub query: String,
+    /// Root directories of all currently open, configured projects in the active window.
+    pub project_roots: Vec<PathBuf>,
+    /// Maximum number of hits requested from the extension.
+    pub limit: usize,
+}
+
+/// Search hit returned by a [`StudioExtension`] (for example from a Pro trigram FTS5 index such
+/// as `discussions_fts`) and merged into the toolbar search dropdown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtensionSearchHit {
+    /// Opaque extension-defined identifier passed back to [`StudioExtension::on_search_hit_selected`].
+    pub id: String,
+    /// Optional owning project root directory.
+    pub project_root: Option<PathBuf>,
+    /// Short localized category badge (e.g. `"Discussion"`).
+    pub badge_label: String,
+    /// Primary title or entry key shown in bold.
+    pub title: String,
+    /// Compact snippet shown beside the title.
+    pub snippet: String,
+    /// Optional locale tag badge.
+    pub locale: Option<String>,
+    /// Leading icon rendered in the search row.
+    pub icon: IconName,
 }
 
 /// Coarse category of a sidebar tree row passed to [`StudioExtension::render_sidebar_badge`].
@@ -366,6 +417,15 @@ pub trait StudioExtension: Send + Sync + 'static {
     ) -> Option<AnyElement> {
         None
     }
+
+    /// Queries extension-owned FTS5 indexes (such as Pro threaded discussions) so results appear
+    /// alongside `polyglot.db` hits in the toolbar fuzzy search dropdown.
+    fn search_extension_documents(&self, _query: &ExtensionSearchQuery) -> Vec<ExtensionSearchHit> {
+        Vec::new()
+    }
+
+    /// Invoked when the user selects an [`ExtensionSearchHit`] from the toolbar search dropdown.
+    fn on_search_hit_selected(&self, _hit: &ExtensionSearchHit, _host: &StudioHost) {}
 }
 
 /// Default no-op [`StudioExtension`] used by the open-source Community Edition.

@@ -103,8 +103,6 @@ mod ai_tools_tests {
             ("upsert_translations", json!({})),
             ("search_translation_memory", json!({})),
             ("search_project", json!({})),
-            ("list_annotations", json!({})),
-            ("add_annotation", json!({})),
             ("list_glossaries", json!({})),
             ("get_glossary_terms", json!({})),
             ("create_glossary", json!({})),
@@ -164,8 +162,6 @@ mod ai_tools_tests {
                 json!({"locale": "fr", "query": "hi"}),
             ),
             ("search_project", json!({"query": "hi"})),
-            ("list_annotations", json!({})),
-            ("add_annotation", json!({"key": "k", "body": "note"})),
             ("list_glossaries", json!({})),
             ("get_glossary_terms", json!({"glossary_id": "g1"})),
             ("create_glossary", json!({"name": "G"})),
@@ -201,8 +197,6 @@ mod ai_tools_tests {
             ("search_translation_memory", json!({})),
             ("search_translation_memory", json!({"locale": "fr"})),
             ("search_project", json!({})),
-            ("add_annotation", json!({})),
-            ("add_annotation", json!({"key": "hello"})),
             ("get_glossary_terms", json!({})),
             ("create_glossary", json!({})),
             (
@@ -544,30 +538,7 @@ mod ai_tools_tests {
         let search_json = parse_json(&search.content);
         assert!(!search_json["hits"].as_array().is_none_or(Vec::is_empty));
 
-        // 5. add_annotation & list_annotations
-        let add_ann = execute_tool(
-            &handle,
-            &make_tool_call(
-                "add_annotation",
-                json!({"key": "welcome", "locale": "fr", "body": "Keep formal tone"}),
-            ),
-        )
-        .await;
-        assert!(add_ann.ok, "add_annotation failed: {}", add_ann.content);
-
-        let list_ann = execute_tool(
-            &handle,
-            &make_tool_call(
-                "list_annotations",
-                json!({"key": "welcome", "locale": "fr", "only_unresolved": true}),
-            ),
-        )
-        .await;
-        assert!(list_ann.ok, "list_annotations failed: {}", list_ann.content);
-        let ann_json = parse_json(&list_ann.content);
-        assert_eq!(ann_json["annotations"].as_array().map(Vec::len), Some(1));
-
-        // 6. Glossary lifecycle: create -> list -> upsert terms -> get terms -> delete terms
+        // 5. Glossary lifecycle: create -> list -> upsert terms -> get terms -> delete terms
         let create_g = execute_tool(
             &handle,
             &make_tool_call(
@@ -1968,7 +1939,7 @@ mod settings_themes_search_menu_tests {
             make_hit("", "en", SearchDocType::ResourceComment, "rc1"),
             make_hit("k1", "en", SearchDocType::GlossaryTerm, "g1"),
             make_hit("k1", "en", SearchDocType::GlossaryTerm, "g1"), // duplicate glossary ref skipped
-            make_hit("k1", "en", SearchDocType::Annotation, "a1"),
+            make_hit("k1", "en", SearchDocType::Note, "n1"),
             make_hit("k1", "en", SearchDocType::ResourceComment, "rc2"),
             make_hit("k1", "en", SearchDocType::Comment, "c1"),
             make_hit("k1", "en", SearchDocType::Term, "t1"),
@@ -2001,7 +1972,7 @@ mod settings_themes_search_menu_tests {
             SearchDocType::Term,
             SearchDocType::Comment,
             SearchDocType::ResourceComment,
-            SearchDocType::Annotation,
+            SearchDocType::Note,
             SearchDocType::GlossaryTerm,
         ] {
             let _ = icon_for_doc_type(dt);

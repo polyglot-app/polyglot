@@ -299,7 +299,7 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
             .with_description(
                 "Return only the keys in a target locale that need translation attention \
                  (missing, untranslated or stale) along with old vs. new source text, current \
-                 target text, translator comments, unresolved annotations and Translation Memory \
+                 target text, translator comments and Translation Memory \
                  suggestions. Prefer this over read_source_file for token efficiency.",
             )
             .with_schema(json!({
@@ -383,7 +383,7 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
         Tool::new("search_project")
             .with_description(
                 "Fuzzy-search across all project messages, terms, attributes, comments and \
-                 annotations with optional locale and type filtering.",
+                 notes with optional locale and type filtering.",
             )
             .with_schema(json!({
                 "type": "object",
@@ -392,40 +392,11 @@ pub fn tool_definitions(format: SourceFormat) -> Vec<Tool> {
                     "locale": { "type": "string" },
                     "doc_type": {
                         "type": "string",
-                        "enum": ["message", "term", "attribute", "comment", "resource_comment", "annotation"]
+                        "enum": ["message", "term", "attribute", "comment", "resource_comment", "note"]
                     },
                     "limit": { "type": "integer" }
                 },
                 "required": ["query"],
-                "additionalProperties": false
-            })),
-        Tool::new("list_annotations")
-            .with_description(
-                "List review comments and translator annotations for the project, optionally \
-                 filtered by key, locale or unresolved status.",
-            )
-            .with_schema(json!({
-                "type": "object",
-                "properties": {
-                    "key": { "type": "string" },
-                    "locale": { "type": "string" },
-                    "only_unresolved": { "type": "boolean" }
-                },
-                "additionalProperties": false
-            })),
-        Tool::new("add_annotation")
-            .with_description(
-                "Attach a review comment or note to a message key (recorded in Automerge and \
-                 indexed for search).",
-            )
-            .with_schema(json!({
-                "type": "object",
-                "properties": {
-                    "key": { "type": "string" },
-                    "locale": { "type": "string" },
-                    "body": { "type": "string" }
-                },
-                "required": ["key", "body"],
                 "additionalProperties": false
             })),
         Tool::new("list_glossaries")
@@ -964,8 +935,6 @@ pub fn describe_tool_call(name: &str, args: &Value) -> String {
         }
         "search_translation_memory" => "Searched translation memory".to_string(),
         "search_project" => "Searched project index".to_string(),
-        "list_annotations" => "Listed annotations".to_string(),
-        "add_annotation" => "Added annotation".to_string(),
         "list_glossaries" => "Listed glossaries".to_string(),
         "get_glossary_terms" => "Loaded glossary terms".to_string(),
         "create_glossary" => "Created glossary".to_string(),
@@ -1060,8 +1029,6 @@ pub async fn execute_tool(handle: &ProjectHandle, call: &ToolCall) -> ToolOutcom
         "upsert_translations" => tool_upsert_translations(handle, &call.fn_arguments),
         "search_translation_memory" => tool_search_tm(handle, &call.fn_arguments),
         "search_project" => tool_search_project(handle, &call.fn_arguments),
-        "list_annotations" => tool_list_annotations(handle, &call.fn_arguments),
-        "add_annotation" => tool_add_annotation(handle, &call.fn_arguments),
         "list_glossaries" => tool_list_glossaries(handle),
         "get_glossary_terms" => tool_get_glossary_terms(handle, &call.fn_arguments),
         "create_glossary" => tool_create_glossary(handle, &call.fn_arguments),
@@ -2128,64 +2095,6 @@ fn tool_search_project(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
             ui_effect: None,
         },
         Err(err) => error_outcome(summary, format!("Search failed: {err}")),
-    }
-}
-
-fn tool_list_annotations(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
-    let summary = "Listed annotations".to_string();
-    let key = args.get("key").and_then(Value::as_str);
-    let locale = args.get("locale").and_then(Value::as_str);
-    let only_unresolved = args
-        .get("only_unresolved")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let (_, store, project_id) = match open_synced_store(handle) {
-        Ok(v) => v,
-        Err(err) => return error_outcome(summary, err),
-    };
-    match store.list_annotations(project_id, key, locale, only_unresolved) {
-        Ok(annotations) => ToolOutcome {
-            content: json!({ "annotations": annotations }).to_string(),
-            ok: true,
-            summary,
-            detail: None,
-            ui_effect: None,
-        },
-        Err(err) => error_outcome(summary, format!("Failed to list annotations: {err}")),
-    }
-}
-
-fn tool_add_annotation(handle: &ProjectHandle, args: &Value) -> ToolOutcome {
-    let summary = "Added annotation".to_string();
-    let Some(key) = args.get("key").and_then(Value::as_str) else {
-        return error_outcome(summary, "Missing required parameter `key`");
-    };
-    let Some(body) = args.get("body").and_then(Value::as_str) else {
-        return error_outcome(summary, "Missing required parameter `body`");
-    };
-    let locale = args.get("locale").and_then(Value::as_str);
-    let (config, mut store, project_id) = match open_synced_store(handle) {
-        Ok(v) => v,
-        Err(err) => return error_outcome(summary, err),
-    };
-    match store.add_annotation(
-        project_id,
-        config.project.source_format,
-        &config.project.source_locale,
-        locale,
-        key,
-        None,
-        Some("ai-assistant"),
-        body,
-    ) {
-        Ok(ann) => ToolOutcome {
-            content: serde_json::to_string(&ann).unwrap_or_else(|_| "{}".to_string()),
-            ok: true,
-            summary,
-            detail: None,
-            ui_effect: None,
-        },
-        Err(err) => error_outcome(summary, format!("Failed to add annotation: {err}")),
     }
 }
 

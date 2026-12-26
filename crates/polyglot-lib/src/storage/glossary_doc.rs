@@ -4,9 +4,11 @@
 use crate::error::PolyglotError;
 use crate::storage::automerge_doc::{IncrementalCommit, encode_heads};
 use crate::storage::glossary::{GlossaryKind, GlossaryTermRecord, GlossaryTranslationRecord};
-use automerge::transaction::Transactable;
+use automerge::sync::SyncDoc;
+use automerge::transaction::{CommitOptions, Transactable};
 use automerge::{
-    AutoCommit, ChangeHash, ObjId, ObjType, PatchAction, Prop, ROOT, ReadDoc, ScalarValue, Value,
+    ActorId, AutoCommit, ChangeHash, ObjId, ObjType, PatchAction, Prop, ROOT, ReadDoc, ScalarValue,
+    Value,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -62,13 +64,118 @@ impl GlossaryDoc {
             None => doc.put(ROOT, "description", ()).map_err(am_err)?,
         }
         doc.put(ROOT, "is_global", is_global).map_err(am_err)?;
-        match workspace_root {
-            Some(ws) => doc.put(ROOT, "workspace_root", ws).map_err(am_err)?,
-            None => doc.put(ROOT, "workspace_root", ()).map_err(am_err)?,
-        }
+        // Machine-local `workspace_root` is kept in SQLite only (never synced in Automerge).
+        let _ = workspace_root;
+        doc.put(ROOT, "workspace_root", ()).map_err(am_err)?;
         doc.put_object(ROOT, "terms", ObjType::Map)
             .map_err(am_err)?;
         Ok(Self { doc })
+    }
+
+    /// Creates a new [`GlossaryDoc`] with a deterministic genesis actor and timestamp `0`.
+    pub fn new_with_actor(
+        name: &str,
+        kind: GlossaryKind,
+        source_locale: &str,
+        description: Option<&str>,
+        is_global: bool,
+        genesis_actor: [u8; 16],
+    ) -> Result<Self, PolyglotError> {
+        let mut doc = AutoCommit::new().with_actor(ActorId::from(genesis_actor));
+        doc.put(ROOT, "schema_version", GLOSSARY_DOC_SCHEMA_VERSION)
+            .map_err(am_err)?;
+        doc.put(ROOT, "name", name).map_err(am_err)?;
+        doc.put(ROOT, "kind", kind.as_str()).map_err(am_err)?;
+        doc.put(ROOT, "source_locale", source_locale)
+            .map_err(am_err)?;
+        match description {
+            Some(desc) => doc.put(ROOT, "description", desc).map_err(am_err)?,
+            None => doc.put(ROOT, "description", ()).map_err(am_err)?,
+        }
+        doc.put(ROOT, "is_global", is_global).map_err(am_err)?;
+        doc.put(ROOT, "workspace_root", ()).map_err(am_err)?;
+        doc.put_object(ROOT, "terms", ObjType::Map)
+            .map_err(am_err)?;
+        doc.commit_with(CommitOptions::default().with_time(0));
+        Ok(Self { doc })
+    }
+
+    /// Sets the Automerge actor ID used for subsequent local commits.
+    pub fn set_actor(&mut self, actor: [u8; 16]) {
+        self.doc.set_actor(ActorId::from(actor));
+    }
+
+    /// Returns the current Automerge head hashes.
+    pub fn heads(&mut self) -> Vec<ChangeHash> {
+        self.doc.get_heads()
+    }
+
+    /// Applies incremental Automerge change bytes received from a remote peer.
+    pub fn load_incremental(&mut self, bytes: &[u8]) -> Result<(), PolyglotError> {
+        self.doc.load_incremental(bytes).map_err(am_err)?;
+        Ok(())
+    }
+
+    /// Generates the next incremental Automerge sync message for `state`, if any.
+    pub fn generate_sync_message(&mut self, state: &mut automerge::sync::State) -> Option<Vec<u8>> {
+        self.doc
+            .sync()
+            .generate_sync_message(state)
+            .map(automerge::sync::Message::encode)
+    }
+
+    /// Applies an incoming Automerge sync message encoded with `Message::encode`.
+    pub fn receive_sync_message(
+        &mut self,
+        state: &mut automerge::sync::State,
+        bytes: &[u8],
+    ) -> Result<(), PolyglotError> {
+        let msg = automerge::sync::Message::decode(bytes).map_err(|err| {
+            PolyglotError::Storage(format!("invalid glossary automerge sync message: {err}"))
+        })?;
+        self.doc
+            .sync()
+            .receive_sync_message(state, msg)
+            .map_err(am_err)
+    }
+
+    /// Returns `(change_hash, raw_change_bytes)` for all changes since `heads`.
+    pub fn changes_since(&mut self, heads: &[ChangeHash]) -> Vec<(Vec<u8>, Vec<u8>)> {
+        self.doc
+            .get_changes(heads)
+            .into_iter()
+            .map(|c| (c.hash().0.to_vec(), c.raw_bytes().to_vec()))
+            .collect()
+    }
+
+    /// Returns all distinct competing translations for `(term_id, locale)`.
+    pub fn conflicting_translations(
+        &self,
+        term_id: &str,
+        locale: &str,
+    ) -> Result<Vec<String>, PolyglotError> {
+        let Some((Value::Object(ObjType::Map), terms_id)) =
+            self.doc.get(ROOT, "terms").map_err(am_err)?
+        else {
+            return Ok(Vec::new());
+        };
+        let Some((Value::Object(ObjType::Map), term_obj)) =
+            self.doc.get(&terms_id, term_id).map_err(am_err)?
+        else {
+            return Ok(Vec::new());
+        };
+        let Some((Value::Object(ObjType::Map), trans_id)) =
+            self.doc.get(&term_obj, "translations").map_err(am_err)?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut distinct = Vec::new();
+        for (val, loc_obj) in self.doc.get_all(&trans_id, locale).map_err(am_err)? {
+            if matches!(val, Value::Object(ObjType::Map)) {
+                collect_distinct_str_values(&self.doc, &loc_obj, "translation", &mut distinct)?;
+            }
+        }
+        Ok(distinct)
     }
 
     /// Hydrates a [`GlossaryDoc`] from a compacted snapshot plus incremental change blobs.
@@ -89,23 +196,23 @@ impl GlossaryDoc {
         name: &str,
         description: Option<&str>,
         is_global: bool,
-        workspace_root: Option<&str>,
+        _workspace_root: Option<&str>,
     ) -> Result<(), PolyglotError> {
         self.put_or_update_text(&ROOT, "name", name)?;
         self.sync_optional_text(&ROOT, "description", description)?;
         self.put_bool_if_changed(&ROOT, "is_global", is_global)?;
-        self.put_opt_str_if_changed(&ROOT, "workspace_root", workspace_root)?;
+        self.put_opt_str_if_changed(&ROOT, "workspace_root", None)?;
         Ok(())
     }
 
-    /// Updates only the scope fields (`is_global` and `workspace_root`).
+    /// Updates only the scope fields (`is_global`; machine-local `workspace_root` stays in SQLite).
     pub fn update_scope(
         &mut self,
         is_global: bool,
-        workspace_root: Option<&str>,
+        _workspace_root: Option<&str>,
     ) -> Result<(), PolyglotError> {
         self.put_bool_if_changed(&ROOT, "is_global", is_global)?;
-        self.put_opt_str_if_changed(&ROOT, "workspace_root", workspace_root)?;
+        self.put_opt_str_if_changed(&ROOT, "workspace_root", None)?;
         Ok(())
     }
 
@@ -474,6 +581,25 @@ fn read_translations_at(
         }
     }
     Ok(out)
+}
+
+fn collect_distinct_str_values(
+    doc: &AutoCommit,
+    obj_id: &ObjId,
+    field: &str,
+    distinct: &mut Vec<String>,
+) -> Result<(), PolyglotError> {
+    for (tval, _) in doc.get_all(obj_id, field).map_err(am_err)? {
+        let Value::Scalar(s) = tval else { continue };
+        let ScalarValue::Str(text) = s.as_ref() else {
+            continue;
+        };
+        let owned = text.to_string();
+        if !distinct.contains(&owned) {
+            distinct.push(owned);
+        }
+    }
+    Ok(())
 }
 
 fn am_err(err: automerge::AutomergeError) -> PolyglotError {

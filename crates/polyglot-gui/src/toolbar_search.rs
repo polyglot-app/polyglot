@@ -37,12 +37,17 @@ pub enum FlatSearchRow {
         /// Whether this row is visually indented under a [`FlatSearchRow::GroupHeader`].
         indented: bool,
     },
+    /// Selectable hit row returned by a [`crate::extension::StudioExtension`] FTS5 search provider.
+    ExtensionHit {
+        /// Extension search hit rendered by this row.
+        hit: crate::extension::ExtensionSearchHit,
+    },
 }
 
 impl FlatSearchRow {
     /// Returns `true` if this row can be highlighted and activated via keyboard or click.
     pub fn is_selectable(&self) -> bool {
-        matches!(self, Self::Hit { .. })
+        matches!(self, Self::Hit { .. } | Self::ExtensionHit { .. })
     }
 }
 
@@ -126,10 +131,9 @@ fn doc_type_sort_order(doc_type: SearchDocType) -> u8 {
         SearchDocType::Term => 2,
         SearchDocType::Comment => 3,
         SearchDocType::ResourceComment => 4,
-        SearchDocType::Annotation => 5,
-        SearchDocType::GlossaryTerm => 6,
-        SearchDocType::Document => 7,
-        SearchDocType::Note => 8,
+        SearchDocType::GlossaryTerm => 5,
+        SearchDocType::Document => 6,
+        SearchDocType::Note => 7,
     }
 }
 
@@ -166,14 +170,13 @@ pub fn step_selectable_index(
     selectable.get(next_pos).copied()
 }
 
-/// Maps a [`SearchDocType`] to a distinct UI icon so messages, terms, comments and annotations
+/// Maps a [`SearchDocType`] to a distinct UI icon so messages, terms, comments and notes
 /// are immediately distinguishable in the dropdown.
 pub fn icon_for_doc_type(doc_type: SearchDocType) -> IconName {
     match doc_type {
         SearchDocType::Message | SearchDocType::Attribute => IconName::Languages,
         SearchDocType::Term => IconName::FileCode,
         SearchDocType::Comment | SearchDocType::ResourceComment => IconName::Info,
-        SearchDocType::Annotation => IconName::Pencil,
         SearchDocType::GlossaryTerm => IconName::Lock,
         SearchDocType::Document => IconName::File,
         SearchDocType::Note => IconName::Info,

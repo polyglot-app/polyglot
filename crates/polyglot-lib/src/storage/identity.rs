@@ -258,6 +258,26 @@ impl TranslationStore {
         email: Option<&str>,
         languages: &[String],
     ) -> Result<PersonRecord, PolyglotError> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let res = self.update_local_profile_inner(display_name, email, languages);
+        match res {
+            Ok(record) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(record)
+            }
+            Err(err) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(err)
+            }
+        }
+    }
+
+    fn update_local_profile_inner(
+        &self,
+        display_name: &str,
+        email: Option<&str>,
+        languages: &[String],
+    ) -> Result<PersonRecord, PolyglotError> {
         let current = ensure_local_person(&self.conn)?;
         let now = now_epoch_ms();
         let trimmed_name = display_name.trim();

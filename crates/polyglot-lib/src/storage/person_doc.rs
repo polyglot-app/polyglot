@@ -18,8 +18,11 @@
 
 use crate::error::PolyglotError;
 use crate::storage::automerge_doc::{IncrementalCommit, encode_heads};
+use automerge::sync::SyncDoc;
 use automerge::transaction::Transactable;
-use automerge::{AutoCommit, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
+use automerge::{
+    ActorId, AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -99,6 +102,48 @@ impl PersonDoc {
     pub fn load_incremental(&mut self, bytes: &[u8]) -> Result<(), PolyglotError> {
         self.doc.load_incremental(bytes).map_err(am_err)?;
         Ok(())
+    }
+
+    /// Sets the Automerge actor ID used for subsequent local commits.
+    pub fn set_actor(&mut self, actor: [u8; 16]) {
+        self.doc.set_actor(ActorId::from(actor));
+    }
+
+    /// Returns the current Automerge head hashes.
+    pub fn heads(&mut self) -> Vec<ChangeHash> {
+        self.doc.get_heads()
+    }
+
+    /// Generates the next incremental Automerge sync message for `state`, if any.
+    pub fn generate_sync_message(&mut self, state: &mut automerge::sync::State) -> Option<Vec<u8>> {
+        self.doc
+            .sync()
+            .generate_sync_message(state)
+            .map(automerge::sync::Message::encode)
+    }
+
+    /// Applies an incoming Automerge sync message encoded with `Message::encode`.
+    pub fn receive_sync_message(
+        &mut self,
+        state: &mut automerge::sync::State,
+        bytes: &[u8],
+    ) -> Result<(), PolyglotError> {
+        let msg = automerge::sync::Message::decode(bytes).map_err(|err| {
+            PolyglotError::Storage(format!("invalid person automerge sync message: {err}"))
+        })?;
+        self.doc
+            .sync()
+            .receive_sync_message(state, msg)
+            .map_err(am_err)
+    }
+
+    /// Returns `(change_hash, raw_change_bytes)` for all changes since `heads`.
+    pub fn changes_since(&mut self, heads: &[ChangeHash]) -> Vec<(Vec<u8>, Vec<u8>)> {
+        self.doc
+            .get_changes(heads)
+            .into_iter()
+            .map(|c| (c.hash().0.to_vec(), c.raw_bytes().to_vec()))
+            .collect()
     }
 
     /// Merges another [`PersonDoc`] into `self` using Automerge CRDT semantics.

@@ -1,5 +1,5 @@
 //! Unified trigram FTS5 fuzzy search index across messages, terms, attributes, translator
-//! comments, resource comments and review annotations.
+//! comments, resource comments, notes and glossaries.
 
 use crate::error::PolyglotError;
 use crate::ir::{MessageEntry, TermEntry};
@@ -22,8 +22,6 @@ pub enum SearchDocType {
     Comment,
     /// File-level resource comment.
     ResourceComment,
-    /// Review annotation or threaded reply.
-    Annotation,
     /// Glossary term entry.
     GlossaryTerm,
     /// Localized plain-text source document (`.md`, `.mdx`, `.txt`, `.rst`, `.adoc`).
@@ -41,7 +39,6 @@ impl SearchDocType {
             Self::Attribute => "attribute",
             Self::Comment => "comment",
             Self::ResourceComment => "resource_comment",
-            Self::Annotation => "annotation",
             Self::GlossaryTerm => "glossary_term",
             Self::Document => "document",
             Self::Note => "note",
@@ -56,7 +53,6 @@ impl SearchDocType {
             "attribute" => Some(Self::Attribute),
             "comment" => Some(Self::Comment),
             "resource_comment" => Some(Self::ResourceComment),
-            "annotation" => Some(Self::Annotation),
             "glossary_term" => Some(Self::GlossaryTerm),
             "document" => Some(Self::Document),
             "note" => Some(Self::Note),
@@ -531,7 +527,7 @@ fn resolve_hit_location(
             (path, Some(one_based))
         }));
     }
-    if hit.source_ref.starts_with("annotation:") || hit.source_ref.starts_with("note:msg:") {
+    if hit.source_ref.starts_with("note:msg:") {
         let target_locale = if hit.locale.is_empty() {
             source_locale
         } else {

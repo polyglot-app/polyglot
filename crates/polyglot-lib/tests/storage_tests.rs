@@ -156,7 +156,7 @@ fn init_materialize_compile_parity_and_stale_semantic_diff() -> TestResult {
 }
 
 #[test]
-fn unified_fts5_fuzzy_search_across_messages_comments_and_annotations() -> TestResult {
+fn unified_fts5_fuzzy_search_across_messages_comments_and_notes() -> TestResult {
     let dir = TempDir::new()?;
     let project_dir = dir.path().join("proj");
     std::fs::create_dir_all(&project_dir)?;
@@ -165,14 +165,11 @@ fn unified_fts5_fuzzy_search_across_messages_comments_and_annotations() -> TestR
     let mut store = TranslationStore::open_in_memory()?;
     let sync = store.init_project_from_disk(&project_dir, &config)?;
 
-    store.add_annotation(
-        sync.project_id,
-        SourceFormat::IcuV2,
-        "en",
-        Some("fr"),
+    store.upsert_message_note(
+        &project_dir,
+        &config,
+        "fr",
         "save",
-        None,
-        None,
         "Prefer imperative form for button actions",
     )?;
 
@@ -197,16 +194,16 @@ fn unified_fts5_fuzzy_search_across_messages_comments_and_annotations() -> TestR
     assert_eq!(comment_hits[0].entry_key, "save");
     assert_eq!(comment_hits[0].line, Some(3));
 
-    // Filter by Annotation doc_type
-    let ann_hits = store.search_project(
+    // Filter by Note doc_type
+    let note_hits = store.search_project(
         sync.project_id,
         "imperative",
         Some("fr"),
-        Some(SearchDocType::Annotation),
+        Some(SearchDocType::Note),
         10,
     )?;
-    assert_eq!(ann_hits.len(), 1);
-    assert_eq!(ann_hits[0].entry_key, "save");
+    assert_eq!(note_hits.len(), 1);
+    assert_eq!(note_hits[0].entry_key, "save");
 
     Ok(())
 }
@@ -466,17 +463,8 @@ fn delete_workspace_data_purges_projects_tm_glossaries_and_fts_indexes() -> Test
         .get_project_by_root(&other_proj)?
         .ok_or("missing unrelated project")?;
 
-    // Add annotation and TM-producing edit in project A.
-    store.add_annotation(
-        rec_a.id,
-        SourceFormat::IcuV2,
-        "en",
-        Some("fr"),
-        "greeting",
-        None,
-        None,
-        "Check tone",
-    )?;
+    // Add note and TM-producing edit in project A.
+    store.upsert_message_note(&proj_a, &cfg_a, "fr", "greeting", "Check tone")?;
     store.upsert_entries(
         &proj_a,
         &cfg_a,

@@ -133,23 +133,25 @@ pub(crate) fn load_existing_locale_doc(
     project_id: i64,
     locale: &str,
 ) -> Result<Option<(i64, LocaleDoc, i64)>, PolyglotError> {
-    let existing: Option<(i64, Vec<u8>, i64)> = conn
+    let existing: Option<(i64, Vec<u8>, i64, i64)> = conn
         .query_row(
-            "SELECT id, doc_snapshot, change_count
+            "SELECT id, doc_snapshot, change_count, compacted_up_to_change_id
              FROM automerge_docs WHERE project_id = ?1 AND locale = ?2",
             params![project_id, locale],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
 
-    let Some((doc_id, snapshot, change_count)) = existing else {
+    let Some((doc_id, snapshot, change_count, compacted_up_to)) = existing else {
         return Ok(None);
     };
     let mut stmt = conn.prepare(
         "SELECT change_bytes FROM automerge_changes
-         WHERE doc_id = ?1 ORDER BY id ASC",
+         WHERE doc_id = ?1 AND id > ?2 ORDER BY id ASC",
     )?;
-    let rows = stmt.query_map(params![doc_id], |row| row.get::<_, Vec<u8>>(0))?;
+    let rows = stmt.query_map(params![doc_id, compacted_up_to], |row| {
+        row.get::<_, Vec<u8>>(0)
+    })?;
     let mut inc = Vec::new();
     for r in rows {
         inc.push(r?);
@@ -236,11 +238,17 @@ pub(crate) fn persist_locale_doc_commit(
     let next_count = current_change_count + 1;
     if next_count >= COMPACTION_THRESHOLD {
         let (snapshot, heads) = doc.save_snapshot();
+        let last_change_id: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(id), 0) FROM automerge_changes WHERE doc_id = ?1",
+            params![doc_id],
+            |r| r.get(0),
+        )?;
         conn.execute(
             "UPDATE automerge_docs
-             SET doc_snapshot = ?1, heads = ?2, change_count = 0, updated_at = ?3
-             WHERE id = ?4",
-            params![snapshot, heads, now, doc_id],
+             SET doc_snapshot = ?1, heads = ?2, change_count = 0,
+                 compacted_up_to_change_id = ?3, updated_at = ?4
+             WHERE id = ?5",
+            params![snapshot, heads, last_change_id, now, doc_id],
         )?;
     } else {
         conn.execute(
@@ -831,6 +839,190 @@ impl TranslationStore {
             locale_filter,
             &mut written,
         )?;
+
+        Ok(MaterializeReport {
+            project_id: project.id,
+            files_written: written,
+        })
+    }
+
+    /// Loads the hydrated [`LocaleDoc`] for `(project_id, locale)`, if present.
+    pub fn load_locale_doc(
+        &self,
+        project_id: i64,
+        locale: &str,
+    ) -> Result<Option<LocaleDoc>, PolyglotError> {
+        Ok(load_existing_locale_doc(&self.conn, project_id, locale)?.map(|(_, doc, _)| doc))
+    }
+
+    /// Applies remote Automerge snapshot or incremental change bytes for `(project_id, locale)`,
+    /// reconciles any concurrently created entry maps, persists the merged document, projects
+    /// touched messages/files into SQLite, and returns the touched relative file paths.
+    pub fn apply_remote_locale_changes(
+        &mut self,
+        project_id: i64,
+        locale: &str,
+        source_format: SourceFormat,
+        change_bytes: &[u8],
+    ) -> Result<Vec<String>, PolyglotError> {
+        let now = now_epoch_ms();
+        let (doc_id, mut doc, _) =
+            load_or_create_locale_doc(&self.conn, project_id, locale, source_format)?;
+        let before_heads = doc.heads();
+        doc.load_incremental(change_bytes)?;
+        let _ = doc.reconcile_concurrent_entries()?;
+        let _ = doc.commit_incremental(Some("reconcile remote merge"))?;
+        let after_heads = doc.heads();
+
+        let touched = doc.diff_touched_keys(&before_heads, &after_heads);
+        let (snapshot, heads) = doc.save_snapshot();
+        let last_change_id: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(id), 0) FROM automerge_changes WHERE doc_id = ?1",
+            params![doc_id],
+            |r| r.get(0),
+        )?;
+        self.conn.execute(
+            "UPDATE automerge_docs
+             SET doc_snapshot = ?1, heads = ?2, change_count = 0,
+                 compacted_up_to_change_id = ?3, updated_at = ?4
+             WHERE id = ?5",
+            params![snapshot, heads, last_change_id, now, doc_id],
+        )?;
+
+        let mut touched_files: HashSet<String> = touched.files.iter().cloned().collect();
+        let files_map = doc.read_files()?;
+        for (rel_path, meta) in &files_map {
+            let comments_json = serde_json::to_string(&meta.resource_comments)?;
+            let order_json = serde_json::to_string(&meta.entry_order)?;
+            self.conn.execute(
+                "INSERT INTO source_files (
+                    project_id, locale, rel_path, is_flat_file,
+                    resource_comments_json, entry_order_json, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(project_id, locale, rel_path) DO UPDATE SET
+                    is_flat_file = excluded.is_flat_file,
+                    resource_comments_json = excluded.resource_comments_json,
+                    entry_order_json = excluded.entry_order_json,
+                    updated_at = excluded.updated_at",
+                params![
+                    project_id,
+                    locale,
+                    rel_path,
+                    i64::from(meta.is_flat_file),
+                    comments_json,
+                    order_json,
+                    now
+                ],
+            )?;
+        }
+
+        let messages = doc.read_messages()?;
+        for key in &touched.messages {
+            if let Some(entry) = messages.get(key) {
+                touched_files.insert(entry.file.clone());
+                let file_id: Option<i64> = self
+                    .conn
+                    .query_row(
+                        "SELECT id FROM source_files
+                         WHERE project_id = ?1 AND locale = ?2 AND rel_path = ?3",
+                        params![project_id, locale, entry.file],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let attrs_json = serde_json::to_string(&entry.attributes)?;
+                let hash = fnv1a_hash_lf_normalized_i64(entry.body.as_bytes());
+                let preview = entry.body.chars().take(120).collect::<String>();
+                let is_empty = i64::from(entry.body.trim().is_empty());
+                self.conn.execute(
+                    "INSERT INTO entries (
+                        project_id, locale, entry_kind, entry_key, file_id,
+                        raw_body, attributes_json, comment, semantic_hash,
+                        preview, is_empty, approved_identical_source_hash, updated_at
+                     ) VALUES (?1, ?2, 'message', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                     ON CONFLICT(project_id, locale, entry_kind, entry_key) DO UPDATE SET
+                        file_id = excluded.file_id,
+                        raw_body = excluded.raw_body,
+                        attributes_json = excluded.attributes_json,
+                        comment = excluded.comment,
+                        semantic_hash = excluded.semantic_hash,
+                        preview = excluded.preview,
+                        is_empty = excluded.is_empty,
+                        approved_identical_source_hash = excluded.approved_identical_source_hash,
+                        updated_at = excluded.updated_at",
+                    params![
+                        project_id,
+                        locale,
+                        key,
+                        file_id,
+                        entry.body,
+                        attrs_json,
+                        entry.comment,
+                        hash,
+                        preview,
+                        is_empty,
+                        entry.approved_identical_source_hash,
+                        now
+                    ],
+                )?;
+            } else {
+                self.conn.execute(
+                    "DELETE FROM entries
+                     WHERE project_id = ?1 AND locale = ?2 AND entry_kind = 'message' AND entry_key = ?3",
+                    params![project_id, locale, key],
+                )?;
+            }
+        }
+
+        let mut out: Vec<String> = touched_files
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect();
+        out.sort();
+        Ok(out)
+    }
+
+    /// Materializes only the specified `rel_paths` for `locale` to disk using atomic temp-file
+    /// renames and updates `source_files` fingerprints in SQLite so filesystem watchers skip
+    /// re-ingesting our own materialized output.
+    pub fn materialize_touched_files(
+        &self,
+        project_root: &Path,
+        config: &PolyglotConfig,
+        locale: &str,
+        rel_paths: &[String],
+    ) -> Result<MaterializeReport, PolyglotError> {
+        let Some(project) = self.get_project_by_root(project_root)? else {
+            return Err(PolyglotError::Storage(format!(
+                "project at {} is not initialized in the database",
+                project_root.display()
+            )));
+        };
+        let target_set: HashSet<&str> = rel_paths.iter().map(String::as_str).collect();
+        let sandbox = crate::path_sandbox::PathSandbox::new(project_root)?;
+        let source_root = project_root.join(&config.project.source_dir);
+        let files = load_all_source_files(&self.conn, project.id, Some(locale))?;
+        let mut written = Vec::new();
+
+        for sf in files {
+            if !target_set.is_empty() && !target_set.contains(sf.rel_path.as_str()) {
+                continue;
+            }
+            let out_path =
+                resolve_disk_path(&source_root, &sf.locale, &sf.rel_path, sf.is_flat_file);
+            let safe_out =
+                sandbox.ensure_within_root(&out_path, crate::path_sandbox::SandboxMode::Write)?;
+            let content = render_source_file(&self.conn, &project, &sf)?;
+            let hash = fnv1a_hash_i64(content.as_bytes());
+            let size_bytes = content.len() as i64;
+            let mtime = write_source_file_atomic(&safe_out, content.as_bytes())?;
+            self.conn.execute(
+                "UPDATE source_files
+                 SET disk_hash = ?1, disk_mtime_ms = ?2, disk_size = ?3, updated_at = ?4
+                 WHERE id = ?5",
+                params![hash, mtime, size_bytes, now_epoch_ms(), sf.id],
+            )?;
+            written.push(out_path);
+        }
 
         Ok(MaterializeReport {
             project_id: project.id,

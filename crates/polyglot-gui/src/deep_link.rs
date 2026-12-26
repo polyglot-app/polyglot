@@ -26,7 +26,8 @@ pub enum DeepLinkAction {
         /// Optional invite token extracted from the path or `token` query parameter.
         token: Option<String>,
     },
-    /// Any other valid `polyglot://` URL not yet mapped to a specific handler.
+    /// Any other valid `polyglot://` URL not mapped to a built-in CE handler (forwarded verbatim
+    /// to [`crate::extension::StudioExtension`] via `StudioEvent::DeepLink`).
     Unknown {
         /// Normalized lowercase host/action segment.
         host: String,

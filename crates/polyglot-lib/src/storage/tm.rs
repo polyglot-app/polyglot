@@ -8,7 +8,6 @@ use crate::parser::parser_for;
 use crate::status::{
     ProtectedTermMatcher, exact_plain_text, hash_pattern, is_pattern_effectively_empty,
 };
-use crate::storage::annotations::AnnotationRecord;
 use crate::storage::automerge_doc::{EntryDocValue, source_format_tag};
 use crate::storage::search::{
     SearchDocType, delete_search_doc, quote_fts5_literal, upsert_search_doc,
@@ -143,8 +142,6 @@ pub struct SemanticDiffItem {
     pub source_comment: Option<String>,
     /// Relative path of the source file defining this key, if known.
     pub target_file: Option<String>,
-    /// Unresolved review annotations attached to this key.
-    pub annotations: Vec<AnnotationRecord>,
     /// Top Translation Memory suggestions for this source text.
     pub tm_suggestions: Vec<TmSuggestion>,
 }
@@ -401,8 +398,6 @@ impl TranslationStore {
             target_file,
         ) in page
         {
-            let annotations =
-                self.list_annotations(project_id, Some(&key), Some(&canonical_target), true)?;
             let mut tm_suggestions = self.lookup_tm_exact(
                 &project.source_locale,
                 &canonical_target,
@@ -428,7 +423,6 @@ impl TranslationStore {
                 current_target_body: target_body,
                 source_comment: src_comment,
                 target_file,
-                annotations,
                 tm_suggestions,
             });
         }

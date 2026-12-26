@@ -1503,7 +1503,10 @@ impl PolyglotStudio {
                 }
                 window.push_notification(notif, cx);
             }
-            HostCommand::ReloadProject { root_dir } => {
+            HostCommand::ReloadProject {
+                root_dir,
+                touched_keys,
+            } => {
                 let target = canonical_config_key(&root_dir);
                 let matching: Vec<usize> = self
                     .model
@@ -1513,8 +1516,12 @@ impl PolyglotStudio {
                     .filter(|(_, p)| canonical_config_key(&p.root_dir) == target)
                     .map(|(ix, _)| ix)
                     .collect();
+                let has_dirty_editor = self.source_save_task.is_some();
+                let _ = touched_keys;
                 for proj_ix in matching {
-                    let _ = self.model.reload_project(proj_ix);
+                    if !has_dirty_editor {
+                        let _ = self.model.reload_project(proj_ix);
+                    }
                     if self.model.active_project_ix == Some(proj_ix) {
                         self.sync_project_summary_view(false, window, cx);
                     }

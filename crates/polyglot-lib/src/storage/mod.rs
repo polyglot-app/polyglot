@@ -2,9 +2,8 @@
 //!
 //! Stores per-locale Automerge documents alongside a WAL-enabled SQLite materialized read-model
 //! (`entries` with `postcard`-serialized IR blobs, `translation_state`, `tm_segments`,
-//! `annotations`, `people`/`teams` and a unified trigram FTS5 `search_index_fts`).
+//! `locale_notes`, `people`/`teams` and a unified trigram FTS5 `search_index_fts`).
 
-pub mod annotations;
 pub mod automerge_doc;
 pub mod glossary;
 pub mod glossary_doc;
@@ -15,6 +14,7 @@ pub(crate) mod history_index;
 pub mod identity;
 pub mod notes;
 pub mod person_doc;
+pub mod review_doc;
 pub mod search;
 pub mod sync;
 pub mod tm;
@@ -25,7 +25,6 @@ use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use annotations::AnnotationRecord;
 pub use automerge_doc::{
     ChangeSummary, DocumentDocValue, DocumentNoteDocValue, EntryDocValue, FileDocMeta, LocaleDoc,
     MessageNoteDocValue,
@@ -51,6 +50,7 @@ pub use history::{
 pub use identity::{PersonRecord, TeamMemberRecord, TeamRecord, TeamRole, detect_os_display_name};
 pub use notes::{LocaleNoteRecord, NoteTargetKind};
 pub use person_doc::{PERSON_DOC_SCHEMA_VERSION, PersonDoc, PersonProfileSnapshot};
+pub use review_doc::{REVIEW_DOC_SCHEMA_VERSION, ReviewDoc, ReviewEntryState};
 pub use search::{SearchDocType, SearchHit};
 pub use sync::{
     DbLocaleSummary, DbProjectStatus, DeleteWorkspaceDataReport, MaterializeReport, ProjectRecord,

@@ -2,7 +2,7 @@
 
 use indexmap::IndexMap;
 use polyglot_lib::config::{PolyglotConfig, ProjectConfig, SourceFormat};
-use polyglot_lib::storage::automerge_doc::{AnnotationDocValue, EntryDocValue, FileDocMeta};
+use polyglot_lib::storage::automerge_doc::{EntryDocValue, FileDocMeta};
 use polyglot_lib::storage::glossary::{
     GlossaryKind, GlossaryScope, GlossaryTermRecord, GlossaryTermUpsert, GlossaryTranslationRecord,
 };
@@ -156,76 +156,8 @@ fn identity_roles_people_teams_and_project_assignment() {
 }
 
 // ===========================================================================
-// 2. storage/annotations.rs, automerge_doc.rs & glossary_doc.rs
+// 2. storage/automerge_doc.rs & glossary_doc.rs
 // ===========================================================================
-
-#[test]
-fn annotations_lifecycle_and_filters() {
-    let tmp = TempDir::new().expect("temp dir");
-    write_file(&tmp.path().join("locales/en/app.mf2"), "hello = Hello\n");
-    write_file(&tmp.path().join("locales/fr/app.mf2"), "hello = Bonjour\n");
-    let cfg = make_config("ann-demo", SourceFormat::IcuV2, &["en", "fr"]);
-
-    let mut store = TranslationStore::open_in_memory().expect("open");
-    let sync = store
-        .sync_project_from_disk(tmp.path(), &cfg)
-        .expect("sync");
-
-    // Source-level annotation with author override.
-    let root = store
-        .add_annotation(
-            sync.project_id,
-            SourceFormat::IcuV2,
-            "en",
-            None,
-            "hello",
-            None,
-            Some("Reviewer Bot"),
-            "Check tone of greeting",
-        )
-        .expect("add root annotation");
-    assert!(root.author_person_id.is_none());
-    assert_eq!(root.author_label, "Reviewer Bot");
-
-    // Locale-scoped threaded reply using local person.
-    let reply = store
-        .add_annotation(
-            sync.project_id,
-            SourceFormat::IcuV2,
-            "en",
-            Some("fr"),
-            "hello",
-            Some(&root.id),
-            None,
-            "Bonjour sounds natural",
-        )
-        .expect("add reply");
-    assert!(reply.author_person_id.is_some());
-    assert_eq!(reply.parent_id.as_deref(), Some(root.id.as_str()));
-
-    let all = store
-        .list_annotations(sync.project_id, None, None, false)
-        .expect("list all");
-    assert_eq!(all.len(), 2);
-
-    // Resolve and reopen.
-    store
-        .set_annotation_resolved(sync.project_id, SourceFormat::IcuV2, "en", &reply.id, true)
-        .expect("resolve reply");
-    let unresolved = store
-        .list_annotations(sync.project_id, Some("hello"), Some("fr"), true)
-        .expect("list unresolved");
-    assert_eq!(unresolved.len(), 1);
-    assert_eq!(unresolved[0].id, root.id);
-
-    store
-        .set_annotation_resolved(sync.project_id, SourceFormat::IcuV2, "en", &reply.id, false)
-        .expect("reopen reply");
-    let reopened = store
-        .list_annotations(sync.project_id, Some("hello"), Some("fr"), true)
-        .expect("list reopened");
-    assert_eq!(reopened.len(), 2);
-}
 
 #[test]
 fn locale_doc_direct_operations_and_error_paths() {
@@ -287,23 +219,6 @@ fn locale_doc_direct_operations_and_error_paths() {
             .expect("read terms 2")
             .contains_key("brand")
     );
-
-    // Annotation upsert & resolve.
-    doc.upsert_annotation(&AnnotationDocValue {
-        id: "ann-1".to_string(),
-        entry_key: "save".to_string(),
-        parent_id: Some("ann-0".to_string()),
-        author_person_id: None,
-        author_label: "Bot".to_string(),
-        body: "Looks good".to_string(),
-        resolved: false,
-        created_at: 1_700_000_000_000,
-    })
-    .expect("upsert annotation");
-    doc.set_annotation_resolved("ann-1", true)
-        .expect("resolve ann-1");
-    doc.set_annotation_resolved("missing-ann", true)
-        .expect("resolve missing");
 
     let commit = doc
         .commit_incremental(None)
@@ -385,8 +300,8 @@ fn search_doc_type_roundtrip_and_full_search_enrichment() {
         (SearchDocType::Attribute, "attribute"),
         (SearchDocType::Comment, "comment"),
         (SearchDocType::ResourceComment, "resource_comment"),
-        (SearchDocType::Annotation, "annotation"),
         (SearchDocType::GlossaryTerm, "glossary_term"),
+        (SearchDocType::Note, "note"),
     ] {
         assert_eq!(dt.as_str(), s);
         assert_eq!(SearchDocType::parse(s), Some(dt));
@@ -415,43 +330,22 @@ fn search_doc_type_roundtrip_and_full_search_enrichment() {
         .sync_project_from_disk(tmp.path(), &cfg)
         .expect("sync");
 
-    // Add both source-level (locale = None) and locale-scoped annotations, plus one on a missing key.
+    // Add locale-scoped message notes, including one on a missing key.
     store
-        .add_annotation(
-            sync.project_id,
-            SourceFormat::IcuV2,
-            "en",
-            None,
-            "welcome",
-            None,
-            None,
-            "SourceReviewNote",
-        )
-        .expect("ann 1");
+        .upsert_message_note(tmp.path(), &cfg, "en", "welcome", "SourceReviewNote")
+        .expect("note 1");
     store
-        .add_annotation(
-            sync.project_id,
-            SourceFormat::IcuV2,
-            "en",
-            Some("fr"),
-            "welcome",
-            None,
-            None,
-            "FrenchReviewNote",
-        )
-        .expect("ann 2");
+        .upsert_message_note(tmp.path(), &cfg, "fr", "welcome", "FrenchReviewNote")
+        .expect("note 2");
     store
-        .add_annotation(
-            sync.project_id,
-            SourceFormat::IcuV2,
-            "en",
-            Some("fr"),
+        .upsert_message_note(
+            tmp.path(),
+            &cfg,
+            "fr",
             "nonexistent_key",
-            None,
-            None,
             "OrphanReviewNote",
         )
-        .expect("ann 3");
+        .expect("note 3");
 
     // Add a global glossary term so glossary hits appear in both trigram and LIKE search.
     let g = store
@@ -537,41 +431,41 @@ fn search_doc_type_roundtrip_and_full_search_enrichment() {
     assert_eq!(rc_hits.len(), 1);
     assert_eq!(rc_hits[0].line, Some(1));
 
-    let ann_src = store
+    let note_src = store
         .search_project(
             sync.project_id,
             "SourceReviewNote",
             None,
-            Some(SearchDocType::Annotation),
+            Some(SearchDocType::Note),
             10,
         )
-        .expect("ann src");
-    assert_eq!(ann_src.len(), 1);
-    assert!(ann_src[0].file_path.is_some());
+        .expect("note src");
+    assert_eq!(note_src.len(), 1);
+    assert!(note_src[0].file_path.is_some());
 
-    let ann_fr = store
+    let note_fr = store
         .search_project(
             sync.project_id,
             "FrenchReviewNote",
             Some("fr"),
-            Some(SearchDocType::Annotation),
+            Some(SearchDocType::Note),
             10,
         )
-        .expect("ann fr");
-    assert_eq!(ann_fr.len(), 1);
-    assert!(ann_fr[0].file_path.is_some());
+        .expect("note fr");
+    assert_eq!(note_fr.len(), 1);
+    assert!(note_fr[0].file_path.is_some());
 
-    let ann_orphan = store
+    let note_orphan = store
         .search_project(
             sync.project_id,
             "OrphanReviewNote",
             Some("fr"),
-            Some(SearchDocType::Annotation),
+            Some(SearchDocType::Note),
             10,
         )
-        .expect("ann orphan");
-    assert_eq!(ann_orphan.len(), 1);
-    assert!(ann_orphan[0].file_path.is_none());
+        .expect("note orphan");
+    assert_eq!(note_orphan.len(), 1);
+    assert!(note_orphan[0].file_path.is_none());
 }
 
 #[test]
@@ -1692,20 +1586,11 @@ fn sync_mf2_multiline_deletions_status_history_and_compaction() {
         .expect("history");
     assert!(history.len() >= 2);
 
-    // Trigger Automerge compaction (>= 64 commits) via annotations.
+    // Trigger Automerge compaction (>= 64 commits) via message notes.
     for i in 0..65 {
         store
-            .add_annotation(
-                report.project_id,
-                SourceFormat::IcuV2,
-                "en",
-                Some("en"),
-                "multi",
-                None,
-                None,
-                &format!("Note {i}"),
-            )
-            .expect("compact annotation");
+            .upsert_message_note(&proj_root, &cfg, "en", "multi", &format!("Note {i}"))
+            .expect("compact note");
     }
 }
 

@@ -275,6 +275,7 @@ fn studio_host_channel_delivers_all_commands() {
         rx.try_recv().unwrap(),
         HostCommand::ReloadProject {
             root_dir: PathBuf::from("/tmp/demo"),
+            touched_keys: None,
         }
     );
     assert_eq!(

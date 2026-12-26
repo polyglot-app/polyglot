@@ -189,14 +189,14 @@ mod toolbar_search_tests {
     }
 
     #[test]
-    fn icons_distinguish_messages_terms_comments_and_annotations() {
+    fn icons_distinguish_messages_terms_comments_and_glossaries() {
         assert_ne!(
             icon_for_doc_type(SearchDocType::Message),
             icon_for_doc_type(SearchDocType::Comment)
         );
         assert_ne!(
             icon_for_doc_type(SearchDocType::Comment),
-            icon_for_doc_type(SearchDocType::Annotation)
+            icon_for_doc_type(SearchDocType::GlossaryTerm)
         );
         assert_ne!(
             icon_for_doc_type(SearchDocType::Message),

@@ -3,10 +3,11 @@
 
 use crate::config::SourceFormat;
 use crate::error::PolyglotError;
-use automerge::transaction::Transactable;
+use automerge::sync::SyncDoc;
+use automerge::transaction::{CommitOptions, Transactable};
 use automerge::{
-    AutoCommit, ChangeHash, Cursor, ObjId, ObjType, PatchAction, Prop, ROOT, ReadDoc, ScalarValue,
-    Value,
+    ActorId, AutoCommit, ChangeHash, Cursor, ObjId, ObjType, PatchAction, Prop, ROOT, ReadDoc,
+    ScalarValue, Value,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -116,27 +117,6 @@ pub struct DocumentNoteDocValue {
     pub updated_at: i64,
 }
 
-/// Annotation payload stored under `annotations.<id>` in a locale Automerge document.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct AnnotationDocValue {
-    /// Stable UUIDv4 identifier for the annotation.
-    pub id: String,
-    /// Message or term key this annotation references.
-    pub entry_key: String,
-    /// Parent annotation ID when this record is a threaded reply.
-    pub parent_id: Option<String>,
-    /// Person UUID of the author, when linked to a recorded person.
-    pub author_person_id: Option<String>,
-    /// Display name of the annotation author.
-    pub author_label: String,
-    /// Body text of the review comment.
-    pub body: String,
-    /// Whether this annotation has been marked resolved.
-    pub resolved: bool,
-    /// Creation timestamp in Unix epoch milliseconds.
-    pub created_at: i64,
-}
-
 /// Summary of an Automerge change stored in `automerge_changes`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChangeSummary {
@@ -189,25 +169,135 @@ impl LocaleDoc {
     /// Creates a new empty per-locale Automerge document initialized with the canonical root maps.
     pub fn new(source_format: SourceFormat) -> Result<Self, PolyglotError> {
         let mut doc = AutoCommit::new();
-        doc.put(ROOT, "schema_version", DOC_SCHEMA_VERSION)
-            .map_err(am_err)?;
-        doc.put(ROOT, "source_format", source_format_tag(source_format))
-            .map_err(am_err)?;
-        doc.put_object(ROOT, "files", ObjType::Map)
-            .map_err(am_err)?;
-        doc.put_object(ROOT, "messages", ObjType::Map)
-            .map_err(am_err)?;
-        doc.put_object(ROOT, "terms", ObjType::Map)
-            .map_err(am_err)?;
-        doc.put_object(ROOT, "documents", ObjType::Map)
-            .map_err(am_err)?;
-        doc.put_object(ROOT, "message_notes", ObjType::Map)
-            .map_err(am_err)?;
-        doc.put_object(ROOT, "document_notes", ObjType::Map)
-            .map_err(am_err)?;
-        doc.put_object(ROOT, "annotations", ObjType::Map)
-            .map_err(am_err)?;
+        init_locale_doc_roots(&mut doc, source_format)?;
         Ok(Self { doc })
+    }
+
+    /// Creates a new per-locale Automerge document with a deterministic genesis actor and
+    /// timestamp `0` so peers concurrently initializing the same locale produce a byte-identical
+    /// genesis change that Automerge deduplicates cleanly.
+    pub fn new_with_actor(
+        source_format: SourceFormat,
+        genesis_actor: [u8; 16],
+    ) -> Result<Self, PolyglotError> {
+        let mut doc = AutoCommit::new().with_actor(ActorId::from(genesis_actor));
+        init_locale_doc_roots(&mut doc, source_format)?;
+        doc.commit_with(CommitOptions::default().with_time(0));
+        Ok(Self { doc })
+    }
+
+    /// Sets the Automerge actor ID used for subsequent local commits.
+    pub fn set_actor(&mut self, actor: [u8; 16]) {
+        self.doc.set_actor(ActorId::from(actor));
+    }
+
+    /// Hydrates a [`LocaleDoc`] from a single compacted snapshot.
+    pub fn load_snapshot(snapshot: &[u8]) -> Result<Self, PolyglotError> {
+        let doc = AutoCommit::load(snapshot).map_err(am_err)?;
+        Ok(Self { doc })
+    }
+
+    /// Applies incremental Automerge change bytes received from a remote peer.
+    pub fn load_incremental(&mut self, bytes: &[u8]) -> Result<(), PolyglotError> {
+        self.doc.load_incremental(bytes).map_err(am_err)?;
+        Ok(())
+    }
+
+    /// Generates the next incremental Automerge sync message for a peer's `state`, if any.
+    pub fn generate_sync_message(&mut self, state: &mut automerge::sync::State) -> Option<Vec<u8>> {
+        self.doc
+            .sync()
+            .generate_sync_message(state)
+            .map(automerge::sync::Message::encode)
+    }
+
+    /// Applies an incoming Automerge sync message encoded with `Message::encode`.
+    pub fn receive_sync_message(
+        &mut self,
+        state: &mut automerge::sync::State,
+        bytes: &[u8],
+    ) -> Result<(), PolyglotError> {
+        let msg = automerge::sync::Message::decode(bytes).map_err(|err| {
+            PolyglotError::Storage(format!("invalid automerge sync message: {err}"))
+        })?;
+        self.doc
+            .sync()
+            .receive_sync_message(state, msg)
+            .map_err(am_err)
+    }
+
+    /// Returns `(change_hash, raw_change_bytes)` for all changes since `heads`.
+    pub fn changes_since(&mut self, heads: &[ChangeHash]) -> Vec<(Vec<u8>, Vec<u8>)> {
+        self.doc
+            .get_changes(heads)
+            .into_iter()
+            .map(|c| (c.hash().0.to_vec(), c.raw_bytes().to_vec()))
+            .collect()
+    }
+
+    /// Returns all distinct competing `body` values for `messages.<key>` (length > 1 indicates a
+    /// concurrent edit conflict; identical concurrent values are deduplicated).
+    pub fn conflicting_message_bodies(&self, key: &str) -> Result<Vec<String>, PolyglotError> {
+        self.conflicting_entry_field("messages", key, "body")
+    }
+
+    /// Returns all distinct competing scalar values for `field` on `<section>.<key>`.
+    pub fn conflicting_entry_field(
+        &self,
+        section: &str,
+        key: &str,
+        field: &str,
+    ) -> Result<Vec<String>, PolyglotError> {
+        let Some((Value::Object(ObjType::Map), section_id)) =
+            self.doc.get(ROOT, section).map_err(am_err)?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut distinct = Vec::new();
+        for (val, obj_id) in self.doc.get_all(&section_id, key).map_err(am_err)? {
+            if matches!(val, Value::Object(ObjType::Map)) {
+                collect_distinct_scalar_strs(&self.doc, &obj_id, field, &mut distinct)?;
+            }
+        }
+        Ok(distinct)
+    }
+
+    /// Reconciles any keys in `messages` or `terms` where two peers concurrently created competing
+    /// child map objects (`get_all(section, key).len() > 1`), merging non-empty fields into a
+    /// single winning map so neither peer's attributes or comments are hidden.
+    ///
+    /// Returns the number of keys reconciled.
+    pub fn reconcile_concurrent_entries(&mut self) -> Result<usize, PolyglotError> {
+        let mut reconciled = 0;
+        for section in ["messages", "terms"] {
+            let Some((Value::Object(ObjType::Map), section_id)) =
+                self.doc.get(ROOT, section).map_err(am_err)?
+            else {
+                continue;
+            };
+            let keys: Vec<String> = self.doc.keys(&section_id).collect();
+            for key in keys {
+                let objs: Vec<ObjId> = self
+                    .doc
+                    .get_all(&section_id, key.as_str())
+                    .map_err(am_err)?
+                    .into_iter()
+                    .filter_map(|(v, id)| matches!(v, Value::Object(ObjType::Map)).then_some(id))
+                    .collect();
+                if objs.len() <= 1 {
+                    continue;
+                }
+                let mut merged = EntryDocValue::default();
+                for obj in &objs {
+                    merge_entry_obj_into(&self.doc, obj, &mut merged)?;
+                }
+                // Replace the competing maps with one canonical reconciled map.
+                self.doc.delete(&section_id, key.as_str()).map_err(am_err)?;
+                self.upsert_entry(section, &key, &merged)?;
+                reconciled += 1;
+            }
+        }
+        Ok(reconciled)
     }
 
     /// Hydrates a [`LocaleDoc`] from a compacted snapshot plus any incremental change blobs.
@@ -656,55 +746,6 @@ impl LocaleDoc {
     /// Returns the current Automerge head hashes of this document.
     pub fn heads(&mut self) -> Vec<ChangeHash> {
         self.doc.get_heads()
-    }
-
-    /// Upserts a review annotation under `annotations.<id>`.
-    pub fn upsert_annotation(&mut self, ann: &AnnotationDocValue) -> Result<(), PolyglotError> {
-        let anns_id = self.ensure_root_map("annotations")?;
-        let obj = self.ensure_child_map(&anns_id, &ann.id)?;
-        self.doc
-            .put(&obj, "entry_key", ann.entry_key.as_str())
-            .map_err(am_err)?;
-        match &ann.parent_id {
-            Some(pid) => self
-                .doc
-                .put(&obj, "parent_id", pid.as_str())
-                .map_err(am_err)?,
-            None => self.doc.put(&obj, "parent_id", ()).map_err(am_err)?,
-        }
-        match &ann.author_person_id {
-            Some(aid) => self
-                .doc
-                .put(&obj, "author_person_id", aid.as_str())
-                .map_err(am_err)?,
-            None => self.doc.put(&obj, "author_person_id", ()).map_err(am_err)?,
-        }
-        self.doc
-            .put(&obj, "author_label", ann.author_label.as_str())
-            .map_err(am_err)?;
-        self.put_or_update_text(&obj, "body", &ann.body)?;
-        self.doc
-            .put(&obj, "resolved", ann.resolved)
-            .map_err(am_err)?;
-        self.doc
-            .put(&obj, "created_at", ann.created_at)
-            .map_err(am_err)?;
-        Ok(())
-    }
-
-    /// Updates only the `resolved` flag of an existing annotation.
-    pub fn set_annotation_resolved(
-        &mut self,
-        id: &str,
-        resolved: bool,
-    ) -> Result<(), PolyglotError> {
-        let anns_id = self.ensure_root_map("annotations")?;
-        if let Some((Value::Object(ObjType::Map), obj)) =
-            self.doc.get(&anns_id, id).map_err(am_err)?
-        {
-            self.doc.put(&obj, "resolved", resolved).map_err(am_err)?;
-        }
-        Ok(())
     }
 
     /// Commits pending mutations and returns incremental change bytes if any change occurred.
@@ -1219,14 +1260,31 @@ impl LocaleDoc {
         if existing == items {
             return Ok(());
         }
-        let list_id = self
-            .doc
-            .put_object(obj, key, ObjType::List)
-            .map_err(am_err)?;
-        for (ix, item) in items.iter().enumerate() {
-            self.doc
-                .insert(&list_id, ix, item.as_str())
-                .map_err(am_err)?;
+        let list_id = match self.doc.get(obj, key).map_err(am_err)? {
+            Some((Value::Object(ObjType::List), id)) => id,
+            _ => self
+                .doc
+                .put_object(obj, key, ObjType::List)
+                .map_err(am_err)?,
+        };
+        // Minimal LCS-based splice so concurrent appends from different peers preserve both items
+        // instead of replacing the entire ObjType::List object.
+        let lcs = compute_lcs_indices(&existing, items);
+        // Delete items not in LCS from right to left so indices stay valid.
+        let keep_old: std::collections::HashSet<usize> = lcs.iter().map(|&(o, _)| o).collect();
+        for old_ix in (0..existing.len()).rev() {
+            if !keep_old.contains(&old_ix) {
+                self.doc.delete(&list_id, old_ix).map_err(am_err)?;
+            }
+        }
+        // Insert new items not in LCS at their target positions from left to right.
+        let keep_new: std::collections::HashSet<usize> = lcs.iter().map(|&(_, n)| n).collect();
+        for (new_ix, item) in items.iter().enumerate() {
+            if !keep_new.contains(&new_ix) {
+                self.doc
+                    .insert(&list_id, new_ix, item.as_str())
+                    .map_err(am_err)?;
+            }
         }
         Ok(())
     }
@@ -1534,6 +1592,109 @@ fn line_for_char_offset(content: &str, target_char_offset: usize) -> usize {
         }
     }
     line
+}
+
+fn init_locale_doc_roots(
+    doc: &mut AutoCommit,
+    source_format: SourceFormat,
+) -> Result<(), PolyglotError> {
+    doc.put(ROOT, "schema_version", DOC_SCHEMA_VERSION)
+        .map_err(am_err)?;
+    doc.put(ROOT, "source_format", source_format_tag(source_format))
+        .map_err(am_err)?;
+    doc.put_object(ROOT, "files", ObjType::Map)
+        .map_err(am_err)?;
+    doc.put_object(ROOT, "messages", ObjType::Map)
+        .map_err(am_err)?;
+    doc.put_object(ROOT, "terms", ObjType::Map)
+        .map_err(am_err)?;
+    doc.put_object(ROOT, "documents", ObjType::Map)
+        .map_err(am_err)?;
+    doc.put_object(ROOT, "message_notes", ObjType::Map)
+        .map_err(am_err)?;
+    doc.put_object(ROOT, "document_notes", ObjType::Map)
+        .map_err(am_err)?;
+    Ok(())
+}
+
+/// Computes index pairs `(old_ix, new_ix)` of a longest common subsequence between `old` and `new`.
+fn compute_lcs_indices(old: &[String], new: &[String]) -> Vec<(usize, usize)> {
+    let m = old.len();
+    let n = new.len();
+    if m == 0 || n == 0 {
+        return Vec::new();
+    }
+    let mut dp = vec![vec![0u32; n + 1]; m + 1];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            dp[i][j] = if old[i] == new[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+    let mut pairs = Vec::with_capacity(dp[0][0] as usize);
+    let (mut i, mut j) = (0, 0);
+    while i < m && j < n {
+        if old[i] == new[j] {
+            pairs.push((i, j));
+            i += 1;
+            j += 1;
+        } else if dp[i + 1][j] >= dp[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    pairs
+}
+
+fn collect_distinct_scalar_strs(
+    doc: &AutoCommit,
+    obj_id: &ObjId,
+    field: &str,
+    distinct: &mut Vec<String>,
+) -> Result<(), PolyglotError> {
+    for (fval, _) in doc.get_all(obj_id, field).map_err(am_err)? {
+        let Value::Scalar(s) = fval else { continue };
+        let ScalarValue::Str(text) = s.as_ref() else {
+            continue;
+        };
+        let owned = text.to_string();
+        if !distinct.contains(&owned) {
+            distinct.push(owned);
+        }
+    }
+    Ok(())
+}
+
+fn merge_entry_obj_into(
+    doc: &AutoCommit,
+    obj: &ObjId,
+    merged: &mut EntryDocValue,
+) -> Result<(), PolyglotError> {
+    if merged.file.is_empty()
+        && let Some(f) = read_string(doc, obj, "file")
+    {
+        merged.file = f;
+    }
+    if merged.body.is_empty()
+        && let Some(b) = read_text(doc, obj, "body")?
+    {
+        merged.body = b;
+    }
+    if merged.comment.is_none() {
+        merged.comment = read_text(doc, obj, "comment")?;
+    }
+    if merged.approved_identical_source_hash.is_none() {
+        merged.approved_identical_source_hash =
+            read_i64(doc, obj, "approved_identical_source_hash");
+    }
+    for (ak, av) in read_attributes(doc, obj)? {
+        merged.attributes.entry(ak).or_insert(av);
+    }
+    Ok(())
 }
 
 fn am_err(err: automerge::AutomergeError) -> PolyglotError {

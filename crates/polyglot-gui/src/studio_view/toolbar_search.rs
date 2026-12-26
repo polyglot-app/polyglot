@@ -44,7 +44,6 @@ pub(super) fn search_doc_type_color(doc_type: SearchDocType, cx: &App) -> Hsla {
         SearchDocType::Message | SearchDocType::Attribute => cx.theme().primary,
         SearchDocType::Term => cx.theme().info,
         SearchDocType::Comment | SearchDocType::ResourceComment => cx.theme().muted_foreground,
-        SearchDocType::Annotation => cx.theme().warning,
         SearchDocType::GlossaryTerm => cx.theme().warning,
         SearchDocType::Document => cx.theme().primary,
         SearchDocType::Note => cx.theme().info,
@@ -57,7 +56,6 @@ pub(super) fn search_doc_type_badge_label(doc_type: SearchDocType) -> Option<Str
         SearchDocType::Term => Some(t(keys::TOOLBAR_SEARCH_TYPE_TERM)),
         SearchDocType::Comment => Some(t(keys::TOOLBAR_SEARCH_TYPE_COMMENT)),
         SearchDocType::ResourceComment => Some(t(keys::TOOLBAR_SEARCH_TYPE_RESOURCE_COMMENT)),
-        SearchDocType::Annotation => Some(t(keys::TOOLBAR_SEARCH_TYPE_ANNOTATION)),
         SearchDocType::GlossaryTerm => Some(t(keys::TOOLBAR_SEARCH_TYPE_GLOSSARY)),
         SearchDocType::Document => Some(t(keys::TOOLBAR_SEARCH_TYPE_DOCUMENT)),
         SearchDocType::Note => Some(t(keys::TOOLBAR_SEARCH_TYPE_NOTE)),
@@ -259,21 +257,35 @@ impl PolyglotStudio {
             .map(|(ix, p)| (ix, p.config.project.name.clone(), p.root_dir.clone()))
             .collect();
 
+        let ext = crate::extension::active_extension(cx);
+        let project_roots: Vec<PathBuf> = targets.iter().map(|(_, _, r)| r.clone()).collect();
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(70))
                 .await;
             let q = query.clone();
-            let rows = cx
+            let mut rows = cx
                 .background_executor()
-                .spawn(async move { run_toolbar_fts_search(&q, &targets) })
+                .spawn(async move {
+                    let mut out = run_toolbar_fts_search(&q, &targets);
+                    let ext_hits =
+                        ext.search_extension_documents(&crate::extension::ExtensionSearchQuery {
+                            query: q,
+                            project_roots,
+                            limit: 20,
+                        });
+                    for hit in ext_hits {
+                        out.push(FlatSearchRow::ExtensionHit { hit });
+                    }
+                    out
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.toolbar_search_query.trim() != query {
                     return;
                 }
                 this.toolbar_search_selected_ix = first_selectable_index(&rows);
-                this.toolbar_search_rows = rows;
+                this.toolbar_search_rows = std::mem::take(&mut rows);
                 this.toolbar_search_list_state
                     .reset(this.toolbar_search_rows.len());
                 cx.notify();
@@ -290,12 +302,20 @@ impl PolyglotStudio {
         let selected = self
             .toolbar_search_selected_ix
             .and_then(|ix| self.toolbar_search_rows.get(ix))
-            .and_then(|row| match row {
-                FlatSearchRow::Hit { item, .. } => Some(item.clone()),
-                FlatSearchRow::GroupHeader { .. } => None,
-            });
-        if let Some(hit) = selected {
-            self.jump_to_search_hit(&hit, window, cx);
+            .cloned();
+        match selected {
+            Some(FlatSearchRow::Hit { item, .. }) => {
+                self.jump_to_search_hit(&item, window, cx);
+            }
+            Some(FlatSearchRow::ExtensionHit { hit }) => {
+                self.toolbar_search_open = false;
+                self.toolbar_search_focused = false;
+                self.toolbar_search_task = None;
+                let host = self.extension_host.clone();
+                crate::extension::active_extension(cx).on_search_hit_selected(&hit, &host);
+                cx.notify();
+            }
+            _ => {}
         }
     }
 
@@ -529,6 +549,59 @@ impl PolyglotStudio {
                     el.child(Tag::secondary().xsmall().child(project_name.clone()))
                 })
                 .into_any_element(),
+            FlatSearchRow::ExtensionHit { hit } => {
+                let is_selected = self.toolbar_search_selected_ix == Some(ix);
+                let hit_clone = hit.clone();
+                let snippet = format_search_snippet(&hit.snippet, 80);
+                let aria = format!("{} {} {}", hit.badge_label, hit.title, snippet);
+                h_flex()
+                    .id(("toolbar-search-ext-hit", ix))
+                    .accessibility_id(format!("toolbar.search.result.{ix}"))
+                    .aria_label(aria)
+                    .w_full()
+                    .items_center()
+                    .gap_2()
+                    .py_1p5()
+                    .px_3()
+                    .cursor_pointer()
+                    .when(is_selected, |el| el.bg(cx.theme().list_active))
+                    .hover(|s| s.bg(cx.theme().list_hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toolbar_search_open = false;
+                            this.toolbar_search_focused = false;
+                            this.toolbar_search_task = None;
+                            let host = this.extension_host.clone();
+                            crate::extension::active_extension(cx)
+                                .on_search_hit_selected(&hit_clone, &host);
+                            cx.notify();
+                        }),
+                    )
+                    .child(Icon::new(hit.icon).xsmall().text_color(cx.theme().primary))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .flex_shrink_0()
+                            .child(hit.title.clone()),
+                    )
+                    .when_some(hit.locale.clone(), |el, loc| {
+                        el.child(Tag::secondary().xsmall().child(loc))
+                    })
+                    .child(Tag::secondary().xsmall().child(hit.badge_label.clone()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .flex_1()
+                            .child(snippet),
+                    )
+                    .into_any_element()
+            }
             FlatSearchRow::Hit { item, indented } => {
                 let is_selected = self.toolbar_search_selected_ix == Some(ix);
                 let hit_clone = item.clone();

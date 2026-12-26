@@ -82,15 +82,45 @@ CREATE TABLE project_teams (
 
 -- Canonical Automerge document snapshot per (project, locale)
 CREATE TABLE automerge_docs (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    project_id    INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    locale        TEXT    NOT NULL,
-    doc_snapshot  BLOB    NOT NULL,
-    heads         BLOB    NOT NULL,
-    change_count  INTEGER NOT NULL DEFAULT 0,
-    updated_at    INTEGER NOT NULL,
+    id                        INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id                INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    locale                    TEXT    NOT NULL,
+    doc_snapshot              BLOB    NOT NULL,
+    heads                     BLOB    NOT NULL,
+    change_count              INTEGER NOT NULL DEFAULT 0,
+    compacted_up_to_change_id INTEGER NOT NULL DEFAULT 0,
+    updated_at                INTEGER NOT NULL,
     UNIQUE (project_id, locale)
 );
+
+-- Per-(project, locale) Review Automerge document (translator notes & approval state)
+CREATE TABLE review_automerge_docs (
+    id                        INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id                INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    locale                    TEXT    NOT NULL,
+    doc_snapshot              BLOB    NOT NULL,
+    heads                     BLOB    NOT NULL,
+    change_count              INTEGER NOT NULL DEFAULT 0,
+    compacted_up_to_change_id INTEGER NOT NULL DEFAULT 0,
+    updated_at                INTEGER NOT NULL,
+    UNIQUE (project_id, locale)
+);
+
+CREATE TABLE review_automerge_changes (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id            INTEGER NOT NULL REFERENCES review_automerge_docs(id) ON DELETE CASCADE,
+    change_hash       BLOB    NOT NULL,
+    change_bytes      BLOB    NOT NULL,
+    actor_id          TEXT    NOT NULL,
+    author_person_id  TEXT    REFERENCES people(id) ON DELETE SET NULL,
+    author_label      TEXT,
+    message           TEXT,
+    created_at        INTEGER NOT NULL,
+    UNIQUE (doc_id, change_hash)
+);
+
+CREATE INDEX idx_review_automerge_changes_doc_created
+    ON review_automerge_changes (doc_id, created_at DESC);
 
 -- Incremental Automerge change log for fast writes and edit history
 CREATE TABLE automerge_changes (
@@ -245,24 +275,6 @@ CREATE TRIGGER tm_segments_au AFTER UPDATE OF source_text ON tm_segments BEGIN
     INSERT INTO tm_segments_fts(rowid, source_text) VALUES (new.id, new.source_text);
 END;
 
--- Review comments and discussion threads (projected from Automerge)
-CREATE TABLE annotations (
-    id                TEXT    PRIMARY KEY,
-    project_id        INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    locale            TEXT,
-    entry_key         TEXT    NOT NULL,
-    parent_id         TEXT    REFERENCES annotations(id) ON DELETE CASCADE,
-    author_person_id  TEXT    REFERENCES people(id) ON DELETE SET NULL,
-    author_label      TEXT    NOT NULL,
-    body              TEXT    NOT NULL,
-    resolved          INTEGER NOT NULL DEFAULT 0,
-    created_at        INTEGER NOT NULL,
-    updated_at        INTEGER NOT NULL
-);
-
-CREATE INDEX idx_annotations_project_key
-    ON annotations (project_id, entry_key, locale);
-
 -- Locale-specific collaborative notes attached to messages (1:1 per locale/message)
 -- or plain-text document lines (anchored by Automerge Cursor for P2P sync).
 CREATE TABLE locale_notes (
@@ -309,11 +321,12 @@ CREATE UNIQUE INDEX idx_glossaries_disk_path
 
 -- Per-glossary Automerge CRDT snapshots and incremental change logs (for history & future P2P sync)
 CREATE TABLE glossary_automerge_docs (
-    glossary_id   TEXT    PRIMARY KEY REFERENCES glossaries(id) ON DELETE CASCADE,
-    doc_snapshot  BLOB    NOT NULL,
-    heads         BLOB    NOT NULL,
-    change_count  INTEGER NOT NULL DEFAULT 0,
-    updated_at    INTEGER NOT NULL
+    glossary_id               TEXT    PRIMARY KEY REFERENCES glossaries(id) ON DELETE CASCADE,
+    doc_snapshot              BLOB    NOT NULL,
+    heads                     BLOB    NOT NULL,
+    change_count              INTEGER NOT NULL DEFAULT 0,
+    compacted_up_to_change_id INTEGER NOT NULL DEFAULT 0,
+    updated_at                INTEGER NOT NULL
 );
 
 CREATE TABLE glossary_automerge_changes (
@@ -367,7 +380,7 @@ CREATE TABLE glossary_translations (
     PRIMARY KEY (term_id, locale)
 );
 
--- Unified fuzzy search backing table & trigram FTS5 index across messages, comments, annotations & glossaries
+-- Unified fuzzy search backing table & trigram FTS5 index across messages, comments, notes & glossaries
 CREATE TABLE search_documents (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     scope_key   TEXT    NOT NULL,
@@ -376,7 +389,7 @@ CREATE TABLE search_documents (
     doc_type    TEXT    NOT NULL CHECK (
         doc_type IN (
             'message', 'term', 'attribute', 'comment',
-            'resource_comment', 'annotation', 'glossary_term', 'document', 'note'
+            'resource_comment', 'glossary_term', 'document', 'note'
         )
     ),
     entry_key   TEXT    NOT NULL DEFAULT '',
