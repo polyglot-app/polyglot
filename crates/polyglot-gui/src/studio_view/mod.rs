@@ -619,6 +619,17 @@ impl Render for PolyglotStudio {
                         ),
                 )
             })
+            .when_some(
+                self.active_extension_modal.as_deref().and_then(|modal_id| {
+                    crate::extension::active_extension(cx).render_modal(
+                        modal_id,
+                        &self.extension_host,
+                        window,
+                        cx,
+                    )
+                }),
+                |root, modal_el| root.child(deferred(modal_el).with_priority(8)),
+            )
             .when(
                 self.toolbar_search_open && !self.all_panels_hidden(),
                 |root| {
@@ -651,17 +662,6 @@ impl Render for PolyglotStudio {
                     deferred(self.history_diff_modal.clone().into_any_element()).with_priority(10),
                 )
             })
-            .when_some(
-                self.active_extension_modal.as_deref().and_then(|modal_id| {
-                    crate::extension::active_extension(cx).render_modal(
-                        modal_id,
-                        &self.extension_host,
-                        window,
-                        cx,
-                    )
-                }),
-                |root, modal_el| root.child(deferred(modal_el).with_priority(10)),
-            )
             .when_some(self.render_archive_progress_overlay(cx), |root, overlay| {
                 root.child(deferred(overlay).with_priority(11))
             })
