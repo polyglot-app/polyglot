@@ -15,7 +15,7 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Focusable as _,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
     px,
@@ -1574,7 +1574,7 @@ impl HistoryPanelView {
         )
     }
 
-    fn render_controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let show_locale_filters = matches!(
             self.scope,
             HistoryScope::Locale { .. } | HistoryScope::Workspace { .. }
@@ -1652,29 +1652,11 @@ impl HistoryPanelView {
                 .into_any_element()
         });
 
-        let search_focused = self
-            .search_input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
-        let locale_focused = self
-            .locale_select
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
-        let filter_border = if search_focused || locale_focused {
-            cx.theme().ring
-        } else {
-            cx.theme().input
-        };
         let filter_bar = h_flex()
             .id("history-filter-bar")
             .w_full()
             .items_center()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(filter_border)
-            .bg(cx.theme().background)
+            .gap_1p5()
             .child(
                 div()
                     .id("history-search-wrap")
@@ -1684,8 +1666,8 @@ impl HistoryPanelView {
                     .child(
                         Input::new(&self.search_input)
                             .accessibility_id("history.search-input")
-                            .appearance(false)
                             .xsmall()
+                            .w_full()
                             .cleanable(true)
                             .prefix(
                                 Icon::new(IconName::Search)
@@ -1695,22 +1677,15 @@ impl HistoryPanelView {
                     ),
             )
             .when_some(self.render_locale_select(), |bar, loc_sel| {
-                bar.child(
-                    div()
-                        .w(px(1.))
-                        .h(px(16.))
-                        .flex_shrink_0()
-                        .bg(cx.theme().border),
-                )
-                .child(loc_sel)
+                bar.child(loc_sel)
             });
 
         v_flex()
             .w_full()
-            .px_3()
+            .px_2()
             .pt_1()
-            .pb_2()
-            .gap_2()
+            .pb_1p5()
+            .gap_1p5()
             .border_b_1()
             .border_color(cx.theme().border)
             .children(tabs_row)
@@ -2078,7 +2053,7 @@ impl Render for HistoryPanelView {
             .border_color(cx.theme().border)
             .child(self.render_header(cx))
             .when(!matches!(self.scope, HistoryScope::None), |el| {
-                el.child(self.render_controls(window, cx))
+                el.child(self.render_controls(cx))
             })
             .child(if self.is_loading_initial {
                 v_flex()

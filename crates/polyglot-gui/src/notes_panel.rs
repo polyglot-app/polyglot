@@ -516,7 +516,6 @@ impl NotesPanelView {
                     .px_2()
                     .pt_1p5()
                     .pb_1()
-                    .when_some(locale_select, |row, sel| row.child(sel))
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(&self.search_input)
@@ -549,7 +548,8 @@ impl NotesPanelView {
                                     ))
                                 }),
                         ),
-                    ),
+                    )
+                    .when_some(locale_select, |row, sel| row.child(sel)),
             )
             .child(
                 div()
