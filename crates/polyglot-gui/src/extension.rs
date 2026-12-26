@@ -222,6 +222,15 @@ pub enum StudioEvent {
     },
     /// Emitted when a `polyglot://` deep link is received on cold or warm launch.
     DeepLink(crate::deep_link::DeepLink),
+    /// Emitted after the local user updates their profile in Settings (username, email, or languages).
+    ProfileUpdated {
+        /// Updated local user display name.
+        display_name: String,
+        /// Optional updated email address.
+        email: Option<String>,
+        /// Updated BCP 47 language tags.
+        languages: Vec<String>,
+    },
 }
 
 /// Query passed to [`StudioExtension::search_extension_documents`] when the user types in the

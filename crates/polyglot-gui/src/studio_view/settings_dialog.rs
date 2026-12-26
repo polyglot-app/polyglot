@@ -578,7 +578,7 @@ impl PolyglotStudio {
             return;
         }
         self.settings.profile.username = next;
-        self.persist_profile_settings();
+        self.persist_profile_settings(cx);
         cx.notify();
     }
 
@@ -598,7 +598,7 @@ impl PolyglotStudio {
         self.settings.profile.languages.push(trimmed.to_string());
         self.settings.profile.languages.sort();
         self.refresh_profile_lang_select(window, cx);
-        self.persist_profile_settings();
+        self.persist_profile_settings(cx);
         cx.notify();
     }
 
@@ -618,7 +618,7 @@ impl PolyglotStudio {
             return;
         }
         self.refresh_profile_lang_select(window, cx);
-        self.persist_profile_settings();
+        self.persist_profile_settings(cx);
         cx.notify();
     }
 
@@ -632,16 +632,23 @@ impl PolyglotStudio {
         }
     }
 
-    fn persist_profile_settings(&self) {
-        if self.is_persist_disabled() {
-            return;
+    fn persist_profile_settings(&self, cx: &App) {
+        if !self.is_persist_disabled() {
+            if let Err(err) = self.settings.save() {
+                warn!(error = %err, "failed to persist user profile settings");
+            }
+            if let Err(err) = self.sync_profile_to_store() {
+                warn!(error = %err, "failed to sync user profile to Automerge store");
+            }
         }
-        if let Err(err) = self.settings.save() {
-            warn!(error = %err, "failed to persist user profile settings");
-        }
-        if let Err(err) = self.sync_profile_to_store() {
-            warn!(error = %err, "failed to sync user profile to Automerge store");
-        }
+        self.emit_extension_event(
+            StudioEvent::ProfileUpdated {
+                display_name: self.settings.profile.username.clone(),
+                email: self.settings.profile.email.clone(),
+                languages: self.settings.profile.languages.clone(),
+            },
+            cx,
+        );
     }
 
     fn sync_profile_to_store(&self) -> Result<(), polyglot_lib::PolyglotError> {

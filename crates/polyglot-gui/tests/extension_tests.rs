@@ -481,6 +481,15 @@ fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestA
         StudioEvent::ActionTriggered { action_id } if action_id == "pro.open-sync-modal"
     )));
 
+    // Updating the local user's profile username emits StudioEvent::ProfileUpdated.
+    vcx.update(|_window, cx| {
+        studio.update(cx, |s, cx| s.set_profile_username("carbon", cx));
+    });
+    assert!(state.events.lock().unwrap().iter().any(|ev| matches!(
+        ev,
+        StudioEvent::ProfileUpdated { display_name, .. } if display_name == "carbon"
+    )));
+
     // Closing project emits ProjectClosed.
     vcx.update(|window, cx| {
         studio.update(cx, |s, cx| s.close_all_project_tabs(window, cx));
