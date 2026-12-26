@@ -532,6 +532,7 @@ impl PolyglotStudio {
             self.schedule_history_refresh(history::HistoryRefreshReason::ExplicitControl, cx);
         }
         self.reload_active_file_notes(cx);
+        self.refresh_notes_panel(cx);
         self.refresh_summary_noted_targets(cx);
     }
 
@@ -2898,6 +2899,9 @@ impl PolyglotStudio {
             }
             "toggle-diagnostics" => {
                 self.set_diagnostics_visible(!self.show_diagnostics, cx);
+            }
+            "toggle-notes" => {
+                self.set_notes_visible(!self.show_notes, cx);
             }
             "toggle-history" => {
                 self.set_history_visible(!self.show_history, cx);

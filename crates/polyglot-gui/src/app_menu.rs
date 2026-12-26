@@ -7,7 +7,8 @@ use crate::command_palette::{
     PREV_PROJECT_TAB_SHORTCUT, REMOVE_STALE_KEYS_SHORTCUT, SAVE_FILE_SHORTCUT,
     SHOW_PROJECT_SHORTCUT, SWITCH_WINDOW_SHORTCUT, SYNC_MISSING_KEYS_SHORTCUT,
     TOGGLE_AI_ASSISTANT_SHORTCUT, TOGGLE_DIAGNOSTICS_SHORTCUT, TOGGLE_EDITOR_SHORTCUT,
-    TOGGLE_HISTORY_PANEL_SHORTCUT, TOGGLE_SIDEBAR_SHORTCUT, UPDATE_TRANSLATIONS_SHORTCUT,
+    TOGGLE_HISTORY_PANEL_SHORTCUT, TOGGLE_NOTES_PANEL_SHORTCUT, TOGGLE_SIDEBAR_SHORTCUT,
+    UPDATE_TRANSLATIONS_SHORTCUT,
 };
 use crate::i18n::{keys, t};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -79,6 +80,8 @@ gpui_kit::actions!(
         ToggleEditor,
         /// Toggles the diagnostics panel visibility.
         ToggleDiagnosticsPanel,
+        /// Toggles the right-hand Notes browser panel visibility.
+        ToggleNotesPanel,
         /// Toggles the History & Time Travel panel visibility.
         ToggleHistoryPanel,
         /// Toggles the AI assistant chat panel visibility.
@@ -163,6 +166,7 @@ pub fn init_app_menu(
         KeyBinding::new(TOGGLE_SIDEBAR_SHORTCUT, ToggleSidebar, None),
         KeyBinding::new(TOGGLE_EDITOR_SHORTCUT, ToggleEditor, None),
         KeyBinding::new(TOGGLE_DIAGNOSTICS_SHORTCUT, ToggleDiagnosticsPanel, None),
+        KeyBinding::new(TOGGLE_NOTES_PANEL_SHORTCUT, ToggleNotesPanel, None),
         KeyBinding::new(TOGGLE_HISTORY_PANEL_SHORTCUT, ToggleHistoryPanel, None),
         KeyBinding::new(TOGGLE_AI_ASSISTANT_SHORTCUT, ToggleAiChatPanel, None),
         KeyBinding::new(NEXT_PROJECT_TAB_SHORTCUT, NextProjectTab, None),
@@ -204,6 +208,8 @@ pub struct MenuPanelVisibility {
     pub show_editor: bool,
     /// Whether the diagnostics panel is visible.
     pub show_diagnostics: bool,
+    /// Whether the right-hand Notes panel is visible.
+    pub show_notes: bool,
     /// Whether the History & Time Travel panel is visible.
     pub show_history: bool,
     /// Whether the AI assistant panel is visible.
@@ -223,6 +229,7 @@ pub fn set_app_menus_with_history(
             show_sidebar: true,
             show_editor: true,
             show_diagnostics,
+            show_notes: false,
             show_history,
             show_ai_chat,
         },
@@ -373,6 +380,8 @@ pub fn set_app_menus_with_panels(
                     .checked(panels.show_editor),
                 MenuItem::action(t(keys::MENU_VIEW_DIAGNOSTICS), ToggleDiagnosticsPanel)
                     .checked(panels.show_diagnostics),
+                MenuItem::action(t(keys::MENU_VIEW_NOTES), ToggleNotesPanel)
+                    .checked(panels.show_notes),
                 MenuItem::action(t(keys::MENU_VIEW_HISTORY), ToggleHistoryPanel)
                     .checked(panels.show_history),
                 MenuItem::action(t(keys::MENU_VIEW_AI_ASSISTANT), ToggleAiChatPanel)

@@ -2081,3 +2081,110 @@ fn preview_status_matches_project_status_for_protected_terms()
     );
     Ok(())
 }
+
+#[test]
+fn list_project_notes_and_resolve_entry_location_work() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("locales/en")).expect("mkdir en");
+    std::fs::create_dir_all(root.join("locales/fr")).expect("mkdir fr");
+    std::fs::write(
+        root.join("polyglot.toml"),
+        r#"[project]
+name = "notes-browse"
+source_format = "icu_v2"
+source_locale = "en"
+locales = ["en", "fr"]
+source_dir = "locales"
+"#,
+    )
+    .expect("write polyglot.toml");
+    std::fs::write(
+        root.join("locales/en/ui.mf2"),
+        "welcome = Welcome\ncheckout = Pay now\n",
+    )
+    .expect("write en ui.mf2");
+    std::fs::write(
+        root.join("locales/fr/ui.mf2"),
+        "welcome = Bienvenue\ncheckout = Payer\n",
+    )
+    .expect("write fr ui.mf2");
+    std::fs::write(
+        root.join("locales/en/guide.md"),
+        "# Guide\nFirst paragraph\nSecond paragraph\n",
+    )
+    .expect("write guide.md");
+
+    let config = PolyglotConfig::load(&root.join("polyglot.toml")).expect("load config");
+    let db_path = tmp.path().join("notes.sqlite");
+    let mut store = TranslationStore::open_at(&db_path).expect("open store");
+    let sync = store.sync_project_from_disk(root, &config).expect("sync");
+
+    store
+        .upsert_message_note(root, &config, "en", "checkout", "Keep button label short")
+        .expect("en msg note");
+    store
+        .upsert_message_note(root, &config, "fr", "welcome", "Use formal register")
+        .expect("fr msg note");
+    store
+        .upsert_document_note(
+            root,
+            &config,
+            "en",
+            "guide.md",
+            None,
+            2,
+            "Verify screenshot link",
+        )
+        .expect("en doc note");
+
+    let all = store
+        .list_project_notes(sync.project_id, None, None, None)
+        .expect("list all");
+    assert_eq!(all.len(), 3);
+
+    let fr_only = store
+        .list_project_notes(sync.project_id, Some("fr"), None, None)
+        .expect("list fr");
+    assert_eq!(fr_only.len(), 1);
+    assert_eq!(fr_only[0].target_key, "welcome");
+
+    let msg_only = store
+        .list_project_notes(
+            sync.project_id,
+            None,
+            Some(polyglot_lib::NoteTargetKind::Message),
+            None,
+        )
+        .expect("list messages");
+    assert_eq!(msg_only.len(), 2);
+
+    let doc_only = store
+        .list_project_notes(
+            sync.project_id,
+            None,
+            Some(polyglot_lib::NoteTargetKind::Document),
+            None,
+        )
+        .expect("list documents");
+    assert_eq!(doc_only.len(), 1);
+    assert_eq!(doc_only[0].target_key, "guide.md");
+    assert_eq!(doc_only[0].line_number, Some(2));
+
+    let queried = store
+        .list_project_notes(sync.project_id, None, None, Some("SCREENSHOT"))
+        .expect("query screenshot");
+    assert_eq!(queried.len(), 1);
+    assert_eq!(queried[0].target_key, "guide.md");
+
+    let source_root = root.join("locales");
+    let loc = store
+        .resolve_entry_location(sync.project_id, &source_root, "en", "checkout")
+        .expect("resolve checkout");
+    assert_eq!(loc, Some((root.join("locales/en/ui.mf2"), Some(2))));
+
+    let missing = store
+        .resolve_entry_location(sync.project_id, &source_root, "en", "does-not-exist")
+        .expect("resolve missing");
+    assert_eq!(missing, None);
+}

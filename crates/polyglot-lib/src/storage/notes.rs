@@ -267,6 +267,39 @@ impl TranslationStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Lists all locale notes for `project_id`, optionally filtered by `locale`, `target_kind`
+    /// and a case-insensitive substring `query` matching `target_key`, `body` or `author_label`.
+    ///
+    /// Ordered by `updated_at DESC`, then `locale ASC`, `target_key ASC`, `line_number ASC`.
+    pub fn list_project_notes(
+        &self,
+        project_id: i64,
+        locale: Option<&str>,
+        target_kind: Option<NoteTargetKind>,
+        query: Option<&str>,
+    ) -> Result<Vec<LocaleNoteRecord>, PolyglotError> {
+        let kind_str = target_kind.map(NoteTargetKind::as_str);
+        let q = query
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("%{}%", s.to_lowercase()));
+        let mut stmt = self.conn.prepare(
+            "SELECT id, project_id, locale, target_kind, target_key, line_number, cursor_str,
+                    body, author_person_id, author_label, updated_at
+             FROM locale_notes
+             WHERE project_id = ?1
+               AND (?2 IS NULL OR locale = ?2)
+               AND (?3 IS NULL OR target_kind = ?3)
+               AND (?4 IS NULL
+                    OR LOWER(target_key) LIKE ?4
+                    OR LOWER(body) LIKE ?4
+                    OR LOWER(author_label) LIKE ?4)
+             ORDER BY updated_at DESC, locale ASC, target_key ASC, COALESCE(line_number, 0) ASC",
+        )?;
+        let rows = stmt.query_map(params![project_id, locale, kind_str, q], row_to_note_record)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     /// Creates, updates or deletes (when `body.trim().is_empty()`) the 1:1 locale note for a
     /// message key. Commits to the locale's Automerge document and updates SQLite + FTS5 without
     /// modifying any source files on disk.

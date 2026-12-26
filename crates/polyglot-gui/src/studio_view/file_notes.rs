@@ -675,6 +675,7 @@ impl PolyglotStudio {
                 }
                 studio.reload_active_file_notes(cx);
                 studio.refresh_summary_noted_targets(cx);
+                studio.refresh_notes_panel(cx);
             });
         })
         .detach();

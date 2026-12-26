@@ -130,6 +130,8 @@ pub const TOGGLE_SIDEBAR_SHORTCUT: &str = primary_shortcut!("alt-s");
 pub const TOGGLE_EDITOR_SHORTCUT: &str = primary_shortcut!("alt-e");
 /// Shortcut to toggle the diagnostics panel.
 pub const TOGGLE_DIAGNOSTICS_SHORTCUT: &str = primary_shortcut!("shift-m");
+/// Shortcut to toggle the right-hand Notes panel.
+pub const TOGGLE_NOTES_PANEL_SHORTCUT: &str = primary_shortcut!("alt-shift-n");
 /// Shortcut to toggle the History & Time Travel panel.
 pub const TOGGLE_HISTORY_PANEL_SHORTCUT: &str = primary_shortcut!("alt-shift-h");
 /// Shortcut to toggle the AI assistant panel.
@@ -459,6 +461,14 @@ pub fn mock_commands() -> &'static [CommandSpec] {
             keywords: &["warnings", "errors", "problems", "diagnostics", "view"],
             shortcut: TOGGLE_DIAGNOSTICS_SHORTCUT,
             icon: IconName::CircleAlert,
+        },
+        CommandSpec {
+            id: "toggle-notes",
+            group: CommandGroup::View,
+            label_key: keys::COMMAND_TOGGLE_NOTES,
+            keywords: &["notes", "comments", "browse", "jump", "view"],
+            shortcut: TOGGLE_NOTES_PANEL_SHORTCUT,
+            icon: IconName::MessageSquareText,
         },
         CommandSpec {
             id: "toggle-history",

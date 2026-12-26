@@ -452,6 +452,9 @@ pub struct SavedLayoutState {
     /// Whether the bottom diagnostics panel is visible.
     #[serde(default = "default_true")]
     pub show_diagnostics: bool,
+    /// Whether the right-hand Notes browser panel is visible.
+    #[serde(default)]
+    pub show_notes: bool,
     /// Whether the right-hand History & Time Travel panel is visible.
     #[serde(default)]
     pub show_history: bool,
@@ -461,6 +464,9 @@ pub struct SavedLayoutState {
     /// Saved width of the left sidebar in logical pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_sidebar_width: Option<f32>,
+    /// Saved width of the right Notes panel in logical pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_panel_width: Option<f32>,
     /// Saved width of the right History panel in logical pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_panel_width: Option<f32>,
@@ -481,9 +487,11 @@ impl Default for SavedLayoutState {
             show_sidebar: true,
             show_editor: true,
             show_diagnostics: true,
+            show_notes: false,
             show_history: false,
             show_ai_chat: true,
             left_sidebar_width: None,
+            notes_panel_width: None,
             history_panel_width: None,
             ai_panel_width: None,
             diagnostics_height: None,

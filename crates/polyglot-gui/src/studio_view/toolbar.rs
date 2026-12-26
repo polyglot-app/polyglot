@@ -183,6 +183,32 @@ impl PolyglotStudio {
                                     cx.stop_propagation();
                                 })
                                 .child(with_tooltip(
+                                    "toolbar-notes-panel-tip",
+                                    t(keys::TOOLTIP_TOOLBAR_NOTES_PANEL),
+                                    Button::new("toolbar-toggle-notes")
+                                        .accessibility_id("toolbar.toggle-notes")
+                                        .accessibility_label(t(keys::TOOLTIP_TOOLBAR_NOTES_PANEL))
+                                        .xsmall()
+                                        .icon(IconName::MessageSquareText)
+                                        .map(|b| {
+                                            if self.show_notes {
+                                                b.primary()
+                                            } else {
+                                                b.ghost()
+                                            }
+                                        })
+                                        .on_click(cx.listener(|this, _ev, _window, cx| {
+                                            this.set_notes_visible(!this.show_notes, cx);
+                                        })),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                                .child(with_tooltip(
                                     "toolbar-ai-assistant-tip",
                                     t(keys::TOOLTIP_TOOLBAR_AI_ASSISTANT),
                                     Button::new("toolbar-toggle-ai-assistant")

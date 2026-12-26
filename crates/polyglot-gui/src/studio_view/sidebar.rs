@@ -249,6 +249,9 @@ impl PolyglotStudio {
         if self.show_history {
             self.schedule_history_refresh(HistoryRefreshReason::Navigation, cx);
         }
+        if self.show_notes {
+            self.refresh_notes_panel(cx);
+        }
         let Some(selected_id) = self.find_tree_id_for_active_doc() else {
             return;
         };
@@ -507,6 +510,7 @@ impl PolyglotStudio {
         }
         self.sync_config_editor_readonly(cx);
         self.schedule_history_refresh(HistoryRefreshReason::Navigation, cx);
+        self.refresh_notes_panel(cx);
         cx.notify();
     }
 
@@ -691,6 +695,7 @@ impl PolyglotStudio {
         }
         self.sync_config_editor_readonly(cx);
         self.schedule_history_refresh(HistoryRefreshReason::Navigation, cx);
+        self.refresh_notes_panel(cx);
         cx.notify();
         stop_propagation
     }

@@ -240,6 +240,31 @@ impl TranslationStore {
         Ok(hits)
     }
 
+    /// Resolves the on-disk source file path and 1-based declaration line for `(locale, entry_key)`
+    /// in `project_id`, returning `None` if no matching entry exists.
+    pub fn resolve_entry_location(
+        &self,
+        project_id: i64,
+        source_root: &Path,
+        locale: &str,
+        entry_key: &str,
+    ) -> Result<Option<(PathBuf, Option<usize>)>, PolyglotError> {
+        let entry_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM entries
+                 WHERE project_id = ?1 AND locale = ?2 AND entry_key = ?3
+                 LIMIT 1",
+                params![project_id, locale, entry_key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match entry_id {
+            Some(eid) => lookup_entry_location_by_id(&self.conn, source_root, eid),
+            None => Ok(None),
+        }
+    }
+
     fn search_via_trigram(
         &self,
         project_id: i64,

@@ -9,6 +9,7 @@ mod file_notes;
 mod glossary;
 mod history;
 mod modals;
+mod notes;
 mod project_ops;
 mod sandbox;
 mod session;
@@ -52,8 +53,8 @@ use crate::app_menu::{
     NewSourceFile, NextProjectTab, OpenAbout, OpenProject, OpenRecentProject, OpenSandbox,
     OpenSettings, PrevProjectTab, RemoveStaleKeys, SaveFile, ShowProject, SyncMissingKeys,
     ToggleAiChatPanel, ToggleCommandPalette, ToggleDiagnosticsPanel, ToggleEditor,
-    ToggleHistoryPanel, ToggleSidebar, UpdateTranslations, ZoomWindow, abbreviate_home,
-    set_app_menus_with_panels,
+    ToggleHistoryPanel, ToggleNotesPanel, ToggleSidebar, UpdateTranslations, ZoomWindow,
+    abbreviate_home, set_app_menus_with_panels,
 };
 use crate::command_palette::{
     BUILD_PROJECT_SHORTCUT, COMMAND_PALETTE_SHORTCUT, CommandPaletteEvent, CommandPaletteView,
@@ -77,6 +78,7 @@ use crate::import_wizard_modal::{ImportWizardEvent, ImportWizardModal};
 use crate::message_editor_panel::{
     MessageEditorPanel, MessageEditorPanelEvent, MessageTranslationPhase, UndoAiTranslation,
 };
+use crate::notes_panel::{NotesFilter, NotesPanelView};
 use crate::project_action_modal::{
     ProjectActionKind, ProjectActionModal, ProjectActionModalEvent, ProjectOption,
     SourceFileTypeOption, new_source_file_type_options, render_file_type_dropdown,
@@ -175,6 +177,7 @@ const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
 const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
 
 const DEFAULT_HISTORY_PANEL_WIDTH: f32 = 320.0;
+const DEFAULT_NOTES_PANEL_WIDTH: f32 = 320.0;
 
 const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
 
@@ -253,6 +256,14 @@ pub struct PolyglotStudio {
     term_editor_panel_open: bool,
     glossary_wizard: Entity<GlossaryWizardModal>,
     glossary_wizard_open: bool,
+    notes_panel: Entity<NotesPanelView>,
+    show_notes: bool,
+    notes_panel_width: f32,
+    notes_filter: NotesFilter,
+    notes_locale_override: Option<String>,
+    notes_search_query: String,
+    notes_refresh_gen: u64,
+    notes_refresh_task: Option<Task<()>>,
     history_panel: Entity<HistoryPanelView>,
     history_diff_modal: Entity<HistoryDiffModal>,
     history_diff_modal_open: bool,
@@ -503,6 +514,9 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &ToggleEditor, window, cx| {
                 this.toggle_editor_panel(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleNotesPanel, _, cx| {
+                this.set_notes_visible(!this.show_notes, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleHistoryPanel, _, cx| {
                 this.set_history_visible(!this.show_history, cx);
             }))
@@ -563,10 +577,11 @@ impl Render for PolyglotStudio {
                         .on_resize(move |state: &Entity<ResizableState>, window, cx| {
                             let sizes = state.read(cx).sizes().clone();
                             let left = sizes.first().copied().map(f32::from);
-                            let history = sizes.get(2).copied().map(f32::from);
-                            let right = sizes.get(3).copied().map(f32::from);
+                            let notes = sizes.get(2).copied().map(f32::from);
+                            let history = sizes.get(3).copied().map(f32::from);
+                            let right = sizes.get(4).copied().map(f32::from);
                             studio_resize.update(cx, |s, cx| {
-                                s.handle_main_split_resize(left, history, right, window, cx);
+                                s.handle_main_split_resize(left, notes, history, right, window, cx);
                             });
                         })
                         .child(
@@ -580,6 +595,13 @@ impl Render for PolyglotStudio {
                             resizable_panel()
                                 .visible(show_center)
                                 .child(self.render_center_pane(cx)),
+                        )
+                        .child(
+                            resizable_panel()
+                                .visible(self.show_notes)
+                                .size(px(self.notes_panel_width))
+                                .size_range(px(260.)..px(520.))
+                                .child(self.notes_panel.clone()),
                         )
                         .child(
                             resizable_panel()
@@ -852,6 +874,7 @@ impl PolyglotStudio {
         !self.show_sidebar
             && !self.show_editor
             && !self.show_diagnostics
+            && !self.show_notes
             && !self.show_history
             && !self.show_ai_chat
     }
@@ -886,6 +909,16 @@ impl PolyglotStudio {
     /// Returns the currently open file path in the active project editor, if any.
     pub fn active_file(&self) -> Option<&Path> {
         self.model.active_file().map(PathBuf::as_path)
+    }
+
+    /// Returns the right-hand Notes browser sidebar entity.
+    pub fn notes_panel(&self) -> Entity<NotesPanelView> {
+        self.notes_panel.clone()
+    }
+
+    /// Returns whether the right-hand Notes browser panel is currently visible.
+    pub fn is_notes_visible(&self) -> bool {
+        self.show_notes
     }
 
     /// Returns the History & Time Travel sidebar entity.
@@ -1095,6 +1128,7 @@ impl PolyglotStudio {
         let show_sidebar = settings.layout.show_sidebar;
         let show_editor = settings.layout.show_editor;
         let show_diagnostics = settings.layout.show_diagnostics;
+        let show_notes = settings.layout.show_notes;
         let show_history = settings.layout.show_history;
         let show_ai_chat = settings.layout.show_ai_chat;
         let left_sidebar_width = settings
@@ -1102,6 +1136,11 @@ impl PolyglotStudio {
             .left_sidebar_width
             .unwrap_or(DEFAULT_LEFT_SIDEBAR_WIDTH)
             .clamp(170.0, 420.0);
+        let notes_panel_width = settings
+            .layout
+            .notes_panel_width
+            .unwrap_or(DEFAULT_NOTES_PANEL_WIDTH)
+            .clamp(260.0, 520.0);
         let history_panel_width = settings
             .layout
             .history_panel_width
@@ -1150,6 +1189,8 @@ impl PolyglotStudio {
         let glossary_wizard = cx.new(|cx| GlossaryWizardModal::new(window, cx));
         let glossary_wizard_sub =
             cx.subscribe_in(&glossary_wizard, window, Self::on_glossary_wizard_event);
+        let notes_panel = cx.new(|cx| NotesPanelView::new(window, cx));
+        let notes_panel_sub = cx.subscribe_in(&notes_panel, window, Self::on_notes_panel_event);
         let history_panel = cx.new(|cx| HistoryPanelView::new(window, cx));
         let history_panel_sub =
             cx.subscribe_in(&history_panel, window, Self::on_history_panel_event);
@@ -1245,6 +1286,14 @@ impl PolyglotStudio {
             term_editor_panel_open: false,
             glossary_wizard,
             glossary_wizard_open: false,
+            notes_panel,
+            show_notes,
+            notes_panel_width,
+            notes_filter: NotesFilter::All,
+            notes_locale_override: None,
+            notes_search_query: String::new(),
+            notes_refresh_gen: 0,
+            notes_refresh_task: None,
             history_panel,
             history_diff_modal,
             history_diff_modal_open: false,
@@ -1384,6 +1433,7 @@ impl PolyglotStudio {
                 glossary_view_sub,
                 term_editor_panel_sub,
                 glossary_wizard_sub,
+                notes_panel_sub,
                 history_panel_sub,
                 history_diff_modal_sub,
                 toolbar_search_sub,
@@ -1559,6 +1609,7 @@ impl PolyglotStudio {
         self.show_sidebar = false;
         self.show_editor = false;
         self.show_diagnostics = false;
+        self.show_notes = false;
         self.show_history = false;
         self.show_ai_chat = false;
     }
@@ -1571,6 +1622,7 @@ impl PolyglotStudio {
         self.show_sidebar = layout.show_sidebar;
         self.show_editor = layout.show_editor;
         self.show_diagnostics = layout.show_diagnostics;
+        self.show_notes = layout.show_notes;
         self.show_history = layout.show_history;
         self.show_ai_chat = layout.show_ai_chat;
         if self.all_panels_hidden() {
@@ -1715,6 +1767,7 @@ impl PolyglotStudio {
     fn handle_main_split_resize(
         &mut self,
         left: Option<f32>,
+        notes: Option<f32>,
         history: Option<f32>,
         right: Option<f32>,
         window: &mut Window,
@@ -1726,6 +1779,13 @@ impl PolyglotStudio {
             && w >= 170.0
         {
             self.left_sidebar_width = w.clamp(170.0, 420.0);
+            changed = true;
+        }
+        if self.show_notes
+            && let Some(w) = notes
+            && w >= 260.0
+        {
+            self.notes_panel_width = w.clamp(260.0, 520.0);
             changed = true;
         }
         if self.show_history

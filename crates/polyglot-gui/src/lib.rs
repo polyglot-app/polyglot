@@ -34,6 +34,8 @@ pub mod import_wizard_modal;
 pub mod logging;
 /// Live message preview modal with interactive variable inputs.
 pub mod message_editor_panel;
+/// Right-hand Notes browser sidebar for jumping to message and document locale notes.
+pub mod notes_panel;
 /// Shared consistent-height title bar for all docked panels and split editors.
 pub mod panel_title_bar;
 /// Multi-step modal for project-scoped actions such as creating files, adding languages or adding targets.

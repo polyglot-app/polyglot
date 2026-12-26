@@ -226,9 +226,11 @@ impl PolyglotStudio {
         self.settings.layout.show_sidebar = self.show_sidebar;
         self.settings.layout.show_editor = self.show_editor;
         self.settings.layout.show_diagnostics = self.show_diagnostics;
+        self.settings.layout.show_notes = self.show_notes;
         self.settings.layout.show_history = self.show_history;
         self.settings.layout.show_ai_chat = self.show_ai_chat;
         self.settings.layout.left_sidebar_width = Some(self.left_sidebar_width);
+        self.settings.layout.notes_panel_width = Some(self.notes_panel_width);
         self.settings.layout.history_panel_width = Some(self.history_panel_width);
         self.settings.layout.ai_panel_width = Some(self.ai_panel_width);
         self.settings.layout.diagnostics_height = Some(self.diagnostics_height);
@@ -478,6 +480,7 @@ impl PolyglotStudio {
             show_sidebar: self.show_sidebar,
             show_editor: self.show_editor,
             show_diagnostics: self.show_diagnostics,
+            show_notes: self.show_notes,
             show_history: self.show_history,
             show_ai_chat: self.show_ai_chat,
         }

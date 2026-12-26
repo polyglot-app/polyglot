@@ -365,6 +365,7 @@ impl PolyglotStudio {
             self.refresh_statuses_for_glossary_change(window, cx);
             self.invalidate_history_cache();
             self.schedule_history_refresh(HistoryRefreshReason::DataChanged, cx);
+            self.refresh_notes_panel(cx);
             cx.notify();
             return;
         };
@@ -469,6 +470,7 @@ impl PolyglotStudio {
         if !self.reconcile_database_presence(window, cx) {
             self.invalidate_history_cache();
             self.schedule_history_refresh(HistoryRefreshReason::DataChanged, cx);
+            self.refresh_notes_panel(cx);
         }
     }
 
