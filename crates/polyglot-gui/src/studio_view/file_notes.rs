@@ -1048,6 +1048,8 @@ impl PolyglotStudio {
                                     .label(t(keys::EDITOR_NOTE_DELETE_BTN))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.save_editing_file_note(true, window, cx);
+                                        this.source_editor
+                                            .update(cx, |ed, cx| ed.focus(window, cx));
                                     })),
                             )
                         }))
@@ -1062,8 +1064,10 @@ impl PolyglotStudio {
                                         .xsmall()
                                         .ghost()
                                         .label(t(keys::EDITOR_NOTE_CANCEL_BTN))
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                        .on_click(cx.listener(|this, _, window, cx| {
                                             this.cancel_editing_file_note(cx);
+                                            this.source_editor
+                                                .update(cx, |ed, cx| ed.focus(window, cx));
                                         })),
                                 )
                                 .child(
@@ -1075,6 +1079,8 @@ impl PolyglotStudio {
                                         .label(t(keys::EDITOR_NOTE_SAVE_BTN))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.save_editing_file_note(false, window, cx);
+                                            this.source_editor
+                                                .update(cx, |ed, cx| ed.focus(window, cx));
                                         })),
                                 ),
                         ),

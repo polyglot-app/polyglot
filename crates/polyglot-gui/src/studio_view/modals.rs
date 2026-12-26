@@ -922,7 +922,7 @@ impl PolyglotStudio {
         let action: DeferredStudioAction =
             std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(on_proceed))));
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let studio_discard = studio_entity.clone();
             let action_discard = action.clone();
             let studio_save = studio_entity.clone();
@@ -1055,7 +1055,7 @@ impl PolyglotStudio {
             ],
         );
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let studio_delete = studio_entity.clone();
             let rel_delete = rel_path.clone();
             dialog
@@ -1206,7 +1206,7 @@ impl PolyglotStudio {
             ],
         );
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let studio_delete = studio_entity.clone();
             let key_delete = key.clone();
             dialog
@@ -1364,7 +1364,7 @@ impl PolyglotStudio {
             &[("count", (count as i64).into())],
         );
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let studio_delete = studio_entity.clone();
             let to_delete = eligible.clone();
             let preview_list = preview_keys.clone();

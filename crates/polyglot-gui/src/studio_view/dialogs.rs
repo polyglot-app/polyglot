@@ -309,7 +309,7 @@ impl PolyglotStudio {
         let locale_for_btn = locale;
         let input_for_btn = name_input.clone();
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let err_msg = studio.read(cx).file_dialog_error.clone();
             let selected_ext = studio.read(cx).file_dialog_ext;
             let hint = tf(keys::DIALOG_NEW_FILE_HINT, &[("ext", selected_ext.into())]);
@@ -453,7 +453,7 @@ impl PolyglotStudio {
         let locale_for_btn = locale;
         let input_for_btn = name_input.clone();
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let err_msg = studio.read(cx).file_dialog_error.clone();
             let studio_create = studio.clone();
             let input_create = input_for_btn.clone();
@@ -604,7 +604,7 @@ impl PolyglotStudio {
         let studio = cx.entity().clone();
         let input_for_btn = name_input.clone();
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let err_msg = studio.read(cx).file_dialog_error.clone();
             let studio_ok = studio.clone();
             let input_ok = input_for_btn.clone();
@@ -717,7 +717,7 @@ impl PolyglotStudio {
         let body = tf(keys::DIALOG_DELETE_FOLDER_BODY, &[("name", name.into())]);
         let studio = cx.entity().clone();
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let studio_del = studio.clone();
             let path_del = folder_path.clone();
             dialog
@@ -855,7 +855,7 @@ impl PolyglotStudio {
         let hint = tf(keys::DIALOG_RENAME_FILE_HINT, &[("ext", ext.into())]);
         let input_for_btn = name_input.clone();
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let err_msg = studio.read(cx).file_dialog_error.clone();
             let studio_rename = studio.clone();
             let input_rename = input_for_btn.clone();
@@ -1018,7 +1018,7 @@ impl PolyglotStudio {
         );
         let studio = cx.entity().clone();
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let err_msg = studio.read(cx).file_dialog_error.clone();
             let studio_delete = studio.clone();
             let path_delete = path.clone();
@@ -1147,7 +1147,7 @@ impl PolyglotStudio {
             ],
         );
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let err_msg = studio_entity.read(cx).file_dialog_error.clone();
             let studio_delete = studio_entity.clone();
             let locale_delete = locale.clone();
@@ -1291,7 +1291,7 @@ impl PolyglotStudio {
             .target_output_paths_preview(project_ix, &target_ids);
         let studio = cx.entity().clone();
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let err_msg = studio.read(cx).file_dialog_error.clone();
             let studio_remove = studio.clone();
             let ids_remove = target_ids.clone();
@@ -1449,7 +1449,7 @@ impl PolyglotStudio {
         };
         let info = build_project_info_snapshot(proj);
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let info = info.clone();
             dialog
                 .title(t(keys::DIALOG_PROJECT_INFO_TITLE))
@@ -1513,7 +1513,7 @@ impl PolyglotStudio {
             .clone()
             .unwrap_or_else(|| t(keys::DIALOG_ABOUT_TAGLINE));
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let build_tag = Tag::secondary()
                 .xsmall()
                 .outline()
@@ -1573,7 +1573,7 @@ impl PolyglotStudio {
             return;
         };
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let info = info.clone();
             let mut content = v_flex().w_full().min_w_0().pr_4().gap_3().child(
                 div()

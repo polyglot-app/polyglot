@@ -404,6 +404,15 @@ impl Render for PolyglotStudio {
             return self.render_database_missing_screen(cx);
         }
 
+        // Recover focus if no dialog/sheet is active and nothing is focused at all. Without focus
+        // inside `PolyglotStudio`, macOS greys out all menu items and key bindings stop working.
+        if !window.has_active_dialog(cx)
+            && !window.has_active_sheet(cx)
+            && window.focused(cx).is_none()
+        {
+            Self::defer_restore_studio_focus(self.focus_handle.clone(), true, window, cx);
+        }
+
         v_flex()
             .id("polyglot-studio-root")
             .accessibility_id("studio.root")
@@ -505,23 +514,38 @@ impl Render for PolyglotStudio {
             .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
                 this.toggle_command_palette(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleDiagnosticsPanel, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleDiagnosticsPanel, window, cx| {
                 this.set_diagnostics_visible(!this.show_diagnostics, cx);
+                if !this.show_diagnostics {
+                    this.focus_handle.focus(window, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
                 this.set_sidebar_visible(!this.show_sidebar, cx);
+                if !this.show_sidebar {
+                    this.focus_handle.focus(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleEditor, window, cx| {
                 this.toggle_editor_panel(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleNotesPanel, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleNotesPanel, window, cx| {
                 this.set_notes_visible(!this.show_notes, cx);
+                if !this.show_notes {
+                    this.focus_handle.focus(window, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &ToggleHistoryPanel, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleHistoryPanel, window, cx| {
                 this.set_history_visible(!this.show_history, cx);
+                if !this.show_history {
+                    this.focus_handle.focus(window, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &ToggleAiChatPanel, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleAiChatPanel, window, cx| {
                 this.set_ai_chat_visible(!this.show_ai_chat, cx);
+                if !this.show_ai_chat {
+                    this.focus_handle.focus(window, cx);
+                }
             }))
             .on_action(cx.listener(
                 |this, _: &crate::editor_notes::EditEditorNote, window, cx| {
@@ -1538,6 +1562,12 @@ impl PolyglotStudio {
             }
             HostCommand::CloseModal => {
                 if self.active_extension_modal.take().is_some() {
+                    if !window.has_active_dialog(cx)
+                        && !window.has_active_sheet(cx)
+                        && !self.focus_handle.contains_focused(window, cx)
+                    {
+                        self.focus_handle.focus(window, cx);
+                    }
                     cx.notify();
                 }
             }
@@ -1547,19 +1577,73 @@ impl PolyglotStudio {
         }
     }
 
+    /// Defers restoring focus to [`PolyglotStudio`] when no modal dialog or sheet is active.
+    fn defer_restore_studio_focus(
+        focus_handle: FocusHandle,
+        only_if_lost: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.defer(cx, move |window, cx| {
+            if window.has_active_dialog(cx) || window.has_active_sheet(cx) {
+                return;
+            }
+            if only_if_lost && window.focused(cx).is_some() {
+                return;
+            }
+            focus_handle.focus(window, cx);
+        });
+    }
+
+    /// Opens a modal dialog and guarantees focus returns to [`PolyglotStudio`] when it closes,
+    /// preventing macOS menu items from greying out or studio key bindings from stopping.
+    pub(super) fn open_studio_dialog<F>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        build: F,
+    ) where
+        F: Fn(
+                gpui_kit::component::dialog::Dialog,
+                &mut Window,
+                &mut App,
+            ) -> gpui_kit::component::dialog::Dialog
+            + 'static,
+    {
+        if window.focused(cx).is_none() {
+            self.focus_handle.focus(window, cx);
+        }
+        let focus_handle = self.focus_handle.clone();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let restore = focus_handle.clone();
+            build(dialog, window, cx).on_close(move |_, window, cx| {
+                Self::defer_restore_studio_focus(restore.clone(), false, window, cx);
+            })
+        });
+    }
+
     fn open_error_dialog(
         title: String,
         detail: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let studio = cx.entity().clone();
         window.open_dialog(cx, move |dialog, _, cx| {
-            dialog.title(title.clone()).w(px(460.)).child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().foreground)
-                    .child(detail.clone()),
-            )
+            let studio_for_close = studio.clone();
+            dialog
+                .title(title.clone())
+                .w(px(460.))
+                .on_close(move |_, window, cx| {
+                    let focus_handle = studio_for_close.read(cx).focus_handle.clone();
+                    Self::defer_restore_studio_focus(focus_handle, false, window, cx);
+                })
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .child(detail.clone()),
+                )
         });
     }
 
@@ -1595,6 +1679,9 @@ impl PolyglotStudio {
             return;
         }
         self.set_editor_visible(!self.show_editor, cx);
+        if !self.show_editor {
+            self.focus_handle.focus(window, cx);
+        }
     }
 
     /// Shows or hides the center editor pane and updates menu checkmarks and persisted layout.

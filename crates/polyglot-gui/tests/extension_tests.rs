@@ -503,4 +503,56 @@ fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestA
             .iter()
             .any(|ev| matches!(ev, StudioEvent::ProjectClosed { .. }))
     );
+
+    // Regression: opening Settings via OpenSettings, editing profile username, hitting Enter,
+    // and letting the dialog close must return focus to PolyglotStudio so menu actions and
+    // OpenSettings key bindings keep working.
+    vcx.update(|window, cx| {
+        let handle = studio.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        window.render_frame(cx);
+        window.dispatch_action(Box::new(polyglot_gui::app_menu::OpenSettings), cx);
+        window.render_frame(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx), "Settings dialog should open");
+        window
+            .within("settings-profile-username-wrap")
+            .click("input-state", cx);
+        window.render_frame(cx);
+    });
+    vcx.simulate_input("new-name");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        if window.has_active_dialog(cx) {
+            window.close_dialog(cx);
+        }
+        window.render_frame(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !window.has_active_dialog(cx),
+            "Settings dialog should be closed"
+        );
+        assert!(
+            studio.read(cx).focus_handle(cx).contains_focused(window, cx),
+            "PolyglotStudio must retain focus after closing Settings so menu items and key bindings stay enabled"
+        );
+        // Dispatching OpenSettings again must re-open the dialog without clicking the window.
+        window.dispatch_action(Box::new(polyglot_gui::app_menu::OpenSettings), cx);
+        window.render_frame(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.has_active_dialog(cx),
+            "OpenSettings key binding must still work after editing profile name + Enter"
+        );
+    });
 }

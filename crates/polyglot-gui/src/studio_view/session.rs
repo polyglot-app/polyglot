@@ -419,7 +419,7 @@ impl PolyglotStudio {
             } else {
                 err.to_string()
             };
-            window.open_dialog(cx, move |dialog, _, cx| {
+            self.open_studio_dialog(window, cx, move |dialog, _, cx| {
                 dialog
                     .title(t(keys::DIALOG_OPEN_ERROR_TITLE))
                     .w(px(460.))

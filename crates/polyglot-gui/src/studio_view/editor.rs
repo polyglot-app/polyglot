@@ -943,7 +943,7 @@ impl PolyglotStudio {
         let action: modals::DeferredStudioAction =
             std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(on_proceed))));
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let studio_discard = studio_entity.clone();
             let action_discard = action.clone();
             let studio_save = studio_entity.clone();
@@ -2133,7 +2133,7 @@ impl PolyglotStudio {
             PromptsEditorTab::System => t(keys::DIALOG_RESET_SYSTEM_PROMPT_BODY),
             PromptsEditorTab::QuickPrompts => t(keys::DIALOG_RESET_QUICK_PROMPTS_BODY),
         };
-        window.open_dialog(cx, move |dialog, _, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _, cx| {
             let studio_confirm = studio.clone();
             dialog
                 .title(t(keys::DIALOG_RESET_PROMPTS_TITLE))

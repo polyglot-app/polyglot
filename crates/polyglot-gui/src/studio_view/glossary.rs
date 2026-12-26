@@ -925,7 +925,7 @@ impl PolyglotStudio {
             });
         };
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let on_discard = on_discard.clone();
             let on_save = on_save.clone();
             dialog
@@ -1159,7 +1159,7 @@ impl PolyglotStudio {
             ],
         );
 
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let studio_delete = studio_entity.clone();
             let gid = glossary_id.clone();
             let gname = glossary_name.clone();
@@ -1433,7 +1433,7 @@ impl PolyglotStudio {
             &[("name", name.as_str().into())],
         );
         let studio_entity = cx.entity().clone();
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, _window, cx| {
             let studio_delete = studio_entity.clone();
             let id_delete = glossary_id.clone();
             dialog

@@ -322,7 +322,7 @@ impl PolyglotStudio {
         }
 
         let studio = cx.entity().clone();
-        window.open_dialog(cx, move |dialog, window, cx| {
+        self.open_studio_dialog(window, cx, move |dialog, window, cx| {
             let active_tab = studio.read(cx).settings_active_tab;
             let current_pref = studio.read(cx).settings.theme;
             let current_palette = studio.read(cx).settings.palette;
