@@ -1,10 +1,36 @@
-//! Formal visual UI state models, window screen state machine, and unified overlay stack for
-//! `PolyglotStudio`.
+//! Formal visual UI state models, window screen state machine, unified overlay stack, and
+//! persisted multi-window `ui_state.json` tree for `PolyglotStudio`.
 
-use crate::settings::SavedLayoutState;
-use gpui_kit::WeakFocusHandle;
+use crate::history_panel::HistoryFilter;
+use crate::notes_panel::NotesFilter;
+use crate::project_summary::{DocumentSummaryFilter, SummaryFilter};
+use gpui_kit::{Bounds, ListOffset, Point, Size, WeakFocusHandle, WindowBounds, px};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+/// Current on-disk schema version for `ui_state.json`.
+pub const UI_STATE_SCHEMA_VERSION: u32 = 1;
+
+/// Maximum number of per-window UI state entries retained in `ui_state.json`.
+pub const MAX_PERSISTED_WINDOWS: usize = 16;
+
+/// Default logical width of the left project tree sidebar.
+pub const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
+
+/// Default logical width of the right Notes sidebar.
+pub const DEFAULT_NOTES_PANEL_WIDTH: f32 = 320.0;
+
+/// Default logical width of the right History & Time Travel sidebar.
+pub const DEFAULT_HISTORY_PANEL_WIDTH: f32 = 320.0;
+
+/// Default logical width of the right AI Assistant sidebar.
+pub const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
+
+/// Default logical height of the bottom Diagnostics panel.
+pub const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
 
 /// Standard width in logical pixels for host-managed extension overlay side panels.
 pub const EXTENSION_SIDE_PANEL_WIDTH_PX: f32 = 340.0;
@@ -404,55 +430,133 @@ impl WindowScreen {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_schema_version() -> u32 {
+    UI_STATE_SCHEMA_VERSION
+}
+
+fn default_left_sidebar_width() -> f32 {
+    DEFAULT_LEFT_SIDEBAR_WIDTH
+}
+
+fn default_notes_panel_width() -> f32 {
+    DEFAULT_NOTES_PANEL_WIDTH
+}
+
+fn default_history_panel_width() -> f32 {
+    DEFAULT_HISTORY_PANEL_WIDTH
+}
+
+fn default_ai_panel_width() -> f32 {
+    DEFAULT_AI_PANEL_WIDTH
+}
+
+fn default_diagnostics_height() -> f32 {
+    DEFAULT_DIAGNOSTICS_HEIGHT
+}
+
+fn clamp_finite(value: f32, default: f32, min: f32, max: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        default
+    }
+}
+
 /// Docked panel visibility and split geometry for the [`ScreenMode::Studio`] shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DockLayoutState {
     /// Whether the left project tree sidebar is visible.
+    #[serde(default = "default_true")]
     pub show_sidebar: bool,
     /// Whether the center editor / summary pane is visible.
+    #[serde(default = "default_true")]
     pub show_editor: bool,
     /// Whether the bottom diagnostics panel is visible.
+    #[serde(default = "default_true")]
     pub show_diagnostics: bool,
     /// Whether the right-hand Notes sidebar is visible.
+    #[serde(default)]
     pub show_notes: bool,
     /// Whether the right-hand History sidebar is visible.
+    #[serde(default)]
     pub show_history: bool,
     /// Whether the right-hand AI Assistant sidebar is visible.
+    #[serde(default = "default_true")]
     pub show_ai_chat: bool,
     /// Width of the left sidebar in logical pixels.
+    #[serde(default = "default_left_sidebar_width")]
     pub left_sidebar_width: f32,
     /// Width of the Notes sidebar in logical pixels.
+    #[serde(default = "default_notes_panel_width")]
     pub notes_panel_width: f32,
     /// Width of the History sidebar in logical pixels.
+    #[serde(default = "default_history_panel_width")]
     pub history_panel_width: f32,
     /// Width of the AI Assistant sidebar in logical pixels.
+    #[serde(default = "default_ai_panel_width")]
     pub ai_panel_width: f32,
     /// Height of the bottom diagnostics panel in logical pixels.
+    #[serde(default = "default_diagnostics_height")]
     pub diagnostics_height: f32,
 }
 
-impl DockLayoutState {
-    /// Constructs a [`DockLayoutState`] from a persisted [`SavedLayoutState`] and fallback sizes.
-    pub fn from_saved(
-        saved: &SavedLayoutState,
-        default_left: f32,
-        default_notes: f32,
-        default_history: f32,
-        default_ai: f32,
-        default_diagnostics: f32,
-    ) -> Self {
+impl Default for DockLayoutState {
+    fn default() -> Self {
         Self {
-            show_sidebar: saved.show_sidebar,
-            show_editor: saved.show_editor,
-            show_diagnostics: saved.show_diagnostics,
-            show_notes: saved.show_notes,
-            show_history: saved.show_history,
-            show_ai_chat: saved.show_ai_chat,
-            left_sidebar_width: saved.left_sidebar_width.unwrap_or(default_left),
-            notes_panel_width: saved.notes_panel_width.unwrap_or(default_notes),
-            history_panel_width: saved.history_panel_width.unwrap_or(default_history),
-            ai_panel_width: saved.ai_panel_width.unwrap_or(default_ai),
-            diagnostics_height: saved.diagnostics_height.unwrap_or(default_diagnostics),
+            show_sidebar: true,
+            show_editor: true,
+            show_diagnostics: true,
+            show_notes: false,
+            show_history: false,
+            show_ai_chat: true,
+            left_sidebar_width: DEFAULT_LEFT_SIDEBAR_WIDTH,
+            notes_panel_width: DEFAULT_NOTES_PANEL_WIDTH,
+            history_panel_width: DEFAULT_HISTORY_PANEL_WIDTH,
+            ai_panel_width: DEFAULT_AI_PANEL_WIDTH,
+            diagnostics_height: DEFAULT_DIAGNOSTICS_HEIGHT,
+        }
+    }
+}
+
+impl DockLayoutState {
+    /// Returns a copy with all panel dimensions clamped to valid finite UI ranges.
+    pub fn clamped(&self) -> Self {
+        Self {
+            show_sidebar: self.show_sidebar,
+            show_editor: self.show_editor,
+            show_diagnostics: self.show_diagnostics,
+            show_notes: self.show_notes,
+            show_history: self.show_history,
+            show_ai_chat: self.show_ai_chat,
+            left_sidebar_width: clamp_finite(
+                self.left_sidebar_width,
+                DEFAULT_LEFT_SIDEBAR_WIDTH,
+                170.0,
+                420.0,
+            ),
+            notes_panel_width: clamp_finite(
+                self.notes_panel_width,
+                DEFAULT_NOTES_PANEL_WIDTH,
+                260.0,
+                520.0,
+            ),
+            history_panel_width: clamp_finite(
+                self.history_panel_width,
+                DEFAULT_HISTORY_PANEL_WIDTH,
+                260.0,
+                520.0,
+            ),
+            ai_panel_width: clamp_finite(self.ai_panel_width, DEFAULT_AI_PANEL_WIDTH, 260.0, 560.0),
+            diagnostics_height: clamp_finite(
+                self.diagnostics_height,
+                DEFAULT_DIAGNOSTICS_HEIGHT,
+                110.0,
+                460.0,
+            ),
         }
     }
 
@@ -465,19 +569,366 @@ impl DockLayoutState {
             && !self.show_history
             && !self.show_ai_chat
     }
+}
 
-    /// Writes this dock layout into a [`SavedLayoutState`].
-    pub fn write_to_saved(&self, target: &mut SavedLayoutState) {
-        target.show_sidebar = self.show_sidebar;
-        target.show_editor = self.show_editor;
-        target.show_diagnostics = self.show_diagnostics;
-        target.show_notes = self.show_notes;
-        target.show_history = self.show_history;
-        target.show_ai_chat = self.show_ai_chat;
-        target.left_sidebar_width = Some(self.left_sidebar_width);
-        target.notes_panel_width = Some(self.notes_panel_width);
-        target.history_panel_width = Some(self.history_panel_width);
-        target.ai_panel_width = Some(self.ai_panel_width);
-        target.diagnostics_height = Some(self.diagnostics_height);
+/// Persisted focused document inside an open project tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SavedActiveDocument {
+    /// Project-wide translation status overview.
+    ProjectSummary,
+    /// Editable source file (`.mf2`) or `polyglot.toml`.
+    Source {
+        /// Path to the active source or configuration file.
+        path: PathBuf,
+    },
+    /// Read-only compiled output asset identified stably by target ID and relative path.
+    Output {
+        /// Configured target identifier that produced the output file.
+        target_id: String,
+        /// Path of the output file relative to the target output directory.
+        relative_path: PathBuf,
+    },
+    /// Open CAT glossary document identified by its stable glossary ID.
+    Glossary {
+        /// Stable identifier of the open glossary.
+        glossary_id: String,
+    },
+}
+
+/// Persisted main window bounds & maximized state.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindowBounds {
+    /// Window horizontal origin in logical pixels.
+    pub x: f32,
+    /// Window vertical origin in logical pixels.
+    pub y: f32,
+    /// Window width in logical pixels.
+    pub width: f32,
+    /// Window height in logical pixels.
+    pub height: f32,
+    /// Whether the window was maximized or fullscreen.
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+impl SavedWindowBounds {
+    /// Creates a [`SavedWindowBounds`] from GPUI [`WindowBounds`].
+    pub fn from_window_bounds(wb: WindowBounds) -> Self {
+        let (bounds, maximized) = match wb {
+            WindowBounds::Windowed(b) => (b, false),
+            WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
+        };
+        Self {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+            maximized,
+        }
+    }
+
+    /// Converts these saved bounds back into GPUI [`WindowBounds`] if the dimensions are valid.
+    pub fn to_window_bounds(self) -> Option<WindowBounds> {
+        if !self.x.is_finite()
+            || !self.y.is_finite()
+            || !self.width.is_finite()
+            || !self.height.is_finite()
+            || self.width < 400.0
+            || self.height < 300.0
+        {
+            return None;
+        }
+        let bounds = Bounds {
+            origin: Point {
+                x: px(self.x),
+                y: px(self.y),
+            },
+            size: Size {
+                width: px(self.width),
+                height: px(self.height),
+            },
+        };
+        if self.maximized {
+            Some(WindowBounds::Maximized(bounds))
+        } else {
+            Some(WindowBounds::Windowed(bounds))
+        }
+    }
+}
+
+/// Serializable virtualized list scroll offset matching GPUI's [`ListOffset`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SavedListOffset {
+    /// Topmost visible item index.
+    pub item_ix: usize,
+    /// Pixel offset within the topmost visible item.
+    pub offset_in_item_px: f32,
+}
+
+impl SavedListOffset {
+    /// Converts a GPUI [`ListOffset`] into a serializable [`SavedListOffset`].
+    pub fn from_list_offset(offset: ListOffset) -> Self {
+        let px_val = f32::from(offset.offset_in_item);
+        Self {
+            item_ix: offset.item_ix,
+            offset_in_item_px: if px_val.is_finite() { px_val } else { 0.0 },
+        }
+    }
+
+    /// Converts this [`SavedListOffset`] back into a GPUI [`ListOffset`].
+    pub fn to_list_offset(self) -> ListOffset {
+        let offset = if self.offset_in_item_px.is_finite() {
+            self.offset_in_item_px
+        } else {
+            0.0
+        };
+        ListOffset {
+            item_ix: self.item_ix,
+            offset_in_item: px(offset),
+        }
+    }
+}
+
+/// Persisted visual state for a single open project tab.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProjectTabUiState {
+    /// Project root directory containing `polyglot.toml`.
+    pub root_dir: PathBuf,
+    /// Last focused document (summary, source/config file, compiled output, or glossary).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_doc: Option<SavedActiveDocument>,
+    /// Stable keys of expanded sidebar tree nodes belonging to this project.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub tree_expanded_ids: BTreeSet<String>,
+    /// Active message status filter in the Project Summary view.
+    #[serde(default)]
+    pub summary_filter: SummaryFilter,
+    /// Active document status filter in the Project Summary view.
+    #[serde(default)]
+    pub summary_doc_filter: DocumentSummaryFilter,
+    /// Scroll position of the Project Summary list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_scroll: Option<SavedListOffset>,
+    /// Scroll position of the Glossary terms list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glossary_scroll: Option<SavedListOffset>,
+    /// Last `(line, character)` cursor position in the raw source editor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_cursor: Option<(usize, usize)>,
+    /// Last selected locale filter in the History sidebar for this project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_locale: Option<String>,
+}
+
+/// Persisted visual and session state for a single `PolyglotStudio` window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindowUiState {
+    /// Stable key identifying this window's workspace/project set (or `"primary"` when empty).
+    pub window_key: String,
+    /// Window position, dimensions, and maximized state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<SavedWindowBounds>,
+    /// Coarse top-level screen mode.
+    #[serde(default)]
+    pub screen: ScreenMode,
+    /// Docked panel visibility and split dimensions.
+    #[serde(default)]
+    pub dock: DockLayoutState,
+    /// Open workspace root directories in display order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_workspaces: Vec<PathBuf>,
+    /// Expanded workspace-level sidebar tree node keys (`ws:...`, `ws-gloss-root:...`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub workspace_tree_expanded_ids: BTreeSet<String>,
+    /// Open project tabs in display order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ProjectTabUiState>,
+    /// Root directory of the currently focused project tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_project: Option<PathBuf>,
+    /// Unsent draft text in the AI Assistant prompt input.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub no_project_ai_draft: String,
+    /// Active filter in the Notes sidebar.
+    #[serde(default)]
+    pub notes_filter: NotesFilter,
+    /// Active filter in the History sidebar.
+    #[serde(default)]
+    pub history_filter: HistoryFilter,
+    /// Whether the History sidebar only shows edited revisions.
+    #[serde(default = "default_true")]
+    pub history_edited_only: bool,
+    /// Opaque extension-owned UI state keyed by extension namespace (e.g. `"extension"`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub extensions: HashMap<String, serde_json::Value>,
+}
+
+impl Default for WindowUiState {
+    fn default() -> Self {
+        Self {
+            window_key: "primary".to_string(),
+            bounds: None,
+            screen: ScreenMode::Studio,
+            dock: DockLayoutState::default(),
+            open_workspaces: Vec::new(),
+            workspace_tree_expanded_ids: BTreeSet::new(),
+            projects: Vec::new(),
+            active_project: None,
+            no_project_ai_draft: String::new(),
+            notes_filter: NotesFilter::All,
+            history_filter: HistoryFilter::All,
+            history_edited_only: true,
+            extensions: HashMap::new(),
+        }
+    }
+}
+
+/// Computes a deterministic, human-readable window key from the window's open workspace and
+/// project root directories (or `"primary"` if none are open).
+pub fn compute_window_key(open_workspaces: &[PathBuf], project_roots: &[PathBuf]) -> String {
+    let mut keys: Vec<String> = open_workspaces
+        .iter()
+        .chain(project_roots.iter())
+        .map(|p| {
+            p.canonicalize()
+                .unwrap_or_else(|_| p.clone())
+                .display()
+                .to_string()
+        })
+        .collect();
+    keys.sort();
+    keys.dedup();
+    if keys.is_empty() {
+        "primary".to_string()
+    } else {
+        keys.join("|")
+    }
+}
+
+fn ui_state_file_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// Root serializable visual UI state tree persisted in `<polyglot_data_dir>/ui_state.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersistedUiState {
+    /// Schema version (`UI_STATE_SCHEMA_VERSION`). Unknown future versions fall back to defaults.
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    /// Fallback dock layout applied to newly opened windows.
+    #[serde(default)]
+    pub default_layout: DockLayoutState,
+    /// Most-recently-saved per-window UI states (most recent first).
+    #[serde(default)]
+    pub windows: Vec<WindowUiState>,
+}
+
+impl Default for PersistedUiState {
+    fn default() -> Self {
+        Self {
+            schema_version: UI_STATE_SCHEMA_VERSION,
+            default_layout: DockLayoutState::default(),
+            windows: Vec::new(),
+        }
+    }
+}
+
+impl PersistedUiState {
+    /// Resolves `<polyglot_data_dir>/ui_state.json` via [`polyglot_lib::resolve_storage_dir`].
+    pub fn ui_state_path() -> Option<PathBuf> {
+        polyglot_lib::resolve_storage_dir()
+            .ok()
+            .map(|dir| dir.join("ui_state.json"))
+    }
+
+    /// Loads `ui_state.json` from the default Polyglot data directory, falling back to defaults
+    /// when missing, corrupt, or carrying an unsupported schema version.
+    pub fn load() -> Self {
+        let Some(path) = Self::ui_state_path() else {
+            return Self::default();
+        };
+        Self::load_from(&path)
+    }
+
+    /// Loads `ui_state.json` from an explicit path, falling back to defaults on any read/parse
+    /// error or unsupported schema version.
+    pub fn load_from(path: &Path) -> Self {
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let Ok(mut state) = serde_json::from_str::<PersistedUiState>(&raw) else {
+            return Self::default();
+        };
+        if state.schema_version != UI_STATE_SCHEMA_VERSION {
+            return Self::default();
+        }
+        state.default_layout = state.default_layout.clamped();
+        for win in &mut state.windows {
+            win.dock = win.dock.clamped();
+        }
+        state.windows.truncate(MAX_PERSISTED_WINDOWS);
+        state
+    }
+
+    /// Returns the primary (most recently saved) window state, if any.
+    pub fn primary_window(&self) -> Option<&WindowUiState> {
+        self.windows.first()
+    }
+
+    /// Looks up a persisted window state by its stable `window_key`.
+    pub fn window_for_key(&self, key: &str) -> Option<&WindowUiState> {
+        self.windows.iter().find(|w| w.window_key == key)
+    }
+
+    /// Inserts or updates `window_state` at the front of `windows`, removing any superseded entry
+    /// matching `previous_key` or `window_state.window_key`, and updates `default_layout`.
+    pub fn upsert_window(&mut self, previous_key: Option<&str>, mut window_state: WindowUiState) {
+        window_state.dock = window_state.dock.clamped();
+        self.default_layout = window_state.dock.clone();
+        self.windows.retain(|existing| {
+            existing.window_key != window_state.window_key
+                && previous_key.is_none_or(|prev| existing.window_key != prev)
+        });
+        self.windows.insert(0, window_state);
+        self.windows.truncate(MAX_PERSISTED_WINDOWS);
+    }
+
+    /// Persists this state atomically as pretty JSON to `path`.
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_name = format!("ui_state.{}.{nanos}.tmp", std::process::id());
+        let tmp_path = path.with_file_name(tmp_name);
+        std::fs::write(&tmp_path, json)?;
+        if let Err(err) = std::fs::rename(&tmp_path, path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Atomically merges a single window's state into `path` under a process-wide mutex so
+    /// concurrent saves from multiple windows never clobber one another.
+    pub fn merge_and_save_window(
+        path: &Path,
+        previous_key: Option<&str>,
+        window_state: WindowUiState,
+    ) -> std::io::Result<()> {
+        let _guard = ui_state_file_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut persisted = Self::load_from(path);
+        persisted.schema_version = UI_STATE_SCHEMA_VERSION;
+        persisted.upsert_window(previous_key, window_state);
+        persisted.save_to(path)
     }
 }

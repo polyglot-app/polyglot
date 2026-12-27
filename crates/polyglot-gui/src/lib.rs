@@ -72,8 +72,12 @@ pub mod workspace_model;
 pub use gpui_kit;
 pub use panel_title_bar::{PANEL_TITLE_BAR_HEIGHT_REMS, PanelTitleBar};
 pub use ui_state::{
-    DockLayoutState, EXTENSION_SIDE_PANEL_WIDTH_PX, OverlayEntry, OverlayId, OverlaySlideAnim,
-    OverlayStack, OverlayTier, ScreenMode, WindowScreen,
+    DEFAULT_AI_PANEL_WIDTH, DEFAULT_DIAGNOSTICS_HEIGHT, DEFAULT_HISTORY_PANEL_WIDTH,
+    DEFAULT_LEFT_SIDEBAR_WIDTH, DEFAULT_NOTES_PANEL_WIDTH, DockLayoutState,
+    EXTENSION_SIDE_PANEL_WIDTH_PX, OverlayEntry, OverlayId, OverlaySlideAnim, OverlayStack,
+    OverlayTier, PersistedUiState, ProjectTabUiState, SavedActiveDocument, SavedListOffset,
+    SavedWindowBounds, ScreenMode, UI_STATE_SCHEMA_VERSION, WindowScreen, WindowUiState,
+    compute_window_key,
 };
 
 pub use extension::{
@@ -352,26 +356,31 @@ fn default_window_bounds(cx: &gpui_kit::App) -> WindowBounds {
 fn default_startup(
     explicit_cli_paths: &[PathBuf],
     cx: &gpui_kit::App,
-) -> (settings::GuiSettings, Vec<PathBuf>, WindowBounds) {
-    let saved = settings::GuiSettings::load();
+) -> (
+    settings::GuiSettings,
+    PersistedUiState,
+    Vec<PathBuf>,
+    WindowBounds,
+) {
+    let saved_settings = settings::GuiSettings::load();
+    let saved_ui = PersistedUiState::load();
+    let primary = saved_ui.primary_window();
     let mut paths = explicit_cli_paths.to_vec();
     // Only auto-open ./polyglot.toml when the user has no saved session projects or workspaces.
-    if paths.is_empty()
-        && saved.session.open_projects.is_empty()
-        && saved.session.open_workspaces.is_empty()
-    {
+    let has_saved_session =
+        primary.is_some_and(|w| !w.projects.is_empty() || !w.open_workspaces.is_empty());
+    if paths.is_empty() && !has_saved_session {
         let cwd_toml = PathBuf::from("polyglot.toml");
         if cwd_toml.exists() {
             let abs = std::path::absolute(&cwd_toml).unwrap_or(cwd_toml);
             paths.push(abs);
         }
     }
-    let bounds = saved
-        .layout
-        .window_bounds
+    let bounds = primary
+        .and_then(|w| w.bounds)
         .and_then(|wb| wb.to_window_bounds())
         .unwrap_or_else(|| default_window_bounds(cx));
-    (saved, paths, bounds)
+    (saved_settings, saved_ui, paths, bounds)
 }
 
 /// Snapshot of an open window for rendering inside the native Window menu.
@@ -763,9 +772,10 @@ pub fn run_with_extension(brand: AppBrand, ext: Box<dyn StudioExtension>) {
         cx.set_global(WindowRegistry::default());
 
         #[cfg(debug_assertions)]
-        let (saved_settings, startup_paths, window_bounds) = if isolated {
+        let (saved_settings, saved_ui, startup_paths, window_bounds) = if isolated {
             (
                 settings::GuiSettings::default(),
+                PersistedUiState::default(),
                 explicit_cli_paths.clone(),
                 default_window_bounds(cx),
             )
@@ -774,12 +784,16 @@ pub fn run_with_extension(brand: AppBrand, ext: Box<dyn StudioExtension>) {
         };
 
         #[cfg(not(debug_assertions))]
-        let (saved_settings, startup_paths, window_bounds) =
+        let (saved_settings, saved_ui, startup_paths, window_bounds) =
             default_startup(&explicit_cli_paths, cx);
 
+        let initial_dock = saved_ui
+            .primary_window()
+            .map(|w| &w.dock)
+            .unwrap_or(&saved_ui.default_layout);
         app_menu::init_app_menu(
-            saved_settings.layout.show_diagnostics,
-            saved_settings.layout.show_ai_chat,
+            initial_dock.show_diagnostics,
+            initial_dock.show_ai_chat,
             &saved_settings.recent_projects,
             cx,
         );

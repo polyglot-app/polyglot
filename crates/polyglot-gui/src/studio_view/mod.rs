@@ -92,8 +92,7 @@ use crate::sandbox::{
     is_in_sandbox, probe_sandbox_size, sandbox_exists, sandbox_project_dir, sandbox_project_exists,
 };
 use crate::settings::{
-    ConfigEditorMode, GuiSettings, LocalProviderConfig, LocalProviderKind, SavedActiveDocument,
-    SavedProjectSession, SavedWindowBounds, ThemePreference,
+    ConfigEditorMode, GuiSettings, LocalProviderConfig, LocalProviderKind, ThemePreference,
 };
 use crate::term_editor_panel::{TermEditorPanel, TermEditorPanelEvent};
 use crate::themes::ThemePalette;
@@ -102,8 +101,9 @@ use crate::toolbar_search::{
     group_search_hits, icon_for_doc_type, step_selectable_index,
 };
 use crate::ui_state::{
-    EXTENSION_SIDE_PANEL_WIDTH_PX, OverlayEntry, OverlayId, OverlayStack, OverlayTier, ScreenMode,
-    WindowScreen,
+    DockLayoutState, EXTENSION_SIDE_PANEL_WIDTH_PX, OverlayEntry, OverlayId, OverlayStack,
+    OverlayTier, PersistedUiState, ProjectTabUiState, SavedActiveDocument, SavedListOffset,
+    SavedWindowBounds, ScreenMode, WindowScreen, WindowUiState, compute_window_key,
 };
 use crate::workspace_config_editor::{WorkspaceConfigEditorEvent, WorkspaceConfigEditorView};
 use crate::workspace_model::{
@@ -177,15 +177,6 @@ const AI_WATCH_GRACE_MS: u64 = 600;
 
 const SESSION_SAVE_DEBOUNCE_MS: u64 = 300;
 
-const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 250.0;
-
-const DEFAULT_AI_PANEL_WIDTH: f32 = 340.0;
-
-const DEFAULT_HISTORY_PANEL_WIDTH: f32 = 320.0;
-const DEFAULT_NOTES_PANEL_WIDTH: f32 = 320.0;
-
-const DEFAULT_DIAGNOSTICS_HEIGHT: f32 = 200.0;
-
 use crate::PanelTitleBar;
 use gpui_kit::rems;
 
@@ -216,7 +207,18 @@ fn manifest_config_keys(path: &Path) -> Vec<PathBuf> {
             }
             keys
         }
-        Err(_) => Vec::new(),
+        Err(_) => {
+            let cfg = if abs.is_file() {
+                abs
+            } else {
+                abs.join("polyglot.toml")
+            };
+            if cfg.is_file() {
+                vec![canonical_config_key(&cfg)]
+            } else {
+                Vec::new()
+            }
+        }
     }
 }
 
@@ -288,6 +290,10 @@ pub struct PolyglotStudio {
     left_sidebar_width: f32,
     ai_panel_width: f32,
     diagnostics_height: f32,
+    saved_window_bounds: Option<SavedWindowBounds>,
+    ui_state_path: Option<PathBuf>,
+    persisted_window_key: Option<String>,
+    pending_project_ui_restore: HashMap<PathBuf, ProjectTabUiState>,
     pending_output_restore: HashMap<PathBuf, (String, PathBuf)>,
     session_save_task: Option<Task<()>>,
     restoring_session: bool,
@@ -722,10 +728,16 @@ impl PolyglotStudio {
     /// Creates a studio window, loads saved settings and restores the previous session alongside `initial_paths`.
     pub fn new(initial_paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = GuiSettings::load();
-        let mut studio = Self::build_studio(settings, false, window, cx);
+        let persisted = PersistedUiState::load();
+        let saved_window = persisted.primary_window().cloned();
+        let initial_dock = saved_window
+            .as_ref()
+            .map(|w| w.dock.clone())
+            .unwrap_or(persisted.default_layout);
+        let mut studio = Self::build_studio(settings, initial_dock, false, window, cx);
         studio.init_default_database_watcher(window, cx);
         studio.refresh_ai_models(window, cx);
-        studio.restore_saved_session(initial_paths, window, cx);
+        studio.apply_ui_state(saved_window, initial_paths, window, cx);
         studio.probe_sandbox_download_size(window, cx);
         studio.sync_window_title_and_menus(window, cx);
         studio
@@ -735,7 +747,8 @@ impl PolyglotStudio {
     /// previous session tabs or overwriting the primary window's saved session if closed empty).
     pub fn new_empty_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = GuiSettings::load();
-        let mut studio = Self::build_studio(settings, false, window, cx);
+        let persisted = PersistedUiState::load();
+        let mut studio = Self::build_studio(settings, persisted.default_layout, false, window, cx);
         studio.persist_empty_session = false;
         studio.screen = WindowScreen::Launch {
             tip_index: sandbox::next_launch_tip_index(),
@@ -776,7 +789,25 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut studio = Self::build_studio(settings, true, window, cx);
+        Self::new_isolated_with_layout(
+            settings,
+            DockLayoutState::default(),
+            initial_paths,
+            window,
+            cx,
+        )
+    }
+
+    /// Creates an isolated studio window using custom `settings` and `dock` layout for tests.
+    #[cfg(debug_assertions)]
+    pub fn new_isolated_with_layout(
+        settings: GuiSettings,
+        dock: DockLayoutState,
+        initial_paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut studio = Self::build_studio(settings, dock, true, window, cx);
         for path in initial_paths {
             if let Err(err) = studio.open_project_path(&path, window, cx) {
                 tracing::warn!(
@@ -787,6 +818,41 @@ impl PolyglotStudio {
             }
         }
         studio
+    }
+
+    /// Configures an explicit `ui_state.json` path for deterministic persistence tests without
+    /// touching the user's real data directory or `gui_settings.json`.
+    #[cfg(debug_assertions)]
+    pub fn set_ui_state_path_for_test(&mut self, path: Option<PathBuf>) {
+        self.ui_state_path = path;
+    }
+
+    /// Captures a snapshot of the window's complete serializable [`WindowUiState`].
+    #[cfg(debug_assertions)]
+    pub fn capture_ui_state_snapshot(&mut self, cx: &mut Context<Self>) -> WindowUiState {
+        self.capture_ui_state(cx)
+    }
+
+    /// Restores a previously captured [`WindowUiState`] snapshot (used by headless restart tests).
+    #[cfg(debug_assertions)]
+    pub fn apply_ui_state_for_test(
+        &mut self,
+        state: WindowUiState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_ui_state(Some(state), Vec::new(), window, cx);
+    }
+
+    /// Persists the current UI state immediately to the configured `ui_state_path` (for tests).
+    #[cfg(debug_assertions)]
+    pub fn persist_ui_state_now_for_test(&mut self, cx: &mut Context<Self>) {
+        self.persist_session(cx);
+    }
+
+    /// Returns the currently applied dock layout state.
+    pub fn dock_layout_state(&self) -> DockLayoutState {
+        self.current_dock_layout()
     }
 
     /// Returns the number of currently open projects in this window.
@@ -991,6 +1057,7 @@ impl PolyglotStudio {
 
     fn build_studio(
         settings: GuiSettings,
+        initial_dock: DockLayoutState,
         #[cfg_attr(not(debug_assertions), allow(unused_variables))] persist_disabled: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1094,7 +1161,7 @@ impl PolyglotStudio {
             });
         });
         let bounds_sub = cx.observe_window_bounds(window, |studio, window, cx| {
-            studio.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
+            studio.saved_window_bounds = Some(SavedWindowBounds::from_window_bounds(
                 window.window_bounds(),
             ));
             studio.schedule_session_save(window, cx);
@@ -1114,7 +1181,7 @@ impl PolyglotStudio {
         window.on_window_should_close(cx, move |window, cx| {
             let mut menu_state: Option<(MenuPanelVisibility, Vec<PathBuf>)> = None;
             let _ = weak_close.update(cx, |studio, cx| {
-                studio.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
+                studio.saved_window_bounds = Some(SavedWindowBounds::from_window_bounds(
                     window.window_bounds(),
                 ));
                 studio.persist_session(cx);
@@ -1134,39 +1201,22 @@ impl PolyglotStudio {
             async {}
         });
 
-        let show_sidebar = settings.layout.show_sidebar;
-        let show_editor = settings.layout.show_editor;
-        let show_diagnostics = settings.layout.show_diagnostics;
-        let show_notes = settings.layout.show_notes;
-        let show_history = settings.layout.show_history;
-        let show_ai_chat = settings.layout.show_ai_chat;
-        let left_sidebar_width = settings
-            .layout
-            .left_sidebar_width
-            .unwrap_or(DEFAULT_LEFT_SIDEBAR_WIDTH)
-            .clamp(170.0, 420.0);
-        let notes_panel_width = settings
-            .layout
-            .notes_panel_width
-            .unwrap_or(DEFAULT_NOTES_PANEL_WIDTH)
-            .clamp(260.0, 520.0);
-        let history_panel_width = settings
-            .layout
-            .history_panel_width
-            .unwrap_or(DEFAULT_HISTORY_PANEL_WIDTH)
-            .clamp(260.0, 520.0);
-        let ai_panel_width = settings
-            .layout
-            .ai_panel_width
-            .unwrap_or(DEFAULT_AI_PANEL_WIDTH)
-            .clamp(260.0, 560.0);
-        let diagnostics_height = settings
-            .layout
-            .diagnostics_height
-            .unwrap_or(DEFAULT_DIAGNOSTICS_HEIGHT)
-            .clamp(110.0, 460.0);
-        let mut ai_session = WindowAiSession::new();
-        ai_session.draft_input = settings.session.no_project_ai_draft.clone();
+        let dock = initial_dock.clamped();
+        let show_sidebar = dock.show_sidebar;
+        let show_editor = dock.show_editor;
+        let show_diagnostics = dock.show_diagnostics;
+        let show_notes = dock.show_notes;
+        let show_history = dock.show_history;
+        let show_ai_chat = dock.show_ai_chat;
+        let left_sidebar_width = dock.left_sidebar_width;
+        let notes_panel_width = dock.notes_panel_width;
+        let history_panel_width = dock.history_panel_width;
+        let ai_panel_width = dock.ai_panel_width;
+        let diagnostics_height = dock.diagnostics_height;
+        let ai_session = WindowAiSession::new();
+        let ui_state_path = (!persist_disabled)
+            .then(PersistedUiState::ui_state_path)
+            .flatten();
 
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -1322,6 +1372,10 @@ impl PolyglotStudio {
             left_sidebar_width,
             ai_panel_width,
             diagnostics_height,
+            saved_window_bounds: None,
+            ui_state_path,
+            persisted_window_key: None,
+            pending_project_ui_restore: HashMap::new(),
             pending_output_restore: HashMap::new(),
             session_save_task: None,
             restoring_session: false,

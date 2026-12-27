@@ -1,7 +1,8 @@
 use crate::i18n::{keys, t};
 use crate::themes::{ThemePalette, apply_palette_and_mode};
+pub use crate::ui_state::{SavedActiveDocument, SavedWindowBounds};
 use gpui_kit::component::ThemeMode;
-use gpui_kit::{App, Bounds, Point, Size, Window, WindowBounds, px};
+use gpui_kit::{App, Window};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -299,100 +300,6 @@ pub enum ConfigEditorMode {
     Toml,
 }
 
-/// Persisted focused document inside an open project tab.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum SavedActiveDocument {
-    /// Project-wide translation status overview.
-    ProjectSummary,
-    /// Editable source file (`.mf2`) or `polyglot.toml`.
-    Source {
-        /// Path to the active source or configuration file.
-        path: PathBuf,
-    },
-    /// Read-only compiled output asset identified stably by target ID and relative path.
-    Output {
-        /// Configured target identifier that produced the output file.
-        target_id: String,
-        /// Path of the output file relative to the target output directory.
-        relative_path: PathBuf,
-    },
-}
-
-/// Persisted state for a single open project tab in the GUI session.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedProjectSession {
-    /// Project root directory containing `polyglot.toml`.
-    pub root_dir: PathBuf,
-    /// Last focused document (source/config file or compiled output asset).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_doc: Option<SavedActiveDocument>,
-    /// Unsent draft prompt typed in the AI Assistant input for this project.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub ai_draft_prompt: String,
-}
-
-/// Persisted main window bounds & maximized state.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct SavedWindowBounds {
-    /// Window horizontal origin in logical pixels.
-    pub x: f32,
-    /// Window vertical origin in logical pixels.
-    pub y: f32,
-    /// Window width in logical pixels.
-    pub width: f32,
-    /// Window height in logical pixels.
-    pub height: f32,
-    /// Whether the window was maximized or fullscreen.
-    #[serde(default)]
-    pub maximized: bool,
-}
-
-impl SavedWindowBounds {
-    /// Creates a [`SavedWindowBounds`] from GPUI [`WindowBounds`].
-    pub fn from_window_bounds(wb: WindowBounds) -> Self {
-        let (bounds, maximized) = match wb {
-            WindowBounds::Windowed(b) => (b, false),
-            WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
-        };
-        Self {
-            x: f32::from(bounds.origin.x),
-            y: f32::from(bounds.origin.y),
-            width: f32::from(bounds.size.width),
-            height: f32::from(bounds.size.height),
-            maximized,
-        }
-    }
-
-    /// Converts these saved bounds back into GPUI [`WindowBounds`] if the dimensions are valid.
-    pub fn to_window_bounds(self) -> Option<WindowBounds> {
-        if !self.x.is_finite()
-            || !self.y.is_finite()
-            || !self.width.is_finite()
-            || !self.height.is_finite()
-            || self.width < 400.0
-            || self.height < 300.0
-        {
-            return None;
-        }
-        let bounds = Bounds {
-            origin: Point {
-                x: px(self.x),
-                y: px(self.y),
-            },
-            size: Size {
-                width: px(self.width),
-                height: px(self.height),
-            },
-        };
-        if self.maximized {
-            Some(WindowBounds::Maximized(bounds))
-        } else {
-            Some(WindowBounds::Windowed(bounds))
-        }
-    }
-}
-
 fn default_true() -> bool {
     true
 }
@@ -440,85 +347,8 @@ impl Default for UserProfileSettings {
     }
 }
 
-/// Persisted panel visibility, split sizes, and window geometry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SavedLayoutState {
-    /// Whether the left project tree sidebar is visible.
-    #[serde(default = "default_true")]
-    pub show_sidebar: bool,
-    /// Whether the center editor pane is visible.
-    #[serde(default = "default_true")]
-    pub show_editor: bool,
-    /// Whether the bottom diagnostics panel is visible.
-    #[serde(default = "default_true")]
-    pub show_diagnostics: bool,
-    /// Whether the right-hand Notes browser panel is visible.
-    #[serde(default)]
-    pub show_notes: bool,
-    /// Whether the right-hand History & Time Travel panel is visible.
-    #[serde(default)]
-    pub show_history: bool,
-    /// Whether the right AI chat panel is visible.
-    #[serde(default = "default_true")]
-    pub show_ai_chat: bool,
-    /// Saved width of the left sidebar in logical pixels.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub left_sidebar_width: Option<f32>,
-    /// Saved width of the right Notes panel in logical pixels.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notes_panel_width: Option<f32>,
-    /// Saved width of the right History panel in logical pixels.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history_panel_width: Option<f32>,
-    /// Saved width of the right AI panel in logical pixels.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ai_panel_width: Option<f32>,
-    /// Saved height of the bottom diagnostics panel in logical pixels.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diagnostics_height: Option<f32>,
-    /// Saved main window position, size and maximized state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_bounds: Option<SavedWindowBounds>,
-}
-
-impl Default for SavedLayoutState {
-    fn default() -> Self {
-        Self {
-            show_sidebar: true,
-            show_editor: true,
-            show_diagnostics: true,
-            show_notes: false,
-            show_history: false,
-            show_ai_chat: true,
-            left_sidebar_width: None,
-            notes_panel_width: None,
-            history_panel_width: None,
-            ai_panel_width: None,
-            diagnostics_height: None,
-            window_bounds: None,
-        }
-    }
-}
-
-/// Persisted workspace session (open workspaces, projects, focused documents, and unsent AI drafts).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedWorkspaceSession {
-    /// Open workspace root directories in display order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub open_workspaces: Vec<PathBuf>,
-    /// Open project tabs in display order.
-    #[serde(default)]
-    pub open_projects: Vec<SavedProjectSession>,
-    /// Root directory of the active project tab.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_project: Option<PathBuf>,
-    /// Unsent AI Assistant draft when no project is open.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub no_project_ai_draft: String,
-}
-
-/// Persistent desktop GUI preferences and workspace session stored locally
-/// (never stores secrets or API keys).
+/// Persistent desktop GUI user preferences stored locally in `gui_settings.json`
+/// (never stores secrets, API keys, or window/session layout state).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GuiSettings {
     /// Selected light, dark or system appearance mode.
@@ -579,12 +409,6 @@ pub struct GuiSettings {
     /// Most-recently-opened project root directories (newest first).
     #[serde(default)]
     pub recent_projects: Vec<PathBuf>,
-    /// Saved panel visibility, split widths/heights, and window bounds.
-    #[serde(default)]
-    pub layout: SavedLayoutState,
-    /// Saved open projects, active document per project, and unsent AI drafts.
-    #[serde(default)]
-    pub session: SavedWorkspaceSession,
 }
 
 impl Default for GuiSettings {
@@ -608,8 +432,6 @@ impl Default for GuiSettings {
             local_ai_providers: Vec::new(),
             config_editor_mode: ConfigEditorMode::default(),
             recent_projects: Vec::new(),
-            layout: SavedLayoutState::default(),
-            session: SavedWorkspaceSession::default(),
         }
     }
 }

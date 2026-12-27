@@ -617,6 +617,7 @@ impl PolyglotStudio {
             });
         }
         self.sync_tree_selection_to_active_doc(cx);
+        self.persist_session(cx);
         cx.notify();
     }
 
@@ -647,6 +648,7 @@ impl PolyglotStudio {
             });
         }
         self.sync_tree_selection_to_active_doc(cx);
+        self.persist_session(cx);
         cx.notify();
     }
 

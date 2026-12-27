@@ -224,7 +224,6 @@ impl StudioExtension for MockProExtension {
 
 #[test]
 fn window_screen_and_dock_layout_state_helpers() {
-    use polyglot_gui::settings::SavedLayoutState;
     use polyglot_gui::{DockLayoutState, ScreenMode, WindowScreen};
 
     let studio = WindowScreen::default();
@@ -246,8 +245,14 @@ fn window_screen_and_dock_layout_state_helpers() {
     assert!(missing.is_database_missing());
     assert_eq!(missing.database_missing_error(), Some("disk full"));
 
-    let mut saved = SavedLayoutState::default();
-    let mut dock = DockLayoutState::from_saved(&saved, 220., 300., 320., 360., 240.);
+    let mut dock = DockLayoutState {
+        left_sidebar_width: 220.,
+        notes_panel_width: 300.,
+        history_panel_width: 320.,
+        ai_panel_width: 360.,
+        diagnostics_height: 240.,
+        ..DockLayoutState::default()
+    };
     assert!(!dock.all_hidden());
     dock.show_sidebar = false;
     dock.show_editor = false;
@@ -256,9 +261,17 @@ fn window_screen_and_dock_layout_state_helpers() {
     dock.show_history = false;
     dock.show_ai_chat = false;
     assert!(dock.all_hidden());
-    dock.write_to_saved(&mut saved);
-    assert!(!saved.show_sidebar);
-    assert_eq!(saved.left_sidebar_width, Some(220.));
+    let clamped = DockLayoutState {
+        left_sidebar_width: 10.0,
+        diagnostics_height: f32::NAN,
+        ..dock
+    }
+    .clamped();
+    assert_eq!(clamped.left_sidebar_width, 170.0);
+    assert_eq!(
+        clamped.diagnostics_height,
+        polyglot_gui::DEFAULT_DIAGNOSTICS_HEIGHT
+    );
 }
 
 #[test]

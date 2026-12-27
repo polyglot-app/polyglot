@@ -106,7 +106,7 @@ pub enum NotesScope {
 }
 
 /// Category filter tab selection for the Notes panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum NotesFilter {
     /// Show both message notes and document notes.
     #[default]
@@ -315,6 +315,14 @@ impl NotesPanelView {
         self.is_loading = false;
         self.list_state.reset(self.items.len());
         cx.notify();
+    }
+
+    /// Updates the active category filter tab silently without emitting host events.
+    pub fn set_filter(&mut self, filter: NotesFilter, cx: &mut Context<Self>) {
+        if self.filter != filter {
+            self.filter = filter;
+            cx.notify();
+        }
     }
 
     /// Updates the active category filter tab and notifies the host.

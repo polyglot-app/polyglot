@@ -50,9 +50,277 @@ impl PolyglotStudio {
         }
     }
 
+    pub(super) fn current_dock_layout(&self) -> DockLayoutState {
+        DockLayoutState {
+            show_sidebar: self.show_sidebar,
+            show_editor: self.show_editor,
+            show_diagnostics: self.show_diagnostics,
+            show_notes: self.show_notes,
+            show_history: self.show_history,
+            show_ai_chat: self.show_ai_chat,
+            left_sidebar_width: self.left_sidebar_width,
+            notes_panel_width: self.notes_panel_width,
+            history_panel_width: self.history_panel_width,
+            ai_panel_width: self.ai_panel_width,
+            diagnostics_height: self.diagnostics_height,
+        }
+        .clamped()
+    }
+
+    pub(super) fn apply_dock_layout(&mut self, dock: &DockLayoutState) {
+        let clamped = dock.clamped();
+        self.show_sidebar = clamped.show_sidebar;
+        self.show_editor = clamped.show_editor;
+        self.show_diagnostics = clamped.show_diagnostics;
+        self.show_notes = clamped.show_notes;
+        self.show_history = clamped.show_history;
+        self.show_ai_chat = clamped.show_ai_chat;
+        self.left_sidebar_width = clamped.left_sidebar_width;
+        self.notes_panel_width = clamped.notes_panel_width;
+        self.history_panel_width = clamped.history_panel_width;
+        self.ai_panel_width = clamped.ai_panel_width;
+        self.diagnostics_height = clamped.diagnostics_height;
+    }
+
+    fn tree_expanded_ids_for_project(
+        &self,
+        canonical_config: &Path,
+    ) -> std::collections::BTreeSet<String> {
+        let needle = canonical_config.display().to_string();
+        let proj_key = format!("proj:{needle}");
+        let loc_prefix = format!("loc:{needle}:");
+        let dir_prefix = format!("dir:{needle}:");
+        let gloss_key = format!("gloss-root:{needle}");
+        let out_root_key = format!("out-root:{needle}");
+        let out_group_prefix = format!("out-group:{needle}:");
+        self.tree_expanded_state
+            .iter()
+            .filter(|(k, expanded)| {
+                **expanded
+                    && (k.as_str() == proj_key
+                        || k.starts_with(&loc_prefix)
+                        || k.starts_with(&dir_prefix)
+                        || k.as_str() == gloss_key
+                        || k.as_str() == out_root_key
+                        || k.starts_with(&out_group_prefix))
+            })
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    fn saved_active_doc_for_project(
+        &self,
+        proj: &crate::workspace_model::LoadedProject,
+    ) -> Option<SavedActiveDocument> {
+        let key = canonical_config_key(&proj.config_path);
+        match &proj.active_doc {
+            Some(ActiveDocument::ProjectSummary) => Some(SavedActiveDocument::ProjectSummary),
+            Some(ActiveDocument::Source { path, .. }) => {
+                Some(SavedActiveDocument::Source { path: path.clone() })
+            }
+            Some(ActiveDocument::Output { target_ix, file_ix }) => proj
+                .report
+                .as_ref()
+                .and_then(|r| r.targets.get(*target_ix))
+                .and_then(|t| {
+                    t.files.get(*file_ix).map(|f| SavedActiveDocument::Output {
+                        target_id: t.target_id.clone(),
+                        relative_path: f.relative_path.clone(),
+                    })
+                })
+                .or_else(|| {
+                    self.pending_output_restore
+                        .get(&key)
+                        .map(|(target_id, relative_path)| SavedActiveDocument::Output {
+                            target_id: target_id.clone(),
+                            relative_path: relative_path.clone(),
+                        })
+                }),
+            Some(ActiveDocument::Glossary { glossary_id }) => Some(SavedActiveDocument::Glossary {
+                glossary_id: glossary_id.clone(),
+            }),
+            None => None,
+        }
+    }
+
+    fn snapshot_project_tab_ui_state(
+        &self,
+        proj_ix: usize,
+        is_active: bool,
+        cx: &App,
+    ) -> Option<ProjectTabUiState> {
+        let proj = self.model.projects.get(proj_ix)?;
+        let key = canonical_config_key(&proj.config_path);
+        let active_doc = self.saved_active_doc_for_project(proj);
+        let tree_expanded_ids = self.tree_expanded_ids_for_project(&key);
+        let history_locale = self
+            .history_selected_locales
+            .get(&HistoryLocaleKey::Project(canonical_config_key(
+                &proj.root_dir,
+            )))
+            .cloned()
+            .flatten();
+
+        if is_active {
+            let summary_view = self.project_summary.read(cx);
+            let summary_filter = summary_view.message_filter();
+            let summary_doc_filter = summary_view.document_filter();
+            let summary_scroll = Some(SavedListOffset::from_list_offset(
+                summary_view.scroll_offset(),
+            ));
+            let glossary_scroll = matches!(proj.active_doc, Some(ActiveDocument::Glossary { .. }))
+                .then(|| {
+                    SavedListOffset::from_list_offset(self.glossary_view.read(cx).scroll_offset())
+                });
+            let editor_cursor = matches!(proj.active_doc, Some(ActiveDocument::Source { .. }))
+                .then(|| {
+                    let pos = self.source_editor.read(cx).cursor_position();
+                    (pos.line as usize, pos.character as usize)
+                });
+            Some(ProjectTabUiState {
+                root_dir: proj.root_dir.clone(),
+                active_doc,
+                tree_expanded_ids,
+                summary_filter,
+                summary_doc_filter,
+                summary_scroll,
+                glossary_scroll,
+                editor_cursor,
+                history_locale,
+            })
+        } else {
+            let prev = self.pending_project_ui_restore.get(&key);
+            Some(ProjectTabUiState {
+                root_dir: proj.root_dir.clone(),
+                active_doc,
+                tree_expanded_ids,
+                summary_filter: prev.map(|p| p.summary_filter).unwrap_or_default(),
+                summary_doc_filter: prev.map(|p| p.summary_doc_filter).unwrap_or_default(),
+                summary_scroll: prev.and_then(|p| p.summary_scroll),
+                glossary_scroll: prev.and_then(|p| p.glossary_scroll),
+                editor_cursor: prev.and_then(|p| p.editor_cursor),
+                history_locale,
+            })
+        }
+    }
+
+    pub(super) fn snapshot_active_project_ui_state(&mut self, cx: &mut Context<Self>) {
+        let Some(active_ix) = self.model.active_project_ix else {
+            return;
+        };
+        let Some(key) = self
+            .model
+            .projects
+            .get(active_ix)
+            .map(|p| canonical_config_key(&p.config_path))
+        else {
+            return;
+        };
+        self.capture_tree_expanded_state(cx);
+        if let Some(tab_state) = self.snapshot_project_tab_ui_state(active_ix, true, cx) {
+            self.pending_project_ui_restore.insert(key, tab_state);
+        }
+    }
+
+    pub(super) fn apply_pending_project_ui_restore(
+        &mut self,
+        proj_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((key, active_doc)) = self
+            .model
+            .projects
+            .get(proj_ix)
+            .map(|p| (canonical_config_key(&p.config_path), p.active_doc.clone()))
+        else {
+            return;
+        };
+        let Some(saved) = self.pending_project_ui_restore.remove(&key) else {
+            return;
+        };
+
+        self.project_summary.update(cx, |view, cx| {
+            view.set_message_filter(saved.summary_filter, cx);
+            view.set_document_filter(saved.summary_doc_filter, cx);
+            if let Some(scroll) = saved.summary_scroll {
+                view.scroll_to_offset(scroll.to_list_offset());
+            }
+        });
+        if matches!(active_doc, Some(ActiveDocument::Glossary { .. }))
+            && let Some(scroll) = saved.glossary_scroll
+        {
+            self.glossary_view.update(cx, |view, _| {
+                view.scroll_to_offset(scroll.to_list_offset());
+            });
+        }
+        if matches!(active_doc, Some(ActiveDocument::Source { .. }))
+            && let Some((line, col)) = saved.editor_cursor
+        {
+            self.source_editor.update(cx, |editor, cx| {
+                editor.set_cursor_position(
+                    EditorPosition::new(line as u32, col as u32),
+                    window,
+                    cx,
+                );
+            });
+        }
+    }
+
+    pub(super) fn capture_ui_state(&mut self, cx: &mut Context<Self>) -> WindowUiState {
+        self.save_active_chat_draft(cx);
+        self.capture_tree_expanded_state(cx);
+
+        let open_workspaces: Vec<PathBuf> = self
+            .model
+            .workspaces
+            .iter()
+            .map(|w| w.root_dir.clone())
+            .collect();
+        let workspace_tree_expanded_ids: std::collections::BTreeSet<String> = self
+            .tree_expanded_state
+            .iter()
+            .filter(|(k, expanded)| {
+                **expanded && (k.starts_with("ws:") || k.starts_with("ws-gloss-root:"))
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+
+        let mut projects = Vec::with_capacity(self.model.projects.len());
+        let mut project_roots = Vec::with_capacity(self.model.projects.len());
+        for ix in 0..self.model.projects.len() {
+            let is_active = self.model.active_project_ix == Some(ix);
+            if let Some(tab) = self.snapshot_project_tab_ui_state(ix, is_active, cx) {
+                project_roots.push(tab.root_dir.clone());
+                projects.push(tab);
+            }
+        }
+
+        let mut extensions = HashMap::new();
+        if let Some(ext_val) = crate::extension::active_extension(cx).save_ui_state() {
+            extensions.insert("extension".to_string(), ext_val);
+        }
+
+        WindowUiState {
+            window_key: compute_window_key(&open_workspaces, &project_roots),
+            bounds: self.saved_window_bounds,
+            screen: self.screen.mode(),
+            dock: self.current_dock_layout(),
+            open_workspaces,
+            workspace_tree_expanded_ids,
+            projects,
+            active_project: self.model.active_project().map(|p| p.root_dir.clone()),
+            no_project_ai_draft: self.ai_session.draft_input.clone(),
+            notes_filter: self.notes_panel.read(cx).filter(),
+            history_filter: self.history_panel.read(cx).filter(),
+            history_edited_only: self.history_edited_only,
+            extensions,
+        }
+    }
+
     pub(super) fn restore_saved_project(
         &mut self,
-        saved_proj: crate::settings::SavedProjectSession,
+        saved_proj: ProjectTabUiState,
         projects_to_compile: &mut Vec<usize>,
     ) {
         if !saved_proj.root_dir.join("polyglot.toml").exists() {
@@ -73,11 +341,9 @@ impl PolyglotStudio {
             return;
         };
         let key = canonical_config_key(&proj.config_path);
-        if self.ai_session.draft_input.is_empty() && !saved_proj.ai_draft_prompt.is_empty() {
-            self.ai_session.draft_input = saved_proj.ai_draft_prompt;
-        }
+        let root_key = canonical_config_key(&proj.root_dir);
 
-        match saved_proj.active_doc {
+        match saved_proj.active_doc.clone() {
             Some(SavedActiveDocument::ProjectSummary) if proj.is_configured => {
                 proj.set_active_project_summary();
             }
@@ -90,13 +356,25 @@ impl PolyglotStudio {
                 relative_path,
             }) => {
                 self.pending_output_restore
-                    .insert(key, (target_id, relative_path));
+                    .insert(key.clone(), (target_id, relative_path));
                 if proj.is_configured {
                     projects_to_compile.push(proj_ix);
                 }
             }
+            Some(SavedActiveDocument::Glossary { glossary_id }) => {
+                proj.active_doc = Some(ActiveDocument::Glossary { glossary_id });
+            }
             _ => {}
         }
+
+        for expanded_id in &saved_proj.tree_expanded_ids {
+            self.tree_expanded_state.insert(expanded_id.clone(), true);
+        }
+        if let Some(locale) = saved_proj.history_locale.clone() {
+            self.history_selected_locales
+                .insert(HistoryLocaleKey::Project(root_key), Some(locale));
+        }
+        self.pending_project_ui_restore.insert(key, saved_proj);
     }
 
     pub(super) fn open_startup_path(&mut self, path: &Path, projects_to_compile: &mut Vec<usize>) {
@@ -136,48 +414,88 @@ impl PolyglotStudio {
         }
     }
 
-    pub(super) fn restore_saved_session(
+    pub(super) fn apply_ui_state(
         &mut self,
+        saved_window: Option<WindowUiState>,
         initial_paths: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.restoring_session = true;
-        let saved_session = self.settings.session.clone();
         let mut projects_to_compile = Vec::new();
+        let mut requested_screen = ScreenMode::Studio;
 
-        for saved_ws_root in &saved_session.open_workspaces {
-            self.restore_saved_workspace(saved_ws_root);
-        }
-
-        for saved_proj in saved_session.open_projects {
-            let proj_canon = canonical_config_key(&saved_proj.root_dir);
-            let inside_broken_ws = self.model.workspaces.iter().any(|w| {
-                w.config_error.is_some()
-                    && proj_canon.starts_with(canonical_config_key(&w.root_dir))
+        if let Some(state) = saved_window {
+            requested_screen = state.screen;
+            self.persisted_window_key = Some(state.window_key.clone());
+            self.saved_window_bounds = state.bounds;
+            self.apply_dock_layout(&state.dock);
+            self.ai_session.draft_input = state.no_project_ai_draft.clone();
+            self.notes_filter = state.notes_filter;
+            self.notes_panel.update(cx, |panel, cx| {
+                panel.set_filter(state.notes_filter, cx);
             });
-            if inside_broken_ws {
-                continue;
-            }
-            self.restore_saved_project(saved_proj, &mut projects_to_compile);
-        }
+            self.history_filter = state.history_filter;
+            self.history_edited_only = state.history_edited_only;
+            self.history_panel.update(cx, |panel, cx| {
+                panel.set_filter(state.history_filter, cx);
+                panel.set_edited_only(state.history_edited_only, cx);
+            });
 
-        // Restore previously active project tab before applying any explicit CLI paths.
-        if let Some(active_root) = saved_session.active_project {
-            let target = canonical_config_key(&active_root);
-            if let Some(ix) = self.model.projects.iter().position(|p| {
-                canonical_config_key(&p.root_dir) == target || p.root_dir == active_root
-            }) {
-                self.model.select_project(ix);
+            for expanded_id in &state.workspace_tree_expanded_ids {
+                self.tree_expanded_state.insert(expanded_id.clone(), true);
+            }
+
+            for saved_ws_root in &state.open_workspaces {
+                let keys = manifest_config_keys(saved_ws_root);
+                if crate::find_window_owning_any_path(self.window_id, &keys, cx).is_some() {
+                    continue;
+                }
+                self.restore_saved_workspace(saved_ws_root);
+            }
+
+            for saved_proj in state.projects {
+                let keys = manifest_config_keys(&saved_proj.root_dir);
+                if crate::find_window_owning_any_path(self.window_id, &keys, cx).is_some() {
+                    continue;
+                }
+                let proj_canon = canonical_config_key(&saved_proj.root_dir);
+                let inside_broken_ws = self.model.workspaces.iter().any(|w| {
+                    w.config_error.is_some()
+                        && proj_canon.starts_with(canonical_config_key(&w.root_dir))
+                });
+                if inside_broken_ws {
+                    continue;
+                }
+                self.restore_saved_project(saved_proj, &mut projects_to_compile);
+            }
+
+            // Restore previously active project tab before applying any explicit CLI paths.
+            if let Some(active_root) = state.active_project {
+                let target = canonical_config_key(&active_root);
+                if let Some(ix) = self.model.projects.iter().position(|p| {
+                    canonical_config_key(&p.root_dir) == target || p.root_dir == active_root
+                }) {
+                    self.model.select_project(ix);
+                }
+            }
+
+            if let Some(ext_state) = state.extensions.get("extension") {
+                crate::extension::active_extension(cx).restore_ui_state(ext_state.clone());
             }
         }
 
         // Open any explicit startup paths (projects or workspaces) on top of the restored session.
         for path in &initial_paths {
+            let keys = manifest_config_keys(path);
+            if crate::find_window_owning_any_path(self.window_id, &keys, cx).is_some() {
+                continue;
+            }
             self.open_startup_path(path, &mut projects_to_compile);
         }
 
         if let Some(active_ix) = self.model.active_project_ix {
+            self.screen = WindowScreen::Studio;
             self.activate_project_ui(active_ix, window, cx);
             if self
                 .model
@@ -194,10 +512,20 @@ impl PolyglotStudio {
             .iter()
             .position(|w| w.config_error.is_some())
         {
+            self.screen = WindowScreen::Studio;
             self.refresh_tree(cx);
             self.open_workspace_config_editor(ws_ix, Some(ConfigEditorMode::Toml), window, cx);
         } else {
             self.refresh_tree(cx);
+            if requested_screen == ScreenMode::Launch {
+                self.transition_screen(
+                    WindowScreen::Launch {
+                        tip_index: sandbox::next_launch_tip_index(),
+                    },
+                    window,
+                    cx,
+                );
+            }
         }
 
         self.restore_active_chat_draft(window, cx);
@@ -207,88 +535,36 @@ impl PolyglotStudio {
         }
 
         self.restoring_session = false;
+        self.sync_window_owned_paths(cx);
         self.sync_app_menus(cx);
         self.persist_session(cx);
     }
 
     pub(super) fn persist_session(&mut self, cx: &mut Context<Self>) {
-        if self.restoring_session || self.is_persist_disabled() {
+        if self.restoring_session {
             return;
         }
+        let Some(path) = self.ui_state_path.clone() else {
+            return;
+        };
         if !self.persist_empty_session
             && self.model.projects.is_empty()
             && self.model.workspaces.is_empty()
         {
             return;
         }
-        self.save_active_chat_draft(cx);
-
-        self.settings.layout.show_sidebar = self.show_sidebar;
-        self.settings.layout.show_editor = self.show_editor;
-        self.settings.layout.show_diagnostics = self.show_diagnostics;
-        self.settings.layout.show_notes = self.show_notes;
-        self.settings.layout.show_history = self.show_history;
-        self.settings.layout.show_ai_chat = self.show_ai_chat;
-        self.settings.layout.left_sidebar_width = Some(self.left_sidebar_width);
-        self.settings.layout.notes_panel_width = Some(self.notes_panel_width);
-        self.settings.layout.history_panel_width = Some(self.history_panel_width);
-        self.settings.layout.ai_panel_width = Some(self.ai_panel_width);
-        self.settings.layout.diagnostics_height = Some(self.diagnostics_height);
-
-        let mut open_projects = Vec::with_capacity(self.model.projects.len());
-        for proj in &self.model.projects {
-            let key = canonical_config_key(&proj.config_path);
-            let active_doc = match &proj.active_doc {
-                Some(ActiveDocument::ProjectSummary) => Some(SavedActiveDocument::ProjectSummary),
-                Some(ActiveDocument::Source { path, .. }) => {
-                    Some(SavedActiveDocument::Source { path: path.clone() })
-                }
-                Some(ActiveDocument::Output { target_ix, file_ix }) => proj
-                    .report
-                    .as_ref()
-                    .and_then(|r| r.targets.get(*target_ix))
-                    .and_then(|t| {
-                        t.files.get(*file_ix).map(|f| SavedActiveDocument::Output {
-                            target_id: t.target_id.clone(),
-                            relative_path: f.relative_path.clone(),
-                        })
-                    })
-                    .or_else(|| {
-                        self.pending_output_restore
-                            .get(&key)
-                            .map(|(target_id, relative_path)| SavedActiveDocument::Output {
-                                target_id: target_id.clone(),
-                                relative_path: relative_path.clone(),
-                            })
-                    }),
-                Some(ActiveDocument::Glossary { .. }) => None,
-                None => None,
-            };
-            open_projects.push(SavedProjectSession {
-                root_dir: proj.root_dir.clone(),
-                active_doc,
-                ai_draft_prompt: String::new(),
-            });
-        }
-
-        self.settings.session.open_workspaces = self
-            .model
-            .workspaces
-            .iter()
-            .map(|w| w.root_dir.clone())
-            .collect();
-        self.settings.session.open_projects = open_projects;
-        self.settings.session.active_project =
-            self.model.active_project().map(|p| p.root_dir.clone());
-        self.settings.session.no_project_ai_draft = self.ai_session.draft_input.clone();
-
-        if let Err(err) = self.settings.save() {
-            warn!(error = %err, "failed to persist GUI session");
+        let state = self.capture_ui_state(cx);
+        let new_key = state.window_key.clone();
+        let prev_key = self.persisted_window_key.as_deref();
+        if let Err(err) = PersistedUiState::merge_and_save_window(&path, prev_key, state) {
+            warn!(error = %err, "failed to persist GUI ui_state.json");
+        } else {
+            self.persisted_window_key = Some(new_key);
         }
     }
 
     pub(super) fn schedule_session_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.restoring_session || self.is_persist_disabled() {
+        if self.restoring_session || self.ui_state_path.is_none() {
             return;
         }
         self.session_save_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -505,6 +781,7 @@ impl PolyglotStudio {
             return;
         }
         self.guard_unsaved_source_editor(window, cx, move |studio, window, cx| {
+            studio.snapshot_active_project_ui_state(cx);
             if studio.model.select_project(proj_ix).is_some() {
                 studio.activate_project_ui_with_tree(proj_ix, false, window, cx);
                 studio.persist_session(cx);
@@ -520,7 +797,7 @@ impl PolyglotStudio {
     }
 
     pub(super) fn close_current_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings.layout.window_bounds = Some(SavedWindowBounds::from_window_bounds(
+        self.saved_window_bounds = Some(SavedWindowBounds::from_window_bounds(
             window.window_bounds(),
         ));
         self.persist_session(cx);
@@ -581,6 +858,7 @@ impl PolyglotStudio {
             self.db_sync_queue.retain(|job| job.project_key != key);
             self.force_gui_config_paths.remove(&key);
             self.pending_output_restore.remove(&key);
+            self.pending_project_ui_restore.remove(&key);
             self.clear_project_tree_expanded_state(&key);
         }
         let next_active = self.model.close_project(proj_ix);
@@ -675,6 +953,7 @@ impl PolyglotStudio {
             self.db_sync_queue.retain(|job| job.project_key != key);
             self.force_gui_config_paths.remove(&key);
             self.pending_output_restore.remove(&key);
+            self.pending_project_ui_restore.remove(&key);
             self.clear_project_tree_expanded_state(&key);
         }
         if stop_ai {
@@ -743,6 +1022,7 @@ impl PolyglotStudio {
             self.db_sync_queue.retain(|job| job.project_key != key);
             self.force_gui_config_paths.remove(&key);
             self.pending_output_restore.remove(&key);
+            self.pending_project_ui_restore.remove(&key);
             self.clear_project_tree_expanded_state(&key);
         }
         if stop_ai {
@@ -903,6 +1183,7 @@ impl PolyglotStudio {
         self.clear_db_sync_state();
         self.force_gui_config_paths.clear();
         self.pending_output_restore.clear();
+        self.pending_project_ui_restore.clear();
         self.tree_expanded_state.clear();
         self.editing_workspace_config = false;
         self.message_editor_panel_open = false;
@@ -999,6 +1280,7 @@ impl PolyglotStudio {
             None => {}
         }
         self.sync_project_summary_view(false, window, cx);
+        self.apply_pending_project_ui_restore(proj_ix, window, cx);
         self.sync_config_editor_readonly(cx);
         self.project_tabs_scroll.scroll_to_item(proj_ix);
         if rebuild_tree {
@@ -1295,6 +1577,7 @@ impl PolyglotStudio {
             ProjectSummaryEvent::FiltersChanged => {
                 self.pending_auto_translate_advance = None;
                 self.sync_message_editor_with_filters(window, cx);
+                self.schedule_session_save(window, cx);
             }
         }
     }

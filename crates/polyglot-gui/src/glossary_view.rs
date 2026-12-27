@@ -236,6 +236,16 @@ impl GlossaryView {
         cx.notify();
     }
 
+    /// Returns the current logical scroll offset of the glossary term list.
+    pub fn scroll_offset(&self) -> ListOffset {
+        self.list_state.logical_scroll_top()
+    }
+
+    /// Scrolls the glossary term list to `offset`.
+    pub fn scroll_to_offset(&mut self, offset: ListOffset) {
+        self.list_state.scroll_to(offset);
+    }
+
     /// Populates the view directly from in-memory glossary records without touching the default
     /// SQLite store. Intended for headless screenshot capture and deterministic UI tests.
     pub fn load_fixture(

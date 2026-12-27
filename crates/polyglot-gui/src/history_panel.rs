@@ -132,7 +132,7 @@ pub struct WorkspaceHistoryItem {
 }
 
 /// Filter tab selection for locale history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum HistoryFilter {
     /// Show all messages, comments, documents and notes (default).
     #[default]

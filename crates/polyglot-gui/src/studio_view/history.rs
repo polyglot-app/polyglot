@@ -1300,6 +1300,7 @@ impl PolyglotStudio {
             HistoryPanelEvent::SetFilter(filter) => {
                 self.history_filter = *filter;
                 self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
+                self.schedule_session_save(window, cx);
             }
             HistoryPanelEvent::SetSearchQuery(query) => {
                 self.history_search_query = query.clone();
@@ -1310,6 +1311,7 @@ impl PolyglotStudio {
             HistoryPanelEvent::SetEditedOnly(edited_only) => {
                 self.history_edited_only = *edited_only;
                 self.schedule_history_refresh(HistoryRefreshReason::ExplicitControl, cx);
+                self.schedule_session_save(window, cx);
             }
             HistoryPanelEvent::ClearEntryKeyFilter => {
                 if self.history_entry_key_filter.take().is_some() {

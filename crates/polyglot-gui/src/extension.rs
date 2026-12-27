@@ -498,6 +498,14 @@ pub trait StudioExtension: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// Captures optional lightweight extension UI state to persist in `ui_state.json`.
+    fn save_ui_state(&self) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// Restores extension UI state previously returned by [`Self::save_ui_state`].
+    fn restore_ui_state(&self, _state: serde_json::Value) {}
+
     /// Invoked when the user selects an [`ExtensionSearchHit`] from the toolbar search dropdown.
     fn on_search_hit_selected(&self, _hit: &ExtensionSearchHit, _host: &StudioHost) {}
 }

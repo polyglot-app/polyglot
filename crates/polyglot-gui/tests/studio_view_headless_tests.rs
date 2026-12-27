@@ -9,6 +9,7 @@ use gpui_kit::{
     AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window,
     WindowHandle, base::Root, point, px, size,
 };
+use polyglot_gui::DockLayoutState;
 use polyglot_gui::PolyglotStudio;
 use polyglot_gui::app_menu::{
     BuildProject, ClearRecentProjects, CloseProjectTab, EnforceProtectedTerms, FocusSearch,
@@ -17,7 +18,7 @@ use polyglot_gui::app_menu::{
     ToggleEditor, ToggleSidebar,
 };
 use polyglot_gui::command_palette::COMMAND_PALETTE_SHORTCUT;
-use polyglot_gui::settings::{ConfigEditorMode, GuiSettings, SavedLayoutState, ThemePreference};
+use polyglot_gui::settings::{ConfigEditorMode, GuiSettings, ThemePreference};
 use polyglot_gui::studio_view::{
     AiChatEntryFixture, AiChatStateFixture, AiModelFixture, AiModelGroupFixture,
     build_workspace_info_snapshot, db_watch_target_set, format_build_notification_summary,
@@ -65,11 +66,20 @@ fn open_studio_with_settings(
     settings: GuiSettings,
     initial_paths: Vec<PathBuf>,
 ) -> (WindowHandle<Root>, Entity<PolyglotStudio>) {
+    open_studio_with_layout(cx, settings, DockLayoutState::default(), initial_paths)
+}
+
+fn open_studio_with_layout(
+    cx: &mut TestAppContext,
+    settings: GuiSettings,
+    dock: DockLayoutState,
+    initial_paths: Vec<PathBuf>,
+) -> (WindowHandle<Root>, Entity<PolyglotStudio>) {
     cx.update(|cx| {
         polyglot_gui::init_gui_kit(cx);
         polyglot_gui::app_menu::init_app_menu(
-            settings.layout.show_diagnostics,
-            settings.layout.show_ai_chat,
+            dock.show_diagnostics,
+            dock.show_ai_chat,
             &settings.recent_projects,
             cx,
         );
@@ -79,7 +89,7 @@ fn open_studio_with_settings(
         size(px(1440.), px(900.)),
         |window: &mut Window, cx: &mut gpui_kit::Context<Root>| {
             let view = cx.new(|cx| {
-                PolyglotStudio::new_isolated_with_settings(settings, initial_paths, window, cx)
+                PolyglotStudio::new_isolated_with_layout(settings, dock, initial_paths, window, cx)
             });
             studio = Some(view.clone());
             Root::new(view, window, cx)
@@ -217,15 +227,15 @@ fn empty_studio_welcome_recents_about_and_panel_toggles(cx: &mut TestAppContext)
     let proj_cfg = create_mf2_project(dir.path(), "recent-app", false);
 
     let settings = GuiSettings {
-        layout: SavedLayoutState {
-            show_diagnostics: true,
-            show_ai_chat: true,
-            ..SavedLayoutState::default()
-        },
         recent_projects: vec![proj_cfg.clone()],
         ..GuiSettings::default()
     };
-    let (handle, studio) = open_studio_with_settings(cx, settings, Vec::new());
+    let dock = DockLayoutState {
+        show_diagnostics: true,
+        show_ai_chat: true,
+        ..DockLayoutState::default()
+    };
+    let (handle, studio) = open_studio_with_layout(cx, settings, dock, Vec::new());
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
 
     vcx.update(|window, cx| {
@@ -299,15 +309,15 @@ fn workspace_and_multi_project_tabs_summary_and_config_editors(cx: &mut TestAppC
     let (ws_cfg, app_a_cfg, _app_b_cfg) = create_workspace_fixture(dir.path());
 
     let settings = GuiSettings {
-        layout: SavedLayoutState {
-            show_diagnostics: true,
-            show_ai_chat: false,
-            ..SavedLayoutState::default()
-        },
         config_editor_mode: ConfigEditorMode::Gui,
         ..GuiSettings::default()
     };
-    let (handle, studio) = open_studio_with_settings(cx, settings, vec![ws_cfg]);
+    let dock = DockLayoutState {
+        show_diagnostics: true,
+        show_ai_chat: false,
+        ..DockLayoutState::default()
+    };
+    let (handle, studio) = open_studio_with_layout(cx, settings, dock, vec![ws_cfg]);
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
 
     vcx.update(|window, cx| {
@@ -402,15 +412,13 @@ fn source_editor_diagnostics_build_format_and_key_maintenance(cx: &mut TestAppCo
     let mf2_cfg = create_mf2_project(&mf2_root, "mf2-app", true);
     let ftl_cfg = create_ftl_project(&ftl_root, "ftl-broken", true);
 
-    let settings = GuiSettings {
-        layout: SavedLayoutState {
-            show_diagnostics: true,
-            show_ai_chat: false,
-            ..SavedLayoutState::default()
-        },
-        ..GuiSettings::default()
+    let dock = DockLayoutState {
+        show_diagnostics: true,
+        show_ai_chat: false,
+        ..DockLayoutState::default()
     };
-    let (handle, studio) = open_studio_with_settings(cx, settings, vec![mf2_cfg, ftl_cfg]);
+    let (handle, studio) =
+        open_studio_with_layout(cx, GuiSettings::default(), dock, vec![mf2_cfg, ftl_cfg]);
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
 
     let en_mf2 = mf2_root.join("locales/en/ui.mf2");
@@ -694,15 +702,13 @@ fn ai_chat_panel_no_keys_rich_transcript_and_visibility(cx: &mut TestAppContext)
     let dir = TempTestDir::new("ai-chat");
     let cfg_path = create_mf2_project(dir.path(), "ai-demo", false);
 
-    let settings = GuiSettings {
-        layout: SavedLayoutState {
-            show_ai_chat: true,
-            show_diagnostics: false,
-            ..SavedLayoutState::default()
-        },
-        ..GuiSettings::default()
+    let dock = DockLayoutState {
+        show_ai_chat: true,
+        show_diagnostics: false,
+        ..DockLayoutState::default()
     };
-    let (handle, studio) = open_studio_with_settings(cx, settings, vec![cfg_path]);
+    let (handle, studio) =
+        open_studio_with_layout(cx, GuiSettings::default(), dock, vec![cfg_path]);
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
 
     // 1. Render AI panel in no-keys state first.
@@ -863,15 +869,12 @@ fn sidebar_tree_clicks_context_menus_workspace_overview_and_output_files(cx: &mu
     let dir = TempTestDir::new("sidebar-tree-nav");
     let (ws_cfg, _, _) = create_workspace_fixture(dir.path());
 
-    let settings = GuiSettings {
-        layout: SavedLayoutState {
-            show_diagnostics: true,
-            show_ai_chat: false,
-            ..SavedLayoutState::default()
-        },
-        ..GuiSettings::default()
+    let dock = DockLayoutState {
+        show_diagnostics: true,
+        show_ai_chat: false,
+        ..DockLayoutState::default()
     };
-    let (handle, studio) = open_studio_with_settings(cx, settings, vec![ws_cfg]);
+    let (handle, studio) = open_studio_with_layout(cx, GuiSettings::default(), dock, vec![ws_cfg]);
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
 
     vcx.update(|window, cx| {
@@ -1005,15 +1008,13 @@ fn ai_chat_buttons_configure_keys_clear_chat_and_quick_prompts(cx: &mut TestAppC
     let dir = TempTestDir::new("ai-chat-buttons");
     let cfg_path = create_mf2_project(dir.path(), "ai-btns", false);
 
-    let settings = GuiSettings {
-        layout: SavedLayoutState {
-            show_ai_chat: true,
-            show_diagnostics: false,
-            ..SavedLayoutState::default()
-        },
-        ..GuiSettings::default()
+    let dock = DockLayoutState {
+        show_ai_chat: true,
+        show_diagnostics: false,
+        ..DockLayoutState::default()
     };
-    let (handle, studio) = open_studio_with_settings(cx, settings, vec![cfg_path]);
+    let (handle, studio) =
+        open_studio_with_layout(cx, GuiSettings::default(), dock, vec![cfg_path]);
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
 
     vcx.update(|window, cx| {
@@ -1104,15 +1105,13 @@ fn delete_message_dialog_cancel_confirm_and_diagnostics_close(cx: &mut TestAppCo
     let cfg_path = create_mf2_project(dir.path(), "del-app", false);
     let en_mf2 = dir.path().join("locales/en/ui.mf2");
 
-    let settings = GuiSettings {
-        layout: SavedLayoutState {
-            show_diagnostics: true,
-            show_ai_chat: false,
-            ..SavedLayoutState::default()
-        },
-        ..GuiSettings::default()
+    let dock = DockLayoutState {
+        show_diagnostics: true,
+        show_ai_chat: false,
+        ..DockLayoutState::default()
     };
-    let (handle, studio) = open_studio_with_settings(cx, settings, vec![cfg_path]);
+    let (handle, studio) =
+        open_studio_with_layout(cx, GuiSettings::default(), dock, vec![cfg_path]);
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
 
     vcx.update(|window, cx| {
@@ -1212,10 +1211,13 @@ fn diagnostics_panel_jumps_to_primary_and_related_definitions(cx: &mut TestAppCo
     let dir = TempTestDir::new("diag-jump-def");
     let config_path = create_mf2_project(dir.path(), "DiagJumpProject", true);
     let en_file = dir.path().join("locales/en/ui.mf2");
-    let mut settings = GuiSettings::default();
-    settings.layout.show_diagnostics = true;
+    let settings = GuiSettings::default();
+    let dock = DockLayoutState {
+        show_diagnostics: true,
+        ..DockLayoutState::default()
+    };
 
-    let (handle, studio) = open_studio_with_settings(cx, settings, vec![config_path.clone()]);
+    let (handle, studio) = open_studio_with_layout(cx, settings, dock, vec![config_path.clone()]);
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
     render_and_settle(&mut vcx);
 
@@ -1344,15 +1346,13 @@ include_comments = true
     )
     .expect("write polyglot.toml");
 
-    let settings = GuiSettings {
-        layout: SavedLayoutState {
-            show_diagnostics: true,
-            show_ai_chat: false,
-            ..SavedLayoutState::default()
-        },
-        ..GuiSettings::default()
+    let dock = DockLayoutState {
+        show_diagnostics: true,
+        show_ai_chat: false,
+        ..DockLayoutState::default()
     };
-    let (handle, studio) = open_studio_with_settings(cx, settings, vec![config_path]);
+    let (handle, studio) =
+        open_studio_with_layout(cx, GuiSettings::default(), dock, vec![config_path]);
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
 
     vcx.update(|window, cx| {

@@ -261,6 +261,7 @@ impl PolyglotStudio {
             NotesPanelEvent::SetFilter(filter) => {
                 self.notes_filter = *filter;
                 self.refresh_notes_panel(cx);
+                self.schedule_session_save(window, cx);
             }
             NotesPanelEvent::SetSearchQuery(query) => {
                 self.notes_search_query = query.clone();

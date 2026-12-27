@@ -174,7 +174,7 @@ pub enum SummaryTab {
 
 /// Filter pills for the Documents tab inside [`ProjectSummaryView`].
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum DocumentSummaryFilter {
     #[default]
     All,
@@ -214,7 +214,7 @@ pub struct DocumentSummaryStats {
 }
 
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum SummaryFilter {
     #[default]
     All,
@@ -779,10 +779,30 @@ impl ProjectSummaryView {
         cx.notify();
     }
 
+    /// Returns the active message status filter.
+    pub fn message_filter(&self) -> SummaryFilter {
+        self.filter
+    }
+
+    /// Returns the active documents status filter.
+    pub fn document_filter(&self) -> DocumentSummaryFilter {
+        self.doc_filter
+    }
+
     /// Sets the active message status filter, rebuilds summary rows and notifies listeners.
     pub fn set_message_filter(&mut self, filter: SummaryFilter, cx: &mut Context<Self>) {
         if self.filter != filter {
             self.filter = filter;
+            self.rebuild_rows(false, cx);
+            cx.emit(ProjectSummaryEvent::FiltersChanged);
+            cx.notify();
+        }
+    }
+
+    /// Sets the active documents status filter, rebuilds summary rows and notifies listeners.
+    pub fn set_document_filter(&mut self, filter: DocumentSummaryFilter, cx: &mut Context<Self>) {
+        if self.doc_filter != filter {
+            self.doc_filter = filter;
             self.rebuild_rows(false, cx);
             cx.emit(ProjectSummaryEvent::FiltersChanged);
             cx.notify();

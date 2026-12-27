@@ -11,10 +11,7 @@ use polyglot_gui::sandbox::{
     sandbox_download_urls, sandbox_download_urls_for, sandbox_sha256_url_for, sha256_hex,
     verify_sha256,
 };
-use polyglot_gui::settings::{
-    ConfigEditorMode, GuiSettings, SavedActiveDocument, SavedLayoutState, SavedProjectSession,
-    SavedWindowBounds, SavedWorkspaceSession, ThemePreference,
-};
+use polyglot_gui::settings::{ConfigEditorMode, GuiSettings, ThemePreference};
 use polyglot_gui::themes::{ThemePalette, build_all_themes_json};
 use polyglot_gui::{is_project_locked_globally, try_acquire_project_locks};
 use polyglot_lib::TargetFormat;
@@ -327,9 +324,6 @@ fn defaults_to_system_and_polyglot_and_round_trips() {
     let settings = GuiSettings::default();
     assert_eq!(settings.theme, ThemePreference::System);
     assert_eq!(settings.palette, ThemePalette::Polyglot);
-    assert!(settings.layout.show_diagnostics);
-    assert!(settings.layout.show_ai_chat);
-    assert!(settings.session.open_projects.is_empty());
 
     let dir = std::env::temp_dir().join(format!(
         "polyglot-settings-test-{}",
@@ -359,53 +353,6 @@ fn defaults_to_system_and_polyglot_and_round_trips() {
         local_ai_providers: Vec::new(),
         config_editor_mode: ConfigEditorMode::Toml,
         recent_projects: vec![PathBuf::from("/tmp/alpha"), PathBuf::from("/tmp/beta")],
-        layout: SavedLayoutState {
-            show_sidebar: false,
-            show_editor: true,
-            show_diagnostics: false,
-            show_notes: true,
-            show_history: true,
-            show_ai_chat: true,
-            left_sidebar_width: Some(280.0),
-            notes_panel_width: Some(310.0),
-            history_panel_width: Some(320.0),
-            ai_panel_width: Some(390.0),
-            diagnostics_height: Some(220.0),
-            window_bounds: Some(SavedWindowBounds {
-                x: 120.0,
-                y: 80.0,
-                width: 1440.0,
-                height: 900.0,
-                maximized: false,
-            }),
-        },
-        session: SavedWorkspaceSession {
-            open_workspaces: vec![PathBuf::from("/tmp/mono")],
-            open_projects: vec![
-                SavedProjectSession {
-                    root_dir: PathBuf::from("/tmp/alpha"),
-                    active_doc: Some(SavedActiveDocument::Source {
-                        path: PathBuf::from("/tmp/alpha/locales/en/ui.mf2"),
-                    }),
-                    ai_draft_prompt: "Translate missing keys into French:\n- greeting".to_string(),
-                },
-                SavedProjectSession {
-                    root_dir: PathBuf::from("/tmp/beta"),
-                    active_doc: Some(SavedActiveDocument::Output {
-                        target_id: "apple".to_string(),
-                        relative_path: PathBuf::from("Localizable.xcstrings"),
-                    }),
-                    ai_draft_prompt: String::new(),
-                },
-                SavedProjectSession {
-                    root_dir: PathBuf::from("/tmp/gamma"),
-                    active_doc: Some(SavedActiveDocument::ProjectSummary),
-                    ai_draft_prompt: String::new(),
-                },
-            ],
-            active_project: Some(PathBuf::from("/tmp/beta")),
-            no_project_ai_draft: String::new(),
-        },
     };
     custom.save_to(&path).unwrap();
 

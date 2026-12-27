@@ -1678,8 +1678,8 @@ mod settings_themes_search_menu_tests {
     use gpui_kit::{Bounds, Point, Size, TestAppContext, WindowBounds, px};
     use polyglot_gui::app_menu::init_app_menu;
     use polyglot_gui::settings::{
-        ConfigEditorMode, GuiSettings, MAX_RECENT_PROJECTS, SavedActiveDocument, SavedLayoutState,
-        SavedProjectSession, SavedWindowBounds, SavedWorkspaceSession, ThemePreference,
+        ConfigEditorMode, GuiSettings, MAX_RECENT_PROJECTS, SavedActiveDocument, SavedWindowBounds,
+        ThemePreference,
     };
     use polyglot_gui::themes::{ThemePalette, apply_palette_and_mode};
     use polyglot_gui::toolbar_search::{
@@ -1770,6 +1770,9 @@ mod settings_themes_search_menu_tests {
                 target_id: "ios".into(),
                 relative_path: PathBuf::from("en.strings"),
             },
+            SavedActiveDocument::Glossary {
+                glossary_id: "gloss-1".into(),
+            },
         ];
         for doc in all_docs {
             let encoded = serde_json::to_string(&doc).unwrap_or_else(|e| panic!("ser: {e}"));
@@ -1807,33 +1810,6 @@ mod settings_themes_search_menu_tests {
             local_ai_providers: Vec::new(),
             config_editor_mode: ConfigEditorMode::Toml,
             recent_projects: Vec::new(),
-            layout: SavedLayoutState {
-                show_sidebar: true,
-                show_editor: false,
-                show_diagnostics: false,
-                show_notes: false,
-                show_history: false,
-                show_ai_chat: true,
-                left_sidebar_width: Some(260.0),
-                notes_panel_width: Some(300.0),
-                history_panel_width: Some(300.0),
-                ai_panel_width: Some(360.0),
-                diagnostics_height: Some(180.0),
-                window_bounds: Some(win),
-            },
-            session: SavedWorkspaceSession {
-                open_workspaces: vec![PathBuf::from("/ws")],
-                open_projects: vec![SavedProjectSession {
-                    root_dir: PathBuf::from("/proj"),
-                    active_doc: Some(SavedActiveDocument::Output {
-                        target_id: "ios".into(),
-                        relative_path: PathBuf::from("en.strings"),
-                    }),
-                    ai_draft_prompt: "draft".into(),
-                }],
-                active_project: Some(PathBuf::from("/proj")),
-                no_project_ai_draft: "hi".into(),
-            },
         };
         for i in 0..(MAX_RECENT_PROJECTS + 3) {
             settings.record_recent_project(&tmp.path().join(format!("p{i}")));
