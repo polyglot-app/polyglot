@@ -231,6 +231,12 @@ pub enum StudioEvent {
         /// Updated BCP 47 language tags.
         languages: Vec<String>,
     },
+    /// Emitted whenever the window transitions between top-level screen modes
+    /// (for example `Studio` → `Launch` when closing the last project, or `DatabaseMissing`).
+    ScreenChanged {
+        /// Newly active top-level screen mode.
+        mode: crate::ui_state::ScreenMode,
+    },
 }
 
 /// Query passed to [`StudioExtension::search_extension_documents`] when the user types in the

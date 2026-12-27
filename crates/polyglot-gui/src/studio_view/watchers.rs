@@ -301,7 +301,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.database_missing || (self.is_persist_disabled() && self.db_path.is_none()) {
+        if self.is_database_missing() || (self.is_persist_disabled() && self.db_path.is_none()) {
             return;
         }
         let mut added = 0usize;
@@ -352,7 +352,7 @@ impl PolyglotStudio {
     }
 
     pub(super) fn pump_db_sync_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.database_missing {
+        if self.is_database_missing() {
             self.clear_db_sync_state();
             cx.notify();
             return;
@@ -401,7 +401,7 @@ impl PolyglotStudio {
                 }
             };
             let _ = this.update_in(cx, |studio, window, cx| {
-                if studio.database_missing {
+                if studio.is_database_missing() {
                     studio.clear_db_sync_state();
                     cx.notify();
                     return;
@@ -483,6 +483,16 @@ impl PolyglotStudio {
         self.reconcile_database_presence(window, cx)
     }
 
+    fn screen_after_db_recovery(&self) -> WindowScreen {
+        if self.model.projects.is_empty() && self.model.workspaces.is_empty() {
+            WindowScreen::Launch {
+                tip_index: sandbox::next_launch_tip_index(),
+            }
+        } else {
+            WindowScreen::Studio
+        }
+    }
+
     pub(super) fn reconcile_database_presence(
         &mut self,
         window: &mut Window,
@@ -492,10 +502,13 @@ impl PolyglotStudio {
             return false;
         };
         if db_path.is_file() {
-            if !self.db_known_present || self.database_missing {
+            if !self.db_known_present || self.is_database_missing() {
+                let was_missing = self.is_database_missing();
                 self.db_known_present = true;
-                self.database_missing = false;
-                self.db_reinit_error = None;
+                if was_missing {
+                    let next = self.screen_after_db_recovery();
+                    self.transition_screen(next, window, cx);
+                }
                 self.rebuild_db_watcher(window, cx);
                 cx.notify();
             }
@@ -505,13 +518,12 @@ impl PolyglotStudio {
             return false;
         }
         self.db_known_present = false;
-        self.database_missing = true;
-        self.db_reinit_error = None;
         warn!(
             path = %db_path.display(),
             "local SQLite database was deleted while the app was running"
         );
         window.close_dialog(cx);
+        self.transition_screen(WindowScreen::DatabaseMissing { error: None }, window, cx);
         self.close_all_projects(window, cx);
         self.rebuild_db_watcher(window, cx);
         cx.notify();
@@ -527,11 +539,10 @@ impl PolyglotStudio {
         match TranslationStore::open_at(db_path) {
             Ok(_store) => {
                 self.db_known_present = true;
-                self.database_missing = false;
-                self.db_reinit_error = None;
+                let next = self.screen_after_db_recovery();
+                self.transition_screen(next, window, cx);
                 self.rebuild_db_watcher(window, cx);
                 window.push_notification(t(keys::NOTIFICATION_DB_REINITIALIZED), cx);
-                cx.notify();
             }
             Err(err) => {
                 warn!(
@@ -539,15 +550,20 @@ impl PolyglotStudio {
                     path = %db_path.display(),
                     "failed to re-initialize local SQLite database"
                 );
-                self.db_reinit_error = Some(err.to_string());
-                cx.notify();
+                self.transition_screen(
+                    WindowScreen::DatabaseMissing {
+                        error: Some(err.to_string()),
+                    },
+                    window,
+                    cx,
+                );
             }
         }
     }
 
     pub(super) fn render_database_missing_screen(&self, cx: &mut Context<Self>) -> AnyElement {
         let db_path = self.db_path.clone();
-        let error_msg = self.db_reinit_error.clone();
+        let error_msg = self.screen.database_missing_error().map(str::to_string);
         v_flex()
             .id("database-missing-screen")
             .test_support()
@@ -770,7 +786,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.database_missing || (self.is_persist_disabled() && self.db_path.is_none()) {
+        if self.is_database_missing() || (self.is_persist_disabled() && self.db_path.is_none()) {
             return;
         }
         let db_path = self.db_path.clone();

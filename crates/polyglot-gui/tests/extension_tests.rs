@@ -223,6 +223,45 @@ impl StudioExtension for MockProExtension {
 }
 
 #[test]
+fn window_screen_and_dock_layout_state_helpers() {
+    use polyglot_gui::settings::SavedLayoutState;
+    use polyglot_gui::{DockLayoutState, ScreenMode, WindowScreen};
+
+    let studio = WindowScreen::default();
+    assert_eq!(studio.mode(), ScreenMode::Studio);
+    assert!(!studio.is_launch());
+    assert!(!studio.is_database_missing());
+    assert_eq!(studio.launch_tip_index(), 0);
+    assert_eq!(studio.database_missing_error(), None);
+
+    let launch = WindowScreen::Launch { tip_index: 3 };
+    assert_eq!(launch.mode(), ScreenMode::Launch);
+    assert!(launch.is_launch());
+    assert_eq!(launch.launch_tip_index(), 3);
+
+    let missing = WindowScreen::DatabaseMissing {
+        error: Some("disk full".to_string()),
+    };
+    assert_eq!(missing.mode(), ScreenMode::DatabaseMissing);
+    assert!(missing.is_database_missing());
+    assert_eq!(missing.database_missing_error(), Some("disk full"));
+
+    let mut saved = SavedLayoutState::default();
+    let mut dock = DockLayoutState::from_saved(&saved, 220., 300., 320., 360., 240.);
+    assert!(!dock.all_hidden());
+    dock.show_sidebar = false;
+    dock.show_editor = false;
+    dock.show_diagnostics = false;
+    dock.show_notes = false;
+    dock.show_history = false;
+    dock.show_ai_chat = false;
+    assert!(dock.all_hidden());
+    dock.write_to_saved(&mut saved);
+    assert!(!saved.show_sidebar);
+    assert_eq!(saved.left_sidebar_width, Some(220.));
+}
+
+#[test]
 fn app_brand_builders_and_defaults() {
     let default_brand = AppBrand::new();
     assert_eq!(default_brand.product_name, None);
@@ -357,8 +396,9 @@ fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestA
 
     let studio_slot: Arc<Mutex<Option<Entity<PolyglotStudio>>>> = Arc::new(Mutex::new(None));
     let slot_clone = Arc::clone(&studio_slot);
+    let initial_cfg = cfg_path.clone();
     let win: WindowHandle<Root> = cx.add_window(move |window, cx| {
-        let studio = cx.new(|cx| PolyglotStudio::new_isolated(vec![cfg_path], window, cx));
+        let studio = cx.new(|cx| PolyglotStudio::new_isolated(vec![initial_cfg], window, cx));
         *slot_clone.lock().unwrap() = Some(studio.clone());
         Root::new(studio, window, cx)
     });
@@ -490,8 +530,29 @@ fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestA
         StudioEvent::ProfileUpdated { display_name, .. } if display_name == "carbon"
     )));
 
-    // Closing project emits ProjectClosed.
+    // Closing project emits ProjectClosed, transitions to ScreenMode::Launch, clears active
+    // extension modals, emits ScreenChanged(Launch), and preserves prior dock panel visibility.
     vcx.update(|window, cx| {
+        studio.update(cx, |s, cx| {
+            s.set_diagnostics_visible(false, cx);
+            s.set_history_visible(true, cx);
+        });
+        state
+            .hosts
+            .lock()
+            .unwrap()
+            .first()
+            .unwrap()
+            .open_modal("pro-sync-modal");
+        window.render_frame(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            studio.read(cx).active_extension_modal(),
+            Some("pro-sync-modal")
+        );
         studio.update(cx, |s, cx| s.close_all_project_tabs(window, cx));
         window.render_frame(cx);
     });
@@ -503,6 +564,43 @@ fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestA
             .iter()
             .any(|ev| matches!(ev, StudioEvent::ProjectClosed { .. }))
     );
+    assert!(state.events.lock().unwrap().iter().any(|ev| matches!(
+        ev,
+        StudioEvent::ScreenChanged {
+            mode: polyglot_gui::ScreenMode::Launch
+        }
+    )));
+    vcx.update(|window, cx| {
+        assert_eq!(
+            studio.read(cx).screen_mode(),
+            polyglot_gui::ScreenMode::Launch
+        );
+        assert_eq!(
+            studio.read(cx).active_extension_modal(),
+            None,
+            "returning to Launch screen must clear active extension modals"
+        );
+        // Re-opening a project transitions Launch -> Studio and preserves prior dock layout
+        // (diagnostics stayed false, history stayed true).
+        studio
+            .update(cx, |s, cx| s.open_project_path(&cfg_path, window, cx))
+            .unwrap();
+        window.render_frame(cx);
+        assert_eq!(
+            studio.read(cx).screen_mode(),
+            polyglot_gui::ScreenMode::Studio
+        );
+        assert!(!studio.read(cx).is_diagnostics_visible());
+        assert!(studio.read(cx).is_history_visible());
+        studio.update(cx, |s, cx| s.close_all_project_tabs(window, cx));
+        window.render_frame(cx);
+    });
+    assert!(state.events.lock().unwrap().iter().any(|ev| matches!(
+        ev,
+        StudioEvent::ScreenChanged {
+            mode: polyglot_gui::ScreenMode::Studio
+        }
+    )));
 
     // Regression: opening Settings via OpenSettings, editing profile username, hitting Enter,
     // and letting the dialog close must return focus to PolyglotStudio so menu actions and

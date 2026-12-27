@@ -1108,7 +1108,7 @@ impl PolyglotStudio {
         reason: HistoryRefreshReason,
         cx: &mut Context<Self>,
     ) {
-        if !self.show_history || self.database_missing {
+        if !self.show_history || self.is_database_missing() {
             self.history_refresh_task = None;
             self.history_load_more_task = None;
             return;
@@ -1219,7 +1219,7 @@ impl PolyglotStudio {
                     return;
                 }
                 studio.history_refresh_task = None;
-                if studio.show_history && !studio.database_missing {
+                if studio.show_history && !studio.is_database_missing() {
                     studio.cache_history_page(
                         &page,
                         filter,
@@ -1234,7 +1234,7 @@ impl PolyglotStudio {
     }
 
     pub(super) fn spawn_history_load_more(&mut self, cx: &mut Context<Self>) {
-        if !self.show_history || self.database_missing {
+        if !self.show_history || self.is_database_missing() {
             self.history_panel
                 .update(cx, |p, cx| p.set_loading_more(false, cx));
             return;
@@ -1274,7 +1274,7 @@ impl PolyglotStudio {
                     return;
                 }
                 studio.history_load_more_task = None;
-                if studio.show_history && !studio.database_missing {
+                if studio.show_history && !studio.is_database_missing() {
                     studio.apply_history_page(page, true, cx);
                 }
             });

@@ -334,7 +334,7 @@ impl PolyglotStudio {
         }
 
         let opened = self.model.open_path(path)?;
-        self.restore_panels_if_all_hidden();
+        self.transition_screen(WindowScreen::Studio, window, cx);
         let mut focus_broken_ws: Option<usize> = None;
         let (focus_ix, compile_indices) = match opened {
             OpenPathResult::Project(proj_ix) => {
@@ -611,7 +611,13 @@ impl PolyglotStudio {
         }
         self.persist_session(cx);
         if self.model.projects.is_empty() && self.model.workspaces.is_empty() {
-            self.hide_all_panels_for_launch();
+            self.transition_screen(
+                WindowScreen::Launch {
+                    tip_index: sandbox::next_launch_tip_index(),
+                },
+                window,
+                cx,
+            );
         }
         self.sync_window_title_and_menus(window, cx);
         cx.notify();
@@ -774,7 +780,13 @@ impl PolyglotStudio {
         self.watch_task = None;
         self.persist_session(cx);
         if self.model.projects.is_empty() && self.model.workspaces.is_empty() {
-            self.hide_all_panels_for_launch();
+            self.transition_screen(
+                WindowScreen::Launch {
+                    tip_index: sandbox::next_launch_tip_index(),
+                },
+                window,
+                cx,
+            );
         }
         self.sync_window_title_and_menus(window, cx);
         cx.notify();
@@ -867,7 +879,13 @@ impl PolyglotStudio {
         }
         self.persist_session(cx);
         if self.model.projects.is_empty() && self.model.workspaces.is_empty() {
-            self.hide_all_panels_for_launch();
+            self.transition_screen(
+                WindowScreen::Launch {
+                    tip_index: sandbox::next_launch_tip_index(),
+                },
+                window,
+                cx,
+            );
         }
         self.sync_window_title_and_menus(window, cx);
         cx.notify();
@@ -924,7 +942,15 @@ impl PolyglotStudio {
         self._watcher = None;
         self.watch_task = None;
         self.persist_session(cx);
-        self.hide_all_panels_for_launch();
+        if !self.is_database_missing() {
+            self.transition_screen(
+                WindowScreen::Launch {
+                    tip_index: sandbox::next_launch_tip_index(),
+                },
+                window,
+                cx,
+            );
+        }
         self.sync_window_title_and_menus(window, cx);
         cx.notify();
     }

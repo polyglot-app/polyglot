@@ -814,7 +814,7 @@ impl PolyglotStudio {
     }
 
     pub(super) fn render_launch_tip(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (label_key, shortcut) = LAUNCH_TIPS[self.launch_tip_index % LAUNCH_TIPS.len()];
+        let (label_key, shortcut) = LAUNCH_TIPS[self.screen.launch_tip_index() % LAUNCH_TIPS.len()];
         let label = t(label_key);
         let prefix = t(keys::LAUNCH_TIP_PREFIX);
 

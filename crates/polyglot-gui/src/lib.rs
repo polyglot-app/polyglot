@@ -60,6 +60,8 @@ pub mod term_editor_panel;
 pub mod themes;
 /// Unified toolbar FTS5 search popover and result grouping.
 pub mod toolbar_search;
+/// Formal visual UI state models and window screen state machine.
+pub mod ui_state;
 #[doc(hidden)]
 pub mod workspace_config_editor;
 #[doc(hidden)]
@@ -69,6 +71,7 @@ pub mod workspace_model;
 /// the exact same GPUI types without duplicating the dependency.
 pub use gpui_kit;
 pub use panel_title_bar::{PANEL_TITLE_BAR_HEIGHT_REMS, PanelTitleBar};
+pub use ui_state::{DockLayoutState, ScreenMode, WindowScreen};
 
 pub use extension::{
     AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionSearchHit,

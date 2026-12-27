@@ -1304,7 +1304,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_persist_disabled() || self.database_missing {
+        if self.is_persist_disabled() || self.is_database_missing() {
             return;
         }
         let targets: Vec<(PathBuf, PathBuf, polyglot_lib::PolyglotConfig)> = self
@@ -1554,7 +1554,7 @@ impl PolyglotStudio {
     }
 
     pub(super) fn has_active_protected_glossary(&self, root: &Path) -> bool {
-        if self.database_missing || (self.is_persist_disabled() && self.db_path.is_none()) {
+        if self.is_database_missing() || (self.is_persist_disabled() && self.db_path.is_none()) {
             return false;
         }
         self.open_translation_store()

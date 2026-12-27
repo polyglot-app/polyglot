@@ -100,6 +100,7 @@ use crate::toolbar_search::{
     FlatSearchRow, ScopedSearchHit, first_selectable_index, format_search_snippet,
     group_search_hits, icon_for_doc_type, step_selectable_index,
 };
+use crate::ui_state::{ScreenMode, WindowScreen};
 use crate::workspace_config_editor::{WorkspaceConfigEditorEvent, WorkspaceConfigEditorView};
 use crate::workspace_model::{
     ActiveDocument, CompileStatus, OpenPathResult, TreeDescriptor, TreeNodeKind, WorkspaceModel,
@@ -342,8 +343,7 @@ pub struct PolyglotStudio {
     _watcher: Option<RecommendedWatcher>,
     db_path: Option<PathBuf>,
     db_known_present: bool,
-    database_missing: bool,
-    db_reinit_error: Option<String>,
+    screen: WindowScreen,
     db_watch_task: Option<Task<()>>,
     _db_watcher: Option<RecommendedWatcher>,
     db_sync_queue: VecDeque<DbSyncJob>,
@@ -379,7 +379,6 @@ pub struct PolyglotStudio {
     context_menu_note_row: std::rc::Rc<std::cell::Cell<Option<usize>>>,
     window_id: u64,
     persist_empty_session: bool,
-    launch_tip_index: usize,
     extension_host: StudioHost,
     _extension_cmd_task: Option<Task<()>>,
     active_extension_modal: Option<String>,
@@ -400,7 +399,7 @@ impl Focusable for PolyglotStudio {
 
 impl Render for PolyglotStudio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.database_missing {
+        if self.screen.is_database_missing() {
             return self.render_database_missing_screen(cx);
         }
 
@@ -770,7 +769,9 @@ impl PolyglotStudio {
         let settings = GuiSettings::load();
         let mut studio = Self::build_studio(settings, false, window, cx);
         studio.persist_empty_session = false;
-        studio.hide_all_panels_for_launch();
+        studio.screen = WindowScreen::Launch {
+            tip_index: sandbox::next_launch_tip_index(),
+        };
         studio.init_default_database_watcher(window, cx);
         studio.refresh_ai_models(window, cx);
         studio.sync_window_title_and_menus(window, cx);
@@ -782,7 +783,9 @@ impl PolyglotStudio {
     pub fn new_isolated_empty_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut studio =
             Self::new_isolated_with_settings(GuiSettings::default(), Vec::new(), window, cx);
-        studio.hide_all_panels_for_launch();
+        studio.screen = WindowScreen::Launch {
+            tip_index: sandbox::next_launch_tip_index(),
+        };
         studio.sync_window_title_and_menus(window, cx);
         studio
     }
@@ -883,24 +886,38 @@ impl PolyglotStudio {
         self.import_wizard.clone()
     }
 
+    /// Returns the active top-level [`ScreenMode`] of this window.
+    pub fn screen_mode(&self) -> ScreenMode {
+        self.screen.mode()
+    }
+
+    /// Returns `true` when the database-missing recovery screen is active.
+    pub fn is_database_missing(&self) -> bool {
+        self.screen.is_database_missing()
+    }
+
     /// Returns whether the left project tree sidebar is currently visible.
     pub fn is_sidebar_visible(&self) -> bool {
-        self.show_sidebar
+        self.screen.mode() == ScreenMode::Studio && self.show_sidebar
     }
 
     /// Returns whether the center editor pane is currently visible.
     pub fn is_editor_visible(&self) -> bool {
-        self.show_editor
+        self.screen.mode() == ScreenMode::Studio && self.show_editor
     }
 
-    /// Returns whether all workspace panels are currently hidden (showing the launch view).
-    pub fn all_panels_hidden(&self) -> bool {
+    fn dock_all_panels_hidden(&self) -> bool {
         !self.show_sidebar
             && !self.show_editor
             && !self.show_diagnostics
             && !self.show_notes
             && !self.show_history
             && !self.show_ai_chat
+    }
+
+    /// Returns whether all workspace panels are currently hidden (showing the launch view).
+    pub fn all_panels_hidden(&self) -> bool {
+        self.screen.is_launch() || self.dock_all_panels_hidden()
     }
 
     /// Returns whether the launch screen (including its inline sandbox progress bar) is currently visible.
@@ -927,7 +944,7 @@ impl PolyglotStudio {
 
     /// Returns whether the diagnostics panel is currently visible.
     pub fn is_diagnostics_visible(&self) -> bool {
-        self.show_diagnostics
+        self.screen.mode() == ScreenMode::Studio && self.show_diagnostics
     }
 
     /// Returns the currently open file path in the active project editor, if any.
@@ -942,7 +959,7 @@ impl PolyglotStudio {
 
     /// Returns whether the right-hand Notes browser panel is currently visible.
     pub fn is_notes_visible(&self) -> bool {
-        self.show_notes
+        self.screen.mode() == ScreenMode::Studio && self.show_notes
     }
 
     /// Returns the History & Time Travel sidebar entity.
@@ -952,12 +969,12 @@ impl PolyglotStudio {
 
     /// Returns whether the History & Time Travel panel is currently visible.
     pub fn is_history_visible(&self) -> bool {
-        self.show_history
+        self.screen.mode() == ScreenMode::Studio && self.show_history
     }
 
     /// Returns whether the AI assistant chat panel is currently visible.
     pub fn is_ai_chat_visible(&self) -> bool {
-        self.show_ai_chat
+        self.screen.mode() == ScreenMode::Studio && self.show_ai_chat
     }
 
     /// Returns the logical scroll top `(item_index, offset_px)` of the AI chat list.
@@ -1395,8 +1412,7 @@ impl PolyglotStudio {
             _watcher: None,
             db_path: None,
             db_known_present: false,
-            database_missing: false,
-            db_reinit_error: None,
+            screen: WindowScreen::Studio,
             db_watch_task: None,
             _db_watcher: None,
             db_sync_queue: VecDeque::new(),
@@ -1432,7 +1448,6 @@ impl PolyglotStudio {
             context_menu_note_row: std::rc::Rc::new(std::cell::Cell::new(None)),
             window_id,
             persist_empty_session: true,
-            launch_tip_index: 0,
             extension_host,
             _extension_cmd_task: Some(extension_cmd_task),
             active_extension_modal: None,
@@ -1698,31 +1713,41 @@ impl PolyglotStudio {
         }
     }
 
-    fn hide_all_panels_for_launch(&mut self) {
-        self.launch_tip_index = sandbox::next_launch_tip_index();
-        self.show_sidebar = false;
-        self.show_editor = false;
-        self.show_diagnostics = false;
-        self.show_notes = false;
-        self.show_history = false;
-        self.show_ai_chat = false;
-    }
+    /// Transitions this window to `next` [`WindowScreen`], cleaning up workspace-scoped overlays
+    /// when leaving [`WindowScreen::Studio`] without mutating saved dock panel layout flags, and
+    /// emitting [`StudioEvent::ScreenChanged`] to the active extension.
+    pub(super) fn transition_screen(
+        &mut self,
+        next: WindowScreen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev_mode = self.screen.mode();
+        let next_mode = next.mode();
+        self.screen = next;
 
-    fn restore_panels_if_all_hidden(&mut self) {
-        if !self.all_panels_hidden() {
-            return;
-        }
-        let layout = &self.settings.layout;
-        self.show_sidebar = layout.show_sidebar;
-        self.show_editor = layout.show_editor;
-        self.show_diagnostics = layout.show_diagnostics;
-        self.show_notes = layout.show_notes;
-        self.show_history = layout.show_history;
-        self.show_ai_chat = layout.show_ai_chat;
-        if self.all_panels_hidden() {
+        if next_mode != ScreenMode::Studio {
+            self.toolbar_search_open = false;
+            self.command_palette_open = false;
+            self.project_action_modal_open = false;
+            self.history_diff_modal_open = false;
+            self.file_notes_open = false;
+            self.editing_file_note = None;
+            self.file_note_input = None;
+            self.active_extension_modal = None;
+            if !window.has_active_dialog(cx) && !window.has_active_sheet(cx) {
+                self.focus_handle.focus(window, cx);
+            }
+        } else if self.dock_all_panels_hidden() {
             self.show_sidebar = true;
             self.show_editor = true;
         }
+
+        if prev_mode != next_mode {
+            self.emit_extension_event(StudioEvent::ScreenChanged { mode: next_mode }, cx);
+            self.sync_app_menus(cx);
+        }
+        cx.notify();
     }
 
     fn panel_close_button(
