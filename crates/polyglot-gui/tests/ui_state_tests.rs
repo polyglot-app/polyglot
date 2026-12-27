@@ -5,8 +5,9 @@
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Entity, IntoElement, ListOffset, ParentElement as _,
-    TestAppContext, VisualTestContext, Window, WindowHandle, div, px, size,
+    AnyElement, App, AppContext as _, Entity, IntoElement, ListOffset, Modifiers,
+    ParentElement as _, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
+    Window, WindowHandle, div, point, px, size,
 };
 use polyglot_gui::history_panel::HistoryFilter;
 use polyglot_gui::notes_panel::NotesFilter;
@@ -1393,4 +1394,158 @@ fn permutation_multi_tab_and_compiled_output_document_survive_restart(cx: &mut T
             );
         });
     });
+}
+
+#[gpui_kit::test]
+fn regression_wheel_scrolling_glossary_list_does_not_reborrow_and_persists_offset(
+    cx: &mut TestAppContext,
+) {
+    let tmp = TempDir::new("wheel-scroll-glossary");
+    let proj_root = tmp.path().join("proj");
+    let cfg = create_test_project(&proj_root, "WheelGlossary");
+    let ui_state_path = tmp.path().join("ui_state.json");
+
+    let mut store = TranslationStore::open_default().expect("open default store");
+    let loaded = polyglot_lib::PolyglotConfig::load(&cfg).unwrap();
+    let rec = store.sync_project_config(&proj_root, &loaded).unwrap();
+    let glossary = store
+        .create_glossary_with_workspace(
+            "WheelScrollGlossary",
+            GlossaryKind::Terminology,
+            "en",
+            Some("60 terms"),
+            false,
+            None,
+            Some(rec.id),
+        )
+        .expect("create glossary");
+    let terms: Vec<GlossaryTermUpsert> = (0..60)
+        .map(|i| GlossaryTermUpsert {
+            term: format!("WheelTerm{i:03}"),
+            definition: Some(format!("Definition for term {i}")),
+            ..GlossaryTermUpsert::default()
+        })
+        .collect();
+    store
+        .upsert_glossary_terms(&glossary.id, &terms, None)
+        .expect("insert terms");
+    drop(store);
+
+    cx.update(|cx| {
+        polyglot_gui::init_gui_kit(cx);
+        polyglot_gui::app_menu::init_app_menu(true, true, &[], cx);
+    });
+
+    let (handle, studio) = open_isolated_window(cx, vec![cfg]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, cx| {
+        studio.update(cx, |studio, cx| {
+            studio.set_ui_state_path_for_test(Some(ui_state_path.clone()));
+            studio.compile_all_projects_sync(window, cx);
+            studio.open_glossary_by_id_for_test(0, &glossary.id, cx);
+        });
+    });
+    settle_frames(&mut vcx);
+
+    // Dispatch real GPUI wheel scroll events over the GlossaryView list viewport.
+    // Previously this panicked with `RefCell already mutably borrowed` inside GPUI's
+    // `ListState::logical_scroll_top()` because `set_scroll_handler` ran synchronously while
+    // `StateInner::scroll` held a mutable borrow on `ListState`.
+    let scroll_pos = point(px(640.0), px(480.0));
+    for _ in 0..4 {
+        vcx.simulate_event(ScrollEvent {
+            position: scroll_pos,
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-180.0))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        });
+        settle_frames(&mut vcx);
+    }
+
+    // Advance past the 400ms debounced session save without calling `persist_ui_state_now_for_test`.
+    vcx.background_executor
+        .advance_clock(std::time::Duration::from_millis(600));
+    vcx.run_until_parked();
+
+    let live_offset = vcx.update(|_, cx| studio.read(cx).glossary_view().read(cx).scroll_offset());
+    assert!(
+        live_offset.item_ix > 0 || live_offset.offset_in_item > px(0.0),
+        "wheel scroll must advance GlossaryView list offset (got {live_offset:?})"
+    );
+
+    let saved = PersistedUiState::load_from(&ui_state_path)
+        .primary_window()
+        .cloned()
+        .expect("debounced ui_state.json written after wheel scroll");
+    assert_eq!(
+        saved.projects[0].glossary_scroll,
+        Some(SavedListOffset::from_list_offset(live_offset)),
+        "GlossaryView wheel scroll must automatically persist the scrolled offset"
+    );
+}
+
+#[gpui_kit::test]
+fn regression_wheel_scrolling_project_summary_list_does_not_reborrow_and_persists_offset(
+    cx: &mut TestAppContext,
+) {
+    let tmp = TempDir::new("wheel-scroll-summary");
+    let proj_root = tmp.path().join("proj");
+    let cfg = create_test_project(&proj_root, "WheelSummary");
+    let ui_state_path = tmp.path().join("ui_state.json");
+
+    let mut big_mf2 = String::new();
+    for i in 0..60 {
+        big_mf2.push_str(&format!("msg_{i:03} = Message number {i}\n"));
+    }
+    std::fs::write(proj_root.join("locales/en/ui.mf2"), big_mf2).expect("write many messages");
+
+    cx.update(|cx| {
+        polyglot_gui::init_gui_kit(cx);
+        polyglot_gui::app_menu::init_app_menu(true, true, &[], cx);
+    });
+
+    let (handle, studio) = open_isolated_window(cx, vec![cfg]);
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, cx| {
+        studio.update(cx, |studio, cx| {
+            studio.set_ui_state_path_for_test(Some(ui_state_path.clone()));
+            studio.compile_all_projects_sync(window, cx);
+            studio.open_active_project_summary(window, cx);
+        });
+    });
+    settle_frames(&mut vcx);
+
+    let scroll_pos = point(px(640.0), px(480.0));
+    for _ in 0..4 {
+        vcx.simulate_event(ScrollEvent {
+            position: scroll_pos,
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-220.0))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        });
+        settle_frames(&mut vcx);
+    }
+
+    vcx.background_executor
+        .advance_clock(std::time::Duration::from_millis(600));
+    vcx.run_until_parked();
+
+    let live_offset =
+        vcx.update(|_, cx| studio.read(cx).project_summary().read(cx).scroll_offset());
+    assert!(
+        live_offset.item_ix > 0 || live_offset.offset_in_item > px(0.0),
+        "wheel scroll must advance ProjectSummaryView list offset (got {live_offset:?})"
+    );
+
+    let saved = PersistedUiState::load_from(&ui_state_path)
+        .primary_window()
+        .cloned()
+        .expect("debounced ui_state.json written after summary wheel scroll");
+    assert_eq!(
+        saved.projects[0].summary_scroll,
+        Some(SavedListOffset::from_list_offset(live_offset)),
+        "ProjectSummaryView wheel scroll must automatically persist the scrolled offset"
+    );
 }

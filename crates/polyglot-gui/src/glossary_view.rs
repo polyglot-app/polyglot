@@ -174,15 +174,11 @@ impl GlossaryView {
         let list_state = ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX));
         let weak_self = cx.entity().downgrade();
         list_state.set_scroll_handler(move |_ev, _window, cx| {
-            let _ = weak_self.update(cx, |this, cx| {
-                if this.pending_scroll_restore.is_some() {
-                    return;
-                }
-                let current = this.list_state.logical_scroll_top();
-                if current != this.last_emitted_scroll {
-                    this.last_emitted_scroll = current;
-                    cx.emit(GlossaryViewEvent::ScrollChanged);
-                }
+            // GPUI invokes `scroll_handler` while `ListState`'s internal `RefCell` is still
+            // mutably borrowed; defer reading `logical_scroll_top()` until the borrow drops.
+            let weak_self = weak_self.clone();
+            cx.defer(move |cx| {
+                let _ = weak_self.update(cx, Self::handle_scroll_change);
             });
         });
 
@@ -279,6 +275,17 @@ impl GlossaryView {
     pub fn scroll_offset(&self) -> ListOffset {
         self.pending_scroll_restore
             .unwrap_or_else(|| self.list_state.logical_scroll_top())
+    }
+
+    fn handle_scroll_change(&mut self, cx: &mut Context<Self>) {
+        if self.pending_scroll_restore.is_some() {
+            return;
+        }
+        let current = self.list_state.logical_scroll_top();
+        if current != self.last_emitted_scroll {
+            self.last_emitted_scroll = current;
+            cx.emit(GlossaryViewEvent::ScrollChanged);
+        }
     }
 
     /// Scrolls the glossary term list to `offset`.
