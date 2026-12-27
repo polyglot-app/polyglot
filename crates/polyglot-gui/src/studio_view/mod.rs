@@ -2107,3 +2107,357 @@ impl PolyglotStudio {
         }
     }
 }
+
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+impl PolyglotStudio {
+    pub fn set_db_path_for_test(&mut self, path: PathBuf) {
+        self.db_path = Some(path);
+        self.db_known_present = true;
+    }
+
+    pub fn open_new_file_dialog_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        parent_dir: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_new_file_dialog(project_ix, locale, parent_dir, window, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_new_locale_file_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        parent_dir: Option<&Path>,
+        raw_name: &str,
+        ext: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_new_locale_file(project_ix, locale, parent_dir, raw_name, ext, window, cx);
+    }
+
+    pub fn open_new_folder_dialog_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        parent_dir: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_new_folder_dialog(project_ix, locale, parent_dir, window, cx);
+    }
+
+    pub fn submit_new_locale_folder_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        parent_dir: Option<&Path>,
+        raw_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_new_locale_folder(project_ix, locale, parent_dir, raw_name, window, cx);
+    }
+
+    pub fn open_rename_folder_dialog_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        old_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_rename_folder_dialog(project_ix, locale, old_path, window, cx);
+    }
+
+    pub fn submit_rename_locale_folder_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        old_path: &Path,
+        new_raw_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_rename_locale_folder(project_ix, locale, old_path, new_raw_name, window, cx);
+    }
+
+    pub fn open_delete_folder_dialog_for_test(
+        &mut self,
+        project_ix: usize,
+        folder_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_delete_folder_dialog(project_ix, folder_path, window, cx);
+    }
+
+    pub fn open_rename_file_dialog_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        old_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_rename_file_dialog(project_ix, locale, old_path, window, cx);
+    }
+
+    pub fn submit_rename_locale_file_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: &str,
+        old_path: &Path,
+        new_raw_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_rename_locale_file(project_ix, locale, old_path, new_raw_name, window, cx);
+    }
+
+    pub fn open_delete_file_dialog_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_delete_file_dialog(project_ix, locale, path, window, cx);
+    }
+
+    pub fn open_delete_locale_dialog_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_delete_locale_dialog(project_ix, locale, window, cx);
+    }
+
+    pub fn open_remove_target_dialog_for_test(
+        &mut self,
+        project_ix: usize,
+        display_name: String,
+        target_ids: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_remove_target_dialog(project_ix, display_name, target_ids, window, cx);
+    }
+
+    pub fn open_project_info_dialog_for_test(
+        &mut self,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_project_info_dialog(project_ix, window, cx);
+    }
+
+    pub fn open_workspace_info_dialog_for_test(
+        &mut self,
+        workspace_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_workspace_info_dialog(workspace_ix, window, cx);
+    }
+
+    pub fn build_all_context_menus_for_test(
+        view: Entity<PolyglotStudio>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> usize {
+        let mut count = 0usize;
+        for has_other in [false, true] {
+            let v = view.clone();
+            let _menu = PopupMenu::build(window, cx, move |menu, _, _| {
+                build_project_tab_context_menu(v, 0, has_other, menu)
+            });
+            count += 1;
+        }
+        let ids: Vec<String> = view.read(cx).node_meta.keys().cloned().collect();
+        for item_id in ids {
+            let v = view.clone();
+            let _menu = PopupMenu::build(window, cx, move |menu, window, cx| {
+                build_tree_context_menu(v, &item_id, menu, window, cx)
+            });
+            count += 1;
+        }
+        count
+    }
+
+    pub fn open_glossary_wizard_for_test(
+        &mut self,
+        project_ix: usize,
+        scope: GlossaryScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_glossary_wizard_with_scope(project_ix, scope, window, cx);
+    }
+
+    pub fn open_workspace_glossary_for_test(
+        &mut self,
+        workspace_ix: usize,
+        glossary_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_workspace_glossary_document(workspace_ix, glossary_id, cx);
+    }
+
+    pub fn confirm_delete_glossary_for_test(
+        &mut self,
+        glossary_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm_delete_glossary(glossary_id, window, cx);
+    }
+
+    pub fn add_message_to_protected_glossary_for_test(
+        &mut self,
+        project_ix: Option<usize>,
+        key: &str,
+        source_preview: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_message_to_protected_glossary(project_ix, key, source_preview, window, cx);
+    }
+
+    pub fn drive_ai_turn_events_for_test(
+        &mut self,
+        events: Vec<AgentEvent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ai_session.streaming = true;
+        self.ai_session.current_turn_started_at = Some(Instant::now());
+        let label = SharedString::from("OpenAI");
+        for ev in events {
+            self.handle_ai_turn_msg(&label, ai_chat::TurnChannelMsg::Event(ev), window, cx);
+        }
+    }
+
+    pub fn finish_ai_session_for_test(
+        &mut self,
+        stopped: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_ai_session(stopped, window, cx);
+    }
+
+    pub fn clear_chat_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_chat(window, cx);
+    }
+
+    pub fn apply_model_catalog_for_test(
+        &mut self,
+        catalog: Vec<ProviderModels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_model_catalog(catalog, window, cx);
+    }
+
+    pub fn build_ai_scope_summary_for_test(&self) -> (bool, bool, usize) {
+        let (prompt, target, keys) = self.build_active_ai_scope();
+        (prompt.is_some(), target.is_some(), keys.len())
+    }
+
+    pub fn format_usage_helpers_for_test() -> (Option<(String, String)>, String, String) {
+        let usage = TokenUsage {
+            input_tokens: 1200,
+            output_tokens: 450,
+            cached_tokens: 200,
+            reasoning_tokens: 100,
+        };
+        let badge = format_turn_usage_badge(Some(usage), Some(Duration::from_millis(2400)));
+        let tip_full = format_usage_tooltip(usage, Some(Duration::from_millis(2400)), true);
+        let tip_empty = format_usage_tooltip(
+            TokenUsage::default(),
+            Some(Duration::from_millis(1200)),
+            false,
+        );
+        (badge, tip_full, tip_empty)
+    }
+
+    pub fn add_target_locale_for_test(
+        &mut self,
+        project_ix: usize,
+        locale: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_target_locale(project_ix, locale, window, cx);
+    }
+
+    pub fn add_target_locale_to_workspace_for_test(
+        &mut self,
+        workspace_ix: usize,
+        locale: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_target_locale_to_workspace(workspace_ix, locale, window, cx);
+    }
+
+    pub fn add_output_target_for_test(
+        &mut self,
+        project_ix: usize,
+        format: TargetFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_output_target(project_ix, format, window, cx);
+    }
+
+    pub fn handle_new_project_dir_for_test(
+        &mut self,
+        dir: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.handle_new_project_dir(dir, window, cx);
+    }
+
+    pub fn handle_watched_paths_batch_for_test(
+        &mut self,
+        batch: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.handle_watched_paths_batch(batch, window, cx);
+    }
+
+    pub fn close_workspace_for_test(
+        &mut self,
+        workspace_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_workspace(workspace_ix, window, cx);
+    }
+
+    pub fn run_project_ops_for_test(
+        &mut self,
+        project_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.remove_stale_keys_for_scope(project_ix, None, window, cx);
+        self.sync_missing_keys_for_scope(project_ix, None, window, cx);
+        self.enforce_protected_terms_for_scope(project_ix, None, window, cx);
+        self.format_all_project_files(window, cx);
+        self.build_projects_with_notification(vec![project_ix], window, cx);
+    }
+}
