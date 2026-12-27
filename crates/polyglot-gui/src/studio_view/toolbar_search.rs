@@ -398,6 +398,12 @@ impl PolyglotStudio {
             .aria_label(t(keys::TOOLBAR_SEARCH_ARIA_LABEL))
             .w(width)
             .pl_1()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_mouse_up(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
             .on_key_down(cx.listener(Self::on_toolbar_search_key_down))
             .child(with_tooltip(
                 "toolbar-search-tip",

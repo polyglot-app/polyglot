@@ -150,7 +150,19 @@ impl PolyglotStudio {
                                     ),
                             )
                         })
-                        .when_some(ext_toolbar_status, |row, el| row.child(el))
+                        .when_some(ext_toolbar_status, |row, el| {
+                            row.child(
+                                div()
+                                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    })
+                                    .on_mouse_up(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
+                                    .child(el),
+                            )
+                        })
                         .child(
                             h_flex()
                                 .id("toolbar-build-status")
@@ -168,7 +180,11 @@ impl PolyglotStudio {
                                             window.prevent_default();
                                             cx.stop_propagation();
                                         })
+                                        .on_mouse_up(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
                                         .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
                                             this.set_diagnostics_visible(true, cx);
                                         }))
                                 })
@@ -180,6 +196,9 @@ impl PolyglotStudio {
                             div()
                                 .on_mouse_down(MouseButton::Left, |_, window, cx| {
                                     window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                                .on_mouse_up(MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation();
                                 })
                                 .child(with_tooltip(
@@ -198,6 +217,7 @@ impl PolyglotStudio {
                                             }
                                         })
                                         .on_click(cx.listener(|this, _ev, _window, cx| {
+                                            cx.stop_propagation();
                                             this.set_notes_visible(!this.show_notes, cx);
                                         })),
                                 )),
@@ -206,6 +226,9 @@ impl PolyglotStudio {
                             div()
                                 .on_mouse_down(MouseButton::Left, |_, window, cx| {
                                     window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                                .on_mouse_up(MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation();
                                 })
                                 .child(with_tooltip(
@@ -224,6 +247,7 @@ impl PolyglotStudio {
                                             }
                                         })
                                         .on_click(cx.listener(|this, _ev, _window, cx| {
+                                            cx.stop_propagation();
                                             this.set_ai_chat_visible(!this.show_ai_chat, cx);
                                         })),
                                 )),
@@ -339,7 +363,11 @@ impl PolyglotStudio {
                                         window.prevent_default();
                                         cx.stop_propagation();
                                     })
+                                    .on_mouse_up(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
                                     .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
                                         this.switch_project_tab(ix, window, cx);
                                     }))
                                     .child(if is_ai_running {
@@ -411,6 +439,9 @@ impl PolyglotStudio {
                         .border_color(cx.theme().border)
                         .on_mouse_down(MouseButton::Left, |_, window, cx| {
                             window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| {
                             cx.stop_propagation();
                         })
                         .child(with_tooltip(
