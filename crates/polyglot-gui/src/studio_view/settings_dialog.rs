@@ -1050,7 +1050,6 @@ impl PolyglotStudio {
                     .font_semibold()
                     .child(t(keys::SETTINGS_PROFILE_HEADING)),
             )
-            .when_some(profile_extra, |col, el| col.child(el))
             .child(
                 h_flex()
                     .w_full()
@@ -1164,6 +1163,7 @@ impl PolyglotStudio {
                             .into_any_element()
                     }),
             )
+            .when_some(profile_extra, |col, el| col.child(el))
             .into_any_element()
     }
 
