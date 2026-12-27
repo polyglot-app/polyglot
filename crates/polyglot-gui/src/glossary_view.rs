@@ -99,6 +99,8 @@ pub enum GlossaryViewEvent {
         /// Identifier of the updated glossary.
         glossary_id: String,
     },
+    /// Emitted when the user scrolls the glossary terms list so UI state persistence can save the offset.
+    ScrollChanged,
 }
 
 /// Center-pane editor for inspecting and managing a single CAT glossary's terms.
@@ -110,6 +112,8 @@ pub struct GlossaryView {
     glossary: Option<GlossaryRecord>,
     terms: Vec<GlossaryTermRecord>,
     list_state: ListState,
+    pending_scroll_restore: Option<ListOffset>,
+    last_emitted_scroll: ListOffset,
     filter_input: Entity<InputState>,
     new_term_input: Entity<InputState>,
     new_def_input: Entity<InputState>,
@@ -167,6 +171,21 @@ impl GlossaryView {
         let filter_sub = cx.subscribe_in(&filter_input, window, Self::on_filter_event);
         let term_sub = cx.subscribe_in(&new_term_input, window, Self::on_add_term_enter);
 
+        let list_state = ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX));
+        let weak_self = cx.entity().downgrade();
+        list_state.set_scroll_handler(move |_ev, _window, cx| {
+            let _ = weak_self.update(cx, |this, cx| {
+                if this.pending_scroll_restore.is_some() {
+                    return;
+                }
+                let current = this.list_state.logical_scroll_top();
+                if current != this.last_emitted_scroll {
+                    this.last_emitted_scroll = current;
+                    cx.emit(GlossaryViewEvent::ScrollChanged);
+                }
+            });
+        });
+
         Self {
             focus_handle,
             project_root: None,
@@ -174,7 +193,9 @@ impl GlossaryView {
             scope_locales: GlossaryScopeLocales::default(),
             glossary: None,
             terms: Vec::new(),
-            list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
+            list_state,
+            pending_scroll_restore: None,
+            last_emitted_scroll: ListOffset::default(),
             filter_input,
             new_term_input,
             new_def_input,
@@ -227,23 +248,71 @@ impl GlossaryView {
         self.scope_locales = scope_locales;
         if same_glossary {
             self.prune_selection_to_visible();
-            self.sync_list_preserving_scroll(prev_len, prev_scroll, None);
+            let preserve = self.pending_scroll_restore.unwrap_or(prev_scroll);
+            self.sync_list_preserving_scroll(prev_len, preserve, None);
         } else {
             self.selected_terms.clear();
             self.selection_anchor = None;
+            self.pending_scroll_restore = None;
+            self.last_emitted_scroll = ListOffset::default();
             self.list_state.reset(self.terms.len());
         }
         cx.notify();
     }
 
+    fn clamp_scroll_offset(&self, offset: ListOffset) -> Option<ListOffset> {
+        let len = self.terms.len();
+        if len == 0 {
+            return None;
+        }
+        Some(if offset.item_ix < len {
+            offset
+        } else {
+            ListOffset {
+                item_ix: len - 1,
+                offset_in_item: px(0.),
+            }
+        })
+    }
+
     /// Returns the current logical scroll offset of the glossary term list.
     pub fn scroll_offset(&self) -> ListOffset {
-        self.list_state.logical_scroll_top()
+        self.pending_scroll_restore
+            .unwrap_or_else(|| self.list_state.logical_scroll_top())
     }
 
     /// Scrolls the glossary term list to `offset`.
     pub fn scroll_to_offset(&mut self, offset: ListOffset) {
+        self.pending_scroll_restore = None;
+        self.last_emitted_scroll = offset;
         self.list_state.scroll_to(offset);
+    }
+
+    /// Schedules restoring `offset` once the glossary term list has items and completes layout
+    /// (surviving background DB reloads during startup).
+    pub fn restore_scroll_offset(&mut self, offset: ListOffset) {
+        self.pending_scroll_restore = Some(offset);
+        self.last_emitted_scroll = offset;
+        if let Some(clamped) = self.clamp_scroll_offset(offset) {
+            self.list_state.scroll_to(clamped);
+        }
+    }
+
+    fn flush_pending_scroll_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.pending_scroll_restore else {
+            return;
+        };
+        let Some(clamped) = self.clamp_scroll_offset(target) else {
+            return;
+        };
+        self.list_state.scroll_to(clamped);
+        self.last_emitted_scroll = clamped;
+        let weak = cx.entity().downgrade();
+        window.defer(cx, move |_, cx| {
+            let _ = weak.update(cx, |this, _| {
+                this.pending_scroll_restore = None;
+            });
+        });
     }
 
     /// Populates the view directly from in-memory glossary records without touching the default
@@ -958,7 +1027,7 @@ fn build_single_term_context_menu(
 }
 
 impl Render for GlossaryView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(glossary) = self.glossary.clone() else {
             return v_flex()
                 .size_full()
@@ -1099,6 +1168,7 @@ impl Render for GlossaryView {
                     .into_any_element()
             } else {
                 let view = cx.entity().clone();
+                self.flush_pending_scroll_restore(window, cx);
                 div()
                     .id("glossary-terms-list")
                     .accessibility_id("glossary.terms.list")

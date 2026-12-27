@@ -608,10 +608,12 @@ impl PolyglotStudio {
             self.term_editor_panel.update(cx, |p, cx| p.clear(cx));
         }
         if let Some(proj) = self.model.projects.get_mut(project_ix) {
+            let key = canonical_config_key(&proj.config_path);
             proj.active_doc = Some(ActiveDocument::Glossary {
                 glossary_id: glossary_id.to_string(),
             });
             let root = proj.root_dir.clone();
+            self.pending_output_restore.remove(&key);
             self.glossary_view.update(cx, |view, cx| {
                 view.load_glossary(Some(root), ws_root, scope_locales, glossary_id, cx);
             });
@@ -673,6 +675,7 @@ impl PolyglotStudio {
             self.glossary_view.update(cx, |view, cx| {
                 view.load_glossary(None, Some(ws_root), scope_locales, glossary_id, cx);
             });
+            self.persist_session(cx);
             cx.notify();
         }
     }
@@ -777,6 +780,9 @@ impl PolyglotStudio {
             }
             GlossaryViewEvent::ScopeChanged { glossary_id } => {
                 self.sync_term_editor_locales_for_scope(glossary_id, window, cx);
+            }
+            GlossaryViewEvent::ScrollChanged => {
+                self.schedule_session_save(window, cx);
             }
         }
     }

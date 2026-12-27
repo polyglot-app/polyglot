@@ -114,7 +114,14 @@ impl PolyglotStudio {
     ) -> Option<SavedActiveDocument> {
         let key = canonical_config_key(&proj.config_path);
         match &proj.active_doc {
-            Some(ActiveDocument::ProjectSummary) => Some(SavedActiveDocument::ProjectSummary),
+            Some(ActiveDocument::ProjectSummary) => self
+                .pending_output_restore
+                .get(&key)
+                .map(|(target_id, relative_path)| SavedActiveDocument::Output {
+                    target_id: target_id.clone(),
+                    relative_path: relative_path.clone(),
+                })
+                .or(Some(SavedActiveDocument::ProjectSummary)),
             Some(ActiveDocument::Source { path, .. }) => {
                 Some(SavedActiveDocument::Source { path: path.clone() })
             }
@@ -139,7 +146,13 @@ impl PolyglotStudio {
             Some(ActiveDocument::Glossary { glossary_id }) => Some(SavedActiveDocument::Glossary {
                 glossary_id: glossary_id.clone(),
             }),
-            None => None,
+            None => self
+                .pending_output_restore
+                .get(&key)
+                .map(|(target_id, relative_path)| SavedActiveDocument::Output {
+                    target_id: target_id.clone(),
+                    relative_path: relative_path.clone(),
+                }),
         }
     }
 
@@ -244,14 +257,14 @@ impl PolyglotStudio {
             view.set_message_filter(saved.summary_filter, cx);
             view.set_document_filter(saved.summary_doc_filter, cx);
             if let Some(scroll) = saved.summary_scroll {
-                view.scroll_to_offset(scroll.to_list_offset());
+                view.restore_scroll_offset(scroll.to_list_offset());
             }
         });
         if matches!(active_doc, Some(ActiveDocument::Glossary { .. }))
             && let Some(scroll) = saved.glossary_scroll
         {
             self.glossary_view.update(cx, |view, _| {
-                view.scroll_to_offset(scroll.to_list_offset());
+                view.restore_scroll_offset(scroll.to_list_offset());
             });
         }
         if matches!(active_doc, Some(ActiveDocument::Source { .. }))
@@ -310,6 +323,11 @@ impl PolyglotStudio {
             workspace_tree_expanded_ids,
             projects,
             active_project: self.model.active_project().map(|p| p.root_dir.clone()),
+            active_workspace_summary: self
+                .model
+                .active_workspace_summary_ix
+                .and_then(|ix| self.model.workspaces.get(ix))
+                .map(|w| w.root_dir.clone()),
             no_project_ai_draft: self.ai_session.draft_input.clone(),
             notes_filter: self.notes_panel.read(cx).filter(),
             history_filter: self.history_panel.read(cx).filter(),
@@ -424,9 +442,13 @@ impl PolyglotStudio {
         self.restoring_session = true;
         let mut projects_to_compile = Vec::new();
         let mut requested_screen = ScreenMode::Studio;
+        let mut pending_ext_state: Option<serde_json::Value> = None;
+        let mut saved_ws_summary_root: Option<PathBuf> = None;
 
         if let Some(state) = saved_window {
             requested_screen = state.screen;
+            pending_ext_state = state.extensions.get("extension").cloned();
+            saved_ws_summary_root = state.active_workspace_summary.clone();
             self.persisted_window_key = Some(state.window_key.clone());
             self.saved_window_bounds = state.bounds;
             self.apply_dock_layout(&state.dock);
@@ -479,10 +501,6 @@ impl PolyglotStudio {
                     self.model.select_project(ix);
                 }
             }
-
-            if let Some(ext_state) = state.extensions.get("extension") {
-                crate::extension::active_extension(cx).restore_ui_state(ext_state.clone());
-            }
         }
 
         // Open any explicit startup paths (projects or workspaces) on top of the restored session.
@@ -494,7 +512,17 @@ impl PolyglotStudio {
             self.open_startup_path(path, &mut projects_to_compile);
         }
 
-        if let Some(active_ix) = self.model.active_project_ix {
+        if let Some(ws_root) = saved_ws_summary_root
+            && initial_paths.is_empty()
+            && let Some(ws_ix) = self.model.workspaces.iter().position(|w| {
+                canonical_config_key(&w.root_dir) == canonical_config_key(&ws_root)
+                    || w.root_dir == ws_root
+            })
+        {
+            self.screen = WindowScreen::Studio;
+            self.open_workspace_overview(ws_ix, window, cx);
+            self.refresh_tree(cx);
+        } else if let Some(active_ix) = self.model.active_project_ix {
             self.screen = WindowScreen::Studio;
             self.activate_project_ui(active_ix, window, cx);
             if self
@@ -526,6 +554,18 @@ impl PolyglotStudio {
                     cx,
                 );
             }
+        }
+
+        // Synchronize the active extension's view of this window's screen mode before restoring
+        // extension UI state so overlays (e.g. Pro People & Teams) see the final restored mode.
+        self.emit_extension_event(
+            StudioEvent::ScreenChanged {
+                mode: self.screen.mode(),
+            },
+            cx,
+        );
+        if let Some(ext_state) = pending_ext_state {
+            crate::extension::active_extension(cx).restore_ui_state(ext_state);
         }
 
         self.restore_active_chat_draft(window, cx);
@@ -1409,6 +1449,7 @@ impl PolyglotStudio {
         self.model.set_active_workspace_summary(workspace_ix);
         self.sync_workspace_summary_view(workspace_ix, switched, window, cx);
         self.sync_tree_selection_to_active_doc(cx);
+        self.persist_session(cx);
         cx.notify();
     }
 
@@ -1577,6 +1618,9 @@ impl PolyglotStudio {
             ProjectSummaryEvent::FiltersChanged => {
                 self.pending_auto_translate_advance = None;
                 self.sync_message_editor_with_filters(window, cx);
+                self.schedule_session_save(window, cx);
+            }
+            ProjectSummaryEvent::ScrollChanged => {
                 self.schedule_session_save(window, cx);
             }
         }

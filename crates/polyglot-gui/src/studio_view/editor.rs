@@ -140,8 +140,10 @@ impl PolyglotStudio {
             )
         });
         if let Some(proj) = self.model.active_project_mut() {
+            let key = canonical_config_key(&proj.config_path);
             let locale = proj.locale_for_file(path);
             proj.set_active_source(path.to_path_buf(), locale);
+            self.pending_output_restore.remove(&key);
         }
         let lang = PolyglotLanguage::from_source_path(path);
         self.last_synced_source_text = Some((path.to_path_buf(), content.clone()));
@@ -835,6 +837,10 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(event, InputEvent::Blur) {
+            self.schedule_session_save(window, cx);
+            return;
+        }
         if !matches!(event, InputEvent::Change) {
             return;
         }

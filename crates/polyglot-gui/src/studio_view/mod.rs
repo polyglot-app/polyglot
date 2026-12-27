@@ -1548,6 +1548,7 @@ impl PolyglotStudio {
                     },
                     cx,
                 );
+                self.persist_session(cx);
             }
         }
         cx.notify();
@@ -1583,6 +1584,7 @@ impl PolyglotStudio {
         if still_animating {
             window.request_animation_frame();
         }
+        let mut ext_overlay_closed = false;
         for (closed_id, return_focus) in finished_closed {
             self.restore_focus_after_overlay_close(return_focus, window, cx);
             if let Some(ext_id) = closed_id.extension_id() {
@@ -1592,7 +1594,11 @@ impl PolyglotStudio {
                     },
                     cx,
                 );
+                ext_overlay_closed = true;
             }
+        }
+        if ext_overlay_closed {
+            self.persist_session(cx);
         }
 
         let entries = self.overlays.ordered_entries();
@@ -1738,11 +1744,13 @@ impl PolyglotStudio {
             }
             HostCommand::OpenModal { modal_id } => {
                 self.open_overlay(OverlayId::ExtensionModal(modal_id), window, cx);
+                self.persist_session(cx);
             }
             HostCommand::CloseModal => {
                 if let Some((ext_id, return_focus)) = self.overlays.close_topmost_extension() {
                     self.restore_focus_after_overlay_close(return_focus, window, cx);
                     self.emit_extension_event(StudioEvent::OverlayClosed { id: ext_id }, cx);
+                    self.persist_session(cx);
                     cx.notify();
                 }
             }
@@ -1752,6 +1760,7 @@ impl PolyglotStudio {
                     ExtensionOverlaySlot::Modal => OverlayId::ExtensionModal(id),
                 };
                 self.open_overlay(overlay_id, window, cx);
+                self.persist_session(cx);
             }
             HostCommand::CloseOverlay { id } => {
                 let (removed_now, return_focus) = self.overlays.close_extension_by_id(&id);
@@ -1759,6 +1768,7 @@ impl PolyglotStudio {
                     self.restore_focus_after_overlay_close(return_focus, window, cx);
                     self.emit_extension_event(StudioEvent::OverlayClosed { id }, cx);
                 }
+                self.persist_session(cx);
                 cx.notify();
             }
             HostCommand::RefreshUi => {

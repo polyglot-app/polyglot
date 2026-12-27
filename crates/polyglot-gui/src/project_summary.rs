@@ -124,6 +124,8 @@ pub enum ProjectSummaryEvent {
     DeleteMessages { items: Vec<(Option<usize>, String)> },
     /// Emitted when any summary filter (status, locale or search query) changes.
     FiltersChanged,
+    /// Emitted when the user scrolls the summary list so UI state persistence can save the offset.
+    ScrollChanged,
 }
 
 /// Snapshot of a single project within a workspace, passed to [`ProjectSummaryView::sync_workspace`].
@@ -320,6 +322,8 @@ pub struct ProjectSummaryView {
     workspace_agg: Option<WorkspaceAggregation>,
     list_state: ListState,
     scroll_memory: ScrollPositionMemory<SummaryScrollKey>,
+    pending_scroll_restore: Option<ListOffset>,
+    last_emitted_scroll: ListOffset,
     cached_rows: Vec<SummaryRow>,
     cached_visible_locales: Vec<usize>,
     cached_visible_doc_locales: Vec<usize>,
@@ -355,6 +359,20 @@ impl ProjectSummaryView {
         let search_input = cx
             .new(|cx| InputState::new(window, cx).placeholder(t(keys::SUMMARY_SEARCH_PLACEHOLDER)));
         let search_sub = cx.subscribe_in(&search_input, window, Self::on_search_event);
+        let list_state = ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX));
+        let weak_self = cx.entity().downgrade();
+        list_state.set_scroll_handler(move |_ev, _window, cx| {
+            let _ = weak_self.update(cx, |this, cx| {
+                if this.pending_scroll_restore.is_some() {
+                    return;
+                }
+                let current = this.list_state.logical_scroll_top();
+                if current != this.last_emitted_scroll {
+                    this.last_emitted_scroll = current;
+                    cx.emit(ProjectSummaryEvent::ScrollChanged);
+                }
+            });
+        });
 
         Self {
             focus_handle: cx.focus_handle(),
@@ -366,8 +384,10 @@ impl ProjectSummaryView {
             compile_status: CompileStatus::NoProject,
             summary: None,
             workspace_agg: None,
-            list_state: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW_PX)),
+            list_state,
             scroll_memory: ScrollPositionMemory::new(),
+            pending_scroll_restore: None,
+            last_emitted_scroll: ListOffset::default(),
             cached_rows: Vec::new(),
             cached_visible_locales: Vec::new(),
             cached_visible_doc_locales: Vec::new(),
@@ -881,14 +901,42 @@ impl ProjectSummaryView {
         cx.notify();
     }
 
+    fn clamp_scroll_offset(&self, offset: ListOffset) -> Option<ListOffset> {
+        let len = self.list_state.item_count();
+        if len == 0 {
+            return None;
+        }
+        Some(if offset.item_ix < len {
+            offset
+        } else {
+            ListOffset {
+                item_ix: len - 1,
+                offset_in_item: px(0.),
+            }
+        })
+    }
+
     /// Returns the current logical scroll offset of the summary list.
     pub fn scroll_offset(&self) -> ListOffset {
-        self.list_state.logical_scroll_top()
+        self.pending_scroll_restore
+            .unwrap_or_else(|| self.list_state.logical_scroll_top())
     }
 
     /// Scrolls the summary list to `offset` (used by tests and programmatic navigation).
     pub fn scroll_to_offset(&mut self, offset: ListOffset) {
+        self.pending_scroll_restore = None;
+        self.last_emitted_scroll = offset;
         self.list_state.scroll_to(offset);
+    }
+
+    /// Schedules restoring `offset` once summary rows are populated and laid out (surviving
+    /// async startup compilation).
+    pub fn restore_scroll_offset(&mut self, offset: ListOffset) {
+        self.pending_scroll_restore = Some(offset);
+        self.last_emitted_scroll = offset;
+        if let Some(clamped) = self.clamp_scroll_offset(offset) {
+            self.list_state.scroll_to(clamped);
+        }
     }
 
     /// Sets whether an active Protected glossary (project, workspace or global) applies to this scope.
@@ -926,7 +974,14 @@ impl ProjectSummaryView {
 
         self.reset_or_prune_filters(reset_filters, window, cx);
         self.rebuild_rows(reset_filters, cx);
-        self.scroll_memory.restore_active(&self.list_state);
+        if let Some(target) = self.pending_scroll_restore
+            && let Some(clamped) = self.clamp_scroll_offset(target)
+        {
+            self.list_state.scroll_to(clamped);
+            self.scroll_memory.save_active(&self.list_state);
+        } else {
+            self.scroll_memory.restore_active(&self.list_state);
+        }
         cx.notify();
     }
 
@@ -957,7 +1012,14 @@ impl ProjectSummaryView {
 
         self.reset_or_prune_filters(reset_filters, window, cx);
         self.rebuild_rows(reset_filters, cx);
-        self.scroll_memory.restore_active(&self.list_state);
+        if let Some(target) = self.pending_scroll_restore
+            && let Some(clamped) = self.clamp_scroll_offset(target)
+        {
+            self.list_state.scroll_to(clamped);
+            self.scroll_memory.save_active(&self.list_state);
+        } else {
+            self.scroll_memory.restore_active(&self.list_state);
+        }
         cx.notify();
     }
 
@@ -4582,7 +4644,7 @@ fn build_multi_select_context_menu(
 }
 
 impl Render for ProjectSummaryView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.summary.is_none() {
             return v_flex()
                 .id("project-summary-loading")
@@ -4602,6 +4664,19 @@ impl Render for ProjectSummaryView {
         }
 
         let view = cx.entity().clone();
+        if let Some(target) = self.pending_scroll_restore
+            && let Some(clamped) = self.clamp_scroll_offset(target)
+        {
+            self.list_state.scroll_to(clamped);
+            self.last_emitted_scroll = clamped;
+            self.scroll_memory.save_active(&self.list_state);
+            let weak = cx.entity().downgrade();
+            window.defer(cx, move |_, cx| {
+                let _ = weak.update(cx, |this, _| {
+                    this.pending_scroll_restore = None;
+                });
+            });
+        }
         div()
             .id("project-summary-scroll")
             .accessibility_id("summary.scroll")

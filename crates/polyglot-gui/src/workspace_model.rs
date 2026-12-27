@@ -694,6 +694,12 @@ impl WorkspaceModel {
                     self.projects[existing_ix].selected_target_ix = prev_target;
                     self.projects[existing_ix].selected_output_file_ix = prev_out;
                 }
+                Some(ActiveDocument::Glossary { glossary_id }) => {
+                    self.projects[existing_ix].active_doc =
+                        Some(ActiveDocument::Glossary { glossary_id });
+                    self.projects[existing_ix].selected_target_ix = prev_target;
+                    self.projects[existing_ix].selected_output_file_ix = prev_out;
+                }
                 _ => {
                     if let Some(pf) = prev_file
                         && pf.exists()

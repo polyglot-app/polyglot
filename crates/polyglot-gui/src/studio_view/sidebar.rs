@@ -236,11 +236,17 @@ impl PolyglotStudio {
         cx: &mut Context<Self>,
     ) {
         self.suppress_tree_sync = true;
-        self.last_observed_tree_selection = Some(node_id.to_string());
         self.tree_state.update(cx, |tree, cx| {
             let target = TreeItem::new(node_id.to_string(), "");
             tree.set_selected_item(Some(&target), cx);
         });
+        // Sync last_observed_tree_selection to what TreeState actually holds so GPUI's deferred
+        // `observe_in` callback never triggers a spurious navigation back to ProjectSummary.
+        self.last_observed_tree_selection = self
+            .tree_state
+            .read(cx)
+            .selected_item()
+            .map(|item| item.id.to_string());
         self.suppress_tree_sync = false;
         cx.notify();
     }
@@ -262,8 +268,8 @@ impl PolyglotStudio {
         &mut self,
         _tree: &Entity<TreeState>,
         event: &TreeEvent,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
         let (id, expanded) = match event {
             TreeEvent::Expanded(id) => (id.as_ref(), true),
@@ -271,6 +277,7 @@ impl PolyglotStudio {
         };
         if let Some(key) = self.stable_tree_node_key(id) {
             self.tree_expanded_state.insert(key, expanded);
+            self.schedule_session_save(window, cx);
         }
     }
 
@@ -305,7 +312,6 @@ impl PolyglotStudio {
         let selected_id = self.find_tree_id_for_active_doc();
 
         self.suppress_tree_sync = true;
-        self.last_observed_tree_selection = selected_id.clone();
         self.tree_state.update(cx, |tree, cx| {
             tree.set_items(items, cx);
             if let Some(id) = selected_id {
@@ -313,6 +319,13 @@ impl PolyglotStudio {
                 tree.set_selected_item(Some(&target), cx);
             }
         });
+        // Match TreeState's actual post-update selection so the deferred observer never fires a
+        // spurious tree-selection navigation (which would otherwise snap Glossary back to Summary).
+        self.last_observed_tree_selection = self
+            .tree_state
+            .read(cx)
+            .selected_item()
+            .map(|item| item.id.to_string());
         self.suppress_tree_sync = false;
         cx.notify();
     }
@@ -354,9 +367,18 @@ impl PolyglotStudio {
             }
             ActiveDocument::Glossary { glossary_id } => {
                 let target_id = format!("glossary:{active_proj_ix}:{glossary_id}");
-                self.node_meta
-                    .contains_key(&target_id)
-                    .then_some(target_id)
+                if self.node_meta.contains_key(&target_id) {
+                    Some(target_id)
+                } else {
+                    self.node_meta.iter().find_map(|(id, kind)| {
+                        matches!(
+                            kind,
+                            TreeNodeKind::WorkspaceGlossaryItem { glossary_id: gid, .. }
+                                if gid == glossary_id
+                        )
+                        .then(|| id.clone())
+                    })
+                }
             }
             ActiveDocument::Output {
                 target_ix: active_target_ix,
@@ -453,7 +475,9 @@ impl PolyglotStudio {
                 let switched = self.focus_project_from_tree(project_ix, !is_configured, window, cx);
                 if is_configured {
                     if let Some(proj) = self.model.projects.get_mut(project_ix) {
+                        let key = canonical_config_key(&proj.config_path);
                         proj.set_active_project_summary();
+                        self.pending_output_restore.remove(&key);
                     }
                     self.sync_project_summary_view(switched, window, cx);
                 }
@@ -620,7 +644,9 @@ impl PolyglotStudio {
                     self.focus_project_from_tree(project_ix, !is_configured, window, cx);
                 }
                 if is_configured && let Some(proj) = self.model.projects.get_mut(project_ix) {
+                    let key = canonical_config_key(&proj.config_path);
                     proj.set_active_project_summary();
+                    self.pending_output_restore.remove(&key);
                 }
                 if switched || (is_configured && !already_summary) {
                     if is_configured {

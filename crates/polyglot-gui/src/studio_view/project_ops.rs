@@ -847,12 +847,14 @@ impl PolyglotStudio {
                 && proj.is_configured
             {
                 let cfg_path = proj.config_path.clone();
+                let key = canonical_config_key(&cfg_path);
                 match self
                     .tokio_rt
                     .block_on(compile_and_write_async(cfg_path, true))
                 {
                     Ok((cfg, report)) => {
                         self.model.apply_compile_result(proj_ix, cfg, report);
+                        self.restore_pending_output_selection(&key, proj_ix);
                     }
                     Err(err) => {
                         warn!(error = %err, "isolated project failed to compile");

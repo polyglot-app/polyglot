@@ -747,6 +747,9 @@ pub struct WindowUiState {
     /// Root directory of the currently focused project tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_project: Option<PathBuf>,
+    /// Root directory of the workspace whose overview summary is currently focused, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_workspace_summary: Option<PathBuf>,
     /// Unsent draft text in the AI Assistant prompt input.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub no_project_ai_draft: String,
@@ -775,6 +778,7 @@ impl Default for WindowUiState {
             workspace_tree_expanded_ids: BTreeSet::new(),
             projects: Vec::new(),
             active_project: None,
+            active_workspace_summary: None,
             no_project_ai_draft: String::new(),
             notes_filter: NotesFilter::All,
             history_filter: HistoryFilter::All,
