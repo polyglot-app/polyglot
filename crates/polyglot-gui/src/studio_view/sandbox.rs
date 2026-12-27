@@ -713,7 +713,12 @@ impl PolyglotStudio {
             .into_any_element()
     }
 
-    pub(super) fn render_launch_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_launch_view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let launch_extra = crate::extension::active_extension(cx).render_launch_extra(window, cx);
         v_flex()
             .flex_1()
             .items_center()
@@ -771,6 +776,7 @@ impl PolyglotStudio {
                             })),
                     )),
             )
+            .when_some(launch_extra, |col, el| col.child(el))
             .when(!self.settings.recent_projects.is_empty(), |col| {
                 let recents: Vec<PathBuf> = self
                     .settings

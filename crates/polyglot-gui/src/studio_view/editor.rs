@@ -1373,7 +1373,11 @@ impl PolyglotStudio {
         }
     }
 
-    pub(super) fn render_center_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_center_editor(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         if self.editing_ai_prompts {
             return v_flex()
                 .size_full()
@@ -1660,7 +1664,7 @@ impl PolyglotStudio {
                 } else if self.model.active_file().is_some() {
                     self.render_source_editor_with_notes(is_ai_locked, cx)
                 } else {
-                    self.render_launch_view(cx)
+                    self.render_launch_view(window, cx)
                 },
             )
             .child(

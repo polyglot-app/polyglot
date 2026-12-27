@@ -605,7 +605,7 @@ impl Render for PolyglotStudio {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_launch_view(cx))
+                    .child(self.render_launch_view(window, cx))
             } else {
                 let studio_resize = cx.entity().clone();
                 let show_center = self.show_editor || self.show_diagnostics;
@@ -631,7 +631,7 @@ impl Render for PolyglotStudio {
                         .child(
                             resizable_panel()
                                 .visible(show_center)
-                                .child(self.render_center_pane(cx)),
+                                .child(self.render_center_pane(window, cx)),
                         )
                         .child(
                             resizable_panel()
@@ -2016,7 +2016,7 @@ impl PolyglotStudio {
         }
     }
 
-    fn render_center_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_center_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.show_editor && self.show_diagnostics {
             return self.render_diagnostics_panel(cx).into_any_element();
         }
@@ -2045,7 +2045,7 @@ impl PolyglotStudio {
                     );
                 if self.message_editor_panel_open {
                     h_resizable("polyglot-editor-preview-split")
-                        .child(resizable_panel().child(self.render_center_editor(cx)))
+                        .child(resizable_panel().child(self.render_center_editor(window, cx)))
                         .child(
                             resizable_panel()
                                 .size_range(px(280.)..px(960.))
@@ -2054,7 +2054,7 @@ impl PolyglotStudio {
                         .into_any_element()
                 } else if self.term_editor_panel_open && active_is_glossary {
                     h_resizable("polyglot-editor-term-split")
-                        .child(resizable_panel().child(self.render_center_editor(cx)))
+                        .child(resizable_panel().child(self.render_center_editor(window, cx)))
                         .child(
                             resizable_panel()
                                 .size_range(px(280.)..px(960.))
@@ -2062,7 +2062,7 @@ impl PolyglotStudio {
                         )
                         .into_any_element()
                 } else {
-                    self.render_center_editor(cx).into_any_element()
+                    self.render_center_editor(window, cx).into_any_element()
                 }
             }))
             .child(

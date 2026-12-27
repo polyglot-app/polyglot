@@ -467,6 +467,12 @@ pub trait StudioExtension: Send + Sync + 'static {
         None
     }
 
+    /// Optional extra element rendered on the Launch screen directly below the main CTA buttons
+    /// (for example a People & Teams / connected peers card).
+    fn render_launch_extra(&self, _window: &mut Window, _cx: &mut App) -> Option<AnyElement> {
+        None
+    }
+
     /// Extra commands appended to the command palette.
     fn command_palette_items(&self) -> Vec<ExtensionCommand> {
         Vec::new()

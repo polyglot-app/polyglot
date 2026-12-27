@@ -90,6 +90,7 @@ struct MockProState {
     sidebar_rows_seen: Mutex<Vec<SidebarRowKind>>,
     settings_tab_rendered: AtomicBool,
     settings_profile_extra_rendered: AtomicBool,
+    launch_extra_rendered: AtomicBool,
     modal_rendered: Mutex<Vec<String>>,
 }
 
@@ -159,6 +160,18 @@ impl StudioExtension for MockProExtension {
             div()
                 .id("pro-settings-profile-avatar")
                 .child("Profile Photo")
+                .into_any_element(),
+        )
+    }
+
+    fn render_launch_extra(&self, _window: &mut Window, _cx: &mut App) -> Option<AnyElement> {
+        self.state
+            .launch_extra_rendered
+            .store(true, Ordering::SeqCst);
+        Some(
+            div()
+                .id("pro-launch-peers-card")
+                .child("Offline")
                 .into_any_element(),
         )
     }
@@ -738,6 +751,10 @@ fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestA
         );
         studio.update(cx, |s, cx| s.close_all_project_tabs(window, cx));
         window.render_frame(cx);
+        assert!(
+            state.launch_extra_rendered.load(Ordering::SeqCst),
+            "Launch screen must render extension render_launch_extra below main CTA buttons"
+        );
     });
     assert!(
         state
@@ -777,6 +794,10 @@ fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestA
         assert!(studio.read(cx).is_history_visible());
         studio.update(cx, |s, cx| s.close_all_project_tabs(window, cx));
         window.render_frame(cx);
+        assert!(
+            state.launch_extra_rendered.load(Ordering::SeqCst),
+            "Launch screen must render extension render_launch_extra below main CTA buttons"
+        );
     });
     assert!(state.events.lock().unwrap().iter().any(|ev| matches!(
         ev,
