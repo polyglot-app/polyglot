@@ -1773,6 +1773,7 @@ impl PolyglotStudio {
             }
             HostCommand::RefreshUi => {
                 cx.notify();
+                window.refresh();
             }
         }
     }

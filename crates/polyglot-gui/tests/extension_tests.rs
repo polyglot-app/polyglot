@@ -89,6 +89,7 @@ struct MockProState {
     sidebar_footer_rendered: AtomicBool,
     sidebar_rows_seen: Mutex<Vec<SidebarRowKind>>,
     settings_tab_rendered: AtomicBool,
+    settings_profile_extra_rendered: AtomicBool,
     modal_rendered: Mutex<Vec<String>>,
 }
 
@@ -142,6 +143,22 @@ impl StudioExtension for MockProExtension {
             div()
                 .id("pro-activate-polyglot")
                 .child("Activate Polyglot")
+                .into_any_element(),
+        )
+    }
+
+    fn render_settings_profile_extra(
+        &self,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.state
+            .settings_profile_extra_rendered
+            .store(true, Ordering::SeqCst);
+        Some(
+            div()
+                .id("pro-settings-profile-avatar")
+                .child("Profile Photo")
                 .into_any_element(),
         )
     }
@@ -782,6 +799,12 @@ fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestA
     vcx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.has_active_dialog(cx), "Settings dialog should open");
+        assert!(
+            state
+                .settings_profile_extra_rendered
+                .load(Ordering::SeqCst),
+            "Settings General → Profile section should render extension render_settings_profile_extra"
+        );
         window
             .within("settings-profile-username-wrap")
             .click("input-state", cx);

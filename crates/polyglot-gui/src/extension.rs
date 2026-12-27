@@ -457,6 +457,16 @@ pub trait StudioExtension: Send + Sync + 'static {
         None
     }
 
+    /// Optional extra element rendered inside the Profile section of Settings → General
+    /// (for example a profile photo picker and preview).
+    fn render_settings_profile_extra(
+        &self,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
+
     /// Extra commands appended to the command palette.
     fn command_palette_items(&self) -> Vec<ExtensionCommand> {
         Vec::new()

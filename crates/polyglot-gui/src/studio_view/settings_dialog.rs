@@ -335,6 +335,7 @@ impl PolyglotStudio {
                     &profile_lang_select,
                     &max_tool_rounds_input,
                     &transcript_retention_input,
+                    window,
                     cx,
                 )
             } else if active_tab == 1 {
@@ -783,7 +784,8 @@ impl PolyglotStudio {
         profile_lang_select: &Entity<SelectState<SearchableVec<ProfileLanguageOption>>>,
         max_tool_rounds_input: &Entity<InputState>,
         transcript_retention_input: &Entity<InputState>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
         let (
             auto_translate_new_language,
@@ -834,6 +836,7 @@ impl PolyglotStudio {
                         studio,
                         profile_username_input,
                         profile_lang_select,
+                        window,
                         cx,
                     ))
                     .child(
@@ -983,8 +986,11 @@ impl PolyglotStudio {
         studio: &Entity<Self>,
         username_input: &Entity<InputState>,
         lang_select: &Entity<SelectState<SearchableVec<ProfileLanguageOption>>>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
+        let profile_extra =
+            crate::extension::active_extension(cx).render_settings_profile_extra(window, cx);
         let username_label = t(keys::SETTINGS_PROFILE_USERNAME);
         let username_desc = t(keys::SETTINGS_PROFILE_USERNAME_DESC);
         let username_tip = t(keys::TOOLTIP_SETTINGS_PROFILE_USERNAME);
@@ -1044,6 +1050,7 @@ impl PolyglotStudio {
                     .font_semibold()
                     .child(t(keys::SETTINGS_PROFILE_HEADING)),
             )
+            .when_some(profile_extra, |col, el| col.child(el))
             .child(
                 h_flex()
                     .w_full()
