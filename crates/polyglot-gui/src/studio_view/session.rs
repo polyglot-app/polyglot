@@ -905,12 +905,18 @@ impl PolyglotStudio {
         self.pending_output_restore.clear();
         self.tree_expanded_state.clear();
         self.editing_workspace_config = false;
-        self.command_palette_open = false;
-        self.project_action_modal_open = false;
         self.message_editor_panel_open = false;
-        self.import_wizard_open = false;
-        self.glossary_wizard_open = false;
-        self.toolbar_search_open = false;
+        let dismissed = self.overlays.clear_all();
+        for id in dismissed {
+            if let Some(ext_id) = id.extension_id() {
+                self.emit_extension_event(
+                    StudioEvent::OverlayClosed {
+                        id: ext_id.to_string(),
+                    },
+                    cx,
+                );
+            }
+        }
         self.toolbar_search_rows.clear();
         self.toolbar_search_selected_ix = None;
         let closing_projects: Vec<(PathBuf, PathBuf)> = self

@@ -71,13 +71,16 @@ pub mod workspace_model;
 /// the exact same GPUI types without duplicating the dependency.
 pub use gpui_kit;
 pub use panel_title_bar::{PANEL_TITLE_BAR_HEIGHT_REMS, PanelTitleBar};
-pub use ui_state::{DockLayoutState, ScreenMode, WindowScreen};
+pub use ui_state::{
+    DockLayoutState, EXTENSION_SIDE_PANEL_WIDTH_PX, OverlayEntry, OverlayId, OverlaySlideAnim,
+    OverlayStack, OverlayTier, ScreenMode, WindowScreen,
+};
 
 pub use extension::{
-    AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionSearchHit,
-    ExtensionSearchQuery, ExtensionSettingsTab, HostCommand, NoopExtension, NotificationKind,
-    SidebarFooterSlot, SidebarRowContext, SidebarRowKind, StudioEvent, StudioExtension, StudioHost,
-    active_extension, install_extension,
+    AppBrand, ExtensionCommand, ExtensionMenuItem, ExtensionMenuTarget, ExtensionOverlaySlot,
+    ExtensionSearchHit, ExtensionSearchQuery, ExtensionSettingsTab, HostCommand, NoopExtension,
+    NotificationKind, SidebarFooterSlot, SidebarRowContext, SidebarRowKind, StudioEvent,
+    StudioExtension, StudioHost, active_extension, install_extension,
 };
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::tooltip::{Tooltip, TooltipDefaults};

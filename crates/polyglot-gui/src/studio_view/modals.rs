@@ -79,12 +79,12 @@ fn message_target_matches(
 impl PolyglotStudio {
     /// Opens or closes the command palette modal.
     pub fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.command_palette_open {
+        if self.overlays.is_open(&OverlayId::CommandPalette) {
             self.close_command_palette(window, cx);
         } else {
-            self.project_action_modal_open = false;
-            self.import_wizard_open = false;
-            self.command_palette_open = true;
+            self.close_overlay_without_focus(&OverlayId::ProjectActionModal);
+            self.close_overlay_without_focus(&OverlayId::ImportWizard);
+            self.open_overlay(OverlayId::CommandPalette, window, cx);
             let palette_ctx = crate::command_palette::CommandPaletteContext {
                 ai_available: self.is_ai_assistant_available(),
                 can_enforce_protected: self.has_enforceable_protected_terms(),
@@ -100,12 +100,10 @@ impl PolyglotStudio {
     }
 
     pub(super) fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.command_palette_open {
+        if !self.overlays.is_open(&OverlayId::CommandPalette) {
             return;
         }
-        self.command_palette_open = false;
-        self.focus_handle.focus(window, cx);
-        cx.notify();
+        self.close_overlay(&OverlayId::CommandPalette, window, cx);
     }
 
     pub(super) fn build_project_option(
@@ -262,7 +260,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.command_palette_open = false;
+        self.close_overlay_without_focus(&OverlayId::CommandPalette);
         let supports_workspace = matches!(
             kind,
             ProjectActionKind::AddLanguage
@@ -287,7 +285,7 @@ impl PolyglotStudio {
         } else {
             None
         };
-        self.project_action_modal_open = true;
+        self.open_overlay(OverlayId::ProjectActionModal, window, cx);
         self.project_action_modal.update(cx, |modal, cx| {
             modal.open(kind, options, active_ix, active_ws_ix, window, cx);
         });
@@ -308,8 +306,8 @@ impl PolyglotStudio {
         if option.is_locked || (kind != ProjectActionKind::AddTarget && !option.is_configured) {
             return;
         }
-        self.command_palette_open = false;
-        self.project_action_modal_open = true;
+        self.close_overlay_without_focus(&OverlayId::CommandPalette);
+        self.open_overlay(OverlayId::ProjectActionModal, window, cx);
         self.project_action_modal.update(cx, |modal, cx| {
             modal.open_for_project(kind, option, window, cx);
         });
@@ -328,8 +326,8 @@ impl PolyglotStudio {
         if !option.is_selectable() {
             return;
         }
-        self.command_palette_open = false;
-        self.project_action_modal_open = true;
+        self.close_overlay_without_focus(&OverlayId::CommandPalette);
+        self.open_overlay(OverlayId::ProjectActionModal, window, cx);
         self.project_action_modal.update(cx, |modal, cx| {
             modal.open_for_project(ProjectActionKind::AddLanguage, option, window, cx);
         });
@@ -341,12 +339,10 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.project_action_modal_open {
+        if !self.overlays.is_open(&OverlayId::ProjectActionModal) {
             return;
         }
-        self.project_action_modal_open = false;
-        self.focus_handle.focus(window, cx);
-        cx.notify();
+        self.close_overlay(&OverlayId::ProjectActionModal, window, cx);
     }
 
     /// Opens the interactive message editor for `key` in `project_ix` or the active project.
@@ -442,9 +438,9 @@ impl PolyglotStudio {
             .active_locale_filters()
             .to_vec();
         self.pending_auto_translate_advance = None;
-        self.command_palette_open = false;
-        self.project_action_modal_open = false;
-        self.import_wizard_open = false;
+        self.close_overlay_without_focus(&OverlayId::CommandPalette);
+        self.close_overlay_without_focus(&OverlayId::ProjectActionModal);
+        self.close_overlay_without_focus(&OverlayId::ImportWizard);
         self.ensure_editor_visible(cx);
         if self.term_editor_panel_open {
             self.term_editor_panel_open = false;
@@ -2571,9 +2567,9 @@ impl PolyglotStudio {
 
     /// Opens the project import wizard modal and closes other conflicting overlays.
     pub fn open_import_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.command_palette_open = false;
-        self.project_action_modal_open = false;
-        self.import_wizard_open = true;
+        self.close_overlay_without_focus(&OverlayId::CommandPalette);
+        self.close_overlay_without_focus(&OverlayId::ProjectActionModal);
+        self.open_overlay(OverlayId::ImportWizard, window, cx);
         self.import_wizard.update(cx, |wizard, cx| {
             wizard.open(window, cx);
         });
@@ -2581,12 +2577,10 @@ impl PolyglotStudio {
     }
 
     pub(super) fn close_import_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.import_wizard_open {
+        if !self.overlays.is_open(&OverlayId::ImportWizard) {
             return;
         }
-        self.import_wizard_open = false;
-        self.focus_handle.focus(window, cx);
-        cx.notify();
+        self.close_overlay(&OverlayId::ImportWizard, window, cx);
     }
 
     pub(super) fn on_import_wizard_event(

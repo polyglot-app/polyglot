@@ -66,7 +66,8 @@ use crate::diagnostics_groups::{
     grouped_diagnostic_counts,
 };
 use crate::extension::{
-    HostCommand, NotificationKind, SidebarRowContext, SidebarRowKind, StudioEvent, StudioHost,
+    ExtensionOverlaySlot, HostCommand, NotificationKind, SidebarRowContext, SidebarRowKind,
+    StudioEvent, StudioHost,
 };
 use crate::glossary_view::{GlossaryScopeLocales, GlossaryView, GlossaryViewEvent};
 use crate::glossary_wizard_modal::{GlossaryWizardEvent, GlossaryWizardModal};
@@ -100,7 +101,10 @@ use crate::toolbar_search::{
     FlatSearchRow, ScopedSearchHit, first_selectable_index, format_search_snippet,
     group_search_hits, icon_for_doc_type, step_selectable_index,
 };
-use crate::ui_state::{ScreenMode, WindowScreen};
+use crate::ui_state::{
+    EXTENSION_SIDE_PANEL_WIDTH_PX, OverlayEntry, OverlayId, OverlayStack, OverlayTier, ScreenMode,
+    WindowScreen,
+};
 use crate::workspace_config_editor::{WorkspaceConfigEditorEvent, WorkspaceConfigEditorView};
 use crate::workspace_model::{
     ActiveDocument, CompileStatus, OpenPathResult, TreeDescriptor, TreeNodeKind, WorkspaceModel,
@@ -239,9 +243,7 @@ pub struct PolyglotStudio {
     custom_quick_prompts: Option<Vec<QuickPromptItem>>,
     project_summary: Entity<ProjectSummaryView>,
     command_palette: Entity<CommandPaletteView>,
-    command_palette_open: bool,
     project_action_modal: Entity<ProjectActionModal>,
-    project_action_modal_open: bool,
     message_editor_panel: Entity<MessageEditorPanel>,
     message_editor_panel_open: bool,
     message_editor_translate_task: Option<Task<()>>,
@@ -251,12 +253,10 @@ pub struct PolyglotStudio {
     message_editor_translate_watch_mute: Option<(PathBuf, Instant)>,
     pending_auto_translate_advance: Option<modals::PendingAutoTranslateAdvance>,
     import_wizard: Entity<ImportWizardModal>,
-    import_wizard_open: bool,
     glossary_view: Entity<GlossaryView>,
     term_editor_panel: Entity<TermEditorPanel>,
     term_editor_panel_open: bool,
     glossary_wizard: Entity<GlossaryWizardModal>,
-    glossary_wizard_open: bool,
     notes_panel: Entity<NotesPanelView>,
     show_notes: bool,
     notes_panel_width: f32,
@@ -267,13 +267,11 @@ pub struct PolyglotStudio {
     notes_refresh_task: Option<Task<()>>,
     history_panel: Entity<HistoryPanelView>,
     history_diff_modal: Entity<HistoryDiffModal>,
-    history_diff_modal_open: bool,
     show_history: bool,
     history_panel_width: f32,
     history_selected_locales: HashMap<HistoryLocaleKey, Option<String>>,
     toolbar_search_input: Entity<InputState>,
     toolbar_search_focused: bool,
-    toolbar_search_open: bool,
     toolbar_search_query: String,
     toolbar_search_rows: Vec<FlatSearchRow>,
     toolbar_search_selected_ix: Option<usize>,
@@ -381,7 +379,7 @@ pub struct PolyglotStudio {
     persist_empty_session: bool,
     extension_host: StudioHost,
     _extension_cmd_task: Option<Task<()>>,
-    active_extension_modal: Option<String>,
+    overlays: OverlayStack,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -578,6 +576,16 @@ impl Render for PolyglotStudio {
             .on_action(|_: &ZoomWindow, window, _| {
                 window.zoom_window();
             })
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && !window.has_active_dialog(cx)
+                    && !window.has_active_sheet(cx)
+                    && let Some(top_ext) = this.overlays.topmost_open_extension_id()
+                {
+                    this.close_overlay(&top_ext, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
@@ -642,51 +650,11 @@ impl Render for PolyglotStudio {
                         ),
                 )
             })
-            .when_some(
-                self.active_extension_modal.as_deref().and_then(|modal_id| {
-                    crate::extension::active_extension(cx).render_modal(
-                        modal_id,
-                        &self.extension_host,
-                        window,
-                        cx,
-                    )
-                }),
-                |root, modal_el| root.child(deferred(modal_el).with_priority(8)),
-            )
-            .when(
-                self.toolbar_search_open && !self.all_panels_hidden(),
-                |root| {
-                    root.child(deferred(self.render_toolbar_search_dropdown(cx)).with_priority(9))
-                },
-            )
-            .when(self.command_palette_open, |root| {
-                root.child(
-                    deferred(self.command_palette.clone().into_any_element()).with_priority(10),
-                )
-            })
-            .when(self.project_action_modal_open, |root| {
-                root.child(
-                    deferred(self.project_action_modal.clone().into_any_element())
-                        .with_priority(10),
-                )
-            })
-            .when(self.import_wizard_open, |root| {
-                root.child(
-                    deferred(self.import_wizard.clone().into_any_element()).with_priority(10),
-                )
-            })
-            .when(self.glossary_wizard_open, |root| {
-                root.child(
-                    deferred(self.glossary_wizard.clone().into_any_element()).with_priority(10),
-                )
-            })
-            .when(self.history_diff_modal_open, |root| {
-                root.child(
-                    deferred(self.history_diff_modal.clone().into_any_element()).with_priority(10),
-                )
-            })
+            .children(self.render_overlay_layers(window, cx))
             .when_some(self.render_archive_progress_overlay(cx), |root, overlay| {
-                root.child(deferred(overlay).with_priority(11))
+                root.child(
+                    deferred(overlay).with_priority(OverlayTier::Progress.deferred_priority()),
+                )
             })
             .into_any_element()
     }
@@ -833,12 +801,12 @@ impl PolyglotStudio {
 
     /// Returns whether the command palette modal is currently open.
     pub fn is_command_palette_open(&self) -> bool {
-        self.command_palette_open
+        self.overlays.is_open(&OverlayId::CommandPalette)
     }
 
     /// Returns whether the project action modal is currently open.
     pub fn is_project_action_modal_open(&self) -> bool {
-        self.project_action_modal_open
+        self.overlays.is_open(&OverlayId::ProjectActionModal)
     }
 
     /// Returns whether the project action modal is currently on its project selection step.
@@ -878,7 +846,7 @@ impl PolyglotStudio {
 
     /// Returns whether the import wizard modal is currently open.
     pub fn is_import_wizard_open(&self) -> bool {
-        self.import_wizard_open
+        self.overlays.is_open(&OverlayId::ImportWizard)
     }
 
     /// Returns a handle to the import wizard modal entity.
@@ -1309,9 +1277,7 @@ impl PolyglotStudio {
             custom_quick_prompts,
             project_summary,
             command_palette,
-            command_palette_open: false,
             project_action_modal,
-            project_action_modal_open: false,
             message_editor_panel,
             message_editor_panel_open: false,
             message_editor_translate_task: None,
@@ -1321,12 +1287,10 @@ impl PolyglotStudio {
             message_editor_translate_watch_mute: None,
             pending_auto_translate_advance: None,
             import_wizard,
-            import_wizard_open: false,
             glossary_view,
             term_editor_panel,
             term_editor_panel_open: false,
             glossary_wizard,
-            glossary_wizard_open: false,
             notes_panel,
             show_notes,
             notes_panel_width,
@@ -1337,13 +1301,11 @@ impl PolyglotStudio {
             notes_refresh_task: None,
             history_panel,
             history_diff_modal,
-            history_diff_modal_open: false,
             show_history,
             history_panel_width,
             history_selected_locales: HashMap::new(),
             toolbar_search_input,
             toolbar_search_focused: false,
-            toolbar_search_open: false,
             toolbar_search_query: String::new(),
             toolbar_search_rows: Vec::new(),
             toolbar_search_selected_ix: None,
@@ -1450,7 +1412,7 @@ impl PolyglotStudio {
             persist_empty_session: true,
             extension_host,
             _extension_cmd_task: Some(extension_cmd_task),
-            active_extension_modal: None,
+            overlays: OverlayStack::default(),
             _subscriptions: vec![
                 sub,
                 source_editor_observe_sub,
@@ -1496,9 +1458,158 @@ impl PolyglotStudio {
         self.extension_host.clone()
     }
 
-    /// Returns the identifier of the currently active extension modal, if any.
+    /// Returns the identifier of the topmost active extension overlay, if any.
     pub fn active_extension_modal(&self) -> Option<&str> {
-        self.active_extension_modal.as_deref()
+        self.overlays.active_extension_id()
+    }
+
+    /// Returns whether `id` is currently open on the window's [`OverlayStack`].
+    pub fn is_overlay_open(&self, id: &OverlayId) -> bool {
+        self.overlays.is_open(id)
+    }
+
+    pub(super) fn open_overlay(
+        &mut self,
+        id: OverlayId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let return_focus = window.focused(cx).map(|h| h.downgrade());
+        self.overlays.open(id, return_focus);
+        cx.notify();
+    }
+
+    pub(super) fn close_overlay(
+        &mut self,
+        id: &OverlayId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(return_focus) = self.overlays.close(id) {
+            self.restore_focus_after_overlay_close(return_focus, window, cx);
+            if let Some(ext_id) = id.extension_id() {
+                self.emit_extension_event(
+                    StudioEvent::OverlayClosed {
+                        id: ext_id.to_string(),
+                    },
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_overlay_without_focus(&mut self, id: &OverlayId) {
+        let _ = self.overlays.close_immediately(id);
+    }
+
+    fn restore_focus_after_overlay_close(
+        &self,
+        return_focus: Option<gpui_kit::WeakFocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) || window.has_active_sheet(cx) {
+            return;
+        }
+        let target = return_focus
+            .and_then(|weak| weak.upgrade())
+            .filter(|handle| handle.is_rendered(window))
+            .unwrap_or_else(|| self.focus_handle.clone());
+        target.focus(window, cx);
+    }
+
+    fn render_overlay_layers(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let now = Instant::now();
+        let (still_animating, finished_closed) = self.overlays.advance_animations(now);
+        if still_animating {
+            window.request_animation_frame();
+        }
+        for (closed_id, return_focus) in finished_closed {
+            self.restore_focus_after_overlay_close(return_focus, window, cx);
+            if let Some(ext_id) = closed_id.extension_id() {
+                self.emit_extension_event(
+                    StudioEvent::OverlayClosed {
+                        id: ext_id.to_string(),
+                    },
+                    cx,
+                );
+            }
+        }
+
+        let entries = self.overlays.ordered_entries();
+        let mut rendered = Vec::with_capacity(entries.len());
+        for (ix, entry) in entries.into_iter().enumerate() {
+            if let Some(el) = self.render_single_overlay(&entry, ix, now, window, cx) {
+                rendered.push(
+                    deferred(el)
+                        .with_priority(entry.tier.deferred_priority())
+                        .into_any_element(),
+                );
+            }
+        }
+        rendered
+    }
+
+    fn render_single_overlay(
+        &self,
+        entry: &OverlayEntry,
+        ix: usize,
+        now: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match &entry.id {
+            OverlayId::ToolbarSearch => {
+                (!self.all_panels_hidden()).then(|| self.render_toolbar_search_dropdown(cx))
+            }
+            OverlayId::CommandPalette => Some(self.command_palette.clone().into_any_element()),
+            OverlayId::ProjectActionModal => {
+                Some(self.project_action_modal.clone().into_any_element())
+            }
+            OverlayId::ImportWizard => Some(self.import_wizard.clone().into_any_element()),
+            OverlayId::GlossaryWizard => Some(self.glossary_wizard.clone().into_any_element()),
+            OverlayId::HistoryDiffModal => Some(self.history_diff_modal.clone().into_any_element()),
+            OverlayId::ExtensionSidePanel(id) => {
+                let inner = crate::extension::active_extension(cx).render_overlay(
+                    id,
+                    ExtensionOverlaySlot::SidePanel,
+                    &self.extension_host,
+                    window,
+                    cx,
+                )?;
+                let (right_offset, opacity) = match entry.anim {
+                    Some(anim) => {
+                        let (r, o, _) = anim.sample(EXTENSION_SIDE_PANEL_WIDTH_PX, now);
+                        (r, o)
+                    }
+                    None => (0.0, 1.0),
+                };
+                Some(
+                    div()
+                        .id(("extension-side-panel-host", ix))
+                        .absolute()
+                        .top(gpui_kit::component::TITLE_BAR_HEIGHT)
+                        .right(px(right_offset))
+                        .bottom_0()
+                        .w(px(EXTENSION_SIDE_PANEL_WIDTH_PX))
+                        .opacity(opacity)
+                        .child(inner)
+                        .into_any_element(),
+                )
+            }
+            OverlayId::ExtensionModal(id) => crate::extension::active_extension(cx).render_overlay(
+                id,
+                ExtensionOverlaySlot::Modal,
+                &self.extension_host,
+                window,
+                cx,
+            ),
+        }
     }
 
     pub(super) fn emit_extension_event(&self, event: StudioEvent, cx: &App) {
@@ -1572,19 +1683,29 @@ impl PolyglotStudio {
                 cx.notify();
             }
             HostCommand::OpenModal { modal_id } => {
-                self.active_extension_modal = Some(modal_id);
-                cx.notify();
+                self.open_overlay(OverlayId::ExtensionModal(modal_id), window, cx);
             }
             HostCommand::CloseModal => {
-                if self.active_extension_modal.take().is_some() {
-                    if !window.has_active_dialog(cx)
-                        && !window.has_active_sheet(cx)
-                        && !self.focus_handle.contains_focused(window, cx)
-                    {
-                        self.focus_handle.focus(window, cx);
-                    }
+                if let Some((ext_id, return_focus)) = self.overlays.close_topmost_extension() {
+                    self.restore_focus_after_overlay_close(return_focus, window, cx);
+                    self.emit_extension_event(StudioEvent::OverlayClosed { id: ext_id }, cx);
                     cx.notify();
                 }
+            }
+            HostCommand::OpenOverlay { id, slot } => {
+                let overlay_id = match slot {
+                    ExtensionOverlaySlot::SidePanel => OverlayId::ExtensionSidePanel(id),
+                    ExtensionOverlaySlot::Modal => OverlayId::ExtensionModal(id),
+                };
+                self.open_overlay(overlay_id, window, cx);
+            }
+            HostCommand::CloseOverlay { id } => {
+                let (removed_now, return_focus) = self.overlays.close_extension_by_id(&id);
+                if removed_now {
+                    self.restore_focus_after_overlay_close(return_focus, window, cx);
+                    self.emit_extension_event(StudioEvent::OverlayClosed { id }, cx);
+                }
+                cx.notify();
             }
             HostCommand::RefreshUi => {
                 cx.notify();
@@ -1727,14 +1848,20 @@ impl PolyglotStudio {
         self.screen = next;
 
         if next_mode != ScreenMode::Studio {
-            self.toolbar_search_open = false;
-            self.command_palette_open = false;
-            self.project_action_modal_open = false;
-            self.history_diff_modal_open = false;
+            let dismissed = self.overlays.clear_all();
             self.file_notes_open = false;
             self.editing_file_note = None;
             self.file_note_input = None;
-            self.active_extension_modal = None;
+            for id in dismissed {
+                if let Some(ext_id) = id.extension_id() {
+                    self.emit_extension_event(
+                        StudioEvent::OverlayClosed {
+                            id: ext_id.to_string(),
+                        },
+                        cx,
+                    );
+                }
+            }
             if !window.has_active_dialog(cx) && !window.has_active_sheet(cx) {
                 self.focus_handle.focus(window, cx);
             }

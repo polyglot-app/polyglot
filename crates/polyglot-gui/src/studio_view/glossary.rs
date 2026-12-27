@@ -697,7 +697,7 @@ impl PolyglotStudio {
         let root = proj.root_dir.clone();
         let ws_root = self.workspace_root_for_project(project_ix);
         let src_locale = proj.config.project.source_locale.clone();
-        self.glossary_wizard_open = true;
+        self.open_overlay(OverlayId::GlossaryWizard, window, cx);
         self.glossary_wizard.update(cx, |wiz, cx| {
             wiz.open_for_project(root, ws_root, default_scope, src_locale, window, cx);
         });
@@ -713,15 +713,13 @@ impl PolyglotStudio {
     ) {
         match event {
             GlossaryWizardEvent::Closed => {
-                self.glossary_wizard_open = false;
-                self.focus_handle.focus(window, cx);
-                cx.notify();
+                self.close_overlay(&OverlayId::GlossaryWizard, window, cx);
             }
             GlossaryWizardEvent::Created {
                 project_root,
                 glossary_id,
             } => {
-                self.glossary_wizard_open = false;
+                self.close_overlay(&OverlayId::GlossaryWizard, window, cx);
                 self.refresh_tree(cx);
                 if let Some(ix) = self
                     .model

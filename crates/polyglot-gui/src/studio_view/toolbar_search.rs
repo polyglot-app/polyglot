@@ -67,7 +67,7 @@ impl PolyglotStudio {
     pub fn focus_toolbar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toolbar_search_focused = true;
         if !self.toolbar_search_query.trim().is_empty() {
-            self.toolbar_search_open = true;
+            self.open_overlay(OverlayId::ToolbarSearch, window, cx);
             self.schedule_toolbar_search(cx);
         }
         self.toolbar_search_input.update(cx, |input, cx| {
@@ -93,7 +93,11 @@ impl PolyglotStudio {
         });
         self.toolbar_search_query = trimmed.clone();
         self.toolbar_search_focused = true;
-        self.toolbar_search_open = !trimmed.is_empty();
+        if trimmed.is_empty() {
+            self.close_overlay_without_focus(&OverlayId::ToolbarSearch);
+        } else {
+            self.open_overlay(OverlayId::ToolbarSearch, window, cx);
+        }
         // Cancel any debounced search task scheduled by `InputEvent::Change`.
         self.toolbar_search_task = None;
 
@@ -138,11 +142,9 @@ impl PolyglotStudio {
     }
 
     pub(super) fn close_toolbar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toolbar_search_open = false;
         self.toolbar_search_focused = false;
         self.toolbar_search_task = None;
-        self.focus_handle.focus(window, cx);
-        cx.notify();
+        self.close_overlay(&OverlayId::ToolbarSearch, window, cx);
     }
 
     pub(super) fn clear_toolbar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -150,7 +152,7 @@ impl PolyglotStudio {
         self.toolbar_search_rows.clear();
         self.toolbar_search_list_state.reset(0);
         self.toolbar_search_selected_ix = None;
-        self.toolbar_search_open = false;
+        self.close_overlay_without_focus(&OverlayId::ToolbarSearch);
         self.toolbar_search_task = None;
         self.toolbar_search_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
@@ -169,27 +171,27 @@ impl PolyglotStudio {
             InputEvent::Focus => {
                 self.toolbar_search_focused = true;
                 if !self.toolbar_search_query.trim().is_empty() {
-                    self.toolbar_search_open = true;
+                    self.open_overlay(OverlayId::ToolbarSearch, window, cx);
                     self.schedule_toolbar_search(cx);
                 }
                 cx.notify();
             }
             InputEvent::Blur => {
                 self.toolbar_search_focused = false;
-                self.toolbar_search_open = false;
+                self.close_overlay_without_focus(&OverlayId::ToolbarSearch);
                 cx.notify();
             }
             InputEvent::Change => {
                 let query = state.read(cx).value().to_string();
                 self.toolbar_search_query = query.clone();
                 if query.trim().is_empty() {
-                    self.toolbar_search_open = false;
+                    self.close_overlay_without_focus(&OverlayId::ToolbarSearch);
                     self.toolbar_search_rows.clear();
                     self.toolbar_search_list_state.reset(0);
                     self.toolbar_search_selected_ix = None;
                     self.toolbar_search_task = None;
                 } else {
-                    self.toolbar_search_open = true;
+                    self.open_overlay(OverlayId::ToolbarSearch, window, cx);
                     self.schedule_toolbar_search(cx);
                 }
                 cx.notify();
@@ -208,7 +210,9 @@ impl PolyglotStudio {
     ) {
         match event.keystroke.key.as_str() {
             "down" => {
-                if self.toolbar_search_open && !self.toolbar_search_rows.is_empty() {
+                if self.overlays.is_open(&OverlayId::ToolbarSearch)
+                    && !self.toolbar_search_rows.is_empty()
+                {
                     self.toolbar_search_selected_ix = step_selectable_index(
                         &self.toolbar_search_rows,
                         self.toolbar_search_selected_ix,
@@ -222,7 +226,9 @@ impl PolyglotStudio {
                 }
             }
             "up" => {
-                if self.toolbar_search_open && !self.toolbar_search_rows.is_empty() {
+                if self.overlays.is_open(&OverlayId::ToolbarSearch)
+                    && !self.toolbar_search_rows.is_empty()
+                {
                     self.toolbar_search_selected_ix = step_selectable_index(
                         &self.toolbar_search_rows,
                         self.toolbar_search_selected_ix,
@@ -308,7 +314,7 @@ impl PolyglotStudio {
                 self.jump_to_search_hit(&item, window, cx);
             }
             Some(FlatSearchRow::ExtensionHit { hit }) => {
-                self.toolbar_search_open = false;
+                self.close_overlay_without_focus(&OverlayId::ToolbarSearch);
                 self.toolbar_search_focused = false;
                 self.toolbar_search_task = None;
                 let host = self.extension_host.clone();
@@ -325,7 +331,7 @@ impl PolyglotStudio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.toolbar_search_open = false;
+        self.close_overlay_without_focus(&OverlayId::ToolbarSearch);
         self.toolbar_search_focused = false;
         self.toolbar_search_task = None;
 
@@ -363,7 +369,7 @@ impl PolyglotStudio {
 
     pub(super) fn render_toolbar_search_input(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let expanded = self.toolbar_search_focused
-            || self.toolbar_search_open
+            || self.overlays.is_open(&OverlayId::ToolbarSearch)
             || !self.toolbar_search_query.is_empty();
         let width = if expanded { px(300.) } else { px(165.) };
         let has_query = !self.toolbar_search_query.is_empty();
@@ -570,7 +576,7 @@ impl PolyglotStudio {
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.toolbar_search_open = false;
+                            this.close_overlay_without_focus(&OverlayId::ToolbarSearch);
                             this.toolbar_search_focused = false;
                             this.toolbar_search_task = None;
                             let host = this.extension_host.clone();

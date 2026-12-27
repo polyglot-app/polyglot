@@ -220,7 +220,7 @@ impl PolyglotStudio {
             !job_canon.starts_with(&canon)
         });
         self.toolbar_search_task = None;
-        self.toolbar_search_open = false;
+        self.close_overlay_without_focus(&OverlayId::ToolbarSearch);
         self.toolbar_search_rows.clear();
         self.toolbar_search_selected_ix = None;
 

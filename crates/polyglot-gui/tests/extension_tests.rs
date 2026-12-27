@@ -262,6 +262,106 @@ fn window_screen_and_dock_layout_state_helpers() {
 }
 
 #[test]
+fn overlay_stack_orders_tiers_stacks_side_panel_and_modal_and_animates_close() {
+    use polyglot_gui::ui_state::{SIDE_PANEL_CLOSE_DURATION, SIDE_PANEL_OPEN_DURATION};
+    use polyglot_gui::{EXTENSION_SIDE_PANEL_WIDTH_PX, OverlayId, OverlayStack, OverlayTier};
+    use std::time::Instant;
+
+    let mut stack = OverlayStack::default();
+    assert!(stack.is_empty());
+
+    // Open in reverse priority order; ordered_entries must still sort SidePanel < Modal < Palette.
+    stack.open(OverlayId::CommandPalette, None);
+    stack.open(OverlayId::ExtensionModal("share-project".to_string()), None);
+    stack.open(
+        OverlayId::ExtensionSidePanel("people-and-teams".to_string()),
+        None,
+    );
+
+    let ordered: Vec<_> = stack
+        .ordered_entries()
+        .into_iter()
+        .map(|e| (e.tier, e.id))
+        .collect();
+    assert_eq!(
+        ordered,
+        vec![
+            (
+                OverlayTier::SidePanel,
+                OverlayId::ExtensionSidePanel("people-and-teams".to_string())
+            ),
+            (
+                OverlayTier::Modal,
+                OverlayId::ExtensionModal("share-project".to_string())
+            ),
+            (OverlayTier::CommandPalette, OverlayId::CommandPalette),
+        ]
+    );
+    assert_eq!(stack.active_extension_id(), Some("share-project"));
+
+    // Closing the modal leaves the side panel open underneath.
+    let (removed, _) = stack.close_extension_by_id("share-project");
+    assert!(removed);
+    assert_eq!(stack.active_extension_id(), Some("people-and-teams"));
+    assert!(stack.is_open(&OverlayId::ExtensionSidePanel(
+        "people-and-teams".to_string()
+    )));
+
+    // Settle the side-panel open animation, then close it (starts slide-out instead of instant pop).
+    let now_open = Instant::now() + SIDE_PANEL_OPEN_DURATION + std::time::Duration::from_millis(5);
+    let (still, closed) = stack.advance_animations(now_open);
+    assert!(!still);
+    assert!(closed.is_empty());
+
+    let (removed_now, _) = stack.close_extension_by_id("people-and-teams");
+    assert!(!removed_now, "side panel close must animate before unmount");
+    assert!(!stack.is_open(&OverlayId::ExtensionSidePanel(
+        "people-and-teams".to_string()
+    )));
+    assert!(stack.is_present(&OverlayId::ExtensionSidePanel(
+        "people-and-teams".to_string()
+    )));
+
+    // Re-opening mid-close smoothly reverses without losing the entry.
+    stack.open(
+        OverlayId::ExtensionSidePanel("people-and-teams".to_string()),
+        None,
+    );
+    assert!(stack.is_open(&OverlayId::ExtensionSidePanel(
+        "people-and-teams".to_string()
+    )));
+
+    // Now close to completion and verify advance_animations removes it cleanly.
+    let _ = stack.close_extension_by_id("people-and-teams");
+    let anim = stack
+        .ordered_entries()
+        .into_iter()
+        .find(|e| e.id == OverlayId::ExtensionSidePanel("people-and-teams".to_string()))
+        .and_then(|e| e.anim)
+        .expect("closing animation active");
+    let (r_end, op_end, done) = anim.sample(
+        EXTENSION_SIDE_PANEL_WIDTH_PX,
+        anim.started_at + SIDE_PANEL_CLOSE_DURATION + std::time::Duration::from_millis(5),
+    );
+    assert!(done);
+    assert!((r_end + EXTENSION_SIDE_PANEL_WIDTH_PX).abs() < 0.01);
+    assert!(op_end <= 0.21);
+
+    let (still_after, finished_closed) = stack.advance_animations(
+        anim.started_at + SIDE_PANEL_CLOSE_DURATION + std::time::Duration::from_millis(5),
+    );
+    assert!(!still_after);
+    assert_eq!(finished_closed.len(), 1);
+    assert_eq!(
+        finished_closed[0].0,
+        OverlayId::ExtensionSidePanel("people-and-teams".to_string())
+    );
+    assert!(!stack.is_present(&OverlayId::ExtensionSidePanel(
+        "people-and-teams".to_string()
+    )));
+}
+
+#[test]
 fn app_brand_builders_and_defaults() {
     let default_brand = AppBrand::new();
     assert_eq!(default_brand.product_name, None);
@@ -528,6 +628,59 @@ fn headless_studio_wires_extension_slots_events_and_host_commands(cx: &mut TestA
     assert!(state.events.lock().unwrap().iter().any(|ev| matches!(
         ev,
         StudioEvent::ProfileUpdated { display_name, .. } if display_name == "carbon"
+    )));
+
+    // Typed extension overlay stacking: SidePanel + Modal coexist; closing Modal emits
+    // OverlayClosed and keeps SidePanel open underneath; Escape dismisses top extension overlay.
+    vcx.update(|window, cx| {
+        let host = state.hosts.lock().unwrap().first().unwrap().clone();
+        host.open_side_panel("pro-side");
+        host.open_overlay("pro-share", polyglot_gui::ExtensionOverlaySlot::Modal);
+        window.render_frame(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            studio
+                .read(cx)
+                .is_overlay_open(&polyglot_gui::OverlayId::ExtensionSidePanel(
+                    "pro-side".to_string()
+                ))
+        );
+        assert!(
+            studio
+                .read(cx)
+                .is_overlay_open(&polyglot_gui::OverlayId::ExtensionModal(
+                    "pro-share".to_string()
+                ))
+        );
+        let host = state.hosts.lock().unwrap().first().unwrap().clone();
+        host.close_overlay("pro-share");
+        window.render_frame(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !studio
+                .read(cx)
+                .is_overlay_open(&polyglot_gui::OverlayId::ExtensionModal(
+                    "pro-share".to_string()
+                ))
+        );
+        assert!(
+            studio
+                .read(cx)
+                .is_overlay_open(&polyglot_gui::OverlayId::ExtensionSidePanel(
+                    "pro-side".to_string()
+                )),
+            "closing extension modal must leave extension side panel open underneath"
+        );
+    });
+    assert!(state.events.lock().unwrap().iter().any(|ev| matches!(
+        ev,
+        StudioEvent::OverlayClosed { id } if id == "pro-share"
     )));
 
     // Closing project emits ProjectClosed, transitions to ScreenMode::Launch, clears active

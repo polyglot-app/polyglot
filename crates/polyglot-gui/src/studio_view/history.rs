@@ -1429,7 +1429,7 @@ impl PolyglotStudio {
 
     /// Returns `true` when the history diff comparison modal is open.
     pub fn is_history_diff_modal_open(&self) -> bool {
-        self.history_diff_modal_open
+        self.overlays.is_open(&OverlayId::HistoryDiffModal)
     }
 
     pub(super) fn on_history_diff_modal_event(
@@ -1441,13 +1441,12 @@ impl PolyglotStudio {
     ) {
         match event {
             HistoryDiffModalEvent::Close => {
-                self.history_diff_modal_open = false;
+                self.close_overlay(&OverlayId::HistoryDiffModal, window, cx);
                 self.history_diff_modal
                     .update(cx, |modal, _| modal.cancel_loading());
-                cx.notify();
             }
             HistoryDiffModalEvent::Revert(target) => {
-                self.history_diff_modal_open = false;
+                self.close_overlay(&OverlayId::HistoryDiffModal, window, cx);
                 self.spawn_locale_history_revert(
                     target.project_root.clone(),
                     target.locale.clone(),
@@ -1570,7 +1569,7 @@ impl PolyglotStudio {
             current_text: String::new(),
             readonly,
         };
-        self.history_diff_modal_open = true;
+        self.open_overlay(OverlayId::HistoryDiffModal, window, cx);
         let load_gen = self.history_diff_modal.update(cx, |modal, cx| {
             modal.open_loading(pending_target, window, cx)
         });
@@ -1611,7 +1610,7 @@ impl PolyglotStudio {
                 .await;
 
             let _ = this.update_in(cx, |studio, _window, cx| {
-                if !studio.history_diff_modal_open {
+                if !studio.is_history_diff_modal_open() {
                     return;
                 }
                 studio.history_diff_modal.update(cx, |modal, cx| {

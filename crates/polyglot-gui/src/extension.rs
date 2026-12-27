@@ -86,6 +86,15 @@ pub enum NotificationKind {
     Error,
 }
 
+/// Visual presentation slot for an extension-owned floating overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtensionOverlaySlot {
+    /// Right-hand overlay side panel (animated slide-in/slide-out managed by the studio host).
+    SidePanel,
+    /// Centered modal dialog stacked above side panels.
+    Modal,
+}
+
 /// Asynchronous commands pushed from a [`StudioExtension`] back to a `PolyglotStudio` window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand {
@@ -106,13 +115,25 @@ pub enum HostCommand {
         /// keys are preserved cleanly.
         touched_keys: Option<Vec<String>>,
     },
-    /// Opens the extension's modal/panel host slot with the given identifier.
+    /// Opens the extension's modal host slot with the given identifier.
     OpenModal {
         /// Extension-defined modal identifier passed to [`StudioExtension::render_modal`].
         modal_id: String,
     },
-    /// Closes the currently open extension modal, if any.
+    /// Closes the topmost open extension overlay, if any.
     CloseModal,
+    /// Opens an extension overlay in the requested [`ExtensionOverlaySlot`].
+    OpenOverlay {
+        /// Stable extension-defined overlay identifier.
+        id: String,
+        /// Visual presentation slot (`SidePanel` or `Modal`).
+        slot: ExtensionOverlaySlot,
+    },
+    /// Closes a specific extension overlay (playing the host slide-out animation for `SidePanel`).
+    CloseOverlay {
+        /// Identifier of the overlay to close.
+        id: String,
+    },
     /// Requests a UI re-render (for example after sync status or presence state changes).
     RefreshUi,
 }
@@ -183,6 +204,24 @@ impl StudioHost {
         self.send(HostCommand::CloseModal)
     }
 
+    /// Opens an extension overlay in the specified [`ExtensionOverlaySlot`].
+    pub fn open_overlay(&self, id: impl Into<String>, slot: ExtensionOverlaySlot) -> bool {
+        self.send(HostCommand::OpenOverlay {
+            id: id.into(),
+            slot,
+        })
+    }
+
+    /// Opens an extension overlay in the host-animated right-hand [`ExtensionOverlaySlot::SidePanel`].
+    pub fn open_side_panel(&self, id: impl Into<String>) -> bool {
+        self.open_overlay(id, ExtensionOverlaySlot::SidePanel)
+    }
+
+    /// Closes the specific extension overlay identified by `id`.
+    pub fn close_overlay(&self, id: impl Into<String>) -> bool {
+        self.send(HostCommand::CloseOverlay { id: id.into() })
+    }
+
     /// Triggers a UI re-render in the attached studio window.
     pub fn refresh_ui(&self) -> bool {
         self.send(HostCommand::RefreshUi)
@@ -236,6 +275,12 @@ pub enum StudioEvent {
     ScreenChanged {
         /// Newly active top-level screen mode.
         mode: crate::ui_state::ScreenMode,
+    },
+    /// Emitted whenever the studio host dismisses an extension overlay (via Escape, screen
+    /// transition, or completion of a host-managed side-panel close animation).
+    OverlayClosed {
+        /// Identifier of the dismissed overlay.
+        id: String,
     },
 }
 
@@ -431,6 +476,20 @@ pub trait StudioExtension: Send + Sync + 'static {
         _cx: &mut App,
     ) -> Option<AnyElement> {
         None
+    }
+
+    /// Renders an active overlay requested via [`HostCommand::OpenOverlay`] (or `OpenModal`).
+    ///
+    /// Defaults to delegating to [`Self::render_modal`].
+    fn render_overlay(
+        &self,
+        overlay_id: &str,
+        _slot: ExtensionOverlaySlot,
+        host: &StudioHost,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.render_modal(overlay_id, host, window, cx)
     }
 
     /// Queries extension-owned FTS5 indexes (such as Pro threaded discussions) so results appear
