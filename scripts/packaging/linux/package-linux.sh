@@ -131,14 +131,18 @@ fi
 if [[ "$HOST_OS" == "Linux" ]] && command -v cargo-packager >/dev/null 2>&1; then
     echo "==> Building Linux packages via cargo-packager (version $VERSION)"
     PACKAGER_CFG="$OUT_DIR/Packager.release.toml"
-    sed -E "s/^version[[:space:]]*=[[:space:]]*\"[^\"]*\"/version = \"${VERSION}\"/" \
+    sed -E \
+        -e "s/^version[[:space:]]*=[[:space:]]*\"[^\"]*\"/version = \"${VERSION}\"/" \
+        -e "s|^binaries-dir[[:space:]]*=.*|binaries-dir = \"${OUT_DIR}/bin\"|" \
+        -e "/^before-packaging-command[[:space:]]*=/d" \
         "$ROOT_DIR/Packager.toml" > "$PACKAGER_CFG"
-    PACKAGER_ARGS=(--config "$PACKAGER_CFG" --formats deb,appimage,pacman --binaries-dir "$OUT_DIR/bin" --out-dir "$OUT_DIR")
+    BASE_PACKAGER_ARGS=(--config "$PACKAGER_CFG" --out-dir "$OUT_DIR")
     if [[ -n "$TARGET_ARCH" ]]; then
-        PACKAGER_ARGS+=(--target "$TARGET_ARCH")
+        BASE_PACKAGER_ARGS+=(--target "$TARGET_ARCH")
     fi
+    cargo packager "${BASE_PACKAGER_ARGS[@]}" --formats deb
     export APPIMAGE_EXTRACT_AND_RUN=1
-    cargo packager "${PACKAGER_ARGS[@]}" || true
+    cargo packager "${BASE_PACKAGER_ARGS[@]}" --formats appimage,pacman || true
     rm -f "$PACKAGER_CFG"
     for deb_file in "$OUT_DIR"/*.deb; do
         [[ -e "$deb_file" ]] || continue
